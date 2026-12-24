@@ -1345,6 +1345,234 @@ def power_now(rig: dict[str, Any] | None) -> Check:
     return check_power_profile(look(), rig)
 
 
+# --------------------------------------------------------------------------- #
+# The iD14's volume fix (#136)
+# --------------------------------------------------------------------------- #
+#
+# On the iD14 MKI the rig plays through, ALSA's `Speaker Playback Volume`
+# turns down the right main output alone (tool/spikes/live_rig/
+# RESULTS-loopback-2026-11-12.md). Two settings on the laptop keep both sides
+# level, and a reinstall or an update can undo either without a word: a
+# WirePlumber rule that makes PipeWire do the iD14's volume in software
+# (`api.alsa.soft-mixer`) and so never write the control, and the control
+# saved at 0 dB, 127, in ALSA's stored state, which udev restores on every
+# connect. The commands below are those of the rule's own header
+# (tool/spikes/live_rig/51-id14-soft-volume.conf) and docs/guide/audio-interface.md.
+
+ID14_CONTROL = "Speaker Playback Volume"
+ID14_FULL = 127  # 0 dB: the control's 0 to 127 run over -127 to 0 dB
+ID14_RULE = "51-id14-soft-volume.conf"
+ID14_RULE_SOURCE = "tool/spikes/live_rig/51-id14-soft-volume.conf"
+ID14_GUIDE = "docs/guide/audio-interface.md"
+# What is heard when the fix is not in place: the line /health gives, and
+# the page knows it by (rig.js, `ID14`).
+ID14_HEARD = "the iD14's right side will be quiet or silent"
+# Where WirePlumber 0.5 reads a rule from, the user's first.
+ID14_RULE_DIRS = ("~/.config/wireplumber/wireplumber.conf.d", "/etc/wireplumber/wireplumber.conf.d",
+                  "/usr/share/wireplumber/wireplumber.conf.d")
+
+
+# The iD14's ALSA card id: `iD14`, or `iD14_1` and on for a second one
+# attached (ALSA makes each card's id unique that way).
+ID14_CARD_ID = re.compile(r"iD14(_\d+)?")
+
+
+def is_id14(props: dict) -> bool:
+    """Whether a pw-dump node's or device's properties are the iD14's: its
+    ALSA card's id (`alsa.id`, `iD14` in the capture), card name or, for a
+    device, the name WirePlumber gives it (the rule matches that)."""
+    return (bool(ID14_CARD_ID.fullmatch(str(props.get("alsa.id", ""))))
+            or "iD14" in str(props.get("api.alsa.card.name", ""))
+            or str(props.get("device.name", "")).startswith("alsa_card.usb-Audient_Audient_iD14"))
+
+
+def _card_of(props: dict) -> str | None:
+    """A node's ALSA card as amixer's `-c` takes it: its id (`alsa.id`),
+    which stays the card's across a replug or a reboot, or, for a node with
+    none, its number as the graph has it now (`alsa.card`, or
+    `api.alsa.pcm.card`, a number or a string of one)."""
+    if props.get("alsa.id"):
+        return str(props["alsa.id"])
+    for key in ("alsa.card", "api.alsa.pcm.card"):
+        value = props.get(key)
+        if type(value) is int or (isinstance(value, str) and value.isdigit()):
+            return str(value)
+    return None
+
+
+def id14_cards(nodes: dict[int, dict], clients: set[str] | None = None) -> list[str]:
+    """The ALSA cards (`_card_of`) of the iD14 nodes that answer to one of
+    `clients`, the machine file's names for the monitor output's device
+    (`driver_names`, as the rig's clock is matched); every iD14's with
+    `clients` None. `["iD14"]` in the capture; two for two iD14s that both
+    answer, which the check does not guess between."""
+    return sorted({card for _, props in sorted(nodes.items())
+                   if is_id14(props) and (clients is None or _answers_to(driver_names(props), clients))
+                   and (card := _card_of(props)) is not None})
+
+
+def id14_card(nodes: dict[int, dict], clients: set[str] | None = None) -> str | None:
+    """The one card `id14_cards` finds, or None for none or more than one."""
+    cards = id14_cards(nodes, clients)
+    return cards[0] if len(cards) == 1 else None
+
+
+def id14_soft_mixer(nodes: dict[int, dict], devices: dict[int, dict]) -> bool | None:
+    """Whether the graph says PipeWire does the iD14's volume in software:
+    `api.alsa.soft-mixer` on its device (where the rule sets it) or a node
+    of it. None when neither says either way."""
+    said = [props["api.alsa.soft-mixer"] for props in [*devices.values(), *nodes.values()]
+            if is_id14(props) and "api.alsa.soft-mixer" in props]
+    if not said:
+        return None
+    return any(value is True or str(value).lower() == "true" for value in said)
+
+
+def id14_volume_values(amixer: str) -> list[int] | None:
+    """The control's values from `amixer -c N cget name='Speaker Playback
+    Volume'`: its `: values=127,127,127,127` line, as the 12 Nov spike read
+    it (stereo_check.py), or None when there is none."""
+    found = re.search(r"^\s*: values=([\d,]+)\s*$", amixer, re.MULTILINE)
+    if not found:
+        return None
+    return [int(v) for v in found.group(1).split(",") if v]
+
+
+def check_id14_volume(on_id14: bool, card: str | None, values: list[int] | None, soft_mixer: bool | None,
+                      rule_file: str | None, why: str = "", rule_source: str = ID14_RULE_SOURCE) -> Check:
+    """The iD14's volume fix (#136). `on_id14`: the machine file's
+    monitor output is on an iD14. `card`: its ALSA card as amixer's `-c`
+    takes it (`id14_card`: its id, `iD14`, never a number a replug can
+    move onto another card while one is to be had), None when none is
+    attached. `values`: the control's (`id14_volume_values`), None when
+    they could not be read, `why` saying why. `soft_mixer`:
+    `id14_soft_mixer`'s answer. `rule_file`: where the rule was found on
+    disk, or None. `rule_source`: the rule in the checkout, as `cp` is
+    to be given it. Pure.
+
+    Unchecked, never a fault, with no iD14 in the machine file or attached:
+    another interface may not need the fix. Never changes anything itself:
+    one of the fixes needs root. The fix is for doing with the rig down:
+    restarting WirePlumber, and a replug, take the rig's links away. Its
+    steps are in the guide's order, the rule before the control, so that
+    PipeWire is not writing the control when it is stored."""
+    if not on_id14:
+        return Check("id14-volume", UNCHECKED, "the machine file's monitor output is not on an iD14, so its volume fix "
+                     "was not looked at")
+    if card is None:
+        return Check("id14-volume", UNCHECKED, why or "no iD14 is attached (none is in the PipeWire graph), so its "
+                     "volume fix was not looked at", "plug it in and run doctor again")
+    by_number = card.isdigit()
+    control = f"amixer -c {card} cset name='{ID14_CONTROL}' {','.join([str(ID14_FULL)] * 4)}"
+    keep = "sudo alsactl store"
+    install = (f"mkdir -p ~/.config/wireplumber/wireplumber.conf.d && cp {rule_source} "
+               "~/.config/wireplumber/wireplumber.conf.d/ && systemctl --user restart wireplumber")
+    problems, remedies = [], []
+    if soft_mixer:
+        rule = "PipeWire does its volume in software (api.alsa.soft-mixer)"
+    elif soft_mixer is None and rule_file:
+        # The graph does not say; the rule is there. Not a fault on that alone.
+        rule = f"the WirePlumber rule is at {rule_file} (the graph does not say whether it is in effect)"
+    else:
+        rule = ("PipeWire is not told to do its volume in software (api.alsa.soft-mixer is "
+                f"{'false' if soft_mixer is False else 'not set'})"
+                + (f", though the rule is at {rule_file}" if rule_file else f", and no {ID14_RULE} was found"))
+        problems.append(rule)
+        remedies.append(f"`{install}`, then replug the iD14" if not rule_file
+                        else "`systemctl --user restart wireplumber`, then replug the iD14")
+    if values is None:
+        volume = f"the control could not be read ({why or 'no reason given'})"
+    elif values and all(v == ID14_FULL for v in values):
+        volume = f"the control reads 0 dB ({','.join(map(str, values))})"
+    else:
+        volume = f"the control reads {','.join(map(str, values))}, not {ID14_FULL} (0 dB) on all four"
+        problems.append(volume)
+        remedies.append(f"`{control}`, then `{keep}` so it holds after a replug"
+                        + (f" (card {card} is the iD14's number as the graph has it now: a replug can change it)"
+                           if by_number else ""))
+    if problems:
+        steps = "; then ".join(remedies) if len(remedies) > 1 else remedies[0]
+        return Check("id14-volume", FAULT, f"{ID14_HEARD}: " + "; ".join(problems),
+                     f"With the rig down (both take its links away): {steps}. See {ID14_GUIDE}")
+    if values is None:
+        return Check("id14-volume", UNCHECKED, f"{rule}; {volume}",
+                     f"`amixer -c {card} cget name='{ID14_CONTROL}'` reads it by hand; it should be "
+                     f"{','.join([str(ID14_FULL)] * 4)}")
+    return Check("id14-volume", OK, f"{volume}, and {rule}")
+
+
+def id14_warning(check: Check) -> str | None:
+    """The /health line for the check, when it found the fix missing: what
+    is heard, and the commands. None otherwise."""
+    if check.name != "id14-volume" or check.state != FAULT:
+        return None
+    return f"{check.message}. Fix: {check.remedy}"
+
+
+def _id14_rule_file() -> str | None:
+    for folder in ID14_RULE_DIRS:
+        path = Path(os.path.expanduser(folder)) / ID14_RULE
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def _id14_amixer(card: str) -> tuple[str | None, str]:
+    """`amixer -c card cget`'s output, or None and why. `card` is the
+    card's id (`iD14`) where the graph gives one."""
+    try:
+        done = subprocess.run(["amixer", "-c", str(card), "cget", f"name={ID14_CONTROL}"],
+                              capture_output=True, text=True, check=False, timeout=5.0)
+    except FileNotFoundError:
+        return None, "amixer is not installed (apt: alsa-utils)"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, f"amixer could not be run: {exc}"
+    if done.returncode != 0:
+        return None, f"amixer said: {(done.stderr or done.stdout).strip() or f'exit {done.returncode}'}"
+    return done.stdout, ""
+
+
+def monitor_on_id14(spec: "MachineSpec | None") -> bool:
+    """Whether the machine file's monitor output is on an iD14."""
+    if spec is None:
+        return False
+    return any("iD14" in client for client in role_clients(spec.role_ports(), "monitor-out") or ())
+
+
+def id14_now(spec: "MachineSpec | None", dump: str | None, root: Path | None = None) -> Check:
+    """`check_id14_volume` on this machine as it is now, from a `pw-dump`
+    already read (`dump`, None when it could not be: read here then), with
+    the rule's path in the checkout at `root` in its fix. Blocks on `amixer`
+    and `pw-dump`. NOT YET RUN on the laptop."""
+    if not monitor_on_id14(spec):
+        return check_id14_volume(False, None, None, None, None)
+    if dump is None:
+        try:
+            dump = patchbay.read_pw_dump()
+        except PatchbayError as exc:
+            return Check("id14-volume", UNCHECKED, "the PipeWire graph could not be read, so whether an iD14 is "
+                         f"attached could not be told: {'; '.join(exc.problems)}")
+    try:
+        nodes, devices = patchbay.nodes_and_devices(dump)
+    except PatchbayError as exc:
+        return Check("id14-volume", UNCHECKED, f"the PipeWire graph could not be read: {'; '.join(exc.problems)}")
+    cards = id14_cards(nodes, role_clients(spec.role_ports(), "monitor-out"))
+    source = str(root / ID14_RULE_SOURCE) if root is not None else ID14_RULE_SOURCE
+    if len(cards) > 1:
+        return check_id14_volume(True, None, None, None, None, why=(
+            f"more than one iD14 answers to the monitor output's name (cards {', '.join(cards)}), so which is the "
+            "rig's could not be told, and neither was looked at"))
+    card = cards[0] if cards else None
+    values, why = None, ""
+    if card is not None:
+        out, why = _id14_amixer(card)
+        values = id14_volume_values(out) if out is not None else None
+        if out is not None and values is None:
+            why = f"amixer gave no values for {ID14_CONTROL}"
+    return check_id14_volume(True, card, values, id14_soft_mixer(nodes, devices), _id14_rule_file(), why,
+                             rule_source=source)
+
+
 def environment_checks(environment: Environment) -> list[Check]:
     return [
         check_pw_jack(environment),
@@ -1697,6 +1925,7 @@ def run(root: Path, machine_file: Path | None = None,
     machine_file = machine_file or machine_path(root)
     clients: set[str] = set()
     guitar: set[str] | None = None
+    machine_ok = False
     try:
         spec = MachineSpec.load(machine_file)
     except MachineError as exc:
@@ -1706,6 +1935,7 @@ def run(root: Path, machine_file: Path | None = None,
         problems = spec.validate()
         checks.append(machine_check(problems, file_name=machine_file.name))
         if not problems:
+            machine_ok = True
             clients = interface_clients(spec.role_ports())
             guitar = role_clients(spec.role_ports(), GUITAR_ROLE)
 
@@ -1784,5 +2014,6 @@ def run(root: Path, machine_file: Path | None = None,
     checks.append(tap_check(rig, state, tap, (threads_of(pid) or None) if isinstance(pid, int) else None,
                             _realtime_grant((tap or {}).get("agent_pid"))))
     checks += environment_checks(gather_environment(root))
+    checks.append(id14_now(spec if machine_ok else None, dump, root=root))
     checks.append(power_now(rig))
     return checks
