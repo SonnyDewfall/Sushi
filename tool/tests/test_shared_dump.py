@@ -502,3 +502,48 @@ def test_one_look_at_links_reads_the_listing_it_is_given(monkeypatch):
     failed = lambda: subprocess.CompletedProcess([], 1, stdout="", stderr="can't connect")
     with pytest.raises(qpwgraph.GraphUnreadable, match="pw-link -l exited 1: can't connect"):
         qpwgraph.wait_for_links([], dict, settle=0, listing=failed)
+
+
+@pytest.fixture
+def id14_agent(monkeypatch, tmp_path):
+    """An agent whose machine file is the frozen laptop's (its monitor on an
+    iD14), with `doctor.id14_now` stood in to say what it was given."""
+    from rig_fixtures import FROZEN_LAPTOP
+
+    from sushi_rig import doctor, machine
+    from sushi_rig.agent import Agent
+
+    monkeypatch.setattr(machine, "machine_path", lambda root: FROZEN_LAPTOP)
+    given = []
+    monkeypatch.setattr(doctor, "id14_now", lambda spec, dump, root=None: given.append((spec is not None, dump)))
+    agent = Agent(live=None, describe=lambda: {"running": False}, root=tmp_path)
+    yield agent, given
+    agent._executor.shutdown(wait=True, cancel_futures=True)
+
+
+def test_the_id14_look_takes_the_dump_the_graphs_looks_share(monkeypatch, id14_agent):
+    agent, given = id14_agent
+    reads = Reads()
+    monkeypatch.setattr(patchbay, "read_pw_dump", reads)
+    patchbay.shared_pw_dump("graph", 10.0)
+    agent._id14_now()
+    assert given == [(True, "dump 1")] and reads.n == 1, "the graph's, not a read of its own"
+    agent._id14_now()
+    assert given[-1] == (True, "dump 2"), "never the one it had"
+
+
+def test_the_id14_look_leaves_a_graph_it_cannot_read_to_id14_now(monkeypatch, id14_agent):
+    agent, given = id14_agent
+    monkeypatch.setattr(patchbay, "read_pw_dump", Reads(fail=True))
+    agent._id14_now()
+    assert given == [(True, None)], "id14_now reads, and says why, itself"
+
+
+def test_the_id14_look_reads_no_graph_where_the_monitor_is_no_id14(monkeypatch, id14_agent):
+    from sushi_rig import machine
+
+    agent, given = id14_agent
+    monkeypatch.setattr(machine, "machine_path", lambda root: root / "no-machine-file.yaml")
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda timeout=None: pytest.fail("a pw-dump was read"))
+    agent._id14_now()
+    assert given == [(False, None)]
