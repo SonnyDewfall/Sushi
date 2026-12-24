@@ -152,6 +152,20 @@ def _no_test_asks_the_power_profiles_daemon(monkeypatch):
     monkeypatch.setattr(power, "look", lambda: held)
 
 
+@pytest.fixture(autouse=True)
+def _no_test_agent_looks_at_the_id14(monkeypatch):
+    """/health looks at the iD14's volume fix (`Agent.id14_check`,
+    `doctor.id14_now`): the machine file, `pw-dump` and `amixer`. No test's
+    agent does: what they said would depend on the machine, and the machine
+    file is Sonny's. The stand-in says no iD14 is attached, which warns of
+    nothing; a test of it gives its agent its own `id14_check`."""
+    from sushi_rig import doctor
+    from sushi_rig.agent import Agent
+
+    said = doctor.Check("id14-volume", doctor.UNCHECKED, "a test's agent does not look at the iD14")
+    monkeypatch.setattr(Agent, "id14_check", staticmethod(lambda: said))
+
+
 @pytest.fixture(scope="session")
 def page_files_origin():
     """An origin that serves the page's own files, `/ui/<file>` from

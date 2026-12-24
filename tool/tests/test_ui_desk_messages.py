@@ -405,6 +405,30 @@ def test_the_power_warning_lights_the_engine_and_is_said_on_the_line_and_on_the_
     assert got["other"] == [], "only the warning's own words light it"
 
 
+def test_the_id14_warning_lights_the_engine_and_is_a_box_but_never_the_broken_band(blank):
+    """#136: /health's line when the iD14's volume fix is missing, made by
+    doctor itself so the page and the words cannot drift apart, lights the
+    Engine lamp, the sound's, with the whole line and its fix; the old page
+    boxes it as "Right side quiet". Restart, the broken band's first action,
+    leaves the laptop's settings as they were, so it is never that band."""
+    from sushi_rig import doctor
+
+    line = doctor.id14_warning(doctor.check_id14_volume(True, 1, [83] * 4, True, "/rule"))
+    got = rigjs(blank, """return {
+      desk: R.deskLampItems(R.deskLamps(arg.h, arg.live, arg.ready)),
+      lamp: R.deskLamps(arg.h, arg.live, arg.ready).find((l) => l.key === 'engine'),
+      old: R.agentProblems(arg.h).map((p) => [p.title, p.reason]),
+      boxed: R.boxedWarnings(['no machine file at box.yaml', arg.line]),
+      band: R.brokenView(arg.h, {ok: true}),
+    };""", {"h": health(warnings=[line]), "live": LIVE_OK, "ready": READY, "line": line})
+    assert [(i["title"], i["detail"]) for i in got["desk"]] == [("Engine: right side quiet",
+                                                                 f"Engine: right side quiet.\n{line}")]
+    assert got["lamp"]["state"] == "bad" and got["lamp"]["word"] == "right side quiet"
+    assert got["old"] == [["Right side quiet", line]]
+    assert got["boxed"] == [line]
+    assert got["band"] is None
+
+
 def test_the_power_warning_is_on_the_desk_line_while_it_holds_and_goes_when_performance_is_back(browser):
     """Against a real agent: its power look stood in (the daemon answering
     balanced while the rig's hold runs, as after a change by hand), the

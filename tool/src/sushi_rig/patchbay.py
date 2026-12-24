@@ -516,6 +516,7 @@ def parse_patchbay(xml: str) -> list[Link]:
 
 _NODE = "PipeWire:Interface:Node"
 _PORT = "PipeWire:Interface:Port"
+_DEVICE = "PipeWire:Interface:Device"
 
 
 def _props(obj: dict) -> dict:
@@ -573,6 +574,18 @@ def nodes_by_id(dump: str) -> dict[int, dict]:
     found: dict[int, dict] = {}
     for obj in _objects(dump):
         if obj.get("type") == _NODE and isinstance(obj.get("id"), int):
+            found[obj["id"]] = _props(obj)
+    return found
+
+
+def devices_by_id(dump: str) -> dict[int, dict]:
+    """Every device's properties, keyed by its PipeWire object id: an ALSA
+    card as WirePlumber made it, with what its rules set on it (the iD14's
+    `api.alsa.soft-mixer`, #136). `nodes_by_id`'s twin, here for the reason
+    it gives."""
+    found: dict[int, dict] = {}
+    for obj in _objects(dump):
+        if obj.get("type") == _DEVICE and isinstance(obj.get("id"), int):
             found[obj["id"]] = _props(obj)
     return found
 

@@ -200,10 +200,24 @@ is unchecked. Ubuntu 26.04 ships power-profiles-daemon 0.30 (with
 `powerprofilesctl`); tuned-ppd provides the same D-Bus interface, but
 whether it ships a `powerprofilesctl` is not known here.
 
+**`id14-volume`** (#136) looks at the two settings that keep the iD14's
+right side as loud as its left ([The audio interface](../guide/audio-interface.md)),
+when the machine file's monitor output is on an iD14 and one is attached:
+the card's `Speaker Playback Volume` must read 127 (0 dB) on all four values
+(`amixer -c <card> cget`, the card from the iD14's nodes in `pw-dump`), and
+PipeWire must do the iD14's volume in software, `api.alsa.soft-mixer` on its
+device in `pw-dump`. If the graph does not say, the rule
+`51-id14-soft-volume.conf` in WirePlumber's folders counts. Either missing is
+a fault that says the right side will be quiet or silent, with the commands
+that fix it; doctor never changes them itself (`alsactl store` needs root).
+No iD14 in the machine file, or none attached, is unchecked. `/health`
+carries the fault as a warning (`agent.id14`). **Not yet run on the laptop**:
+the `amixer` and `pw-dump` it reads are tested against output written to
+amixer's and pw-dump's shapes, not captured.
+
 What it does not cover yet: whether Carla really starts a JACK client under
 `pw-jack` (that needs launching it), `clock.allowed-rates` (that needs
-`pw-metadata`), a loopback cable, and the iD14's volume control
-([The audio interface](../guide/audio-interface.md)). The
+`pw-metadata`), and a loopback cable. The
 quantum it reports is the one Sushi *asked the graph for*; the delay that
 actually results is a measurement, and belongs with `selftest` (issue #49).
 

@@ -12451,3 +12451,27 @@ in PR #198 on 2026-11-20: the multiarch folder among `add`'s and
 the check before Sushi starts, and a test of a bundle only in the multiarch
 folder. A dated note at its top says so. Its text is otherwise as Sonny
 wrote it, file and line numbers of 19 Nov included. *(2026-12-22)*
+
+**Doctor and the page say when the iD14's volume fix is not in place
+(#136).** *Before:* the left-only fault of 12 Nov is cured by two settings
+on the laptop, a WirePlumber rule (`51-id14-soft-volume.conf`) and the
+iD14's `Speaker Playback Volume` stored at 127, and a reinstall or an update
+could undo either with nothing saying so; the guide said doctor did not
+check. *Now:* doctor's `id14-volume`, when the machine file's monitor output
+is on an iD14 and one is attached (its card from the iD14's nodes in
+`pw-dump`), reads the control with `amixer -c <card> cget` and requires 127
+on all four values, and requires PipeWire to do the iD14's volume in
+software: `api.alsa.soft-mixer` on its device in `pw-dump`, or, where the
+graph does not say, the rule in one of WirePlumber's folders. Either missing
+is a fault that says the right side will be quiet or silent and gives the
+commands from the rule's header. It changes nothing itself. With no iD14 in
+the machine file or none attached it is unchecked. `/health` carries it as
+`agent.id14`, looked at off the loop once a minute as the power profile is,
+and a fault is a line in `warnings`: the desk lights the Engine lamp ("right
+side quiet"), the old page boxes it, and it is never the broken band, whose
+Restart would fix nothing. **Written, not captured:** the `amixer` output
+and the iD14's PipeWire device the tests read (`tests/fixtures/id14/`, whose
+README says from what, and gives the two-minute capture). The capture's
+nodes do not carry `api.alsa.soft-mixer`, so whether the device does is the
+one thing the check rests on that has not been seen. Not yet run on the
+laptop. *(2026-12-24)*
