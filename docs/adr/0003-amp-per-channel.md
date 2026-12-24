@@ -325,7 +325,10 @@ its environment (`rig.plan_children`). After the start:
 
 Each problem is a warning of the start; the rest of the rig plays. A channel
 whose model is missing starts no amp and plays dry, said loudly; the others
-start. When a channel amp's Carla exits, the agent links that channel
+start. So does a channel whose role the run's machine file gives other than
+one port, since NAM has one input; with one, only that port's links go
+through the amp. A take of the rig keeps its channel amps as compiled, since
+the agent keeps no record of them until part 4. When a channel amp's Carla exits, the agent links that channel
 straight into Sushi, as it does for the shared amp; the other amps play on,
 and /health says so per channel (`amp_dry_channels`). Run with real Carlas
 on a dummy jackd (`tests/test_amp_channels_e2e.py`): two came up with their

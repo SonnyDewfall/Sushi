@@ -289,3 +289,36 @@ def test_the_proc_readers_find_this_process_holding_a_port_it_binds():
         assert os.getpid() in amp_group.socket_holders("udp", port)
         assert os.getpid() in amp_group.socket_holders("tcp", port)
     assert os.getpid() in amp_group.process_tree(os.getppid())
+
+
+def test_a_channel_amp_is_wired_from_its_roles_one_port_and_refused_on_a_role_of_two(tmp_path):
+    """#417's review, L6: NAM is mono, so a channel amp's role must be one
+    port in the run's machine file; one of two ports plays dry, said, and
+    the other amps start. With the frozen machine each is one port."""
+    import yaml
+
+    config, base = checkout(tmp_path)
+    out = amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run", base=base, machine_file=FROZEN_MACHINE)
+    assert out["warnings"] == [] and [a["port"] for a in out["amps"]] == [SOCKET_1, SOCKET_2]
+    machine = yaml.safe_load(FROZEN_MACHINE.read_text())
+    machine["roles"]["vocal-in"] = {"ports": [SOCKET_2, "Audient iD14:capture_AUX2"]}
+    two = tmp_path / "two.yaml"
+    two.write_text(yaml.safe_dump(machine))
+    out = amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run2", base=base, machine_file=two)
+    assert [a["channel"] for a in out["amps"]] == ["in1-amp"]
+    [warning] = out["warnings"]
+    assert warning.startswith("NO AMP on channel in2-amp: it plays DRY") and "'vocal-in' 2 ports" in warning
+    assert feeding(out["patchbay"])["sushi:audio_input_2"] == {SOCKET_2}
+
+
+def test_only_the_roles_port_goes_through_a_channel_amp():
+    base = ('<!DOCTYPE patchbay>\n<patchbay version="0.9.2" name="t">\n <items>\n'
+            '  <item node-type="pipewire" port-type="pipewire-audio">\n'
+            '   <output node="iface" port="iface:a"/>\n   <input node="sushi" port="sushi:audio_input_0"/>\n  </item>\n'
+            '  <item node-type="pipewire" port-type="pipewire-audio">\n'
+            '   <output node="iface" port="iface:b"/>\n   <input node="sushi" port="sushi:audio_input_0"/>\n  </item>\n'
+            ' </items>\n</patchbay>\n')
+    links = {(l.out_port, l.in_port) for l in parse_patchbay(
+        amp.channel_amps_patchbay(base, [("NAM-x", ["sushi:audio_input_0"], "iface:a")]))}
+    assert links == {("NAM-x:Output", "sushi:audio_input_0"), ("iface:a", "NAM-x:Input"),
+                     ("iface:b", "sushi:audio_input_0")}

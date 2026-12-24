@@ -12654,6 +12654,9 @@ process group, child `amp-<channel>`, wired in front of its own channel alone.
   others playing on, and /health says so by channel (`amp_dry_channels`).
 - `--amp-model` sets the shared amp, so it is refused for a rig with channel
   amps.
+- A channel amp whose role the run's machine file gives other than one port
+  plays dry, said; otherwise only that port feeds its NAM.
+- A take of a rig with channel amps keeps them in its config as compiled.
 Run with real Carlas and NAM on a dummy jackd (`test_amp_channels_e2e.py`,
 for CI's image once #411 is in it): two came up as asked, one killed left
 the other, and a Carla given another's name and port, which came up as
