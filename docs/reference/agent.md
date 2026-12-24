@@ -31,6 +31,8 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "bypass": "boar
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}'               # ... and off again
 curl -X POST localhost:8029/rig/mute -d '{"muted": true}'      # Mute all (#224): the master out to the monitors; takes keep recording
 curl -X POST localhost:8029/rig/mute -d '{"muted": false}'     # ... and Unmute
+curl -X POST localhost:8029/live-mode -d '{"live": true}'     # live mode: recording off for the night, the sound untouched
+curl -X POST localhost:8029/live-mode -d '{"live": false}'    # ... and recording back
 curl localhost:8029/setlists         # the setlists of config/setlists/, and which plays (#224)
 curl localhost:8029/setlists/friday  # one's songs, each with missing: true when its rig is not in config/rigs/
 curl -X POST localhost:8029/setlists/new -d '{"name": "friday"}'   # a new setlist, with no songs
@@ -1889,6 +1891,52 @@ not ([the guitar's tuner](#the-guitars-tuner-58)).
 **Not run on the rig**: no monitor has been heard muted. The agent's side is
 tested against the fake Sushi (`tool/tests/test_mute_all.py`), and the page's
 in Chromium (`tool/tests/test_ui_mute_all.py`, `tool/tests/test_ui_tuner.py`).
+
+## Live mode
+
+Recording off for the night: a switch the desk will show (Sonny, 24 Dec),
+the agent's side of it here. The agent's own state, not a rig's, so it holds
+through every switch, restart and `down`, and can be set with no rig up.
+
+```bash
+curl -X POST localhost:8029/live-mode -d '{"live": true}'    # {"ok": true, "live": true, "was": false, "since", "by": "page", "kept": true, "problem": null}
+curl -X POST localhost:8029/live-mode -d '{"live": false}'
+curl localhost:8029/live-mode                                # {live, since, by, kept, problem}
+curl localhost:8029/health | jq '.agent.live'                # true
+```
+
+- **While it is on**, `POST /record/start` and `POST /record/keep` (a pedal's
+  Keep that too) are refused `409 live`, and `GET /record` answers
+  `unavailable` with code `live`. The recorder keeps no buffer: the agent's
+  arm carries `live`, which lets go a buffer armed before, its JACK client,
+  ports and memory, whatever the machine file's `recorder: keep` says, and
+  arms it again when live mode is turned off.
+- **A take running when it is turned on is stopped and finished first**,
+  as a switch or a restart finishes one, and the answer carries the stop's
+  answer as `stopped` (its log entry says `by: "live mode"`). Chosen over
+  refusing, because the switch is flipped on purpose at the end of a set,
+  and a refusal on the desk that went unseen would leave the night
+  recording. A take that cannot be confirmed stopped (the recorder not
+  answering the stop) leaves live mode off: `502 take_running`, with why.
+- **Nothing of the sound changes**: the agent makes no call to Sushi for it,
+  writes no config and no state file of the rig's, and the recorder, a child
+  of the rig, still runs, idle on its socket. `tool/tests/test_live_mode_null.py`
+  reads Sushi 1.3.0 (dummy frontend) off, on and off again, straight and
+  through `GET /live`, and finds it the same each time and as compiled.
+- **Kept in the state directory**, `$XDG_STATE_HOME/sushi-rig/live-mode.json`
+  (`~/.local/state/sushi-rig/` without it), not the runtime directory, which
+  is cleared at logout: an agent that crashes, or a laptop that reboots,
+  mid-gig comes back in live mode, never recording. A file that does not say
+  on or off is taken as on, and said (`problem`); one that cannot be written
+  is said too (`kept: false`), and live mode holds in the agent either way.
+- **Not an Undo step**, and not refused while a lifecycle command runs: it
+  changes nothing of the rig. `400` for a body other than
+  `{"live": true|false}`. Each change is pushed as `live_mode` (#139).
+
+**Not run on the rig**, and nothing here saves CPU yet: the recorder process
+still runs (a Python waiting on its socket) and the keep buffer is the one
+thing let go. Not starting the recorder at all in live mode would be a change
+to what a rig's run starts, and is not made.
 
 ## Setlists (#224)
 
