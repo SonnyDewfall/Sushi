@@ -34,6 +34,10 @@ from typing import Any
 
 from .spec import RigSpec
 
+# The decimals a parameter's value is written to in the config (`emit`): a
+# value nearer 0 than half the last of them is written as 0.
+PARAMETER_DECIMALS = 6
+
 
 class EmitError(ValueError):
     """A config that must not be written: a spec with problems, or captured
@@ -173,7 +177,7 @@ def _build_initial_state(rig: RigSpec, state: dict[str, Any]) -> list[dict[str, 
             # Rounded to ~6dp: full float repr makes the diff unreadable and
             # the precision is meaningless against a normalised 0.0-1.0 range.
             entry["parameters"] = {
-                name: round(float(val), 6) for name, val in values["parameters"].items()
+                name: round(float(val), PARAMETER_DECIMALS) for name, val in values["parameters"].items()
             }
         if values.get("properties"):
             entry["properties"] = dict(values["properties"])

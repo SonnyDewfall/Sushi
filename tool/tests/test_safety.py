@@ -64,12 +64,14 @@ def test_the_wait_is_the_depth_on_sushis_smoother_plus_one_block():
     assert ramp.falling_db_per_second() == pytest.approx(-951.1, abs=0.1)
     rise_to_1db = math.log(1 - 10 ** (-1 / 20)) / math.log(coefficient) / chunks_a_second
     assert rise_to_1db == pytest.approx(0.0203, abs=5e-4), "back within 1 dB about 20 ms after the set"
-    assert ramp.settle(QUANTUM / RATE) == pytest.approx(ramp.FALL + 256 / 48000)
+    assert ramp.settle(256 / RATE) == pytest.approx(ramp.FALL + 256 / 48000)
+    assert ramp.settle(QUANTUM / RATE) == pytest.approx(ramp.FALL + QUANTUM / 48000), "the rig's own block"
     assert ramp.settle(None) == ramp.SETTLE == pytest.approx(ramp.FALL + 1024 / 48000), \
         "no block measured: a margin for the 1024 the rig's own pw-top sample shows"
     for nonsense in (0, -1, float("nan"), float("inf"), True, "5"):
         assert ramp.settle(nonsense) == ramp.SETTLE
-    assert 0.050 < ramp.SETTLE < 0.055 and 0.035 < ramp.settle(QUANTUM / RATE) < 0.040
+    assert 0.050 < ramp.SETTLE < 0.055 and 0.035 < ramp.settle(256 / RATE) < 0.040
+    assert 0.032 < ramp.settle(128 / RATE) < 0.035, "about 34 ms at the rig's 128 (ramp's docstring)"
 
 
 def test_a_switch_dips_from_its_first_structural_step_to_the_bypass_after_its_last_add():
@@ -292,6 +294,26 @@ def test_an_edit_and_a_level_that_both_fail_are_said_in_one_answer():
     assert status == 502
     assert body["reason"].startswith("Sushi said no; and the master volume, turned down for the edit, "
                                      "could not be put back")
+
+
+def test_an_edit_whose_dip_leaves_the_master_down_is_not_held():
+    """The add refused and the master's level not put back: the rig is not as
+    it was, so `not_held`, which the combined answer dropped (#367's
+    re-review). A pool-full 503, a refusal to the page, is a 502 then."""
+    from aiohttp import web
+
+    from sushi_rig.live import LiveError
+
+    for fail, said in ((LiveError("Sushi said no"), "Sushi said no"),
+                       (web.HTTPServiceUnavailable(reason="the pool is full (test)"), "the pool is full (test)")):
+        agent, fake = dip_agent()
+        fake.fail, fake.fail_on = fail, {"add", "set_parameter"}
+        fake.only = lambda name, args: name == "add" or (args[:1] == ("master",) and args[-1] != 0.0)
+        status, body = call(agent, "POST", "/live/add", json={"track": "guitar", "uri": DELAY, "name": "ts"})
+        assert (status, body.get("code")) == (502, "not_held"), body
+        assert body["reason"].startswith(f"{said}; and the master volume, turned down for the edit, "
+                                         "could not be put back")
+        assert master_gain(fake) == ramp.FLOOR, "left down"
 
 
 class _Snapshots(EditingLive):

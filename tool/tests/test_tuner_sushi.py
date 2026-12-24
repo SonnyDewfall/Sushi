@@ -41,7 +41,12 @@ from sushi_rig.paths import checkout_root
 
 ROOT = checkout_root()
 SUSHI = ROOT / "sushi"
-needs_sushi = pytest.mark.skipif(not SUSHI.exists(), reason="needs the Sushi binary")
+# And the rig's plugins/: the tuner is GxTuner, and every config the compiler
+# writes has the master's limiter in it, both loaded from there.
+needs_sushi = pytest.mark.skipif(
+    not SUSHI.exists() or not (ROOT / "plugins").is_dir(),
+    reason="needs the Sushi binary and the rig's plugins",
+)
 
 TONE = "tone"
 TONE_URI = "http://drobilla.net/plugins/mda/TestTone"
