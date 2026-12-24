@@ -322,6 +322,9 @@ def test_unfamiliar_host_is_a_warning_not_an_error(profile, facts):
 
 
 def test_instrument_extras_only_on_instruments(profile, facts):
+    # midi_in is a fact since #285's review: these facts are gxts9's, edited
+    # to have the MIDI input the extras claim, so only `kind` is in question.
+    facts["midi_atom_inputs"] = 1
     profile["instrument"] = {"midi_in": True, "polyphony": None, "patch_banks": []}
     assert codes(errors(validate(profile, facts))) == ["bad-value"]
     profile["kind"] = "instrument"
@@ -604,3 +607,48 @@ def test_a_synth_profile_is_accepted():
     before = {**facts, "config_drivable": False}
     synth["ports"]["config_drivable"] = False
     assert "not-drivable" in codes(errors(validate(synth, before)))
+
+
+def _jx10_profile(facts: dict) -> dict:
+    return {
+        "schema_version": 1,
+        "plugin": {"uri": facts["uri"], "version": facts["version"], "name": facts["name"]},
+        "kind": "instrument", "host": "sushi-lv2",
+        "instrument": {"midi_in": True, "polyphony": None, "patch_banks": []},
+        "parameters": [{"name": p["name"], "symbol": p["symbol"],
+                        "visibility": {"value": "hidden", "provenance": "draft"}} for p in facts["parameters"]],
+    }
+
+
+def test_midi_in_false_on_a_synth_with_a_midi_input_is_refused():
+    """#285's review: `midi_in` is checked against probe's midi_atom_inputs.
+    JX10 has one, `event_in`, so saying it has none is a false fact."""
+    facts = json.loads((HERE / "fixtures" / "probe_mda-jx10.json").read_text())
+    synth = _jx10_profile(facts)
+    assert errors(validate(synth, facts)) == []
+    synth["instrument"]["midi_in"] = False
+    found = errors(validate(synth, facts))
+    assert [(f.code, f.path) for f in found] == [("fact-mismatch", "instrument.midi_in")]
+
+
+def test_midi_in_true_on_a_plugin_with_no_midi_input_is_refused(profile, facts):
+    """gxts9, the Tube Screamer, probed with no MIDI input at all: a profile
+    calling it an instrument with MIDI in is refused on the fact."""
+    facts["midi_atom_inputs"] = 0
+    profile["kind"] = "instrument"
+    profile["instrument"] = {"midi_in": True, "polyphony": None, "patch_banks": []}
+    found = errors(validate(profile, facts))
+    assert [(f.code, f.path) for f in found] == [("fact-mismatch", "instrument.midi_in")]
+    profile["instrument"]["midi_in"] = False
+    assert errors(validate(profile, facts)) == []
+
+
+def test_midi_in_against_a_probe_from_before_285_is_unverifiable(profile, facts):
+    """`fixtures/probe_gxts9.json` predates midi_atom_inputs: a midi_in
+    checked against it cannot be checked, and an unverifiable fact is an
+    error, as everywhere in a profile."""
+    assert "midi_atom_inputs" not in facts
+    profile["kind"] = "instrument"
+    profile["instrument"] = {"midi_in": False}
+    assert [(f.code, f.path) for f in errors(validate(profile, facts))] == [
+        ("unverifiable-fact", "instrument.midi_in")]

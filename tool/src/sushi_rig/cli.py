@@ -1544,8 +1544,8 @@ def _main(argv: list[str] | None = None) -> int:
                     which = "its atom input carries" if midi_inputs == 1 else f"its {midi_inputs} atom inputs carry"
                     print(
                         f"          {which} MIDI events and nothing else (atom:supports "
-                        "midi:MidiEvent): the notes Sushi sends it from the track's MIDI "
-                        "connections, never state"
+                        "midi:MidiEvent): notes and performance messages from the track's "
+                        "MIDI connections, and no patch: or state: message"
                     )
             else:
                 reasons = []
