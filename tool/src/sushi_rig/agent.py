@@ -1277,6 +1277,8 @@ def mixes(tracks: Any, processors: Any) -> dict[str, dict[str, Any]]:
     for track in tracks if isinstance(tracks, dict) else {}:
         if track in (rigfile.MASTER, rigfile.TUNER_TRACK) or not isinstance(processors, dict):
             continue
+        if rigfile.is_group_chain(track, tracks[track]):
+            continue  # a recording group's track (#400): the compiler's, no channel, no level to set
         send, right = processors.get(track + rigfile.SEND_SUFFIX), processors.get(track + rigfile.RIGHT_SEND_SUFFIX)
         gains = [((p or {}).get("parameters") or {}).get("gain") if isinstance(p, dict) else None for p in (send, right)]
         if not _number(gains[0]) or (right is not None and not _number(gains[1])):
@@ -3636,7 +3638,8 @@ class Agent:
         processors = self._hide_dip(rig.get("processors", {}), before, dips_before)
         # The guitar's tuner and its track (#58) are the compiler's and no
         # channel: the page shows the tuner from GET /tuner, never as a track.
-        return tuner_module.without_tuner({
+        # So are the recording groups' tracks (#400), left out the same way.
+        return rigfile.without_groups(tuner_module.without_tuner({
             "ok": True,
             "processors": processors,
             "tracks": rig.get("tracks", {}),
@@ -3644,7 +3647,7 @@ class Agent:
             # Each channel's level, pan and mute (#141), from its one send or
             # two: what POST /live/level, /live/pan and /live/mute set.
             "mix": mixes(rig.get("tracks", {}), processors),
-        })
+        }))
 
     def _hide_dip(self, processors: Any, before: float | None, dips_before: int) -> Any:
         """`processors` with the master's gain as the level a dip puts back,
@@ -5653,12 +5656,18 @@ class Agent:
         except stereo.PortsError as exc:
             ports, ports_note = {}, "; ".join(exc.problems)
         processors = {}
+        on_track: dict[str, list[str]] = {}
+        for name, plugin in (found or {}).items():
+            on_track.setdefault(plugin.get("track") or "", []).append(name)
+        groups = {track for track, names in on_track.items() if rigfile.is_group_chain(track, names, ordered=False)}
         for name, plugin in (found or {}).items():
             track = plugin.get("track") or ""
             if track == rigfile.TUNER_TRACK or name in (rigfile.TUNER, rigfile.TUNER_TRACK):
                 # The guitar's tuner (#58), left out as GET /live leaves it:
                 # the compiler's, no channel's, and shown from GET /tuner.
                 continue
+            if track in groups:
+                continue  # a recording group's return and send (#400), left out as GET /live leaves them
             role = None
             if stereo.is_copy(name, plugin.get("uid")):
                 role = "stereo"  # the compiler's copy to stereo: the page does not show it
