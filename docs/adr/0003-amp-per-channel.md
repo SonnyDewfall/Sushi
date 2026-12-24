@@ -287,6 +287,33 @@ today. Should a machine file ever put input 1 under another role, the
 tuner follows the role, not the socket; that is the fallback, and it is
 said here because no machine file does it yet.
 
+**Starting them** (part 3). `amp.prepare` writes a Carla project for each
+channel amp, `amp-<channel>.carxp`, its plugin named `NAM-<channel>`, and
+one amp patchbay. In it, whatever fed the channel's own Sushi inputs feeds
+its NAM, and the NAM feeds those inputs; every other link stays as the base
+has it, so the socket also feeds a dry channel and the tuner directly
+(`amp.channel_amps_patchbay`). Each amp is a child of the rig, `amp-<channel>`,
+in the rig's process group, started as the shared amp is (`pw-jack carla -n`)
+with `CARLA_CLIENT_NAME`, `CARLA_OSC_TCP_PORT` and `CARLA_OSC_UDP_PORT` in
+its environment (`rig.plan_children`). After the start:
+- each amp's knobs are sent to its own port, on its engine's OSC path;
+- `amp_group` checks that each Carla has its ports by their exact names
+  (`NAM-<channel>:Input` and `:Output`), naming a near miss such as
+  `Carla-<channel>.01/NAM-<channel>:Input`;
+- it checks that each OSC port is held over UDP and TCP by that Carla's own
+  process, naming the process that holds it if not, and the port the Carla
+  moved to.
+
+Each problem is a warning of the start; the rest of the rig plays. A channel
+whose model is missing starts no amp and plays dry, said loudly; the others
+start. When a channel amp's Carla exits, the agent links that channel
+straight into Sushi, as it does for the shared amp; the other amps play on,
+and /health says so per channel (`amp_dry_channels`). Run with real Carlas
+on a dummy jackd (`tests/test_amp_channels_e2e.py`): two came up with their
+names and ports, one killed left the other with both, and a third given the
+first's name and port came up as `Carla-in1-amp.01/NAM-in1-amp` on port
+22761, which the checks named. Not run on PipeWire or the rig.
+
 **The agent, the live switch and save.**
 - The amp routes take the channel: `/channels/<name>/amp`. The plain `/amp`
   routes stay as the rig-level amp's, or the only amp's.
@@ -309,9 +336,8 @@ said here because no machine file does it yet.
     a clash;
   - two compiled forms of an amp to read (`_amp` and `_amps`), kept so that
     today's rigs don't change by a byte.
-  - until part 3, a rig with channel amps is refused at the start
-    (`amp.prepare`), naming the channels, rather than played dry in
-    silence; `--no-amp` starts it dry;
+  - `--amp-model` sets the one shared amp, so a rig with channel amps
+    refuses it; a channel's model is changed in its rig file;
   - until part 4, the live switch reloads the rig for any change to `_amps`
     or `_amp_dry` (its rule for a config section it doesn't know), since
     which links go through a NAM is the patchbay's, loaded with the rig.
@@ -319,7 +345,8 @@ said here because no machine file does it yet.
   1. the rig file and compiler, with a fixture rig of Sonny's layout under
      `tool/tests/fixtures/`, and the before-and-after compare of every
      committed rig;
-  2. the patchbay, `amp.prepare` and the process group;
+  2. the patchbay, `amp.prepare` and the process group (done; "Starting
+     them" above);
   3. the agent, the live switch and save;
   4. the desk, after #318.
 - **For Sonny, on the rig:**

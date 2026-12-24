@@ -829,8 +829,14 @@ def child_of_node(node: str) -> str | None:
     it by `top.CHILD_NODES`, so `NAM` and `Carla` are the amp's. The node's
     own name is not its child's (#274: the patchbay check looked for it
     among the children running, which only Sushi's matches). Pure."""
+    from .amp import amp_child_of_node
     from .top import CHILD_NODES
 
+    # A channel's own amp (#128): `NAM-<channel>` and `Carla-<channel>` are
+    # its child `amp-<channel>`'s, named for it as no other node is.
+    channel_amp = amp_child_of_node(node)
+    if channel_amp is not None:
+        return channel_amp
     found = _rig_child(node, rig_node_names())
     return next((child for child, names in CHILD_NODES.items() if found in names), None)
 

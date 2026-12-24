@@ -175,15 +175,20 @@ def test_read_amps_gives_one_shape_for_both_forms():
     assert amp.read_amps({**config, **shared}) == config["_amps"]
 
 
-def test_a_channel_amp_does_not_run_yet_and_says_so(tmp_path):
-    """Until the patchbay and the process group run channel amps, a start with
-    one is refused by name, not played dry in silence."""
-    config = tmp_path / "config.json"
+def test_a_channel_amp_is_prepared_to_run_not_refused(tmp_path):
+    """Refused at the start while nothing ran channel amps (part 2); part 3
+    starts a Carla for each (test_amp_channels_run.py), so `prepare` gives
+    one per channel, and none for the shared amp."""
     import json
 
+    config = tmp_path / "config.json"
     config.write_text(json.dumps(emit_rig(load_rig(FROZEN_TWO_AMPS))))
-    with pytest.raises(amp.AmpError, match=r"in1-amp, in2-amp.*does not run yet.*--no-amp"):
-        amp.prepare(config, tmp_path, tmp_path / "runtime")
+    (tmp_path / "amp" / "models").mkdir(parents=True)
+    for name in ("Neve 1.nam", "Neve 2.nam"):
+        (tmp_path / "amp" / "models" / name).write_text(json.dumps({"architecture": "WaveNet", "sample_rate": 48000,
+                                                                    "config": {}, "weights": []}))
+    out = amp.prepare(config, tmp_path, tmp_path / "runtime", base=tmp_path / "absent.qpwgraph")
+    assert [a["child"] for a in out["amps"]] == ["amp-in1-amp", "amp-in2-amp"] and "project" not in out
 
 
 # --- converting between the two forms -------------------------------------------

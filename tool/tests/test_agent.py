@@ -3052,6 +3052,8 @@ def test_the_agent_runs_the_lifecycle_itself_through_its_supervisor():
         "holds": None, "crashed": [], "problems": [], "note": None,
         # The guitar linked dry after the amp exited (the rig review's B1): not.
         "amp_dry": None,
+        # The same for each channel's own amp (#128), by channel: none.
+        "amp_dry_channels": {},
         # The sleep lock's exit (B6), kept out of `crashed`: none.
         "sleep_lock_lost": None,
         # The power hold's exit, kept out of `crashed` too: none.
