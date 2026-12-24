@@ -1,5 +1,10 @@
 # Work manifest
 
+> **Frozen on 2026-12-24.** New entries go in [changes/](changes/), a file
+> per change, so that two pull requests never write to the same file; `sushi-rig
+> changes` prints them newest first. This file is the record up to then,
+> oldest first, and is not written to again.
+
 What is being worked on, why, and what's been learned along the way. The live
 backlog of what's left to do now lives in
 [GitHub Issues](https://github.com/SonnyDewfall/Sushi/issues) — this file is
@@ -12855,18 +12860,3 @@ out before its source is connected), which the ADR now says. In `docs/design/cha
 the diagrams is now the user, the live-mode diagram is the desk's switch,
 and the page points to the ADR as the later word. Every diagram was
 rendered again with mermaid-cli and parses. *(2026-12-24)*
-
-**A MIDI test helper that could spin for ever.** `settle` in
-tool/tests/test_agent_midi.py waits for the agent's MIDI tasks by gathering
-them until the set is empty. A task leaves the set by a callback that runs
-after it finishes, and on Python 3.13 gathering tasks that are all done
-returns without giving the loop a turn, so a finished task whose callback
-was still queued kept `settle` spinning with the callback never run: the
-test hung until its timeout. Seen on a branch about one run in two of
-test_agent_midi.py with two other modules collected beside it, under load,
-though nothing there touched the MIDI path (the timing moved); a finished
-`_midi_snap` task was the one left. `settle` now gives the loop a turn each
-round, and a test of the helper holds it, counting its looks at the set
-rather than timing it: it fails without the turn. A wall-clock bound in one
-blend test (`woken and ended, not lingered`, under 0.5 s) also failed once
-there under a load average of 14; left as it is. *(2026-12-24)*
