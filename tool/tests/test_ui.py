@@ -1133,14 +1133,18 @@ def slider(page, name):
 
 
 def until(predicate, timeout=5.0):
-    """Wait for something the fake rig records, which the page cannot see."""
+    """Wait for something the fake rig records, which the page cannot see,
+    or a Playwright handler fills: each pause lets Playwright deliver what
+    it holds (`ui_wait.moment`)."""
     import time
+
+    import ui_wait
 
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
             return
-        time.sleep(0.05)
+        ui_wait.moment(0.05)
     raise AssertionError("not within %ss" % timeout)
 
 

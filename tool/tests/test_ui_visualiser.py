@@ -660,11 +660,15 @@ def media_browser(browser):
 class VPage:
     """The rig's page, its settings for the visualiser set before it loads.
 
-    `clock`: Playwright's fake clock, installed before the page loads, so the
-    idle timer runs only as a test moves it (`advance`), never by the wall
-    clock. Its timers, `performance.now` and animation frames are fake; the
-    network, the audio and promises are not, so what follows a timer is
-    waited for by condition (`until`)."""
+    `clock`: Playwright's fake clock, installed and paused before the page
+    loads, so the idle timer runs only as the test moves it (`advance`,
+    `until`). An installed clock left running goes on with the wall between
+    a test's calls (PR #201's review): a loaded runner's few hundred ms
+    between an input and an `advance` counted towards the idle time, and the
+    timer was due before the test said it could be (#385's CI run: `due` 1
+    after 3.9 s of a 4 s idle time). Its timers, `performance.now` and
+    animation frames are fake; the network, the audio and promises are not,
+    so what follows a timer is waited for by condition (`until`)."""
 
     def __init__(self, browser, served, width=1200, height=800, gpu=True, settings=None, reduced=None, touch=False,
                  url="/", clock=False, init=()):
@@ -675,6 +679,7 @@ class VPage:
         self.clock = clock
         if clock:
             self.context.clock.install()
+            self.context.clock.pause_at(time.time() + 1)  # seconds, in Playwright's Python
         if gpu:
             self.context.add_init_script(GPU)
         for script in init:
@@ -822,6 +827,23 @@ def test_it_starts_after_the_idle_time_and_only_then_loads_the_drawing(opened):
     assert session["listening"] and session["drawing"] and session["context"] == "running"
     assert (session["width"], session["height"]) == (1200, 800)
     assert p.locator(".visualiser").is_visible()
+
+
+def test_the_idle_count_is_the_tests_not_the_walls(opened):
+    """The wall's time between a test's calls is not counted, from the
+    page's load on: 3.5 s of it before any input, more than the idle time,
+    and 0.6 s between the last input and an `advance` to 2.9 s, as a loaded
+    runner can take (#385's CI run), leave the timer not yet due."""
+    v = opened(clock=True)
+    time.sleep(3.5)
+    assert v.state()["due"] == 0
+    v.page.mouse.move(100, 100)
+    v.page.mouse.move(120, 110)
+    time.sleep(0.6)
+    v.advance(2900)
+    assert v.state()["due"] == 0
+    v.advance(600)
+    assert v.state()["due"] >= 1
 
 
 def test_input_keeps_it_away(opened):
@@ -1469,16 +1491,14 @@ def test_a_broken_shader_is_caught(opened):
 
 
 def test_the_random_order_on_the_clock_never_repeats_and_keeps_its_times(opened):
-    """On the fake clock, paused once the page is up so that only the test
-    moves it (an installed clock runs on with the wall between calls: PR
-    #201's review), seeded: each look's time is between 30 and 60 s; 400 ms
-    before it is up the look is still on, and within a frame or two of it
-    the next is, never the same one. The long stretch is jumped
+    """On the fake clock, which only the test moves (`VPage`), seeded: each
+    look's time is between 30 and 60 s; 400 ms before it is up the look is
+    still on, and within a frame or two of it the next is, never the same
+    one. The long stretch is jumped
     (fast_forward, paused still): run_for over it would draw some 1400 of
     butterchurn's frames a look in software."""
     v = opened(clock=True, init=[seeded(7)])
     v.shown()
-    v.page.clock.pause_at((v.page.evaluate("Date.now()") + 1000) / 1000)  # seconds, in Playwright's Python
     v.advance(100)
     shown = []
     for _ in range(8):

@@ -25,7 +25,7 @@ from test_ui import Page, browser, expect, post, served  # noqa: E402,F401
 from test_ui_desk import LONG_ARM_MS, desk_page, until  # noqa: E402
 from test_ui_desk_keys import ear, key, plugins, refuse  # noqa: E402
 from test_ui_desk_library import key as lib_key  # noqa: E402
-from test_ui_desk_library import open_tab  # noqa: E402
+from test_ui_desk_library import open_tab, pumped_until  # noqa: E402
 from test_ui_desk_phone import phone_page  # noqa: E402
 from ui_fake import Served  # noqa: E402
 
@@ -153,7 +153,10 @@ def test_a_write_whose_answer_never_came_is_not_said_as_made_elsewhere(browser, 
     p.route("**/live/move", made_then_lost)
     ear(p, "delay").focus()
     p.keyboard.press("ArrowUp")
-    until(lambda: served.rig.chains["board"].index("delay") == 1)
+    # The move reaches the agent only through `made_then_lost`, which runs
+    # only while Playwright is pumped: the press can return before the
+    # request reaches the route, and `until` only sleeps (#366's CI run).
+    pumped_until(p, lambda: served.rig.chains["board"].index("delay") == 1)
     p.wait_for_timeout(2500)
     expect(line(p)).to_have_text("Not moved: delay up")
     messages(p)
