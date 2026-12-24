@@ -1046,12 +1046,19 @@ class LiveCC:
         if not self.ignore:
             self.held.append(dict(mapping, min_range=mapping["min_range"] + self.skew))
 
+    @staticmethod
+    def place(m):
+        return (m["plugin_name"], m["cc_number"], m.get("port", 0), m.get("channel"))
+
     def disconnect(self, controller, mapping):
         self.calls.append(("disconnect", mapping["plugin_name"], mapping["cc_number"]))
         if self.disconnect_fails:
             raise RuntimeError(self.disconnect_fails)
         if not self.stuck:
-            self.held = [m for m in self.held if self.key(m) != self.key(mapping)]
+            # As Sushi 1.3.0 does (#425, test_cc_siblings_sushi.py): every
+            # mapping of the processor on that input, CC and channel goes,
+            # whatever its parameter.
+            self.held = [m for m in self.held if self.place(m) != self.place(mapping)]
 
     def read(self, controller):
         if self.whole:
@@ -2155,3 +2162,4 @@ def test_get_midi_answers_for_a_rig_whose_map_names_an_instrument(mapped):
     assert status == 200, midi
     assert midi["machine_problem"] is None and "pickup" not in [c["name"] for c in midi["controllers"]]
     assert midi["assignments"]["controller"] == "pickup" and midi["ignored"] == []
+

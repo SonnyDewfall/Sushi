@@ -7285,12 +7285,32 @@ class Agent:
         restarts rather than trust it. A call that timed out leaves them not
         known whatever the read says: it may still land.
 
-        UNVERIFIED on a real Sushi (live.py's "A pedal's mapping, live"):
+        **A remove takes its siblings with it** (#425): Sushi 1.3.0's
+        `disconnect_cc_from_parameter` drops every mapping of the processor
+        on that input, CC and channel, whatever the parameter
+        (midi_dispatcher.cpp:198-206; shown on 1.3.0 by
+        test_cc_siblings_sushi.py). So after the removes, every mapping of
+        `was` that stays and shares a removed one's processor, input, CC and
+        channel (`cc_where`) and that Sushi's list no longer shows is
+        connected again (`restored`), before the adds; and the read-back is
+        exact on each place a change touched: Sushi must list there what
+        the change leaves, and nothing else. An undo's disconnect drops
+        siblings too, so after an undo every mapping of `was` on a place it
+        touched that Sushi no longer lists is connected again, before the
+        list is checked against `was`. Between the remove and its
+        reconnect a sibling is unmapped for the length of two gRPC calls: a
+        pedal moved then does not move its parameter until it moves again.
+
+        UNVERIFIED on a real Sushi (live.py's "A pedal's mapping, live")
+        but for the siblings, which test_cc_siblings_sushi.py runs on 1.3.0:
         the fake rig cannot show that Sushi 1.3.0 honours these calls. The
         read-back is what keeps a call Sushi accepts and ignores from being
         answered as live."""
         done: list[tuple[str, dict[str, Any]]] = []
         unknown: list[str] = []
+        was = list(was or [])
+        staying = [m for m in was if m not in removes]
+        removed_at = {cc_where(m) for m in removes}
 
         def said(mapping: dict[str, Any]) -> str:
             return f"cc {mapping.get('cc_number')} to {mapping.get('plugin_name')}'s {mapping.get('parameter_name')}"
@@ -7311,6 +7331,14 @@ class Agent:
                             flight = ("removing", mapping)
                             await call(self.live.disconnect_cc, controller, mapping)
                             done.append(("removed", mapping))
+                        siblings = [m for m in staying if cc_where(m) in removed_at]
+                        if siblings:
+                            flight = None
+                            held = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
+                            for mapping in cc_unlisted(siblings, held or []):
+                                flight = ("restoring", mapping)
+                                await call(self.live.connect_cc, controller, mapping)
+                                done.append(("restored", mapping))
                         for mapping in adds:
                             flight = ("adding", mapping)
                             await call(self.live.connect_cc, controller, mapping)
@@ -7318,13 +7346,24 @@ class Agent:
                         flight = None
                         held = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
                         wrong = cc_disagreement(held or [], adds, removes)
+                        # Exact where a remove reached: Sushi's disconnect
+                        # takes the place's other mappings too (#425).
+                        at = removed_at | {cc_where(m) for m in adds}
+                        wrong += cc_disagreement([h for h in held or [] if cc_where(h) in at],
+                                                 [m for m in staying + list(adds) if cc_where(m) in at],
+                                                 [], exact=True) if removed_at else []
                         if wrong:
                             raise MidiError("Sushi's own list of its CC mappings does not show the change ("
-                                            + "; ".join(wrong) + ")")
+                                            + "; ".join(dict.fromkeys(wrong)) + ")")
                     except BaseException:
-                        back = list(reversed(done))
-                        if flight is not None:
+                        # A sibling connected again is one `was` holds: it
+                        # is not undone (its disconnect would take the
+                        # place's others with it), and it is put back below
+                        # if anything undone takes it off.
+                        back = [(what, m) for what, m in reversed(done) if what != "restored"]
+                        if flight is not None and flight[0] != "restoring":
                             back.insert(0, ("added" if flight[0] == "adding" else "removed", flight[1]))
+                        touched = {cc_where(m) for _, m in back} | ({cc_where(flight[1])} if flight else set())
                         for what, mapping in back:
                             undo = self.live.connect_cc if what == "removed" else self.live.disconnect_cc
                             try:
@@ -7337,10 +7376,23 @@ class Agent:
                                 unknown.append(f"undoing {said(mapping)} failed ({again})")
                         try:
                             held = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
+                            # An undone add's disconnect took its place's
+                            # other mappings too (#425): those `was` holds are
+                            # connected again, then the list read once more.
+                            lost = cc_unlisted([m for m in was if cc_where(m) in touched], held or [])
+                            for mapping in lost:
+                                try:
+                                    await self._sushi(origin, self.live.connect_cc, controller, mapping,
+                                                      reading=False)
+                                except Exception as again:  # noqa: BLE001 -- said, and not known
+                                    self._midi_say(f"putting back {said(mapping)} after an undo failed: {again}")
+                                    unknown.append(f"putting back {said(mapping)} failed ({again})")
+                            if lost:
+                                held = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
                         except Exception as again:  # noqa: BLE001 -- not known, and said so
                             unknown.append(f"Sushi's list could not be read back ({again})")
                         else:
-                            wrong = cc_disagreement(held or [], was or [], [], exact=True)
+                            wrong = cc_disagreement(held or [], was, [], exact=True)
                             if wrong:
                                 unknown.append("after the undo, Sushi's list is not the running config's ("
                                                + "; ".join(wrong) + ")")
@@ -14452,6 +14504,33 @@ def cc_held_as(mapping: dict[str, Any], held: dict[str, Any]) -> bool:
                    for k in ("min_range", "max_range"))
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def cc_where(mapping: dict[str, Any]) -> tuple:
+    """The place a cc_mapping is on in Sushi's dispatcher: its processor,
+    Sushi's input, the CC and the channel. Sushi 1.3.0's disconnect takes
+    every mapping of one place off at once, whatever the parameter (#425).
+    Pure."""
+    identity = cc_identity(mapping)
+    return (identity[0], *identity[2:5])
+
+
+def cc_unlisted(mappings: list[dict[str, Any]], held: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The mappings of `mappings` that Sushi's own list (`held`) does not
+    show, each entry of it counting for one mapping at most, read as Sushi
+    lists it (`cc_held_as`): what to connect again, with no second of one
+    Sushi still has (Sushi 1.3.0 connects a second of a mapping it holds,
+    #233). Pure."""
+    unclaimed = list(held)
+    out = []
+    for mapping in mappings:
+        claim = next((h for h in unclaimed if cc_same(mapping, h)), None) or next(
+            (h for h in unclaimed if cc_held_as(mapping, h)), None)
+        if claim is None:
+            out.append(mapping)
+        else:
+            unclaimed.remove(claim)
+    return out
 
 
 def cc_disagreement(held: list[dict[str, Any]], adds: list[dict[str, Any]], removes: list[dict[str, Any]],

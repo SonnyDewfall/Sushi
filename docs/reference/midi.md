@@ -663,6 +663,22 @@ names a processor the running rig does not have. **Unverified on a real Sushi**:
 whether 1.3.0 honours these calls on a running rig at all (`live.py`, "A
 pedal's mapping, live"); if it does not, every such assignment is the restart.
 
+**A disconnect takes its siblings with it (#425).** Sushi 1.3.0's
+`disconnect_cc` takes off every mapping of the processor on that MIDI input,
+CC and channel, whatever the parameter (`MidiDispatcher::disconnect_cc_from_parameter`,
+a `remove_if` on the processor), shown on 1.3.0 by
+`tests/test_cc_siblings_sushi.py`. So after its removes the agent reads
+Sushi's list and connects again each mapping of the running config that stays
+at a place a remove reached and that Sushi no longer lists (never a second of
+one it still lists), before the adds; the read-back is then exact at each such
+place: Sushi must list there what the change leaves, and nothing else. An
+undo's disconnect takes siblings too, so after an undo the running config's
+mappings at the places it touched are connected again where Sushi no longer
+lists them, before the list is checked against the running config. A sibling
+is unmapped for the two gRPC calls between, so a pedal moved in that moment
+moves its parameter only once it moves again. No rig file makes siblings today:
+the compiler refuses a control bound twice and two controls on one CC.
+
 A restart is refused while the rig holds unsaved changes, and so is an
 assignment that needs one, which the restart would drop: the page offers
 **Save & assign**, which saves, assigns again and offers the restart. An

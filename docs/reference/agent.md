@@ -1710,7 +1710,10 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   written, then applied with elkpy's `connect_cc_to_parameter` and
   `disconnect_cc` on one connection under the live lock (`Live.connect_cc`,
   `disconnect_cc`, `cc_connections`; `Agent._midi_cc_live`), and Sushi's own
-  list read back: every mapping added there, every one removed gone. Then
+  list read back: every mapping added there, every one removed gone, and
+  exactly what the change leaves where a remove reached (Sushi's disconnect
+  takes the processor's other mappings on that CC and channel too, which
+  the agent connects again: [MIDI](midi.md), #425). Then
   the running config records the new `midi` section beside the bindings, and
   the answer is `how: "live"`. Not tried where `live_cc_plan` says it cannot
   be (a mapping on a MIDI input Sushi did not open at its start, or on a
