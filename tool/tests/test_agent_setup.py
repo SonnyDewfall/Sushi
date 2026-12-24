@@ -269,9 +269,21 @@ def test_a_kind_the_graph_contradicts_is_refused_and_offline_it_is_not(root, gra
     assert body["machine_problems"] == ["guitar-in cannot be an output: its ports are ones the rig reads from"]
     assert files_of(root) == before
     graph["dump"] = patchbay.PatchbayError(["pw-dump: not found"])
+    status, body = call(setup_agent(root), "POST", "/layout/check",
+                        json={"machine": {"roles": {"guitar-in": {"kind": "output"}}}})
+    assert body["ok"] and body["warnings"] == ["guitar-in's kind was not checked: there is no graph to read"], body
     status, body = call(setup_agent(root), "POST", "/machine",
                         json={"hash": iosetup.text_hash(LAPTOP), "roles": {"guitar-in": {"kind": "output"}}})
-    assert status == 200, body
+    # #418 review, L2: saved, and said unchecked rather than a plain 200.
+    assert status == 200 and body["warnings"] == ["guitar-in's kind was not checked: there is no graph to read"], body
+
+
+def test_a_save_of_ports_and_kind_unchanged_reads_no_graph(root, graph):
+    """#418 review, L3: the graph was read for any edit giving ports or kind."""
+    status, body = call(setup_agent(root), "POST", "/machine", json={
+        "hash": iosetup.text_hash(LAPTOP), "roles": {"guitar-in": guitar_in(label="In 1")}})
+    assert status == 200 and body["warnings"] == [], body
+    assert graph["calls"] == 0
 
 
 def test_a_label_check_reads_no_rig_and_no_graph(root, graph, monkeypatch):

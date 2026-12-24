@@ -409,9 +409,11 @@ master:
   stay. Before writing, it validates the result as `sushi-rig machine check`
   does, checks every rig in `config/rigs/` still names only roles it has,
   and compiles and wires every rig that names a role the edit rewires,
-  refusing, with the rig's name and the compiler's words, any that would
-  not come up. A rig file that will not read holds back any role taken
-  away or rewired, since what it names is not known. It refuses if the file changed on disk since the page read it (the
+  refusing, with the rig's name and the compiler's words, any the edit
+  would stop coming up; one that does not come up before the edit either
+  is a warning, not a refusal. A rig file that will not read holds back
+  any role taken away or rewired, since what it names is not known. A kind
+  that could not be checked against the graph is saved with a warning. It refuses if the file changed on disk since the page read it (the
   page sends the hash it was given). **Tests and CI never write a machine
   file**: they run on copies in a temporary directory, as the frozen
   fixtures' rule already has it (`tests/rig_fixtures.py`).

@@ -1683,6 +1683,10 @@ iosetup.py; design and the screens still to build in
   in the compiler's words, a role taken away or rewired while a rig file
   will not read, and, when a graph can be read, a kind its ports'
   direction contradicts. `POST /layout/check` says the same before Save.
+  Both answer `warnings`, which refuse nothing: a kind not checked (no
+  graph, or its ports not plugged in), and a rig naming a rewired role
+  that does not come up on this machine with or without the edit. The
+  graph is read only for a role with a kind whose kind or ports change.
   It keeps every comment and every key it does not edit. A running rig
   keeps its wiring until it is next started, reloaded or switched, each of
   which reads the machine file as saved.
