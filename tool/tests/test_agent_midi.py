@@ -171,6 +171,12 @@ async def settle(agent):
     await asyncio.sleep(0.05)
     while agent._midi_tasks:
         await asyncio.gather(*list(agent._midi_tasks), return_exceptions=True)
+        # And a turn of the loop: a task's own discard from the set runs as a
+        # callback after it finishes, and gathering tasks that are all done
+        # returns without yielding (Python 3.13), so without this a finished
+        # task whose discard was still queued kept this loop spinning, and the
+        # discard never ran: a hang, about one run in two under load.
+        await asyncio.sleep(0)
 
 
 def served(agent, test):
