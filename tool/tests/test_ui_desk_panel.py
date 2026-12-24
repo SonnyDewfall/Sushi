@@ -772,7 +772,7 @@ def test_the_pedal_settings_are_in_the_panel_and_assign_as_the_old_row_does(brow
                 expect(section.locator("h3")).to_have_text("Pedal")
                 group = panel(p).get_by_role("group", name="Pedal for overdrive")
                 onoff = group.get_by_label("overdrive on/off")
-                expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all"])
+                expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all", "toe"])
                 onoff.focus()
                 onoff.select_option("a")
                 until(lambda: midi_of(s) is not None)
