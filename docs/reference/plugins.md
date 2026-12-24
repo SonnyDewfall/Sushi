@@ -473,6 +473,29 @@ x42's tuner (tuna) is still not drivable, with an atom input, and Sushi
 1.3.0 cannot host it anyway: it writes MIDI tuning SysEx, which Sushi copies
 into 4 bytes and aborts on (`tool/spikes/tuner/README.md`).
 
+Nor does a synth's MIDI input (#285): an atom **input** it needs connected
+that declares `atom:supports midi:MidiEvent` and no other type. It is where
+the notes arrive, which Sushi sends from the track's MIDI connections, and
+nothing set into it there is kept. probe counts these as `midi_atom_inputs`
+and says so:
+
+```
+MDA JX10  (Instrument Plugin)
+  uri     http://drobilla.net/plugins/mda/JX10
+  bundle  /usr/lib/lv2/mda.lv2
+  audio   0 in / 2 out
+  config  drivable — all state lives in control ports
+          its atom input carries MIDI events and nothing else (atom:supports midi:MidiEvent): the notes Sushi sends it from the track's MIDI connections, never state
+```
+
+mda's JX10, DX10, EPiano and Piano are drivable for that reason. An input
+that supports anything beside MIDI (`patch:Message`, `atom:Property`,
+`time:Position`) still counts, as does one that declares nothing (x42's
+tuner): x42's MIDI delay is not drivable, its input also taking the host's
+transport. And a synth that keeps state still declares a `patch:writable` or
+`state:interface`: Calf Monosynth, whose MIDI input is optional anyway, fails
+on its `state:interface`.
+
 **GxTuner is in the manifest and not offered by the Library** (#58): every
 rig with a guitar channel has it, the compiler's, on a track of its own, so
 `GET /library` marks it `addable: false` with the reason, as it does the

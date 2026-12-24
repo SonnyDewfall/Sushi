@@ -27,7 +27,10 @@ Three signals, all read from the plugin's own TTL, and all three must be clear:
   declares `lv2:connectionOptional` does not count, since it runs with
   nothing there (`is_config_drivable`, #177), and nor does an output, which
   carries what the plugin says (MIDI it writes, notes to its own GUI) and
-  never state set into it (GxTuner's MIDI out, #58)
+  never state set into it (GxTuner's MIDI out, #58), and nor does an input
+  that carries MIDI events and nothing else (`atom:supports midi:MidiEvent`
+  alone): a synth's notes, which Sushi sends it from the track's MIDI
+  connections, and never state (mda JX10 and DX10, #285)
 - **`patch:writable`** — properties the plugin expects to be *set*, which for a
   model loader is the model path
 - **`state:interface`** in `lv2:extensionData` — the plugin implements LV2 state
@@ -64,6 +67,8 @@ from typing import Any
 # LV2 URIs that aren't exposed as lilv namespace shortcuts.
 _ATOM_PORT = "http://lv2plug.in/ns/ext/atom#AtomPort"
 _CONNECTION_OPTIONAL = "http://lv2plug.in/ns/lv2core#connectionOptional"
+_ATOM_SUPPORTS = "http://lv2plug.in/ns/ext/atom#supports"
+_MIDI_EVENT = "http://lv2plug.in/ns/ext/midi#MidiEvent"
 _PORT_PROPS = "http://lv2plug.in/ns/ext/port-props#"
 _LOGARITHMIC = _PORT_PROPS + "logarithmic"
 _PATCH_WRITABLE = "http://lv2plug.in/ns/ext/patch#writable"
@@ -222,7 +227,7 @@ def _describe_port(world, plugin, port) -> dict[str, Any]:
 
 def is_config_drivable(
     atom_ports: int, patch_writables: list[str], state_interface: bool,
-    optional_atom_ports: int = 0, output_atom_ports: int = 0,
+    optional_atom_ports: int = 0, output_atom_ports: int = 0, midi_atom_inputs: int = 0,
 ) -> bool:
     """Whether a Sushi JSON config can fully describe this plugin's state.
 
@@ -245,9 +250,29 @@ def is_config_drivable(
     `patch:writable` or `state:interface`. GxTuner is the case (#58): its one
     atom port is the MIDI it writes while its `MIDI_ON` is 1. x42's tuner
     (tuna) is still not drivable: it has an atom input as well.
+
+    Nor does an atom input that carries MIDI events and nothing else
+    (`midi_atom_inputs`, of the `atom_ports` and neither optional nor an
+    output): it declares `atom:supports midi:MidiEvent` and no other type, so
+    it is where a synth hears its notes, which Sushi sends it from the
+    track's MIDI connections, and nothing set into it there is kept. A synth
+    that keeps state as well still declares a `patch:writable` or
+    `state:interface`, either of which still makes it not drivable: Calf
+    Monosynth declares `state:interface`. mda JX10 and DX10 are the case
+    (#285): each has one atom input, `event_in`, MIDI alone, and every sound
+    it makes is set by its control ports. An input that supports anything
+    beside MIDI (`atom:Property`, `patch:Message`, time:Position), or that
+    declares nothing it supports (x42's tuner), still counts.
     """
-    required_atom_ports = atom_ports - optional_atom_ports - output_atom_ports
+    required_atom_ports = atom_ports - optional_atom_ports - output_atom_ports - midi_atom_inputs
     return required_atom_ports == 0 and not patch_writables and not state_interface
+
+
+def carries_only_midi(supported: list[str]) -> bool:
+    """Whether an atom port that declares `atom:supports` for each of
+    `supported` (event type URIs) carries MIDI events and nothing else. A
+    port that declares none carries what the plugin likes, so it is not."""
+    return set(supported) == {_MIDI_EVENT}
 
 
 def describe(plugin, world) -> dict[str, Any]:
@@ -256,7 +281,8 @@ def describe(plugin, world) -> dict[str, Any]:
     atom_port = world.new_uri(_ATOM_PORT)
 
     parameters: list[dict[str, Any]] = []
-    audio_in = audio_out = atom_ports = optional_atom_ports = output_atom_ports = 0
+    audio_in = audio_out = atom_ports = optional_atom_ports = output_atom_ports = midi_atom_inputs = 0
+    supports = world.new_uri(_ATOM_SUPPORTS)
 
     for i in range(plugin.get_num_ports()):
         port = plugin.get_port_by_index(i)
@@ -274,6 +300,8 @@ def describe(plugin, world) -> dict[str, Any]:
                 optional_atom_ports += 1
             elif not is_input:
                 output_atom_ports += 1
+            elif carries_only_midi([str(n) for n in _each(port.get_value(supports))]):
+                midi_atom_inputs += 1
 
     try:
         plugin_class = str(plugin.get_class().get_label())
@@ -298,10 +326,12 @@ def describe(plugin, world) -> dict[str, Any]:
         "atom_ports": atom_ports,
         "optional_atom_ports": optional_atom_ports,
         "output_atom_ports": output_atom_ports,
+        "midi_atom_inputs": midi_atom_inputs,
         "patch_writables": patch_writables,
         "state_interface": state_interface,
         "config_drivable": is_config_drivable(
-            atom_ports, patch_writables, state_interface, optional_atom_ports, output_atom_ports
+            atom_ports, patch_writables, state_interface, optional_atom_ports, output_atom_ports,
+            midi_atom_inputs,
         ),
         "parameters": parameters,
     }

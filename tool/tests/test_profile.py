@@ -568,3 +568,39 @@ def test_cli_validate_exits_nonzero_on_an_invented_parameter(tmp_path, profile, 
                  "--facts", str(HERE / "fixtures" / "probe_gxts9.json")])
     assert code == 1
     assert "invented-parameter" in capsys.readouterr().out
+
+
+# --- a synth (#285) -------------------------------------------------------------
+
+
+def test_a_synth_profile_is_accepted():
+    """mda JX10, from its frozen probe (`fixtures/probe_mda-jx10.json`, `sushi-rig
+    probe <uri> --json` over Ubuntu 24.04's mda-lv2 1.2.10-2build1): a plugin of
+    kind instrument, with its MIDI input, every parameter declared and two of
+    them as controls on the page, is clean. Before #285 the probe called it not
+    drivable, and this was refused (`not-drivable`)."""
+    facts = json.loads((HERE / "fixtures" / "probe_mda-jx10.json").read_text())
+    assert facts["config_drivable"] and facts["midi_atom_inputs"] == 1
+    draft = {"provenance": "draft"}
+    parameters = [
+        {
+            "name": prm["name"], "symbol": prm["symbol"],
+            "visibility": {**draft, "value": "primary" if prm["symbol"] in ("vcf_freq", "vcf_reso") else "hidden"},
+        }
+        for prm in facts["parameters"]
+    ]
+    synth = {
+        "schema_version": 1,
+        "plugin": {"uri": facts["uri"], "version": facts["version"], "name": facts["name"]},
+        "kind": "instrument",
+        "host": "sushi-lv2",
+        "ports": {"audio_in": 0, "audio_out": 2, "config_drivable": True},
+        "instrument": {"midi_in": True, "polyphony": None, "patch_banks": []},
+        "parameters": parameters,
+    }
+    assert errors(validate(synth, facts)) == []
+    # ...and the same profile against the facts as the probe gave them before
+    # #285 is refused, so it is the probe's answer that decides it.
+    before = {**facts, "config_drivable": False}
+    synth["ports"]["config_drivable"] = False
+    assert "not-drivable" in codes(errors(validate(synth, before)))
