@@ -1,0 +1,8 @@
+# A setlist: songs in the order played, each a rig of config/rigs/ (docs/reference/setlist-file.md).
+kind: setlist
+schema_version: 1
+songs:
+- rig: words
+- rig: godless
+- rig: chorus-wide
+- rig: hard-feelings
