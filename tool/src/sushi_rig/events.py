@@ -23,7 +23,9 @@ The agent publishes (`Hub.publish`) when:
 - an entry goes into the operation log (`Agent._record`): a pedal's change
   is in it, and sends no request;
 - `busy` ends (a lifecycle command, a switch, a save done, from a page or
-  a pedal); not as it starts, which `Agent.busy` says why;
+  a pedal); not as it starts, which `Agent.busy` says why; and `busy` as
+  the sound stops to bring a rig up or restart its amp, and as it is back
+  (`Agent.busy_detail`, #230);
 - the MIDI listener hears a message of a control the machine file names
   (the pedals' lights, `/health`'s counts), or a Program Change, or what
   /health says of the last message changes (decided, refused, dropped):
@@ -33,6 +35,15 @@ The agent publishes (`Hub.publish`) when:
   sweep, a volume; or a heel's snap), so the page reads `/live`, and once
   each set of a blend the agent makes (#267) is made;
 - the supervisor sees a child of the rig exit that no `down` asked for.
+
+One thing is pushed as it is, not as a change: where an expression pedal
+is (`Hub.position`, #229), as a `pedal` event, `{"pedals": [{"controller",
+"control", "position"}]}`, `position` 0 at the heel to 1 at the toe, for
+the visualiser's swirl. A position is no change of what /health or /live
+answer, and a page polling for each would read the whole rig a few times a
+second for nothing: it moves no `seq`, has no `id`, and asks for no poll.
+Only the newest position of each pedal is kept for a stream, and at most
+one `pedal` event goes every `POSITION_GAP`, apart from the `changed` ones.
 
 What it cannot see is not pushed: a change made to Sushi from outside the
 agent (a MIDI mapping Sushi serves itself), a state file
@@ -71,6 +82,15 @@ from typing import Any
 # guess, not measured on the rig: short against "well under a second", long
 # against a /live read on the rig (hundreds of Sushi calls).
 GAP = 0.25
+# A pedal's position goes at most this often on a stream (#229), the newest
+# of each pedal: a pedal rocked sends a CC per step, a hundred and more a
+# second, and the visualiser draws at 30 frames a second at most and eases
+# its swirl between positions, so ten a second moves it smoothly for a few
+# hundred bytes a second. A guess, not measured on the rig. A position
+# changes colours, never brightness, on the page: what flashes there is
+# held to its own limit (rig.js VISUALISER.flashGap, at most two a second,
+# under the photosensitivity guidance of three), whatever this sends.
+POSITION_GAP = 0.1
 # A comment line this often keeps a quiet stream open through a proxy and
 # finds a client that has gone without closing.
 HEARTBEAT = 15.0
@@ -144,6 +164,8 @@ class Stream:
     def __init__(self, peer: str | None = None) -> None:
         self.peer = peer
         self.pending: set[str] = set()
+        # The newest position of each pedal not yet sent, by (controller, control).
+        self.positions: dict[tuple[str, str], float] = {}
         self.wake = asyncio.Event()
         self.closing = False
 
@@ -154,12 +176,29 @@ class Stream:
             self.pending.add("many")
         self.wake.set()
 
+    def note_position(self, controller: str, control: str, position: float) -> None:
+        self.positions[(controller, control)] = position
+        self.wake.set()
+
     def take(self) -> list[str]:
         """What changed, now sent: sorted, and forgotten here."""
         taken = sorted(self.pending)
         self.pending.clear()
-        self.wake.clear()
+        self._settle()
         return taken
+
+    def take_positions(self) -> list[dict[str, Any]]:
+        """The pedals' newest positions, now sent, and forgotten here."""
+        taken = [{"controller": controller, "control": control, "position": round(position, 3)}
+                 for (controller, control), position in sorted(self.positions.items())]
+        self.positions.clear()
+        self._settle()
+        return taken
+
+    def _settle(self) -> None:
+        """Asleep again once nothing waits to be sent."""
+        if not self.pending and not self.positions:
+            self.wake.clear()
 
 
 class Hub:
@@ -188,6 +227,13 @@ class Hub:
         self.seq += 1
         for stream in self.streams:
             stream.note(what)
+
+    def position(self, controller: str, control: str, position: float) -> None:
+        """Where an expression pedal now is (#229), for every open stream's
+        next `pedal` event: no change, so `seq` stays. On the loop (the MIDI
+        listener hands each message to it)."""
+        for stream in self.streams:
+            stream.note_position(controller, control, position)
 
     def bind(self) -> None:
         """Remember the loop the agent serves on, and its thread, so a
@@ -243,6 +289,12 @@ def event(name: str, data: dict[str, Any], seq: int | None = None) -> bytes:
         lines.append(f"id: {seq}")
     lines.append("data: " + json.dumps(data, separators=(",", ":")))
     return ("\n".join(lines) + "\n\n").encode("utf-8")
+
+
+def pedal_event(pedals: list[dict[str, Any]]) -> bytes:
+    """A `pedal` event (#229): no `id`, since it is no change a page that
+    reconnects has missed. Pure."""
+    return event("pedal", {"pedals": pedals})
 
 
 def opening(seq: int) -> bytes:

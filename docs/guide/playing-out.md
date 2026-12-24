@@ -211,6 +211,58 @@ and if the browser warns that the site is not secure, choose to continue.
 
 These are what each is documented to do, not yet tried with this rig.
 
+## The power profile
+
+A laptop in its power-saving profile plays with crackles. The CPU runs
+slowly, around 1.3 GHz on the rig's laptop, and the sound misses its
+moments even though it has time to spare. A capture on 22 Dec 2026 found the
+interface's input erroring about twice a second, and 149 whole periods lost
+in two minutes.
+
+So **while a rig is up, it holds the Performance profile**, and when the rig
+comes down the laptop goes back to whatever profile it was in. There is
+nothing to do by hand. `powerprofilesctl list-holds` shows the hold while the
+rig is up: `sushi-rig`, profile `performance`, reason "a rig is up".
+
+The hold belongs to a process in the rig's own group, as the lock that keeps
+the laptop awake does. It is held until `down`, or until the rig's whole group
+goes, for example when the laptop restarts, and the laptop is never left
+stuck in Performance after that. A crash of Sushi or the amp leaves the group,
+and the hold, in place until you press Stop. Stopping the agent's service
+leaves the rig playing, and the hold with it.
+
+The hold can be missing. `sushi-rig up` and the page's Start notice say so
+once, with the command that fixes it. A hold that started and then exited
+is also `NO HOLD` in `sushi-rig status`; one that never started, because
+`powerprofilesctl` is not installed, is said only by `up`:
+
+- **No power-profiles daemon**: nothing to hold. Set the laptop's power mode
+  to Performance in its settings while you play. On a laptop that has no
+  daemon this is the only word of it: `doctor` says it could not check.
+- **The hold was refused**: the system allows it only to someone logged in at
+  the laptop. Run `powerprofilesctl set performance`.
+
+While the hold is running, the profile can still leave Performance. The
+desk's **Engine** lamp goes red and the message line says **Engine: not in
+Performance**, with the fix when you hover over it or open Messages. The old
+page shows it as **Not in Performance**. This happens when:
+
+- **you change the profile by hand while the rig is up**, in the desktop's
+  power menu or with `powerprofilesctl set`: the daemon drops every hold when
+  you do. `sushi-rig restart` takes the hold again, or set Performance by hand;
+- **something holds power-saver**, for example the desktop on a low battery:
+  power-saver wins over the rig's hold. Plug the laptop in.
+
+A profile you set by hand stays set after the rig is down. Put it back
+afterwards, for example with `powerprofilesctl set balanced`.
+
+`sushi-rig doctor` says which profile is in force and what holds it
+(`power-profile`). Power-saver with a rig up is a fault.
+
+**Not yet tried on the rig's laptop.** In particular, it is not yet known
+whether the system grants the hold to the agent running as a service. Check
+with `powerprofilesctl list-holds` while a rig is up.
+
 ## With the lid closed
 
 To play with the laptop shut, on the floor or in a bag, the lid must not send
