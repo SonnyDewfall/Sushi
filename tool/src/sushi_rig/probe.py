@@ -29,8 +29,9 @@ Three signals, all read from the plugin's own TTL, and all three must be clear:
   carries what the plugin says (MIDI it writes, notes to its own GUI) and
   never state set into it (GxTuner's MIDI out, #58), and nor does an input
   that carries MIDI events and nothing else (`atom:supports midi:MidiEvent`
-  alone): a synth's notes, which Sushi sends it from the track's MIDI
-  connections, and never state (mda JX10 and DX10, #285)
+  alone): where a synth hears notes and performance messages, which Sushi
+  sends it from the track's MIDI connections, and no `patch:` or `state:`
+  message (mda JX10 and DX10, #285)
 - **`patch:writable`** — properties the plugin expects to be *set*, which for a
   model loader is the model path
 - **`state:interface`** in `lv2:extensionData` — the plugin implements LV2 state
@@ -254,8 +255,14 @@ def is_config_drivable(
     Nor does an atom input that carries MIDI events and nothing else
     (`midi_atom_inputs`, of the `atom_ports` and neither optional nor an
     output): it declares `atom:supports midi:MidiEvent` and no other type, so
-    it is where a synth hears its notes, which Sushi sends it from the
-    track's MIDI connections, and nothing set into it there is kept. A synth
+    it is where a synth hears notes and performance messages (bend,
+    aftertouch, CCs, Program Change), which Sushi sends it from the track's
+    MIDI connections, and it takes no `patch:` or `state:` message. That is
+    not to say MIDI cannot change its sound: a Program Change may load one
+    of its own presets, and a CC may move a setting, inside the plugin and
+    out of sight of its control ports and the page. What a rig sends it is
+    the compiler's to keep to notes and performance messages that leave its
+    settings alone (#286). A synth
     that keeps state as well still declares a `patch:writable` or
     `state:interface`, either of which still makes it not drivable: Calf
     Monosynth declares `state:interface`. mda JX10 and DX10 are the case

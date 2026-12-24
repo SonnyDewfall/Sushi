@@ -427,8 +427,8 @@ MIDI_EVENT = "http://lv2plug.in/ns/ext/midi#MidiEvent"
 
 def test_an_atom_input_that_carries_only_midi_does_not_count():
     """A synth's MIDI input is an atom port it needs connected; it is where
-    the notes come in, which Sushi sends from the track's MIDI connections,
-    and never state."""
+    notes and performance messages come in, which Sushi sends from the
+    track's MIDI connections, and no patch: or state: message."""
     assert is_config_drivable(atom_ports=1, patch_writables=[], state_interface=False, midi_atom_inputs=1)
     assert not is_config_drivable(atom_ports=2, patch_writables=[], state_interface=False, midi_atom_inputs=1)
 
@@ -504,3 +504,4 @@ def test_probe_cli_says_why_a_synth_is_drivable():
     assert result.returncode == 0, result.stderr
     assert "config  drivable" in result.stdout
     assert "its atom input carries MIDI events and nothing else" in result.stdout
+    assert "never state" not in result.stdout
