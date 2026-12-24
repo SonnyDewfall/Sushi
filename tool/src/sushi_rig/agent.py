@@ -8696,6 +8696,35 @@ class Agent:
                 out[channel] = {"parameters": amp.sent()}
         return out
 
+    async def _save_channel_amps(
+        self, state: dict[str, Any],
+    ) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, Any]]]:
+        """`(values, said)` for a save (#128 part 4): what the agent last
+        sent each channel amp of the running rig, by channel, for
+        `save_rig`'s `channel_amps`, and per channel what the answer says of
+        it. A channel whose amp is not running (its model missing at the
+        start, a dead Carla still reads) is said and left as the file has it.
+        Both empty for a rig with no channel amps. `state` is the state file
+        the save read under its locks, not read again. Called holding the
+        amp's lock."""
+        described = self.describe()
+        if not described.get("running") or state.get("amp_requested") is False:
+            return {}, {}
+        config = await asyncio.to_thread(self._read_running_config, state)
+        values: dict[str, dict[str, float]] = {}
+        said: dict[str, dict[str, Any]] = {}
+        for channel in amp_live.channel_amps_of(config):
+            problem = amp_live.channel_amp_problem(state, described, config, channel, writing=False)
+            if problem is not None:
+                said[channel] = {"saved": False,
+                                 "why": f"{problem}, so the file's amp on {channel} was left as it was"}
+                continue
+            amp = self._channel_amp_for(state, config, channel)
+            values[channel] = dict(amp.values)
+            said[channel] = {"saved": True, "parameters": dict(amp.values), "known": amp_live.KNOWN_SENT,
+                             "note": amp_live.KNOWN_NOTE[amp_live.KNOWN_SENT]}
+        return values, said
+
     def _channel_amps_carry(self, before: dict[str, Any], after: dict[str, Any]) -> None:
         """The same Carlas in a run renamed or switched live: what the agent
         sent each channel amp of the run `before` carries over to `after`,
@@ -8984,6 +9013,7 @@ class Agent:
                         "saved: look at the rig and save again", "changed")
                 async with self._amp_lock:
                     model, parameters, amp_said = await self._save_amp()
+                    channel_amps, channel_amps_said = await self._save_channel_amps(state)
                     captured = await self._sushi(request, self.live.snapshot, controller, reading=True)
                     captured, master_said = self._save_master(captured)
                     # The adds and removes the agent made since the rig came
@@ -8993,7 +9023,8 @@ class Agent:
                     edits = live_edits(self._chain_log, since=state.get("started_at"))
                     kept: dict[str, Any] = {}
                     out, library, written = await self._save_write(
-                        request, target, source, captured, model, parameters, edits, kept, state=state)
+                        request, target, source, captured, model, parameters, edits, kept, state=state,
+                        channel_amps=channel_amps)
                     created = out != source
                     shown, was = self._save_shown(out), self._save_shown(source)
                     note = (f"{shown} is a new file, written from nothing: the comments stay in {was}"
@@ -9003,6 +9034,7 @@ class Agent:
                         "how": "new" if created else "updated", "previous": was,
                         "note": note + "; it is not committed", "committed": False, "library": library,
                         "amp": amp_said,
+                        **({"channel_amps": channel_amps_said} if channel_amps_said else {}),
                         **({"master": master_said} if master_said else {}),
                     }
                     if kept.get("notes"):
@@ -9034,6 +9066,7 @@ class Agent:
                     answer["entry"] = self._record("save", {
                         "file": shown, "rig": out.stem, "how": answer["how"], "library": library,
                         "amp": amp_said["saved"],
+                        **({"channel_amps": sorted(channel_amps)} if channel_amps else {}),
                         # What the next save starts from (`live_edits`): the
                         # plugins added live this one wrote, with their defaults.
                         "added": edits["added"],
@@ -9098,6 +9131,14 @@ class Agent:
             amp, _, _ = await self._amp_now(writing=False)
         except amp_live.AmpRefused as exc:
             if exc.code == "no_amp":
+                state = await asyncio.to_thread(self.switching.read_state) or {}
+                config = (await asyncio.to_thread(self._read_running_config, state)
+                          if state.get("amp_requested") is not False else None)
+                if (config or {}).get(amp_module.AMPS_KEY):
+                    # Its channels' own amps (#128 part 4): `channel_amps`
+                    # says what was saved of each.
+                    return None, None, {"saved": False, "why": "the rig has no shared amp: its channels have "
+                                                               "amps of their own (channel_amps)"}
                 return None, None, {"saved": False, "why": f"{exc}, so the file's amp was left as it was"}
             raise self._amp_http(exc)
         if not amp.model:
@@ -9111,6 +9152,7 @@ class Agent:
         self, request, target: Path, source: Path, captured: dict[str, Any],
         model: str | None, parameters: dict[str, float] | None, edits: dict[str, Any] | None = None,
         kept: dict[str, Any] | None = None, state: dict[str, Any] | None = None,
+        channel_amps: dict[str, dict[str, float]] | None = None,
     ) -> tuple[Path, dict[str, Any] | None, bytes]:
         """`save_rig`, then `take.library_state` and the file's own git state
         (`save.file_git_state`), off the loop, within `SAVE_TIMEOUT`; refusals as `save_route` says. The thread cannot be
@@ -9135,7 +9177,7 @@ class Agent:
             notes: list[str] = []
             out = save_rig(target.stem, source, amp_model=model, amp_parameters=parameters, state=captured,
                            edits=edits, machine_file=Path(machine) if machine else None,
-                           unsure_mute=frozenset(self._mute_unsure), notes=notes)
+                           unsure_mute=frozenset(self._mute_unsure), notes=notes, channel_amps=channel_amps)
             if kept is not None and notes:
                 kept["notes"] = notes  # what the file kept that the capture could not say (#141)
             written = out.read_bytes()
