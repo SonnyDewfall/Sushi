@@ -524,7 +524,7 @@ def _compile_loaded(
     read, shared with `compile_rig_draft` so a rig not yet written is compiled
     exactly as `up --rig` will compile it once it is. `label` names it in a
     refusal."""
-    from .machine import MachineError, MachineSpec, machine_path, rig_controller
+    from .machine import MachineError, MachineSpec, instrument_problems, machine_path, rig_controller
     from .rigfile import RigFileError, compile_rig, emit_compiled
 
     machine_file = machine_file or machine_path(root)
@@ -544,6 +544,10 @@ def _compile_loaded(
         controller = rig_controller(loaded, machine)
     except MachineError as exc:
         raise RigError(f"{label}: {exc}") from exc
+    # Each synth channel (#286) an instrument the machine file describes.
+    problems = instrument_problems(loaded, machine)
+    if problems:
+        raise RigError(f"{label}:\n  " + "\n  ".join(problems))
     # Compiled once, with the map: the same spec wires the patchbay and
     # becomes the config. The kind that Sushi loads, so with the copies to
     # stereo (stereo.py), and refused for a plugin plugin-ports.txt lacks.

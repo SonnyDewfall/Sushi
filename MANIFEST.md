@@ -12475,6 +12475,37 @@ checked against `midi_atom_inputs`. The plugin-profile skill says how to
 profile a synth.
 No rig and no profile changed. *(2026-12-24)*
 
+**Synth channels: a MIDI pickup in the machine file, `input: midi` in the
+rig file (#286).** *Before:* a channel played from an audio role and nothing
+else, and the machine file's MIDI devices were controllers, so a pickup had
+nowhere to go. *Now:* a machine file's `type: instrument` entry describes a
+MIDI pickup by its port and mode (`mono`, a MIDI channel per string, the
+six listed in `strings`; or `poly`, one `channel`). A rig's channel with
+`input: midi` and `device:` plays from one, optionally hearing only some of
+its MIDI channels (`midi_channels`, the string split), and its chain starts
+with a synth, with only MIDI effects before it; anything else is refused by
+name. The compiler gives each instrument its own Sushi MIDI input after the
+pedal's and keyboard (`raw_midi: false`) track connections, one per MIDI
+channel heard, and writes which input in `_meta.midi_instruments`. Read from
+Sushi 1.3.0's source, cited in docs/reference/midi.md: a CC is looked up by
+the input it came in on, so the pickup's CC 7 cannot move the FBV's volume
+mapping; a keyboard connection passes notes, bend, aftertouch and the mod
+wheel and never a Program Change, so the pickup's Hardware Mode buttons
+cannot load a synth's own preset (#285's review); and each note keeps its
+MIDI channel into the LV2 plugin. The agent links the pickup to its input,
+as it does the pedal, not the patchbay, which links audio alone; a missing
+pickup is a fault and the rig plays on, and so is one the machine file stops
+describing after `up`, the pedal kept as it was. A take records a synth channel's
+sound with no dry tap. A sound reference's hash takes in `device` and
+`midi_channels`, which Sushi's part of a render reads; no existing hash
+changes. Run offline with Sushi 1.3.0's release AppImage: the
+frozen example rig (`tool/tests/fixtures/synth/`, a guitar, a pad and a
+transposed bass split by string) loads with its connections, and JX10 sounds
+a note on a track with no audio input; Sushi's MIDI routing itself cannot
+run offline and is unheard. The pickup's port is a placeholder until it
+arrives: docs/reference/machine-file.md, "When the pickup arrives", has the
+lines Sonny adds. No machine file, rig or patchbay changed. *(2026-12-24)*
+
 **The agent's CPU under a page's poll, and fewer `pw-dump` runs.** On the
 rig the agent sat at about 31% CPU while it crackled, and a `pw-dump` was
 among the busiest processes (Sonny's capture of 22 Dec). Measured here with a

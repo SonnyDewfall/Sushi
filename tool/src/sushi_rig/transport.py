@@ -619,6 +619,8 @@ def rig_stems(rig: Any, machine: Any, config: dict[str, Any],
 
     for channel in rig.channels:
         output(channel.name)
+        if getattr(channel, "is_midi", False):
+            continue  # a synth channel (#286) has no audio input, so no dry tap: its stem is its sound
         players = sharing[channel.input]
         if channel is not players[0]:
             continue  # its dry tap was planned with the first channel on the role
