@@ -333,6 +333,55 @@ def test_a_parameter_held_next_to_the_value_asked_cannot_be_called_not_applied(m
         live.set_live_parameter("reverb", "Mix", 0.45, controller=rig)
 
 
+class _Sushi130(_Rig):
+    """Lists a CC connection's ranges as Sushi 1.3.0 does: by their whole
+    part (`static_cast<int>`, midi_controller.cpp:59-60), as the real binary
+    did for a 0.25-0.75 mapping (0 and 0, 2026-12-08)."""
+
+    def connect_cc_to_parameter(self, pid, param, channel, port, cc, lo, hi, relative):
+        return super().connect_cc_to_parameter(pid, param, channel, port, cc, float(int(lo)), float(int(hi)), relative)
+
+
+_FRACTIONAL = dict(_MAPPING, min_range=0.25, max_range=0.75)
+
+
+def test_a_cc_range_reads_back_as_sushi_lists_it():
+    assert live.cc_range_reads_as(0.25, 0.0) and live.cc_range_reads_as(0.75, 0.0)
+    assert live.cc_range_reads_as(1.0, 1.0) and live.cc_range_reads_as(0.0, 0.0)
+    assert live.cc_range_reads_as(0.791667, 0.7916669845581055), "float32 on the wire"
+    assert not live.cc_range_reads_as(0.25, 1.0)
+    assert not live.cc_range_reads_as(1.0, 0.0)
+    assert not live.cc_range_reads_as(0.0, 1.0)
+
+
+def test_a_fractional_cc_mapping_sushi_holds_but_never_confirms_is_done(monkeypatch):
+    monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 3.0)
+    rig = _Sushi130(apply=True)
+    started = time.monotonic()
+    live.connect_live_cc(_FRACTIONAL, controller=rig)
+    assert time.monotonic() - started < 2.0, "read back, not waited out"
+    assert [(c.min_range, c.max_range) for c in rig.cc] == [(0.0, 0.0)]
+
+
+def test_a_fractional_cc_mapping_still_listed_after_a_disconnect_is_not_taken_off(monkeypatch):
+    """Listed as 0-0, it is still the 0.25-0.75 mapping: not "removed"."""
+    monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.3)
+    rig = _Sushi130(apply=False)
+    rig.cc.append(SimpleNamespace(processor_id=7, parameter_id=3, channel=1, port=0, cc_number=11,
+                                  min_range=0.0, max_range=0.0, relative_mode=False))
+    with pytest.raises(live.LiveError, match="not applied"):
+        live.disconnect_live_cc(_FRACTIONAL, controller=rig)
+
+
+def test_a_fractional_cc_mapping_taken_off_is_done(monkeypatch):
+    monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 3.0)
+    rig = _Sushi130(apply=True)
+    rig.cc.append(SimpleNamespace(processor_id=7, parameter_id=3, channel=1, port=0, cc_number=11,
+                                  min_range=0.0, max_range=0.0, relative_mode=False))
+    live.disconnect_live_cc(_FRACTIONAL, controller=rig)
+    assert rig.cc == []
+
+
 def test_a_move_reads_back_as_moved_only_where_it_was_sent():
     rig = _Rig()
     assert live._moved(rig, 3, 1, 2, False) is False, "drive is after comp, not before it"

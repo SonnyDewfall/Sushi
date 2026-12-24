@@ -1,0 +1,30 @@
+<!DOCTYPE patchbay>
+<patchbay name="rig" version="0.9.9">
+ <items>
+  <item node-type="pipewire" port-type="pipewire-audio">
+   <output node="Audient iD14 Multichannel" port="Audient iD14:capture_AUX0"/>
+   <input node="sushi" port="sushi:audio_input_0"/>
+  </item>
+  <item node-type="pipewire" port-type="pipewire-audio">
+   <output node="Audient iD14 Multichannel" port="Audient iD14:capture_AUX0"/>
+   <input node="sushi" port="sushi:audio_input_1"/>
+  </item>
+  <item node-type="pipewire" port-type="pipewire-audio">
+   <output node="Audient iD14 Multichannel" port="Audient iD14:capture_AUX1"/>
+   <input node="sushi" port="sushi:audio_input_2"/>
+  </item>
+  <item node-type="pipewire" port-type="pipewire-audio">
+   <output node="Audient iD14 Multichannel" port="Audient iD14:capture_AUX1"/>
+   <input node="sushi" port="sushi:audio_input_3"/>
+  </item>
+  <item node-type="pipewire" port-type="pipewire-audio">
+   <output node="sushi" port="sushi:audio_output_0"/>
+   <input node="Audient iD14 Analog Surround 4.0" port="Audient iD14:playback_FL"/>
+  </item>
+  <item node-type="pipewire" port-type="pipewire-audio">
+   <output node="sushi" port="sushi:audio_output_1"/>
+   <input node="Audient iD14 Analog Surround 4.0" port="Audient iD14:playback_FR"/>
+  </item>
+ </items>
+</patchbay>
+

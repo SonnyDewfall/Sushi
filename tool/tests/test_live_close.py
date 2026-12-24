@@ -22,6 +22,7 @@ import io
 import os
 import socket
 import threading
+import time
 
 import pytest
 
@@ -30,6 +31,37 @@ from sushi_rig import live
 
 def _open_fds() -> int:
     return len(os.listdir("/proc/self/fd"))
+
+
+# gRPC closes a channel's pollers (an epoll and an eventfd each) on threads of
+# its own, a few milliseconds after the channel is closed: counted straight
+# after a batch, up to two pairs of them were still open, alone on a quiet
+# machine as well as under the suite, and failed the test 2 times in 40
+# (#170). They are gone within about 20 ms. A descriptor that leaks is never
+# gone, so waiting for them hides nothing.
+SETTLE = 0.25
+SETTLE_TIMEOUT = 5.0
+
+
+def _fewest_fds(window: float = SETTLE) -> int:
+    """The fewest descriptors open over `window` seconds: the count without
+    whatever gRPC is still closing."""
+    end = time.monotonic() + window
+    fewest = _open_fds()
+    while time.monotonic() < end:
+        time.sleep(0.01)
+        fewest = min(fewest, _open_fds())
+    return fewest
+
+
+def _fds_once_at_most(limit: int, timeout: float = SETTLE_TIMEOUT) -> int:
+    """The count as soon as it is `limit` or fewer, or after `timeout`."""
+    end = time.monotonic() + timeout
+    count = _open_fds()
+    while count > limit and time.monotonic() < end:
+        time.sleep(0.01)
+        count = _open_fds()
+    return count
 
 
 def _unused_address() -> str:
@@ -45,7 +77,8 @@ def test_a_real_elkpy_connection_closed_here_leaves_no_descriptors_behind():
     limit), so the first batch of connections warms up whatever gRPC keeps
     for good, and then two equal batches are counted. A leak grows each batch
     by the same amount (about three a connection under elkpy's own close, 45
-    a batch); a close that lets go grows the second by nothing."""
+    a batch); a close that lets go grows the second by nothing. Each count is
+    taken once gRPC has closed the pollers of the batch before it (#170)."""
     pytest.importorskip("elkpy")
     address = _unused_address()
     cycles = 15
@@ -61,11 +94,11 @@ def test_a_real_elkpy_connection_closed_here_leaves_no_descriptors_behind():
     gc.disable()  # what the agent sees between collections: nothing frees a cycle
     try:
         batch()  # warm-up: gRPC's own shared machinery, made once
-        first = _open_fds()
+        first = _fewest_fds()
         batch()
-        second = _open_fds()
+        second = _fewest_fds()
         batch()
-        third = _open_fds()
+        third = _fds_once_at_most(second + 2)
     finally:
         gc.enable()
     assert third - second <= 2, (

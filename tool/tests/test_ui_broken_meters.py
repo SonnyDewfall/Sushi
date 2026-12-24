@@ -74,6 +74,28 @@ def test_a_child_of_this_run_that_exited_is_broken_with_its_log_and_restart_and_
                                {"op": "stop", "name": "lead", "label": "Stop", "primary": False}]
 
 
+POWER_LINE = ("the laptop is in power-saver, not performance (held by sushi-rig (performance, \"a rig is up\"), "
+              "org.gnome.SettingsDaemon.Power (power-saver, \"low battery\")): the sound can crackle. "
+              "Run `powerprofilesctl set performance`")
+NO_AMP_LINE = "NO AMP: amp did not start: carla exited"
+
+
+def test_the_power_profile_is_never_the_broken_band_only_its_problem_box(blank):
+    """Restart is the band's first action, and it cuts the sound: for a
+    power-saver hold that outranks the rig's it fixes nothing, and a hold
+    dropped by hand is fixed by `powerprofilesctl set performance` with no
+    gap. The sound goes last, so the old page says it in a problem box
+    alone, and a band for something else does not take it in."""
+    got = rigjs(blank, """return {
+      alone: R.brokenView(arg.power, {ok: true}),
+      box: R.agentProblems(arg.power).map((p) => p.title),
+      beside: R.brokenView(arg.both, {ok: true}),
+    };""", {"power": health(warnings=[POWER_LINE]), "both": health(warnings=[POWER_LINE, NO_AMP_LINE])})
+    assert got["alone"] is None
+    assert got["box"] == ["Not in Performance"]
+    assert got["beside"]["word"] == "No amp" and "power-saver" not in got["beside"]["title"]
+
+
 def test_a_crash_of_an_earlier_run_is_not_this_rig_broken(blank):
     view = rigjs(blank, "return R.brokenView(arg, {ok: true});",
                  health(supervisor={"crashed": [crash(pgid=999), crash(started_at="2026-11-25T20:00:00+00:00")]}))
