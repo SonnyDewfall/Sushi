@@ -333,8 +333,8 @@ master:
     rig-level `amp:`, the role the shared amp sits on, `guitar-in` when
     absent; Sonny decided on 24 Dec that a channel on iD14 input 2 can use
     the shared amp. A channel on that role plays through it unless set to
-    No amp. The field that opts a channel out of the shared amp is **per
-    #128** (being chosen); the mock-up calls it `noShared`. A channel on
+    No amp, which is `amp: none` on the channel (#128; compiled to
+    `_amp_dry`, its input dry into its chain). A channel on
     another role is dry, and its "The shared amp" is greyed with the
     reason, "the shared amp is on <role>; use an amp per channel to amp a
     second input". Sonny decided on 24 Dec that the shared amp serves one
@@ -346,7 +346,7 @@ master:
     other channel stays dry;
   - per channel to shared: the first channel amp's model becomes the
     rig-level `amp:`, every channel `amp:` goes, and a dry channel on the
-    guitar role is opted out (per #128), so no channel changes between
+    guitar role gets `amp: none`, so no channel changes between
     amped and dry;
   - **the CPU warning**: per channel with more than one amp, the screen
     warns that each NAM is a process of its own and its load at the rig's

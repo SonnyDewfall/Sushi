@@ -32,8 +32,12 @@ routes; everything they decide is here, and pure but for `rig_files`,
   The one check of its own is the 32 tracks: Sushi's engine holds 32
   (`MAX_TRACKS`), and the compiler does not count them because no rig it
   accepts today comes near. Amps per channel (#128) and recording groups
-  (#400) are the compiler's when they land; here they are only what the
-  compiled config shows.
+  (#400) are the compiler's: what they take is read off the compiled config.
+- **A rig's layout as the screen edits it** (`layout_request`,
+  `with_layout`): the channels (their order, input, amp and group), the
+  shared amp, the master's output and the recording groups, applied to the
+  rig file's data so every key the screen does not edit is kept; the rig
+  files' own write saves it (agent.py, `POST /rigs/{name}/layout`).
 """
 
 from __future__ import annotations
@@ -198,7 +202,7 @@ def rig_options(rig_raw: Any) -> dict[str, Any]:
     uses ("shared" for a rig-level `amp:`, "channel" for a channel's, None
     for neither); `amps`, what a channel may choose in that form: "none"
     always (Sonny, 24 Dec: any channel can have no amp), with "shared" or
-    "own". How a channel opts out of the shared amp is #128's to name.
+    "own". A channel opts out of the shared amp with `amp: none` (#128).
 
     The shared amp sits on one role: `amp_input`, the rig-level `amp:`'s
     `input:` (#128), guitar-in without one. `channel_amps` gives each

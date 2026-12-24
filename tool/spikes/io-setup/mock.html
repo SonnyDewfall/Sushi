@@ -574,7 +574,7 @@ function layout() {
     if (rig.groups.some((g) => g.name.toLowerCase() === ch.name)) problems.unshift({ bad: true, text: `Refused: "${ch.name}" is a group's name too.` });
   });
   // Warnings: saved, but not heard until fixed.
-  const onGuitar = rig.channels.filter((c) => c.source === ampRole() && !c.noShared);
+  const onGuitar = rig.channels.filter((c) => c.source === ampRole() && !c.ampNone);
   if (rig.ampMode === "shared" && rig.sharedAmp && onGuitar.length > 1 && R[ampRole()]) problems.push({ bad: false, text: `One shared amp: ${onGuitar.map((c) => c.name).join(", ")} play through it. Set a channel to No amp to keep it dry.` });
   if (rig.ampMode === "channel" && ampCount() > 1) problems.push({ bad: false, text: `${ampCount()} amps: ${ampCount()} NAMs, each its own process. Their CPU at the rig's quantum is not measured yet.` });
   rig.channels.forEach((ch) => {
@@ -591,12 +591,12 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 // is in front of every channel on the guitar role (ADR-0003).
 function ampOf(ch) {
   const rig = L().rig;
-  if (rig.ampMode === "shared") return ch.source === ampRole() && !ch.noShared && rig.sharedAmp ? { model: rig.sharedAmp, shared: true } : null;
+  if (rig.ampMode === "shared") return ch.source === ampRole() && !ch.ampNone && rig.sharedAmp ? { model: rig.sharedAmp, shared: true } : null;
   return ch.amp ? { model: ch.amp, shared: false } : null;
 }
 function ampCount() {
   const rig = L().rig;
-  if (rig.ampMode === "shared") return rig.sharedAmp && rig.channels.some((c) => c.source === ampRole() && !c.noShared) ? 1 : 0;
+  if (rig.ampMode === "shared") return rig.sharedAmp && rig.channels.some((c) => c.source === ampRole() && !c.ampNone) ? 1 : 0;
   return rig.channels.filter((c) => c.amp).length;
 }
 function groupName(key) { const g = L().rig.groups.find((x) => x.key === key); return g ? g.name : `Group ${key}`; }
@@ -752,15 +752,14 @@ function drawPop(lay) {
       <label>Name</label><input class="field${nameBad ? " bad" : ""}" data-name value="${esc(ch.name)}">
       <label>${midi ? "Plays from (MIDI)" : "Comes from"}</label>${sourcePicker(ch.source, midi ? "midi" : "audio")}`;
     // Any channel can be set to no amp (Sonny, 24 Dec). The field for a
-    // channel opting out of the shared amp is #128's to choose.
-    // Any channel can be set to no amp (Sonny, 24 Dec). The field for a
-    // channel opting out of the shared amp is #128's to choose.
+    // Any channel can be set to no amp (Sonny, 24 Dec). On the shared amp's
+    // role that is `amp: none` on the channel (#128, compiled to `_amp_dry`).
     if (!midi) {
       const can = ch.source === ampRole();
-      const now = rig.ampMode === "channel" ? (ch.amp ? "own" : "none") : (can && !ch.noShared ? "shared" : "none");
+      const now = rig.ampMode === "channel" ? (ch.amp ? "own" : "none") : (can && !ch.ampNone ? "shared" : "none");
       const choices = rig.ampMode === "channel" ? [["none", "No amp"], ["own", "Its own amp"]]
         : [["none", "No amp"], ["shared", "The shared amp", !can]];
-      h += `<label>Amp <span style="font-weight:400">(ADR-0003${rig.ampMode === "shared" ? "; opting out per #128" : ""})</span></label>
+      h += `<label>Amp <span style="font-weight:400">(ADR-0003${rig.ampMode === "shared" ? "; No amp writes <code>amp: none</code>" : ""})</span></label>
       <div class="row2"><select class="field" data-amp-pick>${choices.map(([k, t, off]) => `<option value="${k}"${now === k ? " selected" : ""}${off ? " disabled" : ""}>${t}</option>`).join("")}</select>
       ${now === "own" ? `<select class="field" data-amp>${AMP_MODELS.map((x) => `<option${x === ch.amp ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>` : now === "shared" ? `<select class="field" disabled><option>${esc(rig.sharedAmp)}</option></select>` : "<span></span>"}</div>
       <div class="why">${now === "none" ? "Dry: its input as it comes, into its chain." : now === "shared" ? "The rig's one amp; its model is set under the inputs." : "A NAM of its own, a process of its own."}${rig.ampMode === "shared" && !can ? ` The shared amp is greyed: the shared amp is on ${esc(R[ampRole()] ? R[ampRole()].label : ampRole())} (set under the inputs); use an amp per channel to amp a second input.` : ""}${rig.ampMode === "shared" ? " An amp of its own needs <b>An amp per channel</b>, under the inputs." : ""}</div>`;
@@ -923,11 +922,11 @@ function setAmpMode(mode) {
   if (rig.ampMode === mode) return;
   if (mode === "channel") {
     // Each channel through the shared amp gets an amp of its own, of its model.
-    rig.channels.forEach((c) => { c.amp = c.source === ampRole() && !c.noShared && rig.sharedAmp ? rig.sharedAmp : null; delete c.noShared; });
+    rig.channels.forEach((c) => { c.amp = c.source === ampRole() && !c.ampNone && rig.sharedAmp ? rig.sharedAmp : null; delete c.ampNone; });
   } else {
     const first = rig.channels.find((c) => c.amp);
     if (first) rig.sharedAmp = first.amp;
-    rig.channels.forEach((c) => { if (c.source === ampRole() && !c.amp) c.noShared = true; c.amp = null; });
+    rig.channels.forEach((c) => { if (c.source === ampRole() && !c.amp) c.ampNone = true; c.amp = null; });
   }
   rig.ampMode = mode;
 }
@@ -948,9 +947,9 @@ document.addEventListener("change", (e) => {
   if (d.ampModePick !== undefined) return change(() => setAmpMode(t.value));
   if (d.ampPick !== undefined) return change(() => {
     const ch = rig.channels[state.open.ch];
-    if (t.value === "none") { ch.amp = null; ch.noShared = true; }
+    if (t.value === "none") { ch.amp = null; ch.ampNone = true; }
     else if (t.value === "own") ch.amp = ch.amp || rig.sharedAmp || AMP_MODELS[1];
-    else delete ch.noShared;
+    else delete ch.ampNone;
   });
   if (d.kindPick !== undefined) return change(() => {
     const dev = L().devices[state.device], p = dev.ports[+d.kindPick];
