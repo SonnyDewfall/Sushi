@@ -153,6 +153,37 @@ CHILD_NODES: dict[str, tuple[str, ...]] = {
 DISPLAY_ORDER = ("amp", "sushi", "vistap")
 
 
+def nodes_of(child: str) -> tuple[str, ...]:
+    """The PipeWire nodes of one child: `CHILD_NODES`', or for a channel's
+    own amp (#128, `amp-<channel>`) its plugin's and its engine's, named as
+    the rig starts it (`NAM-<channel>`, `Carla-<channel>`: amp.client_name,
+    amp.engine_name). Those names are what Carla gives its JACK clients; that
+    PipeWire's nodes carry them under pw-jack is not yet seen on the rig."""
+    from .amp import CHANNEL_CHILD_PREFIX, client_name, engine_name
+
+    if child.startswith(CHANNEL_CHILD_PREFIX) and child not in CHILD_NODES:
+        channel = child[len(CHANNEL_CHILD_PREFIX):]
+        return (client_name(channel), engine_name(channel))
+    return CHILD_NODES.get(child, ())
+
+
+def ordered_children(children: Any) -> list[str]:
+    """The children to show, in signal order: `DISPLAY_ORDER`, each channel's
+    own amp beside the shared one's place, in front of Sushi, in the order
+    the state file lists them."""
+    from .amp import CHANNEL_CHILD_PREFIX
+
+    running = list(children or ())
+    out: list[str] = []
+    for child in DISPLAY_ORDER:
+        if child in running:
+            out.append(child)
+        if child == "amp":
+            out.extend(c for c in running if isinstance(c, str) and c.startswith(CHANNEL_CHILD_PREFIX)
+                       and c not in CHILD_NODES)
+    return out
+
+
 def rig_nodes(
     nodes: list[dict[str, Any]], children: dict[str, Any] | None
 ) -> list[dict[str, Any]]:
@@ -161,11 +192,9 @@ def rig_nodes(
     Falls back to every known node name when there is no state file, so this
     still says something useful about a rig someone started by hand.
     """
-    running = set(children or CHILD_NODES)
     wanted: list[str] = []
-    for child in DISPLAY_ORDER:
-        if child in running:
-            wanted.extend(CHILD_NODES.get(child, ()))
+    for child in ordered_children(children or CHILD_NODES):
+        wanted.extend(nodes_of(child))
     if not wanted:
         wanted = [n for child in DISPLAY_ORDER for n in CHILD_NODES.get(child, ())]
 
@@ -247,6 +276,7 @@ def load_report(nodes: list[dict[str, Any]], children: dict[str, Any] | None) ->
     """
     shown = rig_nodes(nodes, children)
     owner = {name: child for child, names in CHILD_NODES.items() for name in names}
+    owner.update({name: child for child in ordered_children(children) for name in nodes_of(child)})
     source = budget_source(shown)
     quantum = rate = block_ms = driver = None
     if source is not None:
@@ -255,8 +285,7 @@ def load_report(nodes: list[dict[str, Any]], children: dict[str, Any] | None) ->
         driver = source.get("driver")
         if quantum and rate:
             block_ms = round(1000 * quantum / rate, 3)
-    expected = [name for child in DISPLAY_ORDER if child in (children or {})
-                for name in CHILD_NODES.get(child, ())]
+    expected = [name for child in ordered_children(children) for name in nodes_of(child)]
     names = {node["name"] for node in shown}
     measured = [node["load"] for node in shown if node["load"] is not None]
     return {
