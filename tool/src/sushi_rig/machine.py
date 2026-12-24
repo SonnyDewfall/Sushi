@@ -598,21 +598,6 @@ def rig_controller(rig: Any, machine: "MachineSpec | Path | None" = None) -> dic
     return controller_for(rig.midi.controller, machine)
 
 
-def _label_problems(entry: dict[str, Any]) -> list[str]:
-    """Why a role's or controller's `label` (#408) is not one, if it has one:
-    one line of text, not blank, at most `LABEL_MAX` characters."""
-    if "label" not in entry:
-        return []
-    label = entry["label"]
-    if not isinstance(label, str) or not label.strip():
-        return [f"label must be some text (got {label!r})"]
-    if "\n" in label or label != label.strip():
-        return [f"label {label!r} must be one line, with no space at either end"]
-    if len(label) > LABEL_MAX:
-        return [f"label {label!r} is {len(label)} characters; at most {LABEL_MAX} fit a row"]
-    return []
-
-
 def _port_problem(port: Any) -> str | None:
     """Why this is not a port name, or None.
 
@@ -663,3 +648,18 @@ def _duplicate_keys(tree: Any) -> list[tuple[str, Any, int]]:
         ):
             found += repeats(value_node, "roles")
     return found
+
+
+def _label_problems(entry: dict[str, Any]) -> list[str]:
+    """Why a role's or controller's `label` (#408) is not one, if it has one:
+    one line of text, not blank, at most `LABEL_MAX` characters."""
+    if "label" not in entry:
+        return []
+    label = entry["label"]
+    if not isinstance(label, str) or not label.strip():
+        return [f"label must be some text (got {label!r})"]
+    if "\n" in label or label != label.strip():
+        return [f"label {label!r} must be one line, with no space at either end"]
+    if len(label) > LABEL_MAX:
+        return [f"label {label!r} is {len(label)} characters; at most {LABEL_MAX} fit a row"]
+    return []
