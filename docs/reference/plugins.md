@@ -473,6 +473,37 @@ x42's tuner (tuna) is still not drivable, with an atom input, and Sushi
 1.3.0 cannot host it anyway: it writes MIDI tuning SysEx, which Sushi copies
 into 4 bytes and aborts on (`tool/spikes/tuner/README.md`).
 
+Nor does a synth's MIDI input (#285): an atom **input** it needs connected
+that declares `atom:supports midi:MidiEvent` and no other type. It is where
+notes and performance messages arrive (bend, aftertouch, CCs, Program
+Change), which Sushi sends from the track's MIDI connections, and it takes
+no `patch:` or `state:` message. probe counts these as `midi_atom_inputs`
+and says so:
+
+```
+MDA JX10  (Instrument Plugin)
+  uri     http://drobilla.net/plugins/mda/JX10
+  bundle  /usr/lib/lv2/mda.lv2
+  audio   0 in / 2 out
+  config  drivable — all state lives in control ports
+          its atom input carries MIDI events and nothing else (atom:supports midi:MidiEvent): notes and performance messages from the track's MIDI connections, and no patch: or state: message
+```
+
+mda's JX10, DX10, EPiano and Piano are drivable for that reason. An input
+that supports anything beside MIDI (`patch:Message`, `atom:Property`,
+`time:Position`) still counts, as does one that declares nothing (x42's
+tuner): x42's MIDI delay is not drivable, its input also taking the host's
+transport. And a synth that keeps state still declares a `patch:writable` or
+`state:interface`: Calf Monosynth, whose MIDI input is optional anyway, fails
+on its `state:interface`.
+
+Drivable does not mean MIDI cannot change a synth's sound. A Program Change
+may load one of the synth's own presets, and a CC may move one of its
+settings, inside the plugin, while its control ports, and so the page's
+knobs, stay where they were. What reaches a synth is the compiler's to
+choose, and a rig's synth channels (#286) are to send it notes and
+performance messages, never a Program Change.
+
 **GxTuner is in the manifest and not offered by the Library** (#58): every
 rig with a guitar channel has it, the compiler's, on a track of its own, so
 `GET /library` marks it `addable: false` with the reason, as it does the
