@@ -823,6 +823,50 @@ def test_the_guitars_positional_fallback_is_one_of_the_starts_warnings(tmp_path,
     assert not any(w.startswith("THE AMP IS WIRED BY POSITION") for w in out["warnings"])
 
 
+def test_a_machine_with_no_guitar_port_leaves_the_shared_amp_unwired_not_wired_by_position(tmp_path, capsys):
+    """#128 part 4's review, L1a: with no port for guitar-in, Sushi's first
+    input is another role's (a vocal's, on a vocal-only rig), and the
+    positional fallback put NAM in front of it. Now it is left unwired and
+    said, as a shared amp on another role is; nothing says it was wired by
+    position."""
+    import yaml as _yaml
+
+    from rig_fixtures import FROZEN_MACHINE
+
+    _amp_patchbay_of(_two_on_guitar(), tmp_path)
+    machine = _yaml.safe_load(FROZEN_MACHINE.read_text())
+    del machine["roles"]["guitar-in"]
+    none = tmp_path / "none.yaml"
+    none.write_text(_yaml.safe_dump(machine))
+    out = amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run", base=tmp_path / "rig.qpwgraph",
+                      machine_file=none)
+    assert out["patchbay"].read_text() == (tmp_path / "rig.qpwgraph").read_text(), "no NAM put in by position"
+    [warning] = out["warnings"]
+    assert warning.startswith("THE AMP IS NOT WIRED"), warning
+    assert "none.yaml gives 'guitar-in' 0 ports" in warning and "not put in front of it by position" in warning
+    assert "input position" not in capsys.readouterr().err
+
+
+def test_the_positional_fallback_says_the_guitars_second_port_stays_dry(tmp_path):
+    """L1b: NAM has one input, so with two guitar ports only what feeds
+    Sushi's first input goes through it; the warning says the second stays
+    dry rather than leaving a stereo channel's right half to be found dry by
+    ear."""
+    import yaml as _yaml
+
+    from rig_fixtures import FROZEN_MACHINE
+
+    _amp_patchbay_of(_two_on_guitar(), tmp_path)
+    machine = _yaml.safe_load(FROZEN_MACHINE.read_text())
+    machine["roles"]["guitar-in"] = {"ports": ["Audient iD14:capture_AUX0", "Audient iD14:capture_AUX2"]}
+    two = tmp_path / "two.yaml"
+    two.write_text(_yaml.safe_dump(machine))
+    out = amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run", base=tmp_path / "rig.qpwgraph",
+                      machine_file=two)
+    [warning] = out["warnings"]
+    assert "the second port stays dry" in warning and "plays its second half without the amp" in warning
+
+
 # --- the live switch and channel amps (#128 part 4) ------------------------------
 
 def _amps_config(**entries):

@@ -8657,7 +8657,9 @@ class Agent:
     # shared amp's lock is taken for them too, so the agent's one order
     # (lifecycle, live, amp) holds. Not here yet: a model change or a restart
     # of one channel's Carla, which are the supervisor's: POST /rig/restart
-    # brings a channel amp back.
+    # brings a channel amp back. POST /channels/<name>/amp/restart starts one
+    # channel's Carla again alone, on the model it plays
+    # (`Supervisor.restart_channel_amp`); a model change is the rig file's.
 
     def _channel_amp_init(self, carla: "Callable[[int], amp_live.Carla] | None") -> None:
         # The agent's sender for a Carla on an OSC port.
@@ -8672,6 +8674,7 @@ class Agent:
     def _channel_amp_routes(self, app) -> None:
         app.router.add_get("/channels/{name}/amp", self.channel_amp_route)
         app.router.add_post("/channels/{name}/amp/parameter", self.channel_amp_parameter_route)
+        app.router.add_post("/channels/{name}/amp/restart", self.channel_amp_restart_route)
 
     def _channel_amp_for(self, state: dict[str, Any], config: Any, channel: str) -> "amp_live.AmpState | None":
         """`channel`'s amp state for the run `state` describes: the one held,
@@ -8850,6 +8853,66 @@ class Agent:
         entry = self._record(amp_live.CHANNEL_OP, {"channel": channel, "name": name, "value": sent}, previous)
         return web.json_response({"ok": True, **entry, "asked": asked,
                                   "clamped": amp_live.clamped_said(name, asked, sent)})
+
+    async def channel_amp_restart_route(self, request):
+        """`POST /channels/<name>/amp/restart`: start that channel's Carla
+        again alone, on the model it plays, with the knobs last sent
+        (`Supervisor.restart_channel_amp`), for one that exited while the
+        channel plays dry, or one that misbehaves. **That channel's sound
+        stops** while its Carla starts; the rest of the rig plays on, the
+        other channels' amps included, and nothing is logged for Undo.
+        Refused before anything is touched: 409 `busy`, `no_rig`, `no_amp`,
+        `not_held`, `model_missing`, `dry_stuck`; 404 `no_channel_amp`. One
+        that fails is 502, with what became of the channel in `reason`."""
+        from .amp import AmpError, resolve_model
+
+        channel = request.match_info["name"]
+        self._refuse_while_busy()
+        async with self._lock:
+            self.busy = "amp_restart"
+            try:
+                async with self._amp_lock:
+                    try:
+                        amp, _, _, _, _ = await self._channel_amp_now(channel, writing=False)
+                    except amp_live.AmpRefused as exc:
+                        raise self._amp_http(exc)
+                    if self.supervisor is None or not self._amp_held():
+                        raise self._amp_http(amp_live.AmpRefused(
+                            "this agent did not start the running rig (it was started with 'up --direct', or "
+                            "by an agent before this one), so it cannot restart a channel's Carla alone: "
+                            "restart the rig (POST /rig/restart)", 409, "not_held"))
+                    try:
+                        path = resolve_model(amp.model or "", self._amp_root())
+                    except AmpError as exc:
+                        raise self._amp_http(amp_live.AmpRefused(
+                            f"channel {channel}'s amp was not restarted, and the channel plays on as it is: "
+                            f"{str(exc).splitlines()[0]}", 409, "model_missing"))
+                    started = self.clock()
+                    print(f"sushi-rig agent: restarting channel {channel}'s amp alone: ITS SOUND STOPS while "
+                          "its Carla starts", file=sys.stderr, flush=True)
+                    with self._silent_while(self._restarting_rig()):
+                        result = await self.supervisor.restart_channel_amp(channel, dict(amp.values))
+                    seconds = round(self.clock() - started, 3)
+                    if result.refused:
+                        raise self._amp_http(amp_live.AmpRefused(result.reason, 409, result.code))
+                    self._playlog_call("event", "amp_restart", seconds=seconds, ok=result.ok,
+                                       problems=len(result.problems))
+                    self._playlog_call("graph_changed", "amp_restart")
+                    if not result.ok:
+                        said = f"channel {channel}'s amp was not restarted: {result.reason}"
+                        print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
+                        self._remember([request.method, request.path], said, kind="lifecycle")
+                        return web.json_response({
+                            "ok": False, "status": 502, "code": result.code, "reason": said,
+                            "restored": result.restored, "problems": list(result.problems), "seconds": seconds,
+                        }, status=502)
+                    return web.json_response({
+                        "ok": True, "channel": channel, "pid": result.pid, "problems": list(result.problems),
+                        "seconds": seconds,
+                        "message": f"channel {channel}'s amp plays {path.name} again. Its sound stopped for "
+                                   f"{seconds:g} s while its Carla started; the rest of the rig played on"})
+            finally:
+                self.busy = None
 
     async def _undo_channel_amp(self, request, skip: bool, expect: int | None = None):
         """Undo the newest change, a channel amp's parameter: back to what

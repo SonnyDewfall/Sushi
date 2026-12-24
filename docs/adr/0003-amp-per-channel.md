@@ -182,8 +182,12 @@ today's rig-level one (`plugin`, `model`, `parameters`).
     port is never wired by position: the rig starts with that amp unwired,
     and the start says `THE AMP IS NOT WIRED` with the reason. The
     guitar's role keeps its old fallback to Sushi's first input, said out
-    loud. Where the machine file gives it other than one port, the start's
-    warnings say it too, so `up` and the agent show it.
+    loud, where there is no machine file or it gives the guitar two ports
+    or more: the start's warnings say it too, so `up` and the agent show
+    it, and say that the second port stays dry, since NAM has one input.
+    A machine file that gives the guitar no port leaves the amp unwired,
+    as another role does (part 4): Sushi's first input is then another
+    role's, and NAM by position would amp it.
   - The rig-level amp's plugin, keys and knobs are checked when the rig is
     compiled, as a channel amp's are: a knob past its range, which was sent
     clamped, or a name NAM does not have, is refused (part 4). A rig amp

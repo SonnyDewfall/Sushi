@@ -634,7 +634,8 @@ WIRING_EVERY = 10.0
 AMP_PATCHBAY = "rig-amp.qpwgraph"
 
 
-def unmade_amp_links(patchbay_xml: str, names: dict[str, list[str]], listing: str) -> list[str]:
+def unmade_amp_links(patchbay_xml: str, names: dict[str, list[str]], listing: str,
+                     client: str | None = None) -> list[str]:
     """What of the amp's wiring the live graph lacks, or `[]` when the guitar
     goes into NAM and NAM goes on into Sushi. Pure.
 
@@ -644,14 +645,17 @@ def unmade_amp_links(patchbay_xml: str, names: dict[str, list[str]], listing: st
     the links into `NAM:Input` and out of `NAM:Output` are looked at: Carla
     can be running, the model loaded and the rig healthy by every other
     measure while one of them is missing and the guitar goes in dry (#246).
-    A patchbay that asks for neither is said as that (`amp.unwired_amp`)."""
-    from .amp import AMP_INPUT, AMP_OUTPUT, unwired_amp
+    A patchbay that asks for neither is said as that (`amp.unwired_amp`).
+    `client` is a channel's own amp's (#128, `NAM-<channel>`), whose ports
+    are looked at instead; None, the shared amp's."""
+    from .amp import AMP_NODE, amp_ports, unwired_amp
     from .patchbay import parse_patchbay
     from .qpwgraph import unmade_links
 
-    problems = [f"{AMP_PATCHBAY} has no link {side}" for side in unwired_amp(patchbay_xml)]
+    amp_input, amp_output = amp_ports(client or AMP_NODE)
+    problems = [f"{AMP_PATCHBAY} has no link {side}" for side in unwired_amp(patchbay_xml, client or AMP_NODE)]
     wanted = [link for link in parse_patchbay(patchbay_xml)
-              if link.in_port == AMP_INPUT or link.out_port == AMP_OUTPUT]
+              if link.in_port == amp_input or link.out_port == amp_output]
     missing: list[tuple[str, str]] = []
     for pair in unmade_links(wanted, names, listing):
         if pair not in missing:  # one port saved under each profile of a device: one link
@@ -670,7 +674,7 @@ def wiring_said(problems: list[str] | None, *, checked: bool = True, why: str | 
     return {"wired": not problems, "problems": list(problems or [])}
 
 
-def read_links(patchbay: Path) -> dict[str, Any] | None:
+def read_links(patchbay: Path, client: str | None = None) -> dict[str, Any] | None:
     """The amp's wiring as the live graph has it now: `wiring_said`'s answer,
     or None when the run has no amp patchbay to read (a run with no amp, or
     a checkout where there was none to wire it into, which `up` warned of).
@@ -691,7 +695,7 @@ def read_links(patchbay: Path) -> dict[str, Any] | None:
                                 timeout=PATCHBAY_TIMEOUT)
         if result.returncode != 0:
             raise OSError(f"pw-link -l exited {result.returncode}: {result.stderr.strip() or 'no output'}")
-        return wiring_said(unmade_amp_links(xml, names, result.stdout))
+        return wiring_said(unmade_amp_links(xml, names, result.stdout, client))
     except (OSError, ValueError, subprocess.TimeoutExpired, PatchbayError) as exc:
         return wiring_said(None, checked=False, why=f"the amp's links could not be looked at: {exc}")
 
@@ -765,7 +769,8 @@ def dry_links_gone(links: list) -> list[tuple[str, str]]:
     return [(source, sink) for source, sink in links if (source, sink) not in listed]
 
 
-def wait_amp_links(patchbay: Path, settle: float | None = None, every: float = 0.5) -> dict[str, Any] | None:
+def wait_amp_links(patchbay: Path, settle: float | None = None, every: float = 0.5,
+                   client: str | None = None) -> dict[str, Any] | None:
     """The amp's wiring once a new Carla has had `settle` seconds (the
     patchbay's settle, `qpwgraph.PATCHBAY_SETTLE`) for qpwgraph to link it:
     `read_links`'s answer, the moment it says wired, or could not look, or
@@ -778,7 +783,7 @@ def wait_amp_links(patchbay: Path, settle: float | None = None, every: float = 0
 
     deadline = time.monotonic() + (PATCHBAY_SETTLE if settle is None else settle)
     while True:
-        said = read_links(patchbay)
+        said = read_links(patchbay, client)
         if said is None or said.get("wired") is not False or time.monotonic() >= deadline:
             return said
         time.sleep(every)
