@@ -275,8 +275,14 @@ def test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothin
     p = page.page
     expect(meters(p).locator(".desk-meter")).to_have_count(5)
     expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
-    p.wait_for_timeout(1000)
-    reads = page.asked.count("/record/levels")
+    # One second by the page's own clock, from now, as on master (its
+    # MANIFEST, 9 Dec): `asked` runs from the page's load, so the reads made
+    # before the meters showed, or while this thread was behind the page,
+    # were counted too (13 to 15 under load, where 5 to 12 is the claim).
+    since = p.evaluate("() => { performance.clearResourceTimings(); return performance.now(); }")
+    p.wait_for_timeout(1300)  # the second, and the answer to a read asked at its end
+    reads = p.evaluate("""(since) => performance.getEntriesByType('resource').filter((e) =>
+        new URL(e.name).pathname === '/record/levels' && e.startTime >= since && e.startTime < since + 1000).length""", since)
     assert 5 <= reads <= 12, f"about ten reads a second while shown, {reads}"
     meter = playing.recorder.core._take.session._recorder.meter
     assert meter.armed()
