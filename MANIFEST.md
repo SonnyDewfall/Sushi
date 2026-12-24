@@ -12474,3 +12474,36 @@ probe, is accepted, and a profile's `instrument.midi_in` is now a fact,
 checked against `midi_atom_inputs`. The plugin-profile skill says how to
 profile a synth.
 No rig and no profile changed. *(2026-12-24)*
+
+**Recording groups: a spike into how Sushi 1.3.0 builds one (#400).**
+Sonny's layout puts the master on out 0-1 and three stereo recording groups
+on out 2-3, 4-5 and 6-7, any channel in any group or in none, a group's stem
+the sum of its channels. Read in Sushi's source: tracks that share an engine
+output are added, not overwritten (`_copy_audio_from_tracks`,
+`audio_engine.cpp:1190-1198`); tracks run in the config's order on one core;
+a send to a return that has already run this chunk lands a chunk later
+(`return_plugin.cpp:59-60`). So both ways of building a group sum, but
+differently: channels sharing a group's bus (option b) give their tracks'
+own outputs, which are the channels before their level, pan and mute, since
+those are the sends'; a group track (option a), a return that its channels
+send to and a send on to the master, gives the channels as the mix has
+them. **Recommended: (a)**, with the group tracks after every channel and
+the tuner and before the master, an order the compiler would own as it owns
+"the master last". The prototype is `tool/spikes/groups/groups.py`, which
+rewrites what `compile_rig` emits and leaves `compile_rig` as it was (a fast
+test holds the frozen rigs' JSON unchanged), and the measurements are slow
+tests in `tests/test_groups_spike.py`, for CI's container: (b)'s bus is the
+sum of its channels; (a)'s stem is its channels at their gains; an impulse
+through a channel and a group reaches the master, and the stem, on the
+sample it went in, as one straight to the master does, while a group placed
+before its channels or after the master is 64 samples late (the controls);
+the grouped master nulls against the same rig with no groups within 1e-6;
+the stems plus the ungrouped channels equal the mix before the limiter; and
+the whole eight-output layout loads on the dummy frontend, with Sushi's
+timings of each group track required under 1 % of a chunk. **Not yet run
+in CI** when written, so the README gives what each test requires, and the
+numbers are to be read from the job's warnings. **Untested**: the JACK
+frontend (exactly eight outputs; the dummy has ten), multicore, changing a
+channel's group while it plays (a send's destination is swapped off the
+audio thread, read from source), mute inside a group, and the laptop's CPU.
+*(2026-12-24)*
