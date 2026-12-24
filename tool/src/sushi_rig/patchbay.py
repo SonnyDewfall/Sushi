@@ -520,6 +520,7 @@ def parse_patchbay(xml: str) -> list[Link]:
 
 _NODE = "PipeWire:Interface:Node"
 _PORT = "PipeWire:Interface:Port"
+_DEVICE = "PipeWire:Interface:Device"
 
 
 def _props(obj: dict) -> dict:
@@ -537,10 +538,11 @@ def _objects(dump: str) -> list[dict]:
 
 
 def _display_name(props: dict) -> str | None:
-    # description, then nick, then name: what qpwgraph's node labels look like
-    # for the one device whose labels we have ("Audient iD14 Multichannel" reads
-    # as a description). The order is inferred from that, not read from
-    # qpwgraph's source.
+    # description, then nick, then name: qpwgraph's own order, read from
+    # `qpwgraph_registry_event_global` in its `src/qpwgraph_pipewire.cpp`
+    # (main branch, 24 Dec 2026), and matching every label the hand-made
+    # patchbay saved for a node in the capture (#62). qpwgraph's last resort,
+    # the word "node", is left out: a node with none of the three has no name.
     for key in ("node.description", "node.nick", "node.name"):
         if props.get(key):
             return props[key]
@@ -579,6 +581,28 @@ def nodes_by_id(dump: str) -> dict[int, dict]:
         if obj.get("type") == _NODE and isinstance(obj.get("id"), int):
             found[obj["id"]] = _props(obj)
     return found
+
+
+def devices_by_id(dump: str) -> dict[int, dict]:
+    """Every device's properties, keyed by its PipeWire object id: an ALSA
+    card as WirePlumber made it, with what its rules set on it (the iD14's
+    `api.alsa.soft-mixer`, #136). `nodes_by_id`'s twin, here for the reason
+    it gives."""
+    return nodes_and_devices(dump)[1]
+
+
+def nodes_and_devices(dump: str) -> tuple[dict[int, dict], dict[int, dict]]:
+    """`nodes_by_id` and `devices_by_id` from one reading of `dump`, for a
+    caller that wants both (doctor's iD14 check, looked at once a minute)."""
+    nodes: dict[int, dict] = {}
+    devices: dict[int, dict] = {}
+    for obj in _objects(dump):
+        if isinstance(obj.get("id"), int):
+            if obj.get("type") == _NODE:
+                nodes[obj["id"]] = _props(obj)
+            elif obj.get("type") == _DEVICE:
+                devices[obj["id"]] = _props(obj)
+    return nodes, devices
 
 
 def live_node_names(dump: str) -> set[str]:
