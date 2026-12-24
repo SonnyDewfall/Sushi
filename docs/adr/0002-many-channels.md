@@ -125,7 +125,7 @@ updated from them.
 
 - A rig can have as many channels as its inputs, Sushi's 32 tracks and the
   CPU allow. A synth channel uses no input.
-- New work, after #286 has merged:
+- New work, now that #286 has merged (#407, 24 Dec):
   - a `recording:` setting and the desk's recording panel;
   - `emit` allocating stems by it;
   - the take planner and `take check` accepting channels without a stem;
