@@ -85,6 +85,8 @@ curl localhost:8029/devices          # this machine's devices and ports from one
 curl localhost:8029/machine          # the machine file as data, and the hash a save sends back (#408)
 curl -X POST localhost:8029/layout/check -d '{"rig": {...}, "machine": {"roles": {"usb-mic": {"ports": ["RØDE NT-USB Mini:capture_MONO"], "mono_to_stereo": true}}}}'   # does it fit Sushi; writes nothing
 curl -X POST localhost:8029/machine -d '{"hash": "<from GET /machine>", "roles": {"guitar-in": {"ports": ["Audient iD14:capture_AUX0"], "mono_to_stereo": true, "label": "iD14 input 1", "kind": "instrument"}}}'   # the Save
+curl localhost:8029/rigs/guitar_vocal/layout                        # a rig file as data, for the set-up screen's draft (#408)
+curl -X POST localhost:8029/rigs/guitar_vocal/layout -d '{"layout": {"channels": [{"name": "guitar", "input": "guitar-in", "amp": "none"}, {"name": "vocal", "input": "vocal-in"}], "master_output": "monitor-out"}}'   # the set-up screen's rig Save
 curl localhost:8029/rigs/guitar_vocal/channels                      # a rig file's channels, as the file has them
 curl -X POST localhost:8029/rigs/new -d '{"name": "two-guitars", "channels": [{"name": "clean", "input": "guitar-in", "width": "mono"}, {"name": "dirty", "input": "guitar-in", "width": "stereo", "from": {"rig": "electric_board", "channel": "board"}}]}'
 curl -X POST localhost:8029/rigs/guitar_vocal/channels/add -d '{"name": "keys", "input": "vocal-in", "width": "stereo"}'
@@ -1656,7 +1658,20 @@ iosetup.py; design and the screens still to build in
   a rig file's data, and answers whether they fit Sushi's 8 inputs, 8
   outputs and 32 tracks, with which input and output each track takes. The
   rig is compiled and wired as `up --rig` would compile and wire it, so a
-  refusal is the compiler's own words. Writes nothing.
+  refusal is the compiler's own words. Given the rig's `name` as well, it
+  says whether that rig is the one up (`running`) and, if so, what a save
+  would restart (`restart`, the reasons a reload would restart rather than
+  apply live). Writes nothing.
+- `GET /rigs/{name}/layout` gives a rig file as data (`raw`), for the set-up
+  screen to edit as a draft, and whether it is the rig up (`running`).
+- `POST /rigs/{name}/layout {"layout": {"channels", "amp", "master_output",
+  "groups"}}` writes what the set-up screen edits of a rig: its channels'
+  order, input, amp (`"none"`, an own amp's `{model}`, or null for the
+  shared amp's or none) and recording group, the shared amp's model and
+  `input`, the master's output and the recording groups. It is a rig file
+  edit like the others: compiled and wired before it writes, comments kept,
+  refused over unsaved work on the running rig, and answered with
+  `takes_effect` and `how_reload`.
 - `POST /machine` is the Save, the only route that writes the machine file.
   It takes the same edit and the `hash`. A role's edit patches it: what it
   gives changes, null takes a key away, the rest is kept. It refuses (409,

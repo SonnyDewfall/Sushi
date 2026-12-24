@@ -86,6 +86,27 @@ interface's big knob still sets the monitor level.
 4. If both of those are right and one side is still quiet, run
    `sushi-rig doctor` and see [When something's wrong](troubleshooting.md).
 
+## Naming its sockets, and what each channel uses
+
+The desk can do this without editing a file. Open the **Rigs** tab and press
+**Set up inputs and devices…**. Two screens open over the desk:
+
+- **This machine's devices** lists what is plugged in. For each socket, pick
+  what it is in its dropdown (an instrument, a mic, an output, or **Not
+  used**), whether it is one socket or a stereo pair with the next, and give
+  it a label if you like. Press **Refresh** after plugging something in.
+- **Inputs, tracks and outputs** shows the rig picked at the top: which of
+  Sushi's 8 inputs, 32 tracks and 8 outputs each channel takes. Press a
+  channel to choose where it comes from, its amp (the shared amp, its own,
+  or **No amp**) and which recording group it records in.
+
+Each change is checked as you make it, and the line under the top row says
+what is wrong, in the rig's own words: too many channels for Sushi's
+outputs, a socket a rig still uses, or a change that would stop a rig
+starting. Nothing is written until you press **Save**, and in Play Save is
+held: press **Edit** first. If the rig is up, the line says whether it will
+pick the change up live or restart when it is next reloaded.
+
 ## Things that may surprise you
 
 - **Do not use the iD14's "DAW" routing** (the DAW mix in Audient's own mixer
