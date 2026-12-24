@@ -473,3 +473,22 @@ def test_a_saves_graph_is_read_before_its_lock_and_a_stale_hash_reads_none(root,
     status, body = call(agent, "POST", "/machine", json={"hash": "not-the-files", "roles": {"guitar-in": {"kind": "mic"}}})
     assert status == 409 and body["code"] == "stale", body
     assert seen == [] and graph["calls"] == 0
+
+
+def test_a_file_changed_between_the_check_before_the_lock_and_the_write_is_refused_stale(root, monkeypatch):
+    """#432's re-review: the hash is asked twice, before the lock and under
+    it. A hand edit landing between the two (here, while the edit is looked
+    at before the lock) is refused `stale` under the lock, and kept: the
+    concurrency test's second save is refused `busy` before it gets there."""
+    real = iosetup.graph_wanted
+    hand = LAPTOP + "# a hand edit, made while the save waited\n"
+
+    def wanted(text, edit):
+        machine_file(root).write_text(hand)
+        return real(text, edit)
+
+    monkeypatch.setattr(iosetup, "graph_wanted", wanted)
+    status, body = call(setup_agent(root), "POST", "/machine",
+                        json={"hash": iosetup.text_hash(LAPTOP), "roles": {"guitar-in": {"label": "In 1"}}})
+    assert status == 409 and body["code"] == "stale", body
+    assert machine_file(root).read_text() == hand
