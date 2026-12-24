@@ -2547,8 +2547,7 @@ playing go on untouched, and the master is not dipped.
 - **Refused**, each before anything is written: whatever the compiler
   refuses (`rig_problem`, in the compiler's words: a name the rig has, a
   fourth channel of a rig without recording groups, which has three stems'
-  room, past Sushi's 8 inputs, and its track count once that check is in
-  the compiler); **`channel_amp`** for a channel with an `amp:` of its own,
+  room, past Sushi's 8 inputs or its 32 tracks); **`channel_amp`** for a channel with an `amp:` of its own,
   until an amp per channel is built (#128 part 4); `no_rig`, `v1`,
   `changed`, `plugins_missing`, `unsaved` (unless `"discard": true`),
   `busy`, `403 cross_site`; and **`restarts`** with `why`, unless
@@ -2581,7 +2580,8 @@ The graph's link into Sushi's inputs is made before that
 (`livechannel.link_track`, `pw-link`, as the patchbay would link it at a
 start). A link the graph refuses fails the step: the switch restarts into
 the file, as it does for any step that fails, rather than play a channel
-with no input.
+with no input. An agent with no way to link the graph plans the add as a
+restart (`track_added`), asked.
 
 **A channel taken out live** (`live.remove_live_track`): its sends
 bypassed, 30 ms for the ramp, its keyboard connections, inputs and outputs

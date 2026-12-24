@@ -438,7 +438,12 @@ def test_an_add_that_fails_part_way_takes_its_track_out_again(clock):
     with pytest.raises(RuntimeError, match="Sushi refused"):
         live.add_live_track(spec(), controller=sushi)
     assert [sushi.names[t] for t in sushi.tracks] == ["stays"]
-    assert sushi.ins == {1: [(0, 0), (1, 0)], 4: []} or all(not v for k, v in sushi.ins.items() if k != 1)
+    # Taken out as a removal takes it, its sends still bypassed from before
+    # its source was connected: what was connected let go (the stand-in's
+    # delete_track refuses a connected track), then deleted whole.
+    after = sushi.done[sushi.done.index(("in", "vox2", 1, 1)) + 1:]
+    assert [r[0] for r in after] == ["in off", "out off", "out off", "delete_track"], after
+    assert sushi.ins[1] == [(0, 0), (1, 0)] and sushi.outs[1] == [(0, 2), (1, 3)], "the playing channel untouched"
 
 
 def test_an_add_whose_taking_out_fails_too_says_both(clock):

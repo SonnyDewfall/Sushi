@@ -7726,8 +7726,11 @@ class Agent:
     def _addable(self, tracks: tuple[str, ...]) -> tuple[str, ...]:
         """The tracks of `tracks` a live switch may put in (#400), as
         `_removable` decides it: all of them where the Sushi link can add a
-        track (`Live.add_track`), none where it cannot."""
-        if not tracks:
+        track (`Live.add_track`) and the agent can link the graph
+        (`channel_links`, which `serve` always gives), none where either is
+        missing, so the add is planned as the restart it would end in, and
+        asked, not tried and failed into one unasked."""
+        if not tracks or self.channel_links is None:
             return ()
         return tuple(tracks) if getattr(self.live, "add_track", None) is not None else ()
 

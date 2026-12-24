@@ -220,6 +220,23 @@ def test_an_add_past_sushis_eight_inputs_is_the_compilers_refusal(root):
     assert "vox4" not in fake.chains
 
 
+def test_an_add_past_sushis_thirty_two_tracks_is_the_compilers_refusal(root):
+    """A synth channel takes no input, so it is the tracks that hold a rig
+    of them: 28 channels, the tuner, two groups and the master are 32."""
+    with_pickup(root)
+    synths = [{"name": f"synth_{i}", "input": "midi", "device": "pickup",
+               "chain": [{"name": f"synth_{i}_jx10", "uri": JX10}]} for i in range(26)]
+    grouped_rig(root, extra=synths)
+    agent, world, fake, runner = agent_with_links(root, "grouped")
+    assert len(fake.tracks) == 32
+    before = rig_file(root, "grouped").read_bytes()
+    status, body = add(agent, {"name": "one_more", "input": "midi", "device": "pickup",
+                               "chain": [{"name": "one_more_jx10", "uri": JX10}]})
+    assert status == 409 and body["code"] == "rig_problem", body
+    assert "the rig needs 33 tracks" in body["reason"] and "Sushi holds 32" in body["reason"], body
+    assert rig_file(root, "grouped").read_bytes() == before and "one_more" not in fake.chains
+
+
 def test_a_channel_with_an_amp_of_its_own_is_refused_until_amps_per_channel(root):
     agent, world, fake, runner = agent_with_links(root)
     before = rig_file(root, "guitar_vocal").read_bytes()
@@ -253,12 +270,16 @@ def test_an_input_that_cannot_be_linked_fails_the_step_and_restarts(root):
     assert "add_track" not in ops(fake)
 
 
-def test_an_agent_with_no_way_to_link_restarts_rather_than_add_a_silent_channel(root):
+def test_an_agent_with_no_way_to_link_plans_the_add_as_a_restart_and_asks(root):
     agent, world, fake, runner = make_agent(root)
     assert agent.channel_links is None
+    before = rig_file(root, "guitar_vocal").read_bytes()
     status, body = add(agent, VOX2)
-    assert status == 200 and body["how"] == "restart", body
-    assert "no way to link the graph" in body["why"][0]["detail"]
+    assert status == 409 and body["code"] == "restarts", body
+    assert [r["code"] for r in body["why"]] == ["track_added"], "not tried live and failed into a restart"
+    assert rig_file(root, "guitar_vocal").read_bytes() == before and fake.calls == []
+    status, body = add(agent, VOX2, restart=True)
+    assert status == 200 and body["how"] == "restart" and runner.calls[0][0] == "down", body
 
 
 @pytest.mark.parametrize("body, said", [
