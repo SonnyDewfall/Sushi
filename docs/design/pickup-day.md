@@ -48,7 +48,7 @@ If ~/pickup-day-writeup.md already exists, an earlier session got part of the wa
 
 ## Rules
 - Don't change, commit, push, stash or reset anything in ~/Sushi. Spike files go in ~/midi-spike/: rig files, configs, scripts, logs, recordings. Record `git -C ~/Sushi status -sb` at the start and at the end.
-  - One exception, only if I say yes: `sushi-rig up` and the agent start rigs only from ~/Sushi/config/rigs/, so the spike's rigs go there, named pickup-day-*.yaml. Show me each file before you write it. At the end, ask whether to keep them or move them to ~/midi-spike/.
+  - One exception, already agreed: `sushi-rig up` and the agent start rigs only from ~/Sushi/config/rigs/, so the spike's rigs go there, named pickup-day-*.yaml. Show me each file before you write it. They are test rigs I'm happy to keep in the repo, so at the end list them and ask which to keep in config/rigs/ and which to move to ~/midi-spike/. Committing the ones I keep is mine to do, unless I ask you to.
   - My machine file is mine. You show me the pickup: lines to add, and I add them.
 - Start by checking the rig. Run `sushi-rig status`. If a rig is up, tell me which one, and ask before you run `sushi-rig down`. Only one Sushi runs at a time. At the end, ask whether to bring my rig back up.
 - Processes. Start everything yourself, in the background. Record each pid and stop each by its pid. Never pkill, pkill -f or killall.
