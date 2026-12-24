@@ -12726,7 +12726,9 @@ Nothing here starts a second Carla yet. *(2026-12-24)*
 - At the start, a shared amp off the guitar's role is wired only from a
   role of exactly one port. Otherwise it is left unwired, and the start
   says `THE AMP IS NOT WIRED` with the reason. The guitar's own fallback to
-  Sushi's first input is unchanged.
+  Sushi's first input is kept. Where the machine file gives guitar-in
+  other than one port, the start's warnings now say so
+  (`THE AMP IS WIRED BY POSITION`), not stderr alone.
 - Converting to an amp per channel refuses a shared amp whose knobs a
   channel's `amp:` may not have, rather than writing a file the compiler
   refuses.

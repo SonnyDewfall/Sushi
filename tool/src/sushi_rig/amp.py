@@ -1062,6 +1062,16 @@ def prepare(
         # `machine_file` is the run's, the one `base` was generated from.
         if role == GUITAR_ROLE:
             port, refused = guitar_port(Path(root), machine_file), None
+            if port is None:
+                # The positional fallback, said with the start's warnings
+                # too, not on stderr alone (#417's re-review), where the
+                # machine file gives the guitar other than one port.
+                _, why = role_port(Path(root), machine_file)
+                if why and NOT_ONE_PORT in why:
+                    warnings.append(
+                        f"THE AMP IS WIRED BY POSITION: {why}, so the amp is in front of whatever feeds "
+                        f"Sushi's first input, not the guitar's port. Give {GUITAR_ROLE} one port in the "
+                        "machine file")
         else:
             # Never by position (#128's review, H1): Sushi's first input is
             # the guitar's, and an amp meant for another role guessed onto

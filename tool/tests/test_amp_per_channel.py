@@ -765,3 +765,30 @@ def test_the_probes_leave_an_amp_none_channel_dry(tmp_path):
     dry = document["channels"][1]["name"]
     assert asked == {"amp_role": "guitar-in", "amp_dry": [dry]}
     assert _via(plan) == {document["channels"][0]["name"]}
+
+
+def test_the_guitars_positional_fallback_is_one_of_the_starts_warnings(tmp_path, capsys):
+    """#417's re-review: where the machine file gives guitar-in other than
+    one port, the fallback to Sushi's first input was said on stderr alone,
+    which neither `up`'s warnings nor the agent's answer carry. Without a
+    machine file it stays on stderr alone, as it was."""
+    import json
+
+    import yaml as _yaml
+
+    from rig_fixtures import FROZEN_MACHINE
+
+    _amp_patchbay_of(_two_on_guitar(), tmp_path)
+    machine = _yaml.safe_load(FROZEN_MACHINE.read_text())
+    machine["roles"]["guitar-in"] = {"ports": ["Audient iD14:capture_AUX0", "Audient iD14:capture_AUX2"]}
+    two = tmp_path / "two.yaml"
+    two.write_text(_yaml.safe_dump(machine))
+    out = amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run", base=tmp_path / "rig.qpwgraph",
+                      machine_file=two)
+    [warning] = out["warnings"]
+    assert warning.startswith("THE AMP IS WIRED BY POSITION: two.yaml gives 'guitar-in' 2 ports, and NAM has one input")
+    assert "input position" in capsys.readouterr().err
+    assert json.loads((tmp_path / "config.json").read_text())["_amp"]
+    out = amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run2", base=tmp_path / "rig.qpwgraph",
+                      machine_file=tmp_path / "absent.yaml")
+    assert not any(w.startswith("THE AMP IS WIRED BY POSITION") for w in out["warnings"])
