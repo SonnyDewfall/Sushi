@@ -1,0 +1,118 @@
+kind: rig
+schema_version: 1
+name: clean-delay
+description: Electric guitar — compressor, overdrive, EQ, chorus, delay, a clean room and a big hall
+meta:
+  status: stable
+  source: config/src/electric_board.yaml
+host:
+  samplerate: 48000
+amp:
+  plugin: nam
+  model: amp/models/Justin Chancellor Clean GK 2001RB.nam
+  parameters:
+    Input Lvl: 0.0
+    Output Lvl: 4.0
+    Quality: 1.0
+channels:
+- name: board
+  input: guitar-in
+  width: mono
+  strip:
+    gain: 0.833333
+    pan: 0.5
+    mute: 0.0
+  chain:
+  - name: eq
+    uri: http://distrho.sf.net/plugins/3BandEQ
+    bypassed: false
+    parameters:
+      Low: 0.379167
+      Mid: 0.67
+      High: 0.416667
+      Master: 0.5
+      Low-Mid Freq: 0.58
+      Mid-High Freq: 0.035
+  - name: compressor
+    uri: http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor
+    bypassed: false
+    parameters:
+      RATIO: 0.475
+      KNEE: 0.245
+      THRESHOLD: 0.78
+      RELEASE: 0.09
+      ATTACK: 0.002
+      BYPASS: 1
+  - name: gxzita_rev1_stereo
+    uri: http://guitarix.sourceforge.net/plugins/gx_zita_rev1_stereo#_zita_rev1_stereo
+    parameters:
+      LOW_RT60: 0.447646
+      MID_RT60: 0.337175
+      DRY_WET_MIX: 0.425
+  level: 0.0
+- name: guitar-2
+  input: guitar-in
+  width: stereo
+  chain:
+  - name: guitar-2_compressor
+    uri: http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor
+    bypassed: false
+    parameters:
+      RATIO: 0.07
+      KNEE: 0.1
+      THRESHOLD: 0.8
+      RELEASE: 0.02
+      ATTACK: 0.002
+      BYPASS: 1.0
+  - name: guitar-2_eq
+    uri: http://distrho.sf.net/plugins/3BandEQ
+    bypassed: false
+    parameters:
+      Low: 0.541667
+      Mid: 0.5625
+      High: 0.616667
+      Master: 0.5
+      Low-Mid Freq: 0.689375
+      Mid-High Freq: 0.0
+  - name: guitar-2_chorus
+    uri: http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo
+    bypassed: false
+    parameters:
+      Level: 0.91
+      Delay: 0.5
+      Depth: 0.03
+      Freq: 0.08
+      BYPASS: 1.0
+  - name: guitar-2_delay
+    uri: http://plugin.org.uk/swh-plugins/lcrDelay
+    bypassed: false
+    parameters:
+      L delay (ms): 0.161111
+      L level: 1.0
+      C delay (ms): 0.166667
+      C level: 0.5
+      R delay (ms): 0.166667
+      R level: 1.0
+      Feedback: 0.10625
+      High damp (%): 0.59375
+      Low damp (%): 0.5
+      Spread: 0.775
+      Dry/Wet level: 0.2
+  - name: guitar-2_mda_thruzero
+    uri: http://drobilla.net/plugins/mda/ThruZero
+    parameters:
+      Depth: 0.52
+      Mix: 0.7
+      Feedback: 0.59
+      Depth Mod: 0.65
+      Rate: 0.3
+master:
+  output: monitor-out
+  chain: []
+midi:
+  controller: fbv
+  controls:
+  - control: c
+    mute: guitar-2
+  - control: pedal
+    volume: guitar-2

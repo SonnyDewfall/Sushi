@@ -53,7 +53,12 @@ from sushi_rig.rigfile import LIMITER, LIMITER_SETTINGS  # noqa: E402
 
 ROOT = checkout_root()
 SUSHI = ROOT / "sushi"
-needs_sushi = pytest.mark.skipif(not SUSHI.exists(), reason="needs the Sushi binary")
+# And the rig's plugins/: every config the compiler writes has the master's
+# limiter in it, which Sushi loads from there, as it does every plugin here.
+needs_sushi = pytest.mark.skipif(
+    not SUSHI.exists() or not (ROOT / "plugins").is_dir(),
+    reason="needs the Sushi binary and the rig's plugins",
+)
 pytestmark = [pytest.mark.slow, needs_sushi]
 
 RIGS = valid_committed()
@@ -182,7 +187,7 @@ def test_a_nan_passes_and_the_master_recovers(tmp_path):
     assert db(rendered[2000:]) == pytest.approx(-20.0, abs=0.01)
 
 
-@pytest.mark.committed_rigs
+@pytest.mark.rig_setup
 @pytest.mark.parametrize("rig", RIGS, ids=lambda p: p.stem)
 def test_each_committed_rigs_master_plays_through_the_limiter_and_catches_a_hot_input(rig, tmp_path):
     config = compiled_to_render(rig)

@@ -77,7 +77,7 @@ def test_the_agents_children_and_its_holder_start_with_the_defaults(stop_signals
 
 def test_qpwgraph_starts_with_the_defaults(stop_signals_ignored, started, tmp_path, monkeypatch):
     monkeypatch.setattr(qpwgraph, "stop_existing_qpwgraph", lambda: None)  # it would pkill qpwgraph
-    proc = qpwgraph.start_qpwgraph({"command": SLEEP}, tmp_path, dict(os.environ), tmp_path, settle=0.0)
+    proc = qpwgraph.launch_qpwgraph({"command": SLEEP}, tmp_path, dict(os.environ), tmp_path)
     assert proc is not None
     started.append(proc)
     assert _ignored(proc.pid) == set()

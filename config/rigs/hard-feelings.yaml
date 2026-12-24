@@ -1,6 +1,3 @@
-# Converted from config/hard-feelings.json by `sushi-rig convert`, and checked to compile
-# back to every plugin and setting it held. Edit this file, not that one.
-
 kind: rig
 schema_version: 1
 name: hard-feelings
@@ -15,7 +12,7 @@ amp:
   model: amp/models/Neve 2.nam
   parameters:
     Input Lvl: 0.0
-    Output Lvl: 6.0
+    Output Lvl: 0.0
     Quality: 1.0
 channels:
 - name: board
@@ -100,3 +97,7 @@ channels:
 master:
   output: monitor-out
   chain: []
+  level: -4.5
+midi:
+  controller: fbv
+  controls: []
