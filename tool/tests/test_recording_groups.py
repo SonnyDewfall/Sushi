@@ -165,6 +165,10 @@ def test_the_inputs_still_hold_a_grouped_rig_to_eight():
                            "so a rig has at most 3"),
     (["a", "a"], "recording: group 'a' appears twice"),
     (["A"], "recording: group 'A' must be a name"),
+    (["-a"], "recording: group '-a' must be a name that matches"),
+    (["_a"], "recording: group '_a' must be a name that matches"),
+    (["a" * 52], f"recording: group {'a' * 52!r} is too long: its return is 'group_{'a' * 52}_return', 65 "
+                 "characters, and a name has at most 64, so a group's name has at most 51"),
     ([3], "recording: group 3 must be a name"),
     ("a", "recording: groups must be a list of names"),
 ])
@@ -175,6 +179,52 @@ def test_a_rig_names_at_most_three_groups_each_once_by_a_name(groups, said):
         entry.pop("group", None)
     problems = refused(raw)
     assert any(said in p for p in problems), problems
+
+
+def test_the_longest_group_name_makes_names_that_all_hold_the_pattern():
+    """#416's review (L3): the group's name is checked itself, and its
+    longest derived name, its return, is held to the same 64."""
+    from sushi_rig.save import NAME_PATTERN
+
+    group = "a" * 51
+    raw = copy.deepcopy(RIG)
+    raw["recording"] = {"groups": [group]}
+    for entry in raw["channels"]:
+        entry.pop("group", None)
+    raw["channels"][0]["group"] = group
+    config = compiled(raw)
+    names = [t["name"] for t in config["tracks"]] + [p["name"] for t in config["tracks"] for p in t["plugins"]]
+    assert rigfile.group_return(group) in names and len(rigfile.group_return(group)) == 64
+    assert all(NAME_PATTERN.fullmatch(n) for n in names), [n for n in names if not NAME_PATTERN.fullmatch(n)]
+
+
+def test_a_grouped_rig_is_held_to_sushis_32_tracks_with_the_arithmetic():
+    """#416's review (L1): a grouped rig has no channel outputs to count,
+    so its tracks are counted: channels, the tuner, the groups, the master.
+    Sushi 1.3.0 fails to load a config of 33 (`MAX_TRACKS`)."""
+    from sushi_rig.patchbay import GUITAR_ROLE
+
+    def synths(n: int, tuner: bool) -> dict:
+        # Synth channels, as the reviewer's 40: a channel of MIDI takes no
+        # input, so only the tracks hold such a rig.
+        channels = [{"name": f"s{i}", "input": "midi", "device": f"keys{i // 16}", "midi_channels": [i % 16],
+                     "group": "a", "chain": chain((f"s{i}_synth", MDA + "JX10"))} for i in range(n)]
+        if tuner:
+            channels[0] = {"name": "gtr", "input": GUITAR_ROLE, "width": "mono", "group": "a", "chain": []}
+        return {"kind": "rig", "schema_version": 1, "name": "many", "recording": {"groups": ["a", "b", "c"]},
+                "channels": channels, "master": {"output": "monitor-out", "chain": []}}
+
+    assert rigfile.MAX_TRACKS == 32
+    rig = parse_rig(synths(27, tuner=True))
+    assert rigfile.track_count(rig) == {"channels": 27, "tuner": 1, "groups": 3, "master": 1}
+    assert len(emit_compiled(rig, *compile_rig(rig))["tracks"]) == 32
+    problems = refused(synths(28, tuner=True))
+    assert ("the rig needs 33 tracks (28 channels + 1 for the tuner + 3 recording groups + 1 master) and "
+            "Sushi holds 32: with this tuner and these groups, a rig has at most 27 channels") in problems, problems
+    parse_rig(synths(28, tuner=False))
+    problems = refused(synths(40, tuner=False))
+    assert any(p.startswith("the rig needs 44 tracks (40 channels + 0 for the tuner + 3 recording groups")
+               for p in problems), problems
 
 
 def test_recording_is_a_mapping_of_groups_alone():
@@ -344,6 +394,66 @@ def test_the_agent_takes_no_group_track_for_a_channel():
     assert not rigfile.is_group_chain("group_a", ["group_a_return", "echo", "group_a_send"])
 
 
+def test_get_live_shows_no_group_track_as_a_channel():
+    """#416's review (M1): a group's track has a send, so the mix read it as
+    a channel and the desk drew it a strip whose fader POST /live/level
+    refuses. `mixes` skips it, and GET /live leaves it out as the tuner's."""
+    from sushi_rig.agent import mixes
+
+    tracks = {"in1_dry": ["in1_dry_send"], "tuner": ["guitar_tuner"],
+              "group_a": ["group_a_return", "group_a_send"], "master": ["master_return", "master_limiter"]}
+    processors = {"in1_dry_send": {"parameters": {"gain": 0.5}, "bypassed": False},
+                  "group_a_return": {"parameters": {}}, "group_a_send": {"parameters": {"gain": 0.8125}},
+                  "master_return": {"parameters": {}}, "master_limiter": {"parameters": {}}}
+    assert list(mixes(tracks, processors)) == ["in1_dry"]
+    reading = rigfile.without_groups({"ok": True, "tracks": tracks, "processors": processors,
+                                      "parameter_info": {name: {} for name in processors},
+                                      "mix": mixes(tracks, processors)})
+    assert list(reading["tracks"]) == ["in1_dry", "tuner", "master"]
+    assert "group_a_return" not in reading["processors"] and "group_a_send" not in reading["parameter_info"]
+    assert list(reading["mix"]) == ["in1_dry"]
+    # A track only named like one, with a plugin of its own, is a channel.
+    assert rigfile.without_groups({"tracks": {"group_a": ["echo", "group_a_send"]}})["tracks"] == {
+        "group_a": ["echo", "group_a_send"]}
+
+
+def grouped_ui_rig():
+    """The UI's fake rig with a recording group's track before the master,
+    as `compile_rig` places one: its return, then its unity send."""
+    from ui_fake import UiRig, send
+
+    rig = UiRig()
+    master = rig.chains.pop("master")
+    rig.chains["group_a"] = ["group_a_return", "group_a_send"]
+    rig.chains["master"] = master
+    rig.info.update({"group_a": {}, "group_a_return": {}, "group_a_send": send(0.0)})
+    rig.bypassed.update({"group_a_return": False, "group_a_send": False})
+    rig.classes.update({"group_a_return": {"uri": None, "uid": rigfile.RETURN_UID, "type": "internal"},
+                        "group_a_send": {"uri": None, "uid": rigfile.SEND_UID, "type": "internal"}})
+    return rig
+
+
+def test_live_and_live_plugins_leave_the_group_tracks_out():
+    """GET /live and GET /live/plugins against an agent whose rig has a
+    group's track: neither lists it, its return or its send, so the desk's
+    mixer and the rack have no strip for it."""
+    pytest.importorskip("aiohttp")
+    from test_ui import call, ui_agent
+
+    status, _, body = call(ui_agent(live=grouped_ui_rig()), "GET", "/live")
+    assert status == 200, body
+    answer = json.loads(body)
+    assert list(answer["tracks"]) == ["board", "vocal", "master"]
+    assert not {"group_a_return", "group_a_send"} & (set(answer["processors"]) | set(answer["parameter_info"]))
+    assert sorted(answer["mix"]) == ["board", "vocal"]
+    status, _, body = call(ui_agent(live=grouped_ui_rig()), "GET", "/live/plugins")
+    assert status == 200, body
+    processors = json.loads(body)["processors"]
+    assert not {"group_a_return", "group_a_send"} & set(processors)
+    assert {n: p["role"] for n, p in processors.items() if p["role"]} == {
+        "board_send": "send", "vocal_send": "send", "master_return": "return", "master_limiter": "limiter"}
+
+
 # --------------------------------------------------------------------------- #
 # The take planner
 # --------------------------------------------------------------------------- #
@@ -450,6 +560,29 @@ def test_a_take_is_refused_a_stem_of_an_empty_group_or_of_a_channel(tmp_path):
     with pytest.raises(take_module.TakeError) as caught:
         take_of(tmp_path, RIG, stems)
     assert any("in2_dry.wav is the own output of channel 'in2_dry'" in p for p in caught.value.problems)
+
+
+def test_a_grouped_take_without_a_groups_stem_is_refused_and_fails_its_check(tmp_path):
+    """#416's review (M2): the reviewer recorded the test rig without
+    group_b's stem and `take check` said nothing. A group with a channel in
+    it must have its stem, or what that channel played is in the master alone."""
+    stems = [s for s in grouped_stems(RIG) if s.channel != "group_b"]
+    with pytest.raises(take_module.TakeError) as caught:
+        take_of(tmp_path, RIG, stems)
+    said = "group_b.wav is not in the take, and in2_nam is in that group: what it played is in no stem but the master"
+    assert said in caught.value.problems, caught.value.problems
+    # A folder that has it missing all the same (written before the check,
+    # or by hand) fails `take check`.
+    finished, _ = take_of(tmp_path, RIG)
+    path = tmp_path / "grouped-take" / take_module.TAKE_FILE
+    meta = yaml.safe_load(path.read_text())
+    meta["stems"] = [s for s in meta["stems"] if not str(s.get("file", s)).startswith("group_b")]
+    path.write_text(yaml.safe_dump(meta, sort_keys=False))
+    (tmp_path / "grouped-take" / "group_b.wav").unlink()
+    problems = take_module.check_take(take_module.load_take(tmp_path / "grouped-take"))
+    assert said in problems, problems
+    assert take_module.check_groups(grouped_stems(RIG), take_module.recorded_groups(
+        yaml.safe_dump(RIG, sort_keys=False))) == []
 
 
 def test_take_check_holds_the_groups_to_the_rig_in_the_folder(tmp_path):

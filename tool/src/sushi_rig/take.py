@@ -522,13 +522,23 @@ def check_groups(stems: Sequence[Stem], groups: dict[str, list[str]] | None) -> 
     """A take of a rig with recording groups (#400) records the master and
     each group with a channel in it, and no channel's own output, which such a
     rig does not have: a stem of one is the compiler's assumption from before
-    groups, and a stem of an empty group is silence under a name. `groups` is
-    `recorded_groups`'s answer; None checks nothing."""
+    groups, and a stem of an empty group is silence under a name. Each group
+    with a channel in it must have its stem: without it, what those channels
+    played is in the master alone. `groups` is `recorded_groups`'s answer;
+    None checks nothing."""
     from .rigfile import GROUP_PREFIX, MASTER
 
     if groups is None:
         return []
     problems = []
+    recorded = {stem.channel for stem in stems if stem.tap == PROCESSED}
+    for group, channels in groups.items():
+        if group not in recorded:
+            problems.append(
+                f"{stem_filename(group, PROCESSED)} is not in the take, and {_listed(list(channels))} "
+                f"{'is' if len(channels) == 1 else 'are'} in that group: what {'it' if len(channels) == 1 else 'they'} "
+                f"played is in no stem but the master"
+            )
     for stem in stems:
         if stem.tap != PROCESSED or stem.channel == MASTER or stem.channel in groups:
             continue
