@@ -828,6 +828,8 @@ def machine_hint(machine: Any, raw: Any, machine_name: str) -> str | None:
     channels = raw.get("channels") if isinstance(raw, dict) else None
     for entry in channels if isinstance(channels, list) else []:
         role = entry.get("input") if isinstance(entry, dict) else None
+        if role == "midi":
+            continue  # a synth channel (#286) plays from an instrument, not a role
         if isinstance(role, str) and role and role not in known:
             uses.setdefault(role, set()).add(entry.get("width") if entry.get("width") in ("mono", "stereo") else "mono")
     master = raw.get("master") if isinstance(raw, dict) else None

@@ -486,3 +486,23 @@ def test_a_save_and_a_take_keep_the_shared_amps_input():
     out = amp.write_amp(copy.deepcopy(config), "amp/models/Other.nam", {"Input Lvl": 1.0})
     assert out["_amp"]["input"] == "vocal-in" and out["_amp"]["model"] == "amp/models/Other.nam"
     assert "input" not in amp.write_amp({}, "m.nam", {})["_amp"]
+
+
+# --- synth channels (#286) ---------------------------------------------------------
+
+@pytest.mark.parametrize("value", [{"model": "amp/models/Neve 1.nam"}, "none"])
+def test_a_synth_channel_takes_no_amp(value):
+    from rig_fixtures import FROZEN_SYNTH_RIG
+
+    document = raw(FROZEN_SYNTH_RIG)
+    synth = next(c for c in document["channels"] if c.get("input") == "midi")
+    synth["amp"] = value
+    said = problems_of(document)
+    assert len(said) == 1, said
+    assert f"channel {synth['name']!r}" in said[0] and "an amp: only on an audio channel" in said[0]
+
+
+def test_the_shared_amp_cannot_sit_on_midi():
+    document = _shared_on_input_2()
+    document["amp"]["input"] = "midi"
+    assert any("amp: input must be an audio role" in p for p in problems_of(document))
