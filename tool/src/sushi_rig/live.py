@@ -34,7 +34,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
-from . import stereo
+from . import elkpy_seam, stereo
 from .spec import PROBE_TRACK
 
 DEFAULT_GRPC_ADDRESS = "localhost:51051"
@@ -162,7 +162,7 @@ def _controller(address: str):
     # ever confirmed by its notice (#241).
     controller = sc.SushiController(address, auto_update_async_command_responses=True)
     # Before any command is sent on it, so no response is registered yet.
-    controller.command_responses = Confirmations()
+    elkpy_seam.keep_responses(controller, Confirmations())
     return controller
 
 
@@ -291,17 +291,17 @@ def close_controller(controller) -> None:
     So: elkpy's close, then wait (briefly) for the notification thread, cancel
     and finish what is left on its loop, close the loop, and break the cycle.
     A thread that will not stop in time is left, and its loop with it, rather
-    than closed from under it. Reads elkpy's private attributes: checked
-    against 1.3.0 only, and `test_live_close.py` says so.
+    than closed from under it. What it needs of elkpy's private attributes is
+    `elkpy_seam`'s, checked against the installed elkpy by
+    `test_elkpy_seam.py` (#214).
     """
     import asyncio
 
     controller.close()
-    notifications = getattr(controller, "notifications", None)
-    thread = getattr(notifications, "notification_thread", None)
-    loop = getattr(notifications, "loop", None)
-    if notifications is None or getattr(notifications, "_async", True) or thread is None or loop is None:
+    found = elkpy_seam.notification_loop(controller)
+    if found is None:
         return
+    thread, loop = found
     thread.join(timeout=CLOSE_TIMEOUT)
     if thread.is_alive():
         return
@@ -312,12 +312,7 @@ def close_controller(controller) -> None:
         loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
     loop.run_until_complete(loop.shutdown_asyncgens())
     loop.close()
-    # elkpy's __del__ calls close() again, which would now find the loop
-    # closed and raise: leave it nothing to do.
-    notifications.tasks, notifications._async, notifications._parent = [], True, None
-    for sub in list(vars(controller).values()):
-        if sub is not notifications and hasattr(sub, "_parent") and hasattr(sub, "__dict__"):
-            sub.__dict__.clear()
+    elkpy_seam.disarm(controller)
 
 
 # How long `close_controller` waits for elkpy's notification thread to stop.
@@ -1982,8 +1977,9 @@ ELKPY_CHATTER = (
 # true at all, so said once it is said.
 ELKPY_ONCE = ("ELKPY: API version mismatch!",)
 
-# The elkpy modules that call print(); each gets `elkpy_print` as its `print`.
-ELKPY_PRINTING = ("grpc_gen", "sushicontroller", "notificationcontroller", "sushierrors", "sushi_info_types")
+# The elkpy modules that call print(); each gets `elkpy_print` as its `print`
+# (`elkpy_seam.PRINTING`, which says why it is there).
+ELKPY_PRINTING = elkpy_seam.PRINTING
 
 
 def elkpy_line(text: str, said: set[str]) -> str | None:
@@ -2044,16 +2040,13 @@ def quiet_elkpy() -> list[str]:
     customisation of elkpy here, recorded with what it works around).
     """
     global _quieted
-    import importlib
-
     with _quiet_lock:
         if _quieted is not None:
             return list(_quieted)
         patched, missed = [], []
         for name in ELKPY_PRINTING:
             try:
-                module = importlib.import_module(f"elkpy.{name}")
-                module.print = elkpy_print  # type: ignore[attr-defined]
+                elkpy_seam.set_print(name, elkpy_print)
             except Exception as exc:  # noqa: BLE001 -- said below, never raised
                 missed.append(f"elkpy.{name} ({type(exc).__name__}: {exc})")
             else:
