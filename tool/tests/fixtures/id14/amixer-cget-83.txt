@@ -1,0 +1,4 @@
+numid=8,iface=MIXER,name='Speaker Playback Volume'
+  ; type=INTEGER,access=rw---R--,values=4,min=0,max=127,step=0
+  : values=83,83,83,83
+  | dBminmax-min=-127.00dB,max=0.00dB
