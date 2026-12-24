@@ -158,6 +158,28 @@ def test_a_file_that_is_what_plays_is_a_reload_that_says_so_and_does_nothing(roo
     assert call(agent, "GET", "/undo")[1]["next"] is None, "nothing to undo"
 
 
+def test_a_visualiser_look_edited_alone_is_reloaded_live_and_shows(root):
+    """#375's review: the switch's plan leaves the look out (it is no sound),
+    so a file whose only edit was `visualiser:` "played as" the running
+    config, and Reload said there was nothing to reload while /health kept
+    the old look. It is file-changed, reloads live with no restart, and the
+    running config, and so /health, has it."""
+    from sushi_rig import rigfile
+
+    agent, world, fake, runner = make_agent(root)
+    path = rig_file(root, "guitar_vocal")
+    assert "visualiser" not in call(agent, "GET", "/health")[1]["rig"]
+    path.write_text(path.read_text() + "visualiser:\n  looks: [Tide, Aurora]\n")
+    said = looked(agent)
+    assert said["changed"] is True and said["how"] == "live", said
+    status, body = reload(agent, restart=False)
+    assert status == 200 and body["how"] == "live", body
+    assert runner.calls == [], "nothing was restarted"
+    assert world.configs[world.state["config"]][rigfile.VISUALISER] == {"looks": ["Tide", "Aurora"]}
+    assert call(agent, "GET", "/health")[1]["rig"]["visualiser"] == {"looks": ["Tide", "Aurora"]}
+    assert looked(agent)["changed"] is False, "the file is what plays again"
+
+
 def test_a_comment_changed_by_hand_is_not_file_changed(root):
     agent, world, fake, runner = make_agent(root)
     path = rig_file(root, "guitar_vocal")

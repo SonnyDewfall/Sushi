@@ -1,0 +1,41 @@
+schema_version: 2
+config: reverse-reverb.guitar
+stimulus: log_sweep 20-20000Hz 5s -20dBFS 2ch
+sample_rate: 48000
+frames: 240000
+measured:
+  peak_dbfs: -20.0
+  rms_dbfs: -23.0103
+  channel_rms_dbfs:
+  - -23.0103
+  - -23.0103
+  delay_samples: 0
+  bands:
+  - low_hz: 20.0
+    high_hz: 80.0
+    level_dbfs: -41.57
+  - low_hz: 80.0
+    high_hz: 250.0
+    level_dbfs: -30.7925
+  - low_hz: 250.0
+    high_hz: 800.0
+    level_dbfs: -26.8887
+  - low_hz: 800.0
+    high_hz: 2500.0
+    level_dbfs: -27.875
+  - low_hz: 2500.0
+    high_hz: 8000.0
+    level_dbfs: -33.8821
+  - low_hz: 8000.0
+    high_hz: 20000.0
+    level_dbfs: -50.0786
+tolerance:
+  band_db: 0.0001
+  level_db: 0.0001
+  delay_samples: 0
+  note: 'measured: two renders of this config were identical to the 0.0001 dB this
+    file is written at'
+made_from:
+  rig: reverse-reverb.yaml
+  hash: 0fa64f9fa2f7b2db1af78864912de025261f5167d27c1644de23a723dcc8a45f
+  hash_rule: 2

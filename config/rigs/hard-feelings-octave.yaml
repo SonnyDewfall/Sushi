@@ -1,0 +1,173 @@
+# Made on the web UI's New rig screen, 2026-11-22: its channels, and a master
+# that the channels' sends mix into. Not committed by sushi-rig: that is yours.
+# guitar-main: its chain and level copied from config/rigs/hard-feelings.yaml's board.
+# guitar-octave: its chain and level copied from config/rigs/string-machine.yaml's octave.
+
+kind: rig
+schema_version: 1
+name: hard-feelings-octave
+amp:
+  plugin: nam
+  model: amp/models/Neve 2.nam
+  parameters:
+    Input Lvl: 0.0
+    Output Lvl: 0.0
+    Quality: 1.0
+channels:
+- name: guitar-main
+  input: guitar-in
+  width: stereo
+  # Chain copied from hard-feelings / board (config/rigs/hard-feelings.yaml), 2026-11-24. Editing
+  #   that rig later changes nothing here.
+  chain:
+  - name: guitar-main_compressor
+    uri: http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor
+    bypassed: false
+    parameters:
+      RATIO: 0.07
+      KNEE: 0.1
+      THRESHOLD: 0.8
+      RELEASE: 0.02
+      ATTACK: 0.002
+      BYPASS: 1.0
+  - name: guitar-main_overdrive
+    uri: http://guitarix.sourceforge.net/plugins/gxts9#ts9sim
+    bypassed: true
+    parameters:
+      Level: 0.93
+      Tone: 0.13
+      Drive: 0.0
+      BYPASS: 1.0
+  - name: guitar-main_eq
+    uri: http://distrho.sf.net/plugins/3BandEQ
+    bypassed: false
+    parameters:
+      Low: 0.5
+      Mid: 0.56
+      High: 0.62
+      Master: 0.56
+      Low-Mid Freq: 0.48
+      Mid-High Freq: 0.06
+  - name: guitar-main_chorus
+    uri: http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo
+    bypassed: false
+    parameters:
+      Level: 0.91
+      Delay: 0.5
+      Depth: 0.03
+      Freq: 0.08
+      BYPASS: 1.0
+  - name: guitar-main_delay
+    uri: http://plugin.org.uk/swh-plugins/lcrDelay
+    bypassed: true
+    parameters:
+      L delay (ms): 0.25
+      L level: 0.5
+      C delay (ms): 0.25
+      C level: 0.5
+      R delay (ms): 0.25
+      R level: 0.5
+      Feedback: 0.5
+      High damp (%): 0.5
+      Low damp (%): 0.5
+      Spread: 0.5
+      Dry/Wet level: 0.0
+  - name: guitar-main_room
+    uri: urn:ardour:a-reverb
+    bypassed: false
+    parameters:
+      Blend: 0.15
+      Room Size: 0.41
+      Enable: 1.0
+  - name: guitar-main_hall
+    uri: http://distrho.sf.net/plugins/MaGigaverb
+    bypassed: true
+    parameters:
+      damping: 0.12
+      revtime: 0.01
+      roomsize: 0.29
+      spread: 0.0
+      bandwidth: 0.12
+      tail: 0.08
+      dry: 0.92
+      early: 0.16
+  level: -8.0
+- name: guitar-octave
+  input: guitar-in
+  width: stereo
+  level: 0.0
+  # From channel preset string-octave (config/channels/string-octave.yaml), 2026-11-22: its chain
+  #   and level were copied, so editing the preset later changes nothing here.
+  chain:
+  - name: guitar-octave_octave_compressor
+    uri: http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor
+    bypassed: false
+    parameters:
+      RATIO: 0.157895
+      KNEE: 0.15
+      THRESHOLD: 0.622642
+      RELEASE: 0.03
+      ATTACK: 0.005
+      BYPASS: 1.0
+  - name: guitar-octave_octave_up
+    uri: http://breakfastquay.com/rdf/lv2-rubberband#livemono
+    bypassed: false
+    parameters:
+      Cents: 0.5
+      Semitones: 0.5
+      Octaves: 0.75
+      Formant Preserving: 0.0
+      Wet-Dry Mix: 0.0
+  - name: guitar-octave_octave_swell
+    uri: http://hippie.lt/lv2/gate
+    bypassed: true
+    parameters:
+      Switch: 1.0
+      Threshold: 0.304878
+      Attack: 1.0
+      Hold: 0.015025
+      Decay: 0.098874
+      Range: 0.0
+  - name: guitar-octave_octave_ensemble
+    uri: http://jpcima.sdf1.org/lv2/string-machine-chorus
+    bypassed: false
+    parameters:
+      Enabled: 1.0
+      Chorus global depth: 1.0
+      Chorus rate 1: 0.472433
+      Chorus depth 1: 0.3071
+      Chorus rate 2: 0.4725
+      Chorus depth 2: 0.9055
+      Chorus model: 1.0
+      Wet gain: 0.7125
+      Dry gain: 0.0
+  - name: guitar-octave_octave_hall
+    uri: http://guitarix.sourceforge.net/plugins/gx_zita_rev1_stereo#_zita_rev1_stereo
+    bypassed: false
+    parameters:
+      LEVEL: 0.9375
+      EQ2_FREQ: 0.136179
+      EQ1_LEVEL: 0.5
+      EQ1_FREQ: 0.111789
+      IN_DELAY: 0.25
+      LOW_RT60: 0.571429
+      LF_X: 0.157895
+      HF_DAMPING: 0.20436
+      MID_RT60: 0.571429
+      DRY_WET_MIX: 0.35
+      EQ2_LEVEL: 0.5
+  - name: l_c_r_delay
+    uri: http://plugin.org.uk/swh-plugins/lcrDelay
+    parameters:
+      L delay (ms): 0.148148
+      C delay (ms): 0.148148
+      R delay (ms): 0.148148
+      Dry/Wet level: 0.5
+master:
+  output: monitor-out
+  chain: []
+midi:
+  controller: fbv
+  controls:
+  - control: pedal
+    volume: guitar-octave

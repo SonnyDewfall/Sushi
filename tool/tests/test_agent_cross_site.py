@@ -250,8 +250,11 @@ def test_a_rebound_page_can_read_nothing(path, kind):
 
 @pytest.mark.parametrize("name", ["127.0.0.1", "localhost", f"{HOSTNAME}.local", "192.168.1.20", "[::1]"])
 @pytest.mark.parametrize("kind", GETS, ids=GETS.keys())
-def test_the_agents_own_page_loads_and_reads_by_any_name_it_answers_to(name, kind):
-    served, _ = agent()
+def test_the_agents_own_page_loads_and_reads_by_any_name_it_answers_to(name, kind, tmp_path):
+    # A checkout of its own, with no machines/: /machine/roles would read the
+    # checkout's machines/<this host>.yaml, which is the machine's set-up
+    # (rig_fixtures.py) and is there on the rig's own laptop.
+    served, _ = agent(root=tmp_path)
     for path in ("/", "/ui/app.js", "/health", "/rig", "/help/", "/help/recording",
                  "/ui/screensaver.js", "/ui/visualiser.js", "/ui/visualiser-presets.js",
                  "/ui/vendor/butterchurn-2.6.7/butterchurn.min.js", "/machine/roles"):
@@ -467,6 +470,7 @@ GET_ROUTES = {
     "/setlists", "/setlists/x",  # the setlists and one's songs (#224): read config/setlists/, config/rigs/ and the
                                  # state file, and write nothing
     "/tuner",  # the guitar's tuner (#58): reads its FREQ on the reader's own connection for a lease; sets nothing
+    "/plugin-presets",  # plugin presets (#370): reads and parses config/presets/*.yaml; asks Sushi nothing, writes nothing
 }
 
 
