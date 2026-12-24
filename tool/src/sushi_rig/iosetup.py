@@ -17,10 +17,12 @@ routes; everything they decide is here, and pure but for `rig_files`,
   kept, a key given None is taken away. The edit is applied to the file as
   it is, checked as `machine check` checks a file, and refused when it
   takes away a role a rig of config/rigs/ still uses, or rewires one (its
-  ports, `mono_to_stereo` or `kind`) so that a rig naming it would no
-  longer compile and wire (`rigs_broken`, the compiler's words), or while a
-  rig that will not read might name it. With a graph, a kind its ports'
-  direction contradicts is refused too (`kind_problems`). It is written
+  ports, `mono_to_stereo` or `kind`) so that a rig naming it, which came
+  up before, would no longer compile and wire (`rigs_broken`, the
+  compiler's words), or while a rig that will not read might name it.
+  With a graph, a kind its ports' direction contradicts is refused too
+  (`kind_problems`), the graph read only for a kind or its ports changed
+  (`kind_roles`). What was not checked is a warning. It is written
   through `yamlmerge.merged`, so every comment and every key the screen
   does not know stays as it was. Nothing here writes: the route writes,
   and only on the user's Save.
@@ -42,7 +44,7 @@ import copy
 import hashlib
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import devices as devices_module
 from .machine import ROLE_KINDS, MachineError, MachineSpec
@@ -428,10 +430,13 @@ def rig_files(root: Path) -> tuple[dict[str, Any], list[str]]:
 
 
 def _strings(value: Any) -> set[str]:
+    """Every string in `value`: its values, and its mappings' keys (a role
+    can be named as a key, `{guitar-in: ...}`, as well as a value)."""
     if isinstance(value, str):
         return {value}
     if isinstance(value, dict):
-        return set().union(*(_strings(v) for v in value.values())) if value else set()
+        keys = {k for k in value if isinstance(k, str)}
+        return keys.union(*(_strings(v) for v in value.values())) if value else set()
     if isinstance(value, list):
         return set().union(*(_strings(v) for v in value)) if value else set()
     return set()
@@ -439,9 +444,10 @@ def _strings(value: Any) -> set[str]:
 
 def rigs_naming(rigs: dict[str, Any], roles: list[str]) -> dict[str, list[str]]:
     """role -> the rigs (of `rig_files`) that name it, for each of `roles`
-    a rig names. Anywhere in its data: a channel's `input`, the master's
-    `output`, the shared amp's `input`, and whatever names a role next,
-    so a key added to rig files is not a way round the check."""
+    a rig names. Anywhere in its data, as a value or a mapping's key: a
+    channel's `input`, the master's `output`, the shared amp's `input`, and
+    whatever names a role next, so a key added to rig files is not a way
+    round the check."""
     out: dict[str, list[str]] = {}
     for name, raw in rigs.items():
         named = _strings(raw)
@@ -452,63 +458,113 @@ def rigs_naming(rigs: dict[str, Any], roles: list[str]) -> dict[str, list[str]]:
 
 
 def rigs_broken(rigs: dict[str, Any], names: list[str], machine_text: str, root: Path,
-                scratch: Path) -> list[str]:
-    """Each of the rigs `names` compiled and wired against a machine file
-    holding `machine_text` (`rig.compile_rig_draft`, as `up` would): one
-    line for each that would not come up, naming it, in the compiler's
-    words (#418 review, H1: a role made stereo saved, and two rigs could no
-    longer start). The text is written to `scratch`, never machines/."""
+                scratch: Path, before_text: str | None = None) -> tuple[list[str], list[str]]:
+    """`(broken, already)`: each of the rigs `names` compiled and wired
+    against a machine file holding `machine_text` (`rig.compile_rig_draft`,
+    as `up` would). `broken`, one line for each the edit stops coming up,
+    naming it, in the compiler's words (#418 review, H1: a role made stereo
+    saved, and two rigs could no longer start). A rig that fails after is
+    compiled against `before_text` too, the file as it is: if it fails
+    there as well (a plugin missing from plugin-ports.txt, a device this
+    machine lacks), the edit did not break it, and it is in `already`, a
+    warning, not a refusal (#418 review, L1). Without `before_text`, every
+    failure is the edit's. The texts are written to `scratch`, never
+    machines/."""
     from .rig import RigError, compile_rig_draft
 
-    machine_file = Path(scratch) / "machine-edited.yaml"
-    machine_file.write_text(machine_text)
-    out = []
+    def fails(raw: dict[str, Any], machine_file: Path) -> str | None:
+        try:
+            compile_rig_draft(raw, root, machine_file)
+        except RigError as exc:
+            return " ".join(str(exc).split())
+        return None
+
+    after_file = Path(scratch) / "machine-edited.yaml"
+    after_file.write_text(machine_text)
+    before_file = None
+    broken: list[str] = []
+    already: list[str] = []
     for name in names:
         raw = rigs[name]
         if not isinstance(raw.get("name"), str):
             raw = {**raw, "name": name}
-        try:
-            compile_rig_draft(raw, root, machine_file)
-        except RigError as exc:
-            out.append(f"{name} would not come up: " + " ".join(str(exc).split()))
-    return out
+        why = fails(raw, after_file)
+        if why is None:
+            continue
+        if before_text is not None:
+            if before_file is None:
+                before_file = Path(scratch) / "machine-as-is.yaml"
+                before_file.write_text(before_text)
+            if fails(raw, before_file) is not None:
+                already.append(f"{name} does not come up on this machine as it is, with or without this "
+                               f"change, so it was not checked: {why}")
+                continue
+        broken.append(f"{name} would not come up: {why}")
+    return broken, already
 
 
-def kind_problems(roles: Any, keys: list[str], directions: dict[str, str] | None) -> list[str]:
-    """For each role of `keys` with a `kind` written: whether its ports, as
-    the graph has them (`directions`: alias -> "out" for a port that sends,
-    a capture, and "in" for one that takes, a playback), go the way the kind
-    says. None without a graph: nothing to check, and nothing refused (#418
-    review, M1: an output kind on a capture was saved)."""
-    if directions is None or not isinstance(roles, dict):
-        return []
-    problems = []
+def kind_roles(before: Any, after: Any) -> list[str]:
+    """The roles of `after` with a `kind` written whose kind or ports the
+    edit changes (or that it adds): the only ones whose kind the graph is
+    read to check (#418 review, L3: a pw-dump ran for any edit giving
+    `ports` or `kind`, changed or not)."""
+    before = before if isinstance(before, dict) else {}
+    after = after if isinstance(after, dict) else {}
+
+    def wiring(entry: Any) -> Any:
+        whole = _wiring(entry)
+        return None if whole is None else (whole[0], whole[2])
+
+    return [k for k, v in after.items()
+            if isinstance(v, dict) and v.get("kind") in ROLE_KINDS and wiring(before.get(k)) != wiring(v)]
+
+
+def kind_problems(roles: Any, keys: list[str],
+                  directions: dict[str, str] | None) -> tuple[list[str], list[str]]:
+    """`(problems, warnings)` for each role of `keys` with a `kind`
+    written: whether its ports, as the graph has them (`directions`: alias
+    -> "out" for a port that sends, a capture, and "in" for one that takes,
+    a playback), go the way the kind says (#418 review, M1: an output kind
+    on a capture was saved). Without a graph, or with none of a role's
+    ports plugged in, nothing is refused, and a warning says the kind was
+    not checked (#418 review, L2)."""
+    if not isinstance(roles, dict) or not keys:
+        return [], []
+    if directions is None:
+        return [], [f"{key}'s kind was not checked: there is no graph to read" for key in keys]
+    problems, warnings = [], []
     for key in keys:
         entry = roles.get(key)
         if not isinstance(entry, dict) or entry.get("kind") not in ROLE_KINDS:
             continue
         ports = entry.get("ports") if isinstance(entry.get("ports"), list) else []
         seen = {directions[p] for p in ports if p in directions}
-        if entry["kind"] == "output" and "out" in seen:
+        if not seen:
+            warnings.append(f"{key}'s kind was not checked: its ports are not plugged in")
+        elif entry["kind"] == "output" and "out" in seen:
             problems.append(f"{key} cannot be an output: its ports are ones the rig reads from")
         elif entry["kind"] in ("instrument", "mic") and "in" in seen:
             problems.append(f"{key} cannot be {'a mic' if entry['kind'] == 'mic' else 'an instrument'}: "
                             "its ports are ones the rig writes to")
-    return problems
+    return problems, warnings
 
 
 def machine_edit(text: str, edit: dict[str, dict[str, Any]], root: Path | None,
                  name: str = "the machine file", scratch: Path | None = None,
-                 directions: dict[str, str] | None = None) -> dict[str, Any]:
+                 graph: Callable[[], "dict[str, str] | None"] | None = None) -> dict[str, Any]:
     """An edit of the machine file whose text is `text`, checked:
-    `{"text", "data", "problems"}`, `text` the file as it would be written
-    (None when there are problems), `problems` every reason it would not:
-    the edit's own; `machine check`'s on the result; a kind the graph
-    contradicts (`kind_problems`, given `directions`); and against the rigs
+    `{"text", "data", "problems", "warnings"}`, `text` the file as it would
+    be written (None when there are problems), `problems` every reason it
+    would not: the edit's own; `machine check`'s on the result; a kind the
+    graph contradicts (`kind_problems`; `graph()` gives the graph's port
+    directions, or None without one, and is called only when a role with a
+    kind has its kind or ports changed, `kind_roles`); and against the rigs
     of `root`'s config/rigs/ (None: no rigs), read only when the edit takes
     a role away or rewires one: a role taken away that a rig names, a rig
-    that would no longer come up (`rigs_broken`, compiled in `scratch`), and
-    a rig that will not read, whose roles are not known."""
+    the edit would stop coming up (`rigs_broken`, compiled in `scratch`),
+    and a rig that will not read, whose roles are not known. `warnings`:
+    a kind not checked, and a rig naming a rewired role that does not come
+    up with or without the edit."""
     import tempfile
 
     import yaml
@@ -518,11 +574,12 @@ def machine_edit(text: str, edit: dict[str, dict[str, Any]], root: Path | None,
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
-        return {"text": None, "data": None, "problems": [f"{name} is not valid YAML: {exc}"]}
+        return {"text": None, "data": None, "problems": [f"{name} is not valid YAML: {exc}"], "warnings": []}
     if not isinstance(data, dict):
-        return {"text": None, "data": None, "problems": [f"{name} is not a mapping"]}
+        return {"text": None, "data": None, "problems": [f"{name} is not a mapping"], "warnings": []}
     after, problems = edited(data, edit)
     gone, rewired = roles_touched(data.get("roles"), after.get("roles"))
+    warnings: list[str] = []
     rigs: dict[str, Any] = {}
     naming: dict[str, list[str]] = {}
     if root is not None and (gone or rewired):
@@ -536,33 +593,39 @@ def machine_edit(text: str, edit: dict[str, dict[str, Any]], root: Path | None,
             if using:
                 problems.append(f"{key} cannot go: {', '.join(using)} {'uses' if len(using) == 1 else 'use'} it. "
                                 "Change the rig first")
-    problems += kind_problems(after.get("roles"), [k for k, v in edit["roles"].items() if v is not None], directions)
+    kinds = kind_roles(data.get("roles"), after.get("roles"))
+    if kinds:
+        refused, unchecked = kind_problems(after.get("roles"), kinds, graph() if graph is not None else None)
+        problems += refused
+        warnings += unchecked
     if problems:
-        return {"text": None, "data": after, "problems": problems}
+        return {"text": None, "data": after, "problems": problems, "warnings": warnings}
     try:
         new_text = yamlmerge.merged(text, after) if after != data else text
     except Exception as exc:  # noqa: BLE001 -- yamlmerge refuses rather than drop a comment
-        return {"text": None, "data": after,
+        return {"text": None, "data": after, "warnings": warnings,
                 "problems": [f"{name} could not be written without losing what it says: {exc}"]}
     try:
         spec = MachineSpec.from_text(new_text)
     except MachineError as exc:
-        return {"text": None, "data": after, "problems": [str(exc)]}
+        return {"text": None, "data": after, "problems": [str(exc)], "warnings": warnings}
     problems = spec.validate()
     if problems:
-        return {"text": None, "data": after, "problems": [f"{name}: {p}" for p in problems]}
+        return {"text": None, "data": after, "problems": [f"{name}: {p}" for p in problems], "warnings": warnings}
     if yaml.safe_load(new_text) != after:
-        return {"text": None, "data": after, "problems": [f"{name}: the write would not read back as the edit"]}
+        return {"text": None, "data": after, "problems": [f"{name}: the write would not read back as the edit"],
+                "warnings": warnings}
     affected = sorted({rig for key in rewired for rig in naming.get(key, [])})
     if affected:
         if scratch is None:
             with tempfile.TemporaryDirectory(prefix="sushi-rig-machine-") as folder:
-                broken = rigs_broken(rigs, affected, new_text, root, Path(folder))
+                broken, already = rigs_broken(rigs, affected, new_text, root, Path(folder), text)
         else:
-            broken = rigs_broken(rigs, affected, new_text, root, scratch)
+            broken, already = rigs_broken(rigs, affected, new_text, root, scratch, text)
+        warnings += already
         if broken:
-            return {"text": None, "data": after, "problems": broken}
-    return {"text": new_text, "data": after, "problems": []}
+            return {"text": None, "data": after, "problems": broken, "warnings": warnings}
+    return {"text": new_text, "data": after, "problems": [], "warnings": warnings}
 
 
 # --------------------------------------------------------------------------- #

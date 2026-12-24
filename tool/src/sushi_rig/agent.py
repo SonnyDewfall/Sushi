@@ -9532,16 +9532,16 @@ class Agent:
         app.router.add_post("/machine", self.machine_save_route)
 
     @staticmethod
-    def _graph_directions(edit: dict[str, Any]) -> dict[str, str] | None:
+    def _graph_directions() -> dict[str, str] | None:
         """The graph's ports and which way each goes (alias -> "out" for one
-        that sends, "in" for one that takes), for `iosetup.kind_problems`;
-        read only when the edit gives a role's kind or ports, and None when
-        there is no graph to read (offline: nothing is checked)."""
+        that sends, "in" for one that takes), for `iosetup.kind_problems`,
+        or None when there is no graph to read (offline: the kind is not
+        checked, and a warning says so). A pw-dump: `iosetup.machine_edit`
+        calls it only for a role whose kind or ports change and that has a
+        kind written (`iosetup.kind_roles`)."""
         from . import devices as devices_module
         from . import patchbay
 
-        if not any(isinstance(v, dict) and ("kind" in v or "ports" in v) for v in edit["roles"].values()):
-            return None
         try:
             found = devices_module.from_pw_dump(patchbay.read_pw_dump(), include_monitors=True)
         except Exception:  # noqa: BLE001 -- no graph, or one that will not read: nothing to check against
@@ -9644,9 +9644,9 @@ class Agent:
         def check() -> dict[str, Any]:
             with tempfile.TemporaryDirectory(prefix="sushi-rig-layout-") as scratch:
                 done = iosetup.machine_edit(text, edit, root, self._save_shown(machine_file), Path(scratch),
-                                            self._graph_directions(edit))
+                                            self._graph_directions)
                 answer: dict[str, Any] = {"machine_problems": done["problems"], "rig_problems": [],
-                                          "layout": None}
+                                          "layout": None, "warnings": done["warnings"]}
                 if rig is not None and done["text"] is not None:
                     laid = iosetup.check_layout(rig, done["text"], root, Path(scratch))
                     answer["rig_problems"], answer["layout"] = laid["refused"], laid["layout"]
@@ -9685,9 +9685,6 @@ class Agent:
             raise web.HTTPBadRequest(reason="give the hash GET /machine answered, so a file changed since "
                                             "is not overwritten")
         root = self._midi_root()
-        # Read before the lock: pw-dump is a second or so at worst, and the
-        # graph is what it is whichever save goes first.
-        directions = await asyncio.to_thread(self._graph_directions, edit)
 
         async def write(run: dict[str, Any]) -> dict[str, Any]:
             machine_file = run["machine"]
@@ -9701,14 +9698,17 @@ class Agent:
                 if iosetup.text_hash(text) != seen:
                     raise RigFileRefused(f"{shown} changed since it was read: nothing was written. Read it "
                                          "again and make the change on that", "stale")
-                done = iosetup.machine_edit(text, edit, root, shown, directions=directions)
+                # The graph is read, if at all, under the lock: only for a
+                # kind or its ports changed, which is rare, and what the
+                # edit changes is known only from the file as it is now.
+                done = iosetup.machine_edit(text, edit, root, shown, graph=self._graph_directions)
                 if done["problems"]:
                     raise RigFileRefused("nothing was written: " + "; ".join(done["problems"]), "machine",
                                          {"problems": done["problems"]})
                 changed = done["text"] != text
                 if changed:
                     write_atomically(machine_file, done["text"])
-                return {"changed": changed, "hash": iosetup.text_hash(done["text"])}
+                return {"changed": changed, "hash": iosetup.text_hash(done["text"]), "warnings": done["warnings"]}
 
             return await asyncio.to_thread(edit_file)
 

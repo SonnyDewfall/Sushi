@@ -201,9 +201,11 @@ def test_which_rigs_name_which_role_is_read_from_the_files_as_they_stand(root):
     assert iosetup.rigs_naming(rigs, ["guitar-in", "vocal-in", "monitor-out", "keys-in"]) == {
         "guitar-in": ["accustomed", "guitar_vocal"], "monitor-out": ["accustomed", "guitar_vocal"],
         "vocal-in": ["guitar_vocal"]}
-    # Anywhere in the data: the shared amp's `input`, and a key not known yet.
-    assert iosetup.rigs_naming({"r": {"amp": {"input": "keys-in"}}, "s": {"x": [{"y": "keys-in"}]}},
-                               ["keys-in"]) == {"keys-in": ["r", "s"]}
+    # Anywhere in the data: the shared amp's `input`, a key not known yet,
+    # and a mapping's key (#418 review, L4).
+    assert iosetup.rigs_naming({"r": {"amp": {"input": "keys-in"}}, "s": {"x": [{"y": "keys-in"}]},
+                                "t": {"sends": {"keys-in": {"level": 0}}}, "u": {"keys-in-2": 1}},
+                               ["keys-in"]) == {"keys-in": ["r", "s", "t"]}
     (root / "config" / "rigs" / "broken.yaml").write_text("channels: [\n")
     (root / "config" / "rigs" / "listed.yaml").write_text("- a list\n")
     assert iosetup.rig_files(root)[1] == ["broken", "listed"]
@@ -242,12 +244,15 @@ def test_a_role_rewired_so_a_rig_naming_it_would_not_come_up_is_refused_naming_t
 def test_mono_to_stereo_taken_from_a_role_a_stereo_channel_is_on_is_refused(root):
     """`mono_to_stereo` is wiring as well as ports: a stereo channel on a
     one-port role stands on it."""
+    # A rig that comes up as the machine file is: kind and schema_version
+    # included (without them it never came up, and the test passed on that).
     (root / "config" / "rigs" / "wide.yaml").write_text(yaml.safe_dump({
-        "name": "wide", "channels": [{"name": "board", "input": "guitar-in", "width": "stereo", "chain": []}],
+        "kind": "rig", "schema_version": 1, "name": "wide", "channels": [{"name": "board", "input": "guitar-in", "width": "stereo", "chain": []}],
         "master": {"output": "monitor-out"}}))
     assert iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"label": "In 1"}}), root)["problems"] == []
     done = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"mono_to_stereo": None}}), root)
     assert [p.split(" would not come up: ")[0] for p in done["problems"]] == ["wide"], done["problems"]
+    assert done["warnings"] == []
 
 
 def test_a_role_rewired_that_every_rig_naming_it_still_wires_with_is_saved(root):
@@ -266,13 +271,67 @@ def test_a_label_or_a_new_role_compiles_no_rig(root, monkeypatch):
 def test_a_kind_the_graphs_ports_contradict_is_refused_and_none_without_a_graph():
     """#418 review, M1: `guitar-in kind: output` was saved."""
     directions = {"Audient iD14:capture_AUX0": "out", "Audient iD14:playback_FL": "in", "Audient iD14:playback_FR": "in"}
-    assert iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"kind": "output"}}), None, directions=directions)[
+    graph = lambda: directions  # noqa: E731
+    assert iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"kind": "output"}}), None, graph=graph)[
         "problems"] == ["guitar-in cannot be an output: its ports are ones the rig reads from"]
-    assert iosetup.machine_edit(LAPTOP, edit({"monitor-out": {"kind": "mic"}}), None, directions=directions)[
+    assert iosetup.machine_edit(LAPTOP, edit({"monitor-out": {"kind": "mic"}}), None, graph=graph)[
         "problems"] == ["monitor-out cannot be a mic: its ports are ones the rig writes to"]
-    assert iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"kind": "instrument"}}), None,
-                                directions=directions)["problems"] == []
-    assert iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"kind": "output"}}), None)["problems"] == []
+    done = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"kind": "instrument"}}), None, graph=graph)
+    assert done["problems"] == [] and done["warnings"] == []
+
+
+def test_a_kind_not_checked_is_saved_with_a_warning_that_says_so():
+    """#418 review, L2: offline, or with the role's ports unplugged, a kind
+    change was a plain 200."""
+    offline = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"kind": "output"}}), None, graph=lambda: None)
+    assert offline["problems"] == [] and offline["warnings"] == [
+        "guitar-in's kind was not checked: there is no graph to read"]
+    unplugged = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"kind": "output"}}), None,
+                                     graph=lambda: {"Audient iD14:playback_FL": "in"})
+    assert unplugged["problems"] == [] and unplugged["warnings"] == [
+        "guitar-in's kind was not checked: its ports are not plugged in"]
+
+
+def test_the_graph_is_read_only_for_a_kind_or_its_ports_changed():
+    """#418 review, L3: a pw-dump ran for any edit that gave `ports` or
+    `kind`, changed or not. Now only for a role with a kind written whose
+    kind or ports change."""
+    asked = []
+
+    def graph():
+        asked.append(1)
+        return {}
+
+    kinded = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"kind": "instrument"}}), None, graph=graph)["text"]
+    asked.clear()
+    same = {"ports": ["Audient iD14:capture_AUX0"], "kind": "instrument", "label": "In 1"}
+    for change in ({"guitar-in": same},                                         # ports and kind given, unchanged
+                   {"vocal-in": {"ports": ["Audient iD14:capture_AUX2"]}},       # ports changed, no kind written
+                   {"guitar-in": {"mono_to_stereo": None}}):                     # neither kind nor ports
+        iosetup.machine_edit(kinded, edit(change), None, graph=graph)
+    assert asked == []
+    iosetup.machine_edit(kinded, edit({"guitar-in": {"ports": ["Audient iD14:capture_AUX2"]}}), None, graph=graph)
+    iosetup.machine_edit(LAPTOP, edit({"usb-mic": {"ports": ["RØDE NT-USB Mini:capture_MONO"], "kind": "mic"}}),
+                         None, graph=graph)
+    assert len(asked) == 2
+
+
+def test_a_rig_broken_before_the_edit_is_a_warning_not_a_refusal(root):
+    """#418 review, L1: a rig that already fails to come up (a plugin
+    missing, a device this machine lacks) blocked every rewire of a role it
+    names. Only a rig the edit breaks is refused."""
+    raw = rig("guitar_vocal")
+    raw["channels"][0]["chain"].append({"name": "gone", "uri": "urn:invented:not-a-plugin"})
+    (root / "config" / "rigs" / "guitar_vocal.yaml").write_text(yaml.safe_dump(raw))
+    done = iosetup.machine_edit(LAPTOP, edit({"vocal-in": {"ports": ["Audient iD14:capture_AUX2"]}}), root)
+    assert done["problems"] == [] and done["text"] is not None
+    assert len(done["warnings"]) == 1 and done["warnings"][0].startswith(
+        "guitar_vocal does not come up on this machine as it is, with or without this change, so it was not checked: ")
+    # One the edit breaks is still refused beside it.
+    stereo = {"monitor-out": {"ports": ["Audient iD14:playback_FL"]}}
+    done = iosetup.machine_edit(LAPTOP, edit(stereo), root)
+    assert [p.split(" would not come up: ")[0] for p in done["problems"]] == ["accustomed"]
+    assert [w.split(" does not come up")[0] for w in done["warnings"]] == ["guitar_vocal"]
 
 
 def test_a_role_edit_patches_what_it_names_and_keeps_the_rest():
@@ -346,7 +405,7 @@ def test_an_edit_of_the_wrong_shape_is_refused_before_anything_is_read(body, why
 def test_an_edit_that_changes_nothing_gives_the_file_back_as_it_was():
     data = yaml.safe_load(LAPTOP)
     done = iosetup.machine_edit(LAPTOP, edit({"guitar-in": data["roles"]["guitar-in"]}), None)
-    assert done == {"text": LAPTOP, "data": data, "problems": []}
+    assert done == {"text": LAPTOP, "data": data, "problems": [], "warnings": []}
 
 
 # --------------------------------------------------------------------------- #
