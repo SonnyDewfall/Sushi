@@ -191,8 +191,9 @@ the machine file, for the "not plugged in" rows.
 
 ## The rig file and machine file, together
 
-**Status: proposed, for review before anything is built.** One schema for
-the two screens, taking #128's amp from ADR-0003 as it stands (Proposed) and
+**Status: approved on 24 Dec; the machine file's half is built (below,
+"The API").** One schema for
+the two screens, taking #128's amp from ADR-0003 as it stands (Accepted) and
 taking #400's groups as approved on 24 Dec (being built alongside). Everything not marked new is
 today's schema, unchanged.
 
@@ -408,29 +409,61 @@ sequenceDiagram
 
 ## The API the desk would need
 
-New routes are marked **new**; the rest exist. Shapes are sketches.
+**Built** (agent.py's set-up block, iosetup.py; tests
+`tests/test_iosetup.py`, `tests/test_agent_setup.py`): the four routes
+below. **Not built**: the rig half (the routes after them), which waits for
+#128's channel amp and #400's groups to land in the compiler; until then a
+rig is written through the existing channel routes.
 
-- `GET /devices` **new**: this machine's devices from one `pw-dump`
-  snapshot (`devices.from_pw_dump`), each port with the role that names it,
-  if any, and the machine file's roles that no live port answers to
-  (not plugged in). Read only. Takes the snapshot the agent already reads
-  for `doctor`, not a second `pw-dump`, and leaves the existing `pw-dump` call sites as they are.
+- `GET /devices`: this machine's devices from one `pw-dump` snapshot
+  (`patchbay.read_pw_dump`, called as it stands; `devices.from_pw_dump`),
+  each port with `direction` ("from" a port the rig reads, "to" one it
+  writes) and `named`, the roles and controllers that name it; the
+  machine file's `roles` and `controllers`, each with `present` and its
+  label, a role with its `kind` (as written, else from its ports'
+  direction, else its name); and `warnings`: a port not plugged in, a
+  `kind` the wrong way round for its ports. Without a graph, `devices` is
+  null, `graph_error` says why and nothing is called missing. Read only.
 
   ```json
-  {"devices": [{"name": "Audient iD14", "api": "alsa", "bus": "usb", "present": true,
-                "ports": [{"alias": "Audient iD14:capture_AUX0", "direction": "out",
-                           "media": "audio", "monitor": false, "role": "guitar-in"}]}],
-   "absent": [{"role": "fbv", "ports": ["FBV Express Mk II:FBV Express Mk II MIDI 1"]}]}
+  {"devices": [{"name": "Audient iD14", "api": "alsa", "bus": "usb",
+                "ports": [{"alias": "Audient iD14:capture_AUX0", "direction": "from", "media": "audio",
+                           "monitor": false, "named": [{"role": "guitar-in", "label": "iD14 input 1"}]}]}],
+   "roles": {"guitar-in": {"label": "iD14 input 1", "kind": "instrument", "kind_written": true,
+                           "ports": ["Audient iD14:capture_AUX0"], "mono_to_stereo": true,
+                           "present": true, "missing": []}},
+   "controllers": {"fbv": {"label": "fbv", "port": "FBV Express Mk II:FBV Express Mk II MIDI 1",
+                           "type": "pedal", "present": false}},
+   "warnings": ["fbv (fbv): FBV Express Mk II:FBV Express Mk II MIDI 1 is not plugged in"],
+   "graph_error": null, "problems": []}
   ```
 
-- `GET /machine/roles` (exists): the machine file's roles for pickers, with
-  `label` and `kind` added once they exist, and the file's hash.
-- `POST /machine/check` **new**: a machine file as edited (roles and
-  controllers); returns its problems as `machine check` would, and which
-  rigs would lose a role. Writes nothing.
-- `POST /machine` **new**: the same, with the hash it was read at; writes
-  the machine file if it checks and the hash matches. Never called by tests
-  against a real machine file.
+- `GET /machine`: the machine file's `roles` and `controllers` as data,
+  its `problems` as `machine check` finds them, and `hash`, which a save
+  sends back.
+- `POST /layout/check {"machine"?: {"roles"?, "controllers"?}, "rig"?}`:
+  the machine file with that edit and, given a rig file's data, the rig on
+  it, compiled and wired as `up --rig` would (`rig.compile_rig_draft`), so
+  the screen and the compiler cannot disagree. `ok`, `refused` (every
+  reason), `machine_problems`, `rig_problems`, and `layout`: each of
+  Sushi's inputs and outputs with the tracks on it, the tracks with their
+  inputs, outputs and source role, `counts` and `limits` (8, 8, 32). The
+  32 tracks are the one check of its own: the compiler does not count
+  tracks, since no rig it takes today comes near. Writes nothing.
+- `POST /machine {"roles"?, "controllers"?, "hash"}`: the save. A role's
+  entry is the role as it is to be (`ports`, `mono_to_stereo`, `label`,
+  `kind`), or null to take it away; a controller's names only its `port`
+  or `label`. Refused (409, `problems`), nothing written: `stale` when the
+  file is not the one read; `machine` when `machine check` refuses the
+  result, a new role's key breaks the naming rule, the edit names a
+  controller the file lacks, or a role it takes away is used by a rig of
+  config/rigs/. Written through `yamlmerge.merged`, so comments and every
+  key the screen does not edit stay; a role written short stays short
+  until it says more. A running rig keeps its wiring until it next starts.
+  No test writes a machine file of machines/: they use copies.
+
+Still to build, for the rig half:
+
 - `GET /rigs/{name}/io` **new**: the three tables as the compiler
   allocates them for this rig on this machine.
 

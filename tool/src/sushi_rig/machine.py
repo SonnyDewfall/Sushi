@@ -27,8 +27,15 @@ from typing import Any
 SCHEMA_VERSION = 1
 
 _KNOWN_KEYS = ("schema_version", "interface", "roles", "controllers", "recorder")
-_ROLE_KEYS = ("ports", "mono_to_stereo")
-_CONTROLLER_KEYS = ("type", "port", "channel", "controls")
+_ROLE_KEYS = ("ports", "mono_to_stereo", "label", "kind")
+_CONTROLLER_KEYS = ("type", "port", "channel", "controls", "label")
+# What a role is, for the set-up screens' pickers (#408): what it reads from
+# (`instrument`, `mic`) or writes to (`output`). Optional; the compiler and
+# the patchbay never read it. Absent, a role reads from its name (`-in`,
+# `-out`) or from its ports' direction in the live graph.
+ROLE_KINDS = ("instrument", "mic", "output")
+# The longest label: one line on a row of the desk.
+LABEL_MAX = 40
 MIDI_MAX = 127
 
 # The device model (#191). A controller with a `type` describes each of its
@@ -125,12 +132,20 @@ class MachineSpec:
 
     @classmethod
     def load(cls, path: Path) -> "MachineSpec":
-        import yaml
-
         try:
             text = Path(path).read_text()
         except OSError as exc:
             raise MachineError(f"cannot read machine file {path}: {exc}") from exc
+        return cls.from_text(text, Path(path))
+
+    @classmethod
+    def from_text(cls, text: str, path: Path | None = None) -> "MachineSpec":
+        """A machine file's text as `load` reads it, for one not on the disk
+        yet: an edit the set-up screen checks before it saves (#408). `path`
+        names it in a message, and is its `source`."""
+        import yaml
+
+        path = "the machine file" if path is None else path
         try:
             tree = yaml.compose(text)
             raw = yaml.safe_load(text)
@@ -150,8 +165,25 @@ class MachineSpec:
             recorder=raw.get("recorder"),
             unknown_keys=[str(k) for k in raw if k not in _KNOWN_KEYS],
             duplicate_keys=_duplicate_keys(tree),
-            source=Path(path),
+            source=Path(path) if isinstance(path, Path) else None,
         )
+
+    def labels(self) -> dict[str, str]:
+        """role or controller -> what the set-up screens show for it: its
+        `label`, or its key when it has none (#408)."""
+        found: dict[str, str] = {}
+        for section in (self.roles, self.controllers):
+            for key, value in (section if isinstance(section, dict) else {}).items():
+                label = value.get("label") if isinstance(value, dict) else None
+                found[key] = label if isinstance(label, str) and label.strip() else key
+        return found
+
+    def role_kinds(self) -> dict[str, str | None]:
+        """role -> its `kind` as written, None where it has none (#408)."""
+        return {
+            role: (value.get("kind") if isinstance(value, dict) else None)
+            for role, value in (self.roles if isinstance(self.roles, dict) else {}).items()
+        }
 
     def role_ports(self) -> dict[str, list[str]]:
         """role -> its ports, whichever form each was written in.
@@ -243,6 +275,12 @@ class MachineSpec:
                             f"role {role!r}: unknown key {key!r} "
                             f"(expected {', '.join(_ROLE_KEYS)})"
                         )
+                problems += [f"role {role!r}: {p}" for p in _label_problems(value)]
+                if "kind" in value and value["kind"] not in ROLE_KINDS:
+                    problems.append(
+                        f"role {role!r}: kind must be one of {', '.join(ROLE_KINDS)} "
+                        f"(got {value['kind']!r})"
+                    )
                 ports = value.get("ports")
                 mono = value.get("mono_to_stereo", False)
                 if not isinstance(mono, bool):
@@ -340,6 +378,7 @@ class MachineSpec:
                 problems.append(f"{where}: channel must be 0 to 15 as Sushi counts it, or all (got {channel!r})")
             if "port" in spec and not isinstance(spec["port"], str):
                 problems.append(f"{where}: port must be the MIDI port's name as PipeWire lists it")
+            problems += [f"{where}: {p}" for p in _label_problems(spec)]
             controls = spec.get("controls")
             if not isinstance(controls, dict) or not controls:
                 problems.append(f"{where}: controls must be a mapping of control name to what it sends")
@@ -553,6 +592,21 @@ def rig_controller(rig: Any, machine: "MachineSpec | Path | None" = None) -> dic
 
         machine = machine_path(checkout_root())
     return controller_for(rig.midi.controller, machine)
+
+
+def _label_problems(entry: dict[str, Any]) -> list[str]:
+    """Why a role's or controller's `label` (#408) is not one, if it has one:
+    one line of text, not blank, at most `LABEL_MAX` characters."""
+    if "label" not in entry:
+        return []
+    label = entry["label"]
+    if not isinstance(label, str) or not label.strip():
+        return [f"label must be some text (got {label!r})"]
+    if "\n" in label or label != label.strip():
+        return [f"label {label!r} must be one line, with no space at either end"]
+    if len(label) > LABEL_MAX:
+        return [f"label {label!r} is {len(label)} characters; at most {LABEL_MAX} fit a row"]
+    return []
 
 
 def _port_problem(port: Any) -> str | None:

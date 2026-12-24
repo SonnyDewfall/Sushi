@@ -12496,3 +12496,21 @@ their physical ports (the iD14 as one device of two nodes, the RØDE's
 `capture_MONO`, no program's ports), on `patchbay.ports_with_nodes`, tested
 against the rig's capture. No endpoint, screen, rig or machine file changed.
 *(2026-12-24)*
+
+**The set-up screens' back end: devices, a layout check and the machine file's Save (#408).**
+*Before:* naming a new interface's ports, or the RØDE USB mic, meant
+editing the machine file by hand, and nothing could say whether a rig and
+a machine file together fit Sushi without starting it. *Now:* the agent
+answers `GET /devices` (this machine's devices and ports from one
+`pw-dump`, which role or controller names each, and what is not plugged
+in), `GET /machine`, `POST /layout/check` (an edit of the machine file and
+a rig, compiled and wired as `up --rig` would, with which of Sushi's 8
+inputs, 8 outputs and 32 tracks each track takes, refused in the
+compiler's own words), and `POST /machine`, the Save: the only thing that
+writes the machine file, keeping its comments, refusing a file changed
+since it was read and a role a rig still uses. A role may carry a `label`
+and a `kind` (instrument, mic, output) and a controller a `label`, checked
+by `machine check`. No screen yet; the channel amp and the recording groups
+are left to their own issues. Tested on copies of the frozen machine file
+and the rig's pw-dump capture; not tried on the rig.
+*(2026-12-24)*
