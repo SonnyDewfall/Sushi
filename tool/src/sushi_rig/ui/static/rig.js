@@ -702,12 +702,20 @@ export function primaryControls(panel) {
 // with its plugin, so a unit's neighbours here are the neighbours a move
 // steps past. `chain` keeps Sushi's whole chain, copies included, because
 // the agent's log records chains that way.
-// A recording group's track (#400), as rigfile.is_group_track tells one: a
-// name of the compiler's and a chain of its return and then its send.
+// A recording group's track (#400), as rigfile.is_group_chain tells one: a
+// name of the compiler's, a chain of its return and then its send, and both
+// Sushi's own by their uids in `plugins` (GET /live/plugins). By name alone
+// a channel a rig without that group called `group_x`, with a plugin called
+// `group_x_return`, would be taken for one and lose its strip (#416's
+// re-review): without the uids, no track is taken for a group's.
 export const GROUP_PREFIX = "group_";
-export function isGroupTrack(track, chain) {
-  return typeof track === "string" && track.startsWith(GROUP_PREFIX) && Array.isArray(chain)
-    && chain.length === 2 && chain[0] === track + "_return" && chain[1] === track + SEND_SUFFIX;
+export const SEND_UID = "sushi.testing.send";
+export const RETURN_UID = "sushi.testing.return";
+export function isGroupTrack(track, chain, plugins) {
+  if (!(typeof track === "string" && track.startsWith(GROUP_PREFIX) && Array.isArray(chain)
+    && chain.length === 2 && chain[0] === track + "_return" && chain[1] === track + SEND_SUFFIX)) return false;
+  const uid = (name) => (plugins && plugins[name] ? plugins[name].uid : null);
+  return uid(chain[0]) === RETURN_UID && uid(chain[1]) === SEND_UID;
 }
 
 export function rackModel(live, plugins, profiles) {
@@ -717,7 +725,7 @@ export function rackModel(live, plugins, profiles) {
   for (const [track, chain] of Object.entries((live && live.tracks) || {})) {
     // A recording group's track (#400) is the compiler's and no channel: the
     // agent leaves it out of /live, and a reading that has one gets no strip.
-    if (isGroupTrack(track, chain)) continue;
+    if (isGroupTrack(track, chain, plugins)) continue;
     const units = [];
     let send = null, ret = null, limiter = null;
     for (const name of chain) {

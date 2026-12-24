@@ -1269,15 +1269,16 @@ def channel_mix(channel: str, left: float, right: float | None) -> dict[str, Any
     return {"channel": channel, "sends": sends, "level": level, "pan": rigfile.pan_percent(pan)}
 
 
-def mixes(tracks: Any, processors: Any) -> dict[str, dict[str, Any]]:
+def mixes(tracks: Any, processors: Any, uids: Any = None) -> dict[str, dict[str, Any]]:
     """GET /live's `mix` (#141): each channel's `{level, pan, muted}` from
     its sends as a read of the rig has them, a channel whose send gives no
-    gain left out. Pure."""
+    gain left out. A recording group's track (#400), told by the session's
+    `uids` (`rigfile.is_group_chain`), is no channel and has none. Pure."""
     out = {}
     for track in tracks if isinstance(tracks, dict) else {}:
         if track in (rigfile.MASTER, rigfile.TUNER_TRACK) or not isinstance(processors, dict):
             continue
-        if rigfile.is_group_chain(track, tracks[track]):
+        if rigfile.is_group_chain(track, tracks[track], uids):
             continue  # a recording group's track (#400): the compiler's, no channel, no level to set
         send, right = processors.get(track + rigfile.SEND_SUFFIX), processors.get(track + rigfile.RIGHT_SEND_SUFFIX)
         gains = [((p or {}).get("parameters") or {}).get("gain") if isinstance(p, dict) else None for p in (send, right)]
@@ -1963,7 +1964,7 @@ def check_add(reading: dict[str, Any], request: AddRequest) -> Addition:
         # it would be heard by nobody, and it is the compiler's.
         raise Conflict(f"{track!r} is the guitar's tuner's own track, the compiler's, which reaches no "
                        "output: add the plugin to a channel")
-    if rigfile.is_group_chain(track, chains[track]):
+    if rigfile.is_group_chain(track, chains[track], uids):
         # A recording group's track (#400) is its channels summed, the
         # compiler's: a plugin on it would change the group's stem and what
         # the master hears of every channel in it, and no file could say so.
@@ -3698,6 +3699,7 @@ class Agent:
             await self._sushi(request, answers, reading=True)
         async with self._connected(request) as controller:
             rig = await self._sushi(request, self.live.snapshot, controller, reading=True)
+            uids = await self._group_uids(request, controller, rig.get("tracks", {}))
         processors = self._hide_dip(rig.get("processors", {}), before, dips_before)
         # The guitar's tuner and its track (#58) are the compiler's and no
         # channel: the page shows the tuner from GET /tuner, never as a track.
@@ -3709,8 +3711,32 @@ class Agent:
             "parameter_info": rig.get("parameter_info", {}),
             # Each channel's level, pan and mute (#141), from its one send or
             # two: what POST /live/level, /live/pan and /live/mute set.
-            "mix": mixes(rig.get("tracks", {}), processors),
-        }))
+            "mix": mixes(rig.get("tracks", {}), processors, uids),
+        }), uids)
+
+    async def _group_uids(self, origin, controller, chains: Any) -> dict[str, Any] | None:
+        """The session's uids of the processors on tracks shaped as a
+        recording group's (`rigfile.group_shaped`), so a group's track is told
+        from a channel a rig named so (#416's re-review), or None when no
+        track is. Read from the session (`Live.plugins`) only when those
+        tracks' chains change, since GET /live is polled and a session read
+        is the heaviest there is: a rig's group tracks change only with the
+        rig, and every start, stop and switch forgets them (`_midi_sync`).
+        None too where the `Live` cannot say which plugin a processor
+        is; then no track is taken for a group's."""
+        shaped = tuple(sorted((name, tuple(chain)) for name, chain in (chains or {}).items()
+                              if rigfile.group_shaped(name, chain))) if isinstance(chains, dict) else ()
+        plugins = getattr(self.live, "plugins", None)
+        if not shaped or plugins is None:
+            return None
+        cached = getattr(self, "_group_uids_seen", None)
+        if cached is not None and cached[0] == shaped:
+            return cached[1]
+        found = await self._sushi(origin, plugins, controller, reading=True)
+        names = {p for _, chain in shaped for p in chain}
+        uids = {name: (plugin or {}).get("uid") for name, plugin in (found or {}).items() if name in names}
+        self._group_uids_seen = (shaped, uids)
+        return uids
 
     def _hide_dip(self, processors: Any, before: float | None, dips_before: int) -> Any:
         """`processors` with the master's gain as the level a dip puts back,
@@ -4209,12 +4235,15 @@ class Agent:
         return pedal_channels(await asyncio.to_thread(self._read_running_config, state))
 
     @staticmethod
-    def _channel_of(reading: dict[str, Any], channel: str) -> list[str]:
-        """The chain of `channel` on the running rig, or `AgentError`."""
+    def _channel_of(reading: dict[str, Any], channel: str, uids: Any = None) -> list[str]:
+        """The chain of `channel` on the running rig, or `AgentError`. A
+        recording group's track is told by the session's `uids`
+        (`_group_uids`); the reading's own, where it has them."""
         chains = reading.get("chains") or {}
+        uids = uids if uids is not None else reading.get("uids")
         def compilers(track: str) -> bool:
             # The master, the tuner (#58) and a recording group (#400).
-            return track in (rigfile.MASTER, rigfile.TUNER_TRACK) or rigfile.is_group_chain(track, chains[track])
+            return track in (rigfile.MASTER, rigfile.TUNER_TRACK) or rigfile.is_group_chain(track, chains[track], uids)
 
         if channel not in chains or compilers(channel):
             names = sorted(t for t in chains if not compilers(t))
@@ -4227,7 +4256,7 @@ class Agent:
         """`channel_mix` of `channel` as Sushi holds it, with its `chains`."""
         send, right = channel + rigfile.SEND_SUFFIX, channel + rigfile.RIGHT_SEND_SUFFIX
         reading = await self._sushi(origin, self.live.parameter, controller, send, "gain", reading=True)
-        chain = self._channel_of(reading, channel)
+        chain = self._channel_of(reading, channel, await self._group_uids(origin, controller, reading.get("chains")))
         gains = [check_parameter(reading, send, "gain")]
         if right in chain:
             other = await self._sushi(origin, self.live.parameter, controller, right, "gain", reading=True)
@@ -4322,7 +4351,7 @@ class Agent:
         unlogged without saying so."""
         send, right = channel + rigfile.SEND_SUFFIX, channel + rigfile.RIGHT_SEND_SUFFIX
         reading = await self._sushi(origin, self.live.bypass, controller, send, reading=True)
-        chain = self._channel_of(reading, channel)
+        chain = self._channel_of(reading, channel, await self._group_uids(origin, controller, reading.get("chains")))
         previous = check_bypass(reading, send)
         sends = [send] + ([right] if right in chain else [])
         if expect:
@@ -5722,7 +5751,9 @@ class Agent:
         on_track: dict[str, list[str]] = {}
         for name, plugin in (found or {}).items():
             on_track.setdefault(plugin.get("track") or "", []).append(name)
-        groups = {track for track, names in on_track.items() if rigfile.is_group_chain(track, names, ordered=False)}
+        uids = {name: plugin.get("uid") for name, plugin in (found or {}).items() if isinstance(plugin, dict)}
+        groups = {track for track, names in on_track.items()
+                  if rigfile.is_group_chain(track, names, uids, ordered=False)}
         for name, plugin in (found or {}).items():
             track = plugin.get("track") or ""
             if track == rigfile.TUNER_TRACK or name in (rigfile.TUNER, rigfile.TUNER_TRACK):
@@ -5934,6 +5965,7 @@ class Agent:
         whatever goes wrong is the listener's problem, in /health, and not the
         lifecycle command's. Does nothing once the agent has released MIDI."""
         self.keep_nudge()  # Keep that's buffer follows the rig as the listener does
+        self._group_uids_seen = None  # a rig changed: its group tracks are read again (`_group_uids`)
         if self._midi_released:
             return
         described = self.describe()

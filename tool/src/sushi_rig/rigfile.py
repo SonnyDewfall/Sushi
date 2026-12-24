@@ -1234,11 +1234,13 @@ def group_names(rig: "Rig") -> set[str]:
 
 def is_group_track(track: Any, groups: Collection[str] | None = None) -> bool:
     """Whether a compiled config's track (a dict) or a spec's is a recording
-    group's (#400): by its plugins, a return and then a send, on a track with
-    no inputs and a name of the compiler's, so a channel a rig happened to
-    call `group_x` is not taken for one. `groups`, when given, are the names
-    it may be. A running rig's chains (`{track: [processor, ...]}`) are read
-    with `is_group_chain`."""
+    group's (#400): a name of the compiler's, no inputs, and its plugins a
+    return and then a send, each by Sushi's uid (`RETURN_UID`, `SEND_UID`)
+    as well as by name, so a channel a rig without group x happened to call
+    `group_x`, with a plugin of its own called `group_x_return`, is not
+    taken for one (#416's re-review). `groups`, when given, are the names it
+    may be. A running rig's chains, by name, are read with `is_group_chain`
+    and the session's uids."""
     name = track.get("name") if isinstance(track, dict) else getattr(track, "name", None)
     if not isinstance(name, str) or not name.startswith(GROUP_PREFIX):
         return False
@@ -1247,36 +1249,60 @@ def is_group_track(track: Any, groups: Collection[str] | None = None) -> bool:
         return False
     plugins = track.get("plugins") if isinstance(track, dict) else getattr(track, "plugins", None)
     inputs = track.get("inputs") if isinstance(track, dict) else getattr(track, "inputs", None)
-
-    def name_of(plugin: Any) -> Any:
-        if isinstance(plugin, str):
-            return plugin  # a running rig's chain, by processor name
-        return plugin.get("name") if isinstance(plugin, dict) else getattr(plugin, "name", None)
-
-    return not inputs and [name_of(p) for p in (plugins or [])] == [group_return(group), group_send(group)]
-
-
-def is_group_chain(track: str, chain: Any, *, ordered: bool = True) -> bool:
-    """Whether `track`, with `chain` its processors by name as a running
-    rig's are read, is a recording group's track (#400). Not `ordered`: the
-    processors in any order, as a read that lists them by name gives them."""
-    if not isinstance(chain, (list, tuple, set, frozenset)):
+    if inputs or not isinstance(plugins, (list, tuple)):
         return False
-    if not ordered:
-        group = track[len(GROUP_PREFIX):] if isinstance(track, str) and track.startswith(GROUP_PREFIX) else None
-        return group is not None and set(chain) == {group_return(group), group_send(group)} and len(chain) == 2
-    return is_group_track({"name": track, "plugins": list(chain)})
+
+    def field(plugin: Any, key: str) -> Any:
+        return plugin.get(key) if isinstance(plugin, dict) else getattr(plugin, key, None)
+
+    return ([field(p, "name") for p in plugins] == [group_return(group), group_send(group)]
+            and [field(p, "uid") for p in plugins] == [RETURN_UID, SEND_UID])
 
 
-def without_groups(reading: dict[str, Any]) -> dict[str, Any]:
+def group_shaped(track: Any, chain: Any) -> bool:
+    """Whether a running rig's `track`, `chain` its processors by name in
+    order, has a recording group's shape by name alone: `group_<x>`, then
+    `group_<x>_return` and `group_<x>_send`. Not enough to say it is one (a
+    channel may be called so: `is_group_chain`), but what decides whether
+    the session's uids are worth reading."""
+    if not isinstance(track, str) or not track.startswith(GROUP_PREFIX) or not isinstance(chain, (list, tuple)):
+        return False
+    group = track[len(GROUP_PREFIX):]
+    return list(chain) == [group_return(group), group_send(group)]
+
+
+def is_group_chain(track: str, chain: Any, uids: Any, *, ordered: bool = True) -> bool:
+    """Whether a running rig's `track`, with `chain` its processors by name,
+    is a recording group's track (#400): `group_shaped`, and its return and
+    send are Sushi's own by `uids` (`{processor: uid}`, the session's, as
+    `live.session_uids` reads it). Without the uids it cannot be told from a
+    channel named so, and is not taken for one. Not `ordered`: the
+    processors in any order, as a read that lists them by name gives them."""
+    if not isinstance(chain, (list, tuple)) or not isinstance(uids, dict):
+        return False
+    group = track[len(GROUP_PREFIX):] if isinstance(track, str) and track.startswith(GROUP_PREFIX) else None
+    if group is None:
+        return False
+    ret, send = group_return(group), group_send(group)
+    shaped = (sorted(chain) == sorted([ret, send]) and len(chain) == 2) if not ordered else group_shaped(track, chain)
+    return shaped and uids.get(ret) == RETURN_UID and uids.get(send) == SEND_UID
+
+
+def group_tracks(chains: Any, uids: Any) -> set[str]:
+    """The recording groups' tracks among a running rig's `chains`
+    (`{track: [processor, ...]}`), by `is_group_chain`."""
+    if not isinstance(chains, dict):
+        return set()
+    return {name for name, chain in chains.items() if is_group_chain(name, chain, uids)}
+
+
+def without_groups(reading: dict[str, Any], uids: Any) -> dict[str, Any]:
     """A `/live` answer without the recording groups' tracks or their
     processors (#400): the compiler's, and no channel, so the rack and the
     mixer never draw one as a strip. As `tuner.without_tuner` leaves out the
-    tuner's. Pure."""
+    tuner's. `uids` the session's (`is_group_chain`). Pure."""
     tracks = reading.get("tracks")
-    if not isinstance(tracks, dict):
-        return reading
-    groups = {name for name, chain in tracks.items() if is_group_chain(name, chain)}
+    groups = group_tracks(tracks, uids)
     if not groups:
         return reading
     hidden = groups | {p for name in groups for p in tracks[name]}
