@@ -12,89 +12,67 @@ amp:
   model: amp/models/Justin Chancellor Clean GK 2001RB.nam
   parameters:
     Input Lvl: 0.0
-    Output Lvl: 3.8
+    Output Lvl: 0.0
     Quality: 1.0
 channels:
 - name: board
   input: guitar-in
-  width: mono
+  width: stereo
   strip:
     gain: 0.833333
     pan: 0.5
     mute: 0.0
   chain:
-  - name: compressor
-    uri: http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor
-    bypassed: false
-    parameters:
-      RATIO: 0.475
-      KNEE: 0.245
-      THRESHOLD: 0.78
-      RELEASE: 0.09
-      ATTACK: 0.002
-      BYPASS: 1
   - name: eq
     uri: http://distrho.sf.net/plugins/3BandEQ
     bypassed: false
     parameters:
-      Low: 0.44
+      Low: 0.354167
       Mid: 0.67
-      High: 0.37
+      High: 0.416667
       Master: 0.5
       Low-Mid Freq: 0.58
       Mid-High Freq: 0.035
-  - name: overdrive
-    uri: http://guitarix.sourceforge.net/plugins/gxts9#ts9sim
-    bypassed: true
+  - name: x42_comp_dynamic_compressor_stereo
+    uri: http://gareus.org/oss/lv2/darc#stereo
     parameters:
-      Level: 0.93
-      Tone: 0.13
-      Drive: 0
-      BYPASS: 1
-  - name: chorus
-    uri: http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo
-    bypassed: true
-    parameters:
-      Level: 0.91
-      Delay: 0.5
-      Depth: 0.03
-      Freq: 0.08
-      BYPASS: 1
-  - name: delay
-    uri: http://plugin.org.uk/swh-plugins/lcrDelay
-    bypassed: true
-    parameters:
-      L delay (ms): 0.25
-      L level: 0.5
-      C delay (ms): 0.25
-      C level: 0.5
-      R delay (ms): 0.25
-      R level: 0.5
-      Feedback: 0.5
-      High damp (%): 0.5
-      Low damp (%): 0.5
-      Spread: 0.5
-      Dry/Wet level: 0
-  - name: room
-    uri: urn:ardour:a-reverb
-    bypassed: false
-    parameters:
-      Blend: 0.15
-      Room Size: 0.41
+      Threshold: 0.775
+      Ratio: 0.18
+      Attack Time: 0
+      Release Time: 0.065646
       Enable: 1
-  - name: hall
-    uri: http://distrho.sf.net/plugins/MaGigaverb
-    bypassed: true
+      Hold: 0
+      Input Gain: 0.25
+  - name: gxzita_rev1_stereo
+    uri: http://guitarix.sourceforge.net/plugins/gx_zita_rev1_stereo#_zita_rev1_stereo
     parameters:
-      damping: 0.12
-      revtime: 0.01
-      roomsize: 0.29
-      spread: 0
-      bandwidth: 0.12
-      tail: 0.08
-      dry: 0.92
-      early: 0.16
+      LOW_RT60: 0.363636
+      MID_RT60: 0.236364
+      DRY_WET_MIX: 0.18375
+      LEVEL: 0.9375
+      EQ2_FREQ: 0.136179
+      EQ1_LEVEL: 0.5
+      EQ1_FREQ: 0.111789
+      IN_DELAY: 0.5
+      LF_X: 0.157895
+      HF_DAMPING: 0.20436
+      EQ2_LEVEL: 0.5
+  - name: mda_ambience
+    uri: http://drobilla.net/plugins/mda/Ambience
+    parameters:
+      Size: 0.7
+      HF Damp: 0.7
+      Mix: 0.41
+      Output: 0.5
+    bypassed: true
   level: 0.0
 master:
   output: monitor-out
   chain: []
+midi:
+  controller: fbv
+  controls:
+  - control: b
+    bypass: board/mda_ambience
+  - control: a
+    bypass: board/gxzita_rev1_stereo

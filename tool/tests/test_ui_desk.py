@@ -93,6 +93,73 @@ def test_the_six_lamps_are_always_the_same_six_in_the_same_order(blank):
             assert lamp["state"] in ("ok", "bad", "off") and lamp["title"].startswith(lamp["label"]), lamp
 
 
+LOGS = Path("/run/user/1000/sushi-rig/logs")
+
+
+def refused_lock() -> dict:
+    """/health for a rig up whose sleep lock (B6) logind refused, as the
+    agent's own pieces make it: the lock's exit as the supervisor keeps it
+    (`Supervisor._lock_lost`, `describe`), and the start's warning, the
+    lock's "exited during startup", as the agent reads it off `up`'s
+    stderr (`agent.up_warnings`). test_supervisor.py's refused-lock test is
+    the start that makes these."""
+    from sushi_rig.agent import up_warnings
+    from sushi_rig.rig import SLEEP_LOCK, startup_exit_problem
+    from sushi_rig.supervisor import Supervisor
+
+    rig = {**UP, "log_dir": str(LOGS), "children": {SLEEP_LOCK: {"pid": 4301, "alive": False},
+                                                    "sushi": {"pid": 4302, "alive": True}}}
+    supervisor = Supervisor(say=lambda m: None)
+    supervisor._lock_lost(exit_record(SLEEP_LOCK, 4301, 1, at="2026-12-02T20:00:01+00:00", phase="startup",
+                                      config_name="electric_board", log=LOGS / "sleep-lock.log",
+                                      pgid=UP["pgid"], started_at=UP["started_at"]))
+    said = f"warning: {startup_exit_problem(SLEEP_LOCK, 1, LOGS)}\n"
+    return health(rig, supervisor=supervisor.describe(rig), warnings=up_warnings(said), midi={"state": "listening"})
+
+
+def test_a_sleep_lock_logind_refused_lights_no_lamp_and_leaves_the_rig_plate_up(blank):
+    """The review of #339: a lock logind refused (polkit, or no logind) is
+    the likely case for an agent run as a user service, and it costs no
+    sound, yet the Agent lamp went red, the Rig plate `bad` and the message
+    line said the rig had failed, with Stop, then Start, which could not
+    help. It lights nothing, the plate is up, and the line says nothing of
+    it after the Start notice (below)."""
+    at_start = refused_lock()
+    assert at_start["body"]["agent"]["supervisor"]["sleep_lock_lost"]["name"] == "sleep-lock"
+    assert at_start["body"]["agent"]["warnings"]
+    # A lock lost after the start (killed, logind restarted): no warning.
+    later = {**at_start, "body": {**at_start["body"], "agent": {**at_start["body"]["agent"], "warnings": []}}}
+    for h in (at_start, later):
+        by, _ = lamps(blank, h, LIVE_OK)
+        assert by == {"agent": ("ok", "answering"), "engine": ("ok", "running"), "amp": ("off", "none"),
+                      "links": ("ok", "made"), "pedals": ("ok", "heard"), "record": ("ok", "ready")}
+        rig = rigjs(blank, "return R.deskRig(arg.h, {ok: true, status: 200, body: {}}, {record: arg.r});",
+                    {"h": h, "r": READY})
+        assert (rig["word"], rig["tone"]) == ("Up 12 min", "ok"), rig
+        assert past(blank, h, LIVE_OK) == []
+
+
+def test_a_sleep_lock_logind_refused_is_not_the_rig_broken(blank):
+    """The review of #339: `brokenView` said "Sleep-lock exited" with Restart
+    and Stop for a refused lock. It is no fault of the rig's, at the start
+    or after it."""
+    at_start = refused_lock()
+    later = {**at_start, "body": {**at_start["body"], "agent": {**at_start["body"]["agent"], "warnings": []}}}
+    assert rigjs(blank, "return [R.brokenView(arg[0], {ok: true}), R.brokenView(arg[1], {ok: true})];",
+                 [at_start, later]) == [None, None]
+
+
+def test_a_sleep_lock_logind_refused_is_said_on_the_start_notice(blank):
+    """Where the page says it: `up`'s warning, on the notice a Start from
+    the page leaves, which is a success's (`ok`), in a word on its title
+    and in full in its text."""
+    warnings = refused_lock()["body"]["agent"]["warnings"]
+    said = rigjs(blank, "return R.lifecycleOutcome('start', 'electric_board', arg);",
+                 {"ok": True, "status": 200, "body": {"warnings": warnings}})
+    assert said["ok"] is True and said["title"] == "Started electric_board · 1 warning", said
+    assert "sleep-lock exited during startup (status 1)" in said["text"]
+
+
 def test_green_when_the_rig_is_up_and_nothing_is_wrong(blank):
     by, _ = lamps(blank, health(midi={"state": "listening"}), LIVE_OK)
     assert by == {"agent": ("ok", "answering"), "engine": ("ok", "running"), "amp": ("off", "none"),

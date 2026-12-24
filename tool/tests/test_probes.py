@@ -336,7 +336,7 @@ def test_the_command_refuses_a_rig_that_does_not_validate(tmp_path, capsys):
 # --------------------------------------------------------------------------- #
 
 # The rigs these tests name and know the channels of (rig_fixtures.py); the
-# committed ones, whatever they hold, are `committed_rigs` below.
+# committed ones, whatever they hold, are `rig_setup` below.
 RIGS = FROZEN
 
 
@@ -526,12 +526,14 @@ def committed_rigs():
     """The v1 sources, the frozen rigs, and every rig in config/rigs/ as it
     is today. What the tests below know of a rig (that it has an output pair
     free for the probe) they know of the first two; of a committed rig they
-    ask only what holds of any."""
+    ask only what holds of any. The committed ones are marked `rig_setup`
+    on their own cases, so the v1 and frozen cases gate."""
     from sushi_rig.rigfile import spec_of
 
     return [(path.name, RigSpec.load(path)) for path in sorted(SOURCES.glob("*.yaml"))] + [
         (f"frozen/{path.name}", spec_of(path)) for path in sorted(FROZEN.glob("*.yaml"))] + [
-        (f"rigs/{path.name}", spec) for path, spec in committed_that(spec_of)
+        pytest.param(f"rigs/{path.name}", spec, marks=pytest.mark.rig_setup)
+        for path, spec in committed_that(spec_of)
     ]
 
 
