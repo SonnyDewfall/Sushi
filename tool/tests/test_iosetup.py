@@ -103,6 +103,20 @@ def test_a_controller_may_have_a_label_and_it_is_checked_as_a_roles_is():
         "controller 'fbv': label must be some text (got '')"]
 
 
+def test_an_instrument_may_have_a_label_too():
+    # #286's pickup is a controller of type instrument, with keys of its own:
+    # the Devices screen labels it as it does the pedal.
+    data = yaml.safe_load(LAPTOP)
+    data["controllers"]["pickup"] = {"type": "instrument", "port": "PICKUP-CLIENT:PICKUP-PORT", "mode": "poly",
+                                     "label": "The pickup"}
+    spec = MachineSpec.from_text(yaml.safe_dump(data))
+    assert spec.validate() == []
+    assert spec.labels()["pickup"] == "The pickup"
+    data["controllers"]["pickup"]["label"] = " padded"
+    assert MachineSpec.from_text(yaml.safe_dump(data)).validate() == [
+        "controller 'pickup': label ' padded' must be one line, with no space at either end"]
+
+
 def test_a_role_still_refuses_a_key_it_does_not_know():
     assert with_role(colour="red").validate() == [
         "role 'guitar-in': unknown key 'colour' (expected ports, mono_to_stereo, label, kind)"]

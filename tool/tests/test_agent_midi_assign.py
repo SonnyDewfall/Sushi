@@ -2137,3 +2137,21 @@ def test_a_right_send_added_live_is_remembered_past_the_logs_trim(served):
     status, body = assign(served, control="pedal", blend=["board", "vocal"])
     assert status == 200, body
     assert body["how"] == "restart" and [r["code"] for r in body["why"]][:1] == ["two_sends"], body
+
+
+def test_get_midi_answers_for_a_rig_whose_map_names_an_instrument(mapped):
+    """#286: an instrument has no controls, so a map written for one, which
+    the compiler refuses, must not take GET /midi down with it: the page
+    still lists the controllers (the instrument not among them) and the
+    map as the file says it."""
+    s = mapped
+    s.save.machine.write_text(s.save.machine.read_text() + (
+        '  pickup:\n    type: instrument\n    port: "PICKUP-CLIENT:PICKUP-PORT"\n    mode: mono\n'))
+    path = s.save.root / "config" / "rigs" / f"{RIG}.yaml"
+    text = path.read_text()
+    assert "controller: fbv" in text
+    path.write_text(text.replace("controller: fbv", "controller: pickup"))
+    status, midi = ask(s, "GET", "/midi")
+    assert status == 200, midi
+    assert midi["machine_problem"] is None and "pickup" not in [c["name"] for c in midi["controllers"]]
+    assert midi["assignments"]["controller"] == "pickup" and midi["ignored"] == []

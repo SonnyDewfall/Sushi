@@ -214,6 +214,29 @@ def test_what_the_hash_keeps_does_reach_the_render():
         assert _rendered_views(changed) != _rendered_views(raw)
 
 
+def test_a_synth_channels_device_and_split_reach_the_render_and_the_hash():
+    """#286: which MIDI channels a synth channel hears, and which instrument,
+    are its track's connections in Sushi's part of the render; and a channel
+    turned into a synth channel changes the hash by its `device`."""
+    import copy
+
+    from rig_fixtures import FROZEN_SYNTH_RIG
+
+    raw = yaml.safe_load(FROZEN_SYNTH_RIG.read_text())
+    raw.pop("midi")  # a render compiles without a controller
+    for change in (lambda r: r["channels"][1].update(midi_channels=[0, 1]),
+                   lambda r: r["channels"][1].pop("midi_channels"),
+                   lambda r: r["channels"][1].update(device="keyboard")):
+        changed = copy.deepcopy(raw)
+        change(changed)
+        assert rig_hash(changed) != rig_hash(raw)
+        assert _rendered_views(changed) != _rendered_views(raw)
+    guitar = copy.deepcopy(raw)
+    guitar["channels"][1] = {"name": "pad", "input": "guitar-in", "width": "stereo",
+                             "chain": raw["channels"][1]["chain"], "level": raw["channels"][1]["level"]}
+    assert rig_hash(guitar) != rig_hash(raw)
+
+
 def test_the_hash_is_a_sha256_of_its_rule_and_the_rendered_part(monkeypatch):
     """Hex, 64 characters; and the rule's number reaches the hash, so a
     change of rule makes every reference stale on purpose, and says so."""
