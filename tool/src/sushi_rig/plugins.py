@@ -74,6 +74,8 @@ BUILT = {
     "http://jpcima.sdf1.org/lv2/string-machine-chorus": "scripts/build-string-machine-chorus.sh",
     "http://breakfastquay.com/rdf/lv2-rubberband#livemono": "scripts/build-rubberband4.sh",
     "http://breakfastquay.com/rdf/lv2-rubberband#livestereo": "scripts/build-rubberband4.sh",
+    "urn:brummer:bluesbreaker": "scripts/build-bluesbreaker.sh",
+    "https://hannesbraun.net/ns/lv2/airwindows/glitchshifter": "scripts/build-glitchshifter.sh",
 }
 
 # The one file lilv needs to find in `archive/` to stop logging about it.

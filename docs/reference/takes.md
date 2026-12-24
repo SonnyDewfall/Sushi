@@ -49,7 +49,8 @@ there is no stem of one track to take.
 
 **Offsets are carried, not compensated, and the record button does not measure
 them yet.** A dry tap leads its processed stem by the rig's buffering, 257
-samples, 5.35 ms, at a quantum of 256 (`take.py`). Stems are written exactly as
+samples, 5.35 ms, as measured at a quantum of 256, the default then; not
+measured at 128 (`take.py`). Stems are written exactly as
 captured, never shifted on write; `take.yaml` has a place for each stem's
 measured offset (`latency_samples`) and states the consequence as a sentence
 under `alignment.note`, with what measured it under `alignment.measured_by`. A
@@ -81,6 +82,12 @@ recorded" of one that holds no audio. A take written before 2026-11-02 could say
 `complete: true` of a failed capture; `take check` names that contradiction. If its writer ever
 falls behind, the stems lose the same frames together and stay aligned, and
 `take.yaml` lists where audio was lost.
+
+**A take Keep that saved** (#225, [the agent](agent.md#keep-that-225)) is
+the same folder, with only the stems its buffer held (`master.wav` alone for
+`keep: mix`), and `kept: {seconds, mode}` in its `take.yaml`, whose
+`recorded_at` is when the playing it holds began. Its `capture` counts what
+went wrong within the kept window alone.
 
 ## Names
 

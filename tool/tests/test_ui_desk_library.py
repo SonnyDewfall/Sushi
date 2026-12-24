@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+import weakref
 
 import pytest
 
@@ -115,11 +116,21 @@ def pumped_until(p, check, timeout=10.0):
         settled(p)
 
 
+# Each lib_page's requests begun and not yet finished or failed, as
+# Playwright saw them: `held_reads` waits out those already in flight when
+# it routes.
+IN_FLIGHT = weakref.WeakKeyDictionary()
+
+
 def lib_page(browser, s, edit=False):
     """`#desk` over `s` at 1280x800, in Edit where asked, Edit's first press
     and an armed key held long (no test races the page's four seconds)."""
     page = Page(browser, s.url + "/#desk", width=1280, height=800)
     p = page.page
+    in_flight = IN_FLIGHT[p] = set()
+    p.on("request", lambda r: in_flight.add(r))
+    p.on("requestfinished", lambda r: in_flight.discard(r))
+    p.on("requestfailed", lambda r: in_flight.discard(r))
     p.add_init_script(f"window.SUSHI_TEST_UNLOCK_MS = {LONG_ARM_MS};")
     p.add_init_script(f"window.SUSHI_TEST_ARM_MS = {LONG_ARM_MS};")
     p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
@@ -707,16 +718,26 @@ def held_reads(p, name="friday"):
     """GET /setlists/<name> held from here on, as the list stays between a
     change elsewhere and the page hearing of it. Returns the requests held
     and `let_go`, which answers them and every later one."""
-    held, holding = [], [True]
+    held, holding, routed = [], [True], set()
     pattern = re.compile(rf"/setlists/{name}$")
 
     def answer(route):
+        routed.add(route.request)
         if holding:
             held.append(route)
         else:
             route.continue_()
 
     p.route(pattern, answer)
+    # Until no read of it begun before the route is still in flight: the
+    # agent answers one, with whatever it holds by then, and the page takes
+    # it, since only its own press, an Undo or a reopen drops a read. In
+    # `changed`, played elsewhere a moment after, that read named the song
+    # playing and Go was sent on it. A round trip first, so each request
+    # the page began before the route has reached `IN_FLIGHT`.
+    in_flight = IN_FLIGHT[p]
+    settled(p)
+    pumped_until(p, lambda: not [r for r in in_flight if pattern.search(r.url) and r not in routed])
 
     def let_go():
         holding.clear()
@@ -730,17 +751,24 @@ def frozen_health(p):
     """/health answered with what it said when this is called, for as long
     as the route stays: the page goes on showing the setlist as it was
     playing while something changes under it, as it does between two polls."""
-    frozen = {}
+    frozen, polled = {}, []
 
     def answer(route):
         if "body" not in frozen:
             r = route.fetch()
             frozen.update(body=r.text(), status=r.status)
+        if route.request.headers.get("x-sushi-rig-page"):
+            polled.append(route.request.url)
         route.fulfill(status=frozen["status"], body=frozen["body"], content_type="application/json")
 
-    pattern = re.compile(r"/health$")
-    with p.expect_response(pattern):
-        p.route(pattern, answer)
+    p.route(re.compile(r"/health$"), answer)
+    # Until the page's own poll has come through the route. One already in
+    # flight when the route came is the agent's to answer, and a response
+    # (not a routed one) was all this waited for: the first routed read then
+    # came after what the test changed next, the page was told it at once,
+    # and froze it (#3 of the flaky list, "Playing" for "Changed elsewhere").
+    # The page reads /health one at a time, so its next is through here.
+    pumped_until(p, lambda: polled)
 
 
 def go_keys(p):
@@ -1077,6 +1105,9 @@ def test_setlist_edits_new_and_delete_act_at_once_and_undo_takes_them_back(brows
             expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo songs of friday")
             p.locator(".desk-undo").click()
             until(lambda: songs_of(s) == want)
+            # The file is back before the agent lets go of the Undo; pressed
+            # before the page has the answer, the next edit is refused busy.
+            expect(p.locator(".desk-undo")).not_to_have_attribute("title", "Undoing…")
         # A new setlist, by its name; then deleted, and back by Undo.
         p.locator('#desk-panel input[name="desk-setlist-name"]').fill("saturday")
         key(p, "s:create").click()

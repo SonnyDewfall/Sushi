@@ -16,6 +16,9 @@ the UI never means editing a bus number.
         width: mono             # what the input is; the chain is always stereo
         chain:
           - {name: guitar_compressor, uri: http://...}
+        level: -6.0             # optional, dB: the channel in the mix, its send's gain
+        pan: -50                # optional, -100 (left) to 100 (right), percent: the mix only (#141)
+        mute: true              # optional: the channel out of the mix, its level kept
     master:
       output: monitor-out       # a role in the machine file
       chain: []                 # the player's; the compiler's limiter follows it
@@ -61,6 +64,16 @@ module adds no second path to Sushi.
 - **A mono input feeds both halves of its channel** from one engine channel.
   Today the patchbay duplicates the physical port into two engine channels to
   do the same; doing it inside Sushi spends one input instead of two.
+- **A channel's pan and mute are its sends' (#141)**, never its strip's:
+  Sushi applies a track's gain, pan and mute after its plugins, so after the
+  send, where they would change the stem and not the mix. `pan:` (-100 hard
+  left to 100 hard right, a whole percent) splits the send in two, `<channel>_send` carrying the
+  left side and `<channel>_send_r` the right, each one channel wide, their
+  gains the channel's level on Sushi's own pan law (`side_gains`). A channel
+  at the centre keeps its one send, so a file without `pan:` compiles as
+  before. On a stereo input it is a balance, not a pan: each side keeps its
+  own half. `mute: true` bypasses the channel's sends, which keeps their
+  gain, so the level comes back on unmute.
 - **A mono plugin's output is put back on both halves.** Sushi runs a plugin
   with one output on channel 0 alone and clears channel 1 after it, so every
   guitar chain, which starts with a mono compressor, came out of the left
@@ -83,19 +96,21 @@ load tracks".
 A channel's name becomes its track's, its stem's file name in a take, and its
 send's prefix, so it follows the rule takes and configs already use
 (`save.NAME_PATTERN`). `master`, `master_return`, `master_limiter`, `tuner`,
-`guitar_tuner` and `<channel>_send` belong to the compiler; a name that would collide with one is
+`guitar_tuner`, `<channel>_send` and `<channel>_send_r` belong to the compiler; a name that would collide with one is
 refused by name.
 """
 
 from __future__ import annotations
 
 import copy
+import decimal
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Collection
 
 from . import stereo
+from .emit import PARAMETER_DECIMALS
 from .save import NAME_PATTERN
 from .spec import PluginSpec, RigSpec, TrackSpec, looks_like_rig_file  # noqa: F401 (re-exported)
 
@@ -110,6 +125,8 @@ WIDTHS = {"mono": 1, "stereo": 2}
 MASTER = "master"
 RETURN = "master_return"
 SEND_SUFFIX = "_send"
+# A panned channel's second send, its right side (#141): `<channel>_send_r`.
+RIGHT_SEND_SUFFIX = "_send_r"
 # Where the compiled config carries the MIDI bindings Sushi cannot hold (bypass,
 # a note on a mute, Program Change rig switching), for the agent to serve.
 AGENT_BINDINGS = "_midi_agent"
@@ -128,6 +145,10 @@ MIDI_IGNORED = "midi_ignored"
 MIDI_UNCONFIRMED = "_midi_unconfirmed"
 # Where the compiled config records each track's machine roles, for `diff`.
 WIRING = "_wiring"
+# Where the compiled config carries the rig file's `visualiser:` (#229), for
+# the page: Sushi ignores an underscored key, and a switch needs no restart
+# for it (`diff`), since the agent reads it from the running config.
+VISUALISER = "_visualiser"
 SEND_UID = "sushi.testing.send"
 RETURN_UID = "sushi.testing.return"
 MASTER_BUS = 0
@@ -205,7 +226,7 @@ MASTER_LEVEL_MAX = 0.0
 VOLUME_FLOOR_DB = 40.0
 
 _KEYS = ("kind", "schema_version", "name", "description", "meta", "host", "amp",
-         "channels", "master", "midi")
+         "channels", "master", "midi", "visualiser")
 # What `meta` once held and the format no longer has. A rig's version number
 # (`meta.version`, MAJOR with the chain and MINOR with the values) was a rule
 # nothing enforced: every rig said 1.0 and no save ever changed it. Dropped
@@ -237,7 +258,16 @@ TARGET_SHAPES = {
     "bypass": "channel/plugin",
     "volume": "a channel name, not the master",
 }
-_CHANNEL_KEYS = ("name", "input", "width", "strip", "chain", "level")
+_CHANNEL_KEYS = ("name", "input", "width", "strip", "chain", "level", "pan", "mute")
+# A rig's look on the laptop's visualiser (#229): `palette`, colours by name,
+# and `looks`, its favourite looks by name, each a list. The names are the
+# page's own (ui/static/rig.js: `EQ_COLOURS`, the octave colours its
+# equaliser looks draw in, and `VISUALISER_LOOKS`), held to them by
+# test_rigfile_visualiser.py, so a file can say nothing the page cannot draw.
+_VISUALISER_KEYS = ("palette", "looks")
+VISUALISER_COLOURS = ("deep red", "red", "orange", "yellow", "green", "cyan", "blue", "violet")
+VISUALISER_LOOKS = ("Embers", "Tide", "Bloom", "Tunnel", "Shutter", "Smoke", "Mirror", "Storm", "Eclipse",
+                    "Bars", "Curve", "Aurora", "Mono bars")
 _MASTER_KEYS = ("output", "chain", "level")
 _PLUGIN_KEYS = ("name", "uri", "path", "uid", "type")
 # A component's settings, as `emit` writes them into `initial_state`.
@@ -263,6 +293,14 @@ class Channel:
     # after the send and change the stem, so the strip stays at unity and the
     # level lives here. 0 is unity; the send allows -120 to +24.
     level: float = 0.0
+    # Its place left to right in the mix (#141), -1 to 1 as Sushi's pan law
+    # takes it, 0 the centre; the file and the agent say it in percent
+    # (`PAN_PERCENT`): the sends' (`side_gains`), so the stem is as played. A stereo input's is a
+    # balance: each side keeps its own half.
+    pan: float = 0.0
+    # Out of the mix, its stem still recorded (#141, as #210's pedal mutes
+    # it): its sends bypassed, their gain kept.
+    mute: bool = False
 
     @property
     def inputs_used(self) -> int:
@@ -338,6 +376,9 @@ class Rig:
     amp: dict[str, Any] | None = None
     meta: dict[str, Any] = field(default_factory=dict)
     midi: MidiMap | None = None
+    # The file's `visualiser:` (#229) as written, `{"palette"?, "looks"?}`,
+    # or None: the page's to draw, nothing of the sound's.
+    visualiser: dict[str, Any] | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -692,6 +733,211 @@ def gain_to_level(gain: float) -> float:
     return round(low + gain * (high - low), 3) + 0.0
 
 
+# --------------------------------------------------------------------------- #
+# A channel's pan (#141): two sends, one a side
+# --------------------------------------------------------------------------- #
+#
+# A send has no pan (Sushi 1.3.0's send_plugin.cpp: gain, channel_count,
+# start_channel, dest_channel), and a track's pan acts after its plugins, so
+# after the send. A panned channel has two sends instead, each one channel
+# wide: `<channel>_send` from channel 0 to the master's 0, `<channel>_send_r`
+# from 1 to 1, each at its side's gain. Observed on Sushi 1.3.0 offline: L
+# 0.5 and R 0.25 in, pan -0.5, came out 0.603135 and 0.125, Sushi's own law
+# to the sample and with no delay; the channel's own output, its stem, was
+# the same with one send or two.
+
+PAN_RANGE = (-1.0, 1.0)
+# What the owner writes and reads (2026-12-17): a pan in whole percent, -100
+# hard left to 100 hard right, 0 the centre, in the rig file and from the
+# agent; Sushi's -1 to 1 (`PAN_RANGE`) inside. A hundredth of Sushi's pan,
+# the precision a save writes back, is one percent.
+PAN_PERCENT = 100
+
+
+def pan_percent_problem(value: Any) -> str | None:
+    """Why `value` is not a pan as the file and the agent take it, a whole
+    number from -100 (left) to 100 (right), or None. A fraction of 1 or less
+    is what a pan was before it was a percentage (#141, before 2026-12-17),
+    and is refused saying what to write rather than read as under 1 %.
+    Pure."""
+    low, high = -PAN_PERCENT, PAN_PERCENT
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return f"pan must be a whole number from {low} (left) to {high} (right), a percentage (got {value!r})"
+    if not low <= value <= high:
+        return f"pan {value:g} is outside {low} (left) to {high} (right), a percentage"
+    if value != int(value):
+        if abs(value) <= 1:
+            return (f"pan {value:g} is a fraction, and a pan is a percentage now, -100 (left) to 100 "
+                    f"(right): for this one write {_whole(value, PAN_PERCENT)}")
+        return f"pan {value:g} must be a whole percentage: write {_whole(value)}"
+    return None
+
+
+def _whole(value: float, times: int = 1) -> int:
+    """`value` times `times` to the nearest whole number, a half away from
+    0 (2.5 is 3, -50.5 is -51), as written: Python's `round` takes a half to
+    the even number, and a float's product can fall short of the half. Pure."""
+    exact = decimal.Decimal(repr(float(value))) * times
+    return int(exact.quantize(decimal.Decimal(1), rounding=decimal.ROUND_HALF_UP)) + 0
+
+
+def pan_fraction(percent: Any) -> float:
+    """A pan in percent (`pan_percent_problem` has passed it) as Sushi's pan
+    law takes it, -1 to 1. Pure."""
+    return int(percent) / PAN_PERCENT + 0.0
+
+
+def pan_percent(pan: float) -> int:
+    """Sushi's -1 to 1 as a whole percent, the way the file and the agent
+    say a pan. Pure."""
+    return int(round(float(pan) * PAN_PERCENT)) + 0
+
+
+# Sushi 1.3.0's track.cpp, `calc_l_r_gain`: the pan law a track's own pan
+# uses, so a pan here is the one Sushi would give. The centre is unity on
+# both sides; hard over is +3 dB on that side (1.412537 is 10^(3/20)) and
+# nothing on the other, which as a send's gain is the send's floor, -120 dB,
+# not silence.
+PAN_GAIN_3_DB = 1.412537
+# The send's channel_count, start_channel and dest_channel: whole numbers 0
+# to 16 (MAX_TRACK_CHANNELS), stored normalised (read back live: count 1 is
+# 0.0625).
+SEND_CHANNELS = 16
+# The send's parameters that say which channels it carries: the compiler's,
+# from the file's pan, never a capture's.
+SEND_ROUTING = ("channel_count", "start_channel", "dest_channel")
+
+
+def send_channel(n: int) -> float:
+    """Channel `n` (or a count of `n`) as a send's normalised parameter."""
+    return n / SEND_CHANNELS
+
+
+def pan_sides(pan: float) -> tuple[float, float]:
+    """The left and right gains, linear, that `pan` gives a channel at
+    unity: Sushi's `calc_l_r_gain`. Pure."""
+    pan = float(pan)
+    if pan < 0.0:
+        return 1.0 + pan - PAN_GAIN_3_DB * pan, 1.0 + pan
+    return 1.0 - pan, 1.0 - pan + PAN_GAIN_3_DB * pan
+
+
+def _db(linear: float) -> float:
+    return 20.0 * math.log10(linear) if linear > 0.0 else -math.inf
+
+
+def side_levels(level: float, pan: float) -> tuple[float, float]:
+    """Each side's level in dB, a channel at `level` panned to `pan`: -inf
+    for a side panned away. Pure."""
+    left, right = pan_sides(pan)
+    return float(level) + _db(left), float(level) + _db(right)
+
+
+def side_gains(level: float, pan: float) -> tuple[float, float]:
+    """The two sends' normalised gains for a channel at `level` dB panned to
+    `pan`: the left send's, then the right's. A side below the send's floor,
+    or panned away, is 0.0, the floor; one over the top is the top
+    (`pan_problem` refuses a pan that needs it). Pure."""
+    left, right = side_levels(level, pan)
+    return db_to_gain(left), db_to_gain(right)
+
+
+def db_to_gain(db: float) -> float:
+    """A level in dB as the send's normalised gain, clamped to its range:
+    at or below the floor (-inf included) 0.0, over the top 1.0. Pure."""
+    low, high = LEVEL_RANGE
+    return 0.0 if db <= low else min(1.0, (float(db) - low) / (high - low))
+
+
+def pan_lift(pan: float) -> float:
+    """How far above the channel's level, in dB, its louder side is at
+    `pan`: 0 at the centre, +3.00 hard over. Pure."""
+    return max(_db(side) for side in pan_sides(pan))
+
+
+def pan_problem(level: float, pan: float) -> str | None:
+    """Why `pan` cannot be had at `level`, None when it can. Pure.
+
+    Over the top: its louder side would be over the send's top. At the
+    bottom (#368's review): a pan short of hard over whose quieter side
+    would be at the send's floor, -120 dB, where its gain is 0 and the two
+    sends read back as panned away (`mix_of`), so the pan would be lost to
+    the next level, undo and save: at pan 40, -120 dB read back as 100.
+    The floor as the config holds it (#368's delta review): a side `emit`
+    writes as gain 0 at its `PARAMETER_DECIMALS`, as -95.563 dB at pan -94
+    did, a side 6e-5 dB over the floor, read back as -100."""
+    low, top = LEVEL_RANGE
+    if float(level) + pan_lift(pan) > top + 1e-9:
+        return (f"panned {pan_percent(pan):g}, the louder side is {pan_lift(pan):.2f} dB above the level, so a "
+                f"level of {level:g} dB would put it over the send's top of {top:g} dB: at that pan the level "
+                f"is {top - pan_lift(pan):.2f} dB at most")
+    drop = pan_drop(pan)
+    if pan != 0.0 and drop is not None and _floored(level, pan):
+        return (f"panned {pan_percent(pan):g}, the quieter side is {drop:.2f} dB below the level, so a level of "
+                f"{level:g} dB would put it at the send's floor of {low:g} dB, where it reads as panned all the "
+                f"way: at that pan the level is {_lowest_level(pan):.3f} dB at least")
+    return None
+
+
+def _floored(level: float, pan: float) -> bool:
+    """Whether a side of a channel at `level` panned to `pan` is written to
+    the config as gain 0, the send's floor (`emit`'s decimals). Pure."""
+    return min(round(gain, PARAMETER_DECIMALS) for gain in side_gains(level, pan)) <= 0.0
+
+
+def _lowest_level(pan: float) -> float:
+    """The lowest level, to the thousandth a file holds, at which neither
+    side at `pan` (short of hard over) is floored. Pure."""
+    level = math.ceil((LEVEL_RANGE[0] + pan_drop(pan)) * 1000) / 1000
+    while _floored(level, pan):
+        level = round(level + 0.001, 3)
+    return level
+
+
+def pan_drop(pan: float) -> float | None:
+    """How far below the channel's level, in dB, its quieter side is at
+    `pan`: 0 at the centre (both sides at the floor read back as the
+    centre, so that is no problem), None hard over, where that side is
+    panned away and is meant to be at the floor. Pure."""
+    quiet = min(pan_sides(pan))
+    return None if quiet <= 0.0 else -_db(quiet) + 0.0
+
+
+def mix_of(left_gain: float, right_gain: float) -> tuple[float, float]:
+    """`(level, pan)` from a panned channel's two send gains, normalised:
+    `side_gains` the other way about, the level to a thousandth of a dB and
+    the pan to a hundredth, as SAVE writes them. A side at the floor is
+    panned away, so hard over; both at it is the floor at the centre. Pure.
+
+    A pan whose quieter side is below the floor, though not hard over, is
+    read back as hard over: at a level that low the difference is not heard.
+    """
+    low, high = LEVEL_RANGE
+
+    def db(gain: float) -> float:
+        gain = min(1.0, max(0.0, float(gain)))
+        return -math.inf if gain <= 0.0 else low + gain * (high - low)
+
+    left, right = db(left_gain), db(right_gain)
+    if left == right == -math.inf:
+        return low + 0.0, 0.0
+    lift = PAN_GAIN_3_DB - 1.0
+    if left >= right:
+        ratio = 0.0 if right == -math.inf else 10 ** ((left - right) / 20.0)
+        pan = -1.0 if right == -math.inf else (1.0 - ratio) / (ratio + lift)
+        level = left - _db(1.0 - lift * pan)
+    else:
+        ratio = 0.0 if left == -math.inf else 10 ** ((right - left) / 20.0)
+        pan = 1.0 if left == -math.inf else (ratio - 1.0) / (ratio + lift)
+        level = right - _db(1.0 + lift * pan)
+    return round(max(low, min(high, level)), 3) + 0.0, round(max(-1.0, min(1.0, pan)), 2) + 0.0
+
+
+def channel_sends(name: str, panned: bool) -> list[str]:
+    """A channel's sends, the left's first: one, or two when it is panned."""
+    return [name + SEND_SUFFIX] + ([name + RIGHT_SEND_SUFFIX] if panned else [])
+
+
 # A strip at unity, as Sushi stores it: the gain is 0 dB on the same -120 to
 # +24 range a send has, derived rather than written twice.
 UNITY_STRIP = {"gain": level_to_gain(0.0), "pan": 0.5, "mute": 0.0}
@@ -1040,6 +1286,49 @@ def _level(where: str, entry: dict, problems: list[str], what: str) -> float:
     return 0.0
 
 
+def _pan(where: str, entry: dict, problems: list[str]) -> float:
+    """A channel's `pan:` (#141) as Sushi's pan law takes it, -1 to 1, 0.0
+    when it has none, from the file's whole percent (`pan_percent_problem`)."""
+    if "pan" not in entry:
+        return 0.0
+    problem = pan_percent_problem(entry["pan"])
+    if problem:
+        problems.append(f"{where}: {problem}")
+        return 0.0
+    return pan_fraction(entry["pan"])
+
+
+def _parse_visualiser(raw: Any, problems: list[str]) -> dict[str, Any] | None:
+    """A rig file's `visualiser:` (#229), `{"palette"?, "looks"?}` as
+    written, each a list of names the page draws (`VISUALISER_COLOURS`,
+    `VISUALISER_LOOKS`) with none twice; or None, each problem added to
+    `problems`. A mapping that names neither says nothing, and is refused
+    as `strip: {}` is."""
+    if not isinstance(raw, dict):
+        problems.append(f"visualiser must be a mapping of palette and looks (got {raw!r})")
+        return None
+    found = _unknown("visualiser", raw, _VISUALISER_KEYS)
+    if not found and not set(raw) & set(_VISUALISER_KEYS):
+        found.append("visualiser must name a palette, looks, or both")
+    for key, known, what in (("palette", VISUALISER_COLOURS, "colours"), ("looks", VISUALISER_LOOKS, "looks")):
+        if key not in raw:
+            continue
+        names = raw[key]
+        if not isinstance(names, list) or not names:
+            found.append(f"visualiser: {key} must be a list of the visualiser's {what}, at least one "
+                         f"(one of {', '.join(known)}; got {names!r})")
+            continue
+        for name in names:
+            if name not in known:
+                found.append(f"visualiser: {key}: {name!r} is not one of the visualiser's {what} "
+                             f"({', '.join(known)})")
+        twice = sorted({n for n in names if isinstance(n, str) and names.count(n) > 1})
+        if twice:
+            found.append(f"visualiser: {key} names {', '.join(map(repr, twice))} more than once")
+    problems += found
+    return None if found else {key: list(raw[key]) for key in _VISUALISER_KEYS if key in raw}
+
+
 def parse_rig(raw: Any) -> Rig:
     """A `Rig` from a parsed YAML document, or `RigFileError` naming every problem."""
     if not isinstance(raw, dict):
@@ -1091,6 +1380,13 @@ def parse_rig(raw: Any) -> Rig:
             )
         chain = _chain(where, entry.get("chain"), problems, settings)
         level = _level(where, entry, problems, "the send's")
+        pan = _pan(where, entry, problems)
+        if pan != 0.0 and pan_problem(level, pan):
+            problems.append(f"{where}: {pan_problem(level, pan)}")
+        mute = entry.get("mute", False)
+        if not isinstance(mute, bool):
+            problems.append(f"{where}: mute must be true or false (got {mute!r})")
+            mute = False
         if "strip" in entry and isinstance(entry.get("name"), str):
             # The track's own gain, pan and mute, normalised as Sushi stores them.
             strip = _settings(f"{where}: strip", {"parameters": entry["strip"]}, problems)
@@ -1109,9 +1405,11 @@ def parse_rig(raw: Any) -> Rig:
                 problems += _strip_problems(where, strip["parameters"])
                 settings[entry["name"]] = strip
         if isinstance(entry.get("name"), str) and _is_width(entry.get("width")):
-            channels.append(Channel(entry["name"], str(entry.get("input")), entry["width"], chain, level))
+            channels.append(Channel(entry["name"], str(entry.get("input")), entry["width"], chain, level,
+                                    pan, mute))
 
     midi = _parse_midi(raw.get("midi"), problems) if "midi" in raw else None
+    visualiser = _parse_visualiser(raw.get("visualiser"), problems) if "visualiser" in raw else None
 
     description = raw.get("description")
     if description is not None and not isinstance(description, str):
@@ -1133,7 +1431,7 @@ def parse_rig(raw: Any) -> Rig:
         raise RigFileError(problems)
     meta = {k: v for k, v in (raw.get("meta") or {}).items() if k not in RETIRED_META}
     rig = Rig(str(name), tuple(channels), master, description or "", host,
-              settings, raw.get("amp"), meta, midi)
+              settings, raw.get("amp"), meta, midi, visualiser)
     problems = check_rig(rig)
     if problems:
         raise RigFileError(problems)
@@ -1157,7 +1455,8 @@ def check_rig(rig: Rig) -> list[str]:
         if type(count) is not int or count < 0:
             problems.append(f"host.midi_inputs must be a whole number, 0 or more (got {count!r})")
     seen: set[str] = set()
-    reserved = {MASTER, RETURN, LIMITER, TUNER_TRACK, TUNER} | {c.name + SEND_SUFFIX for c in rig.channels}
+    reserved = ({MASTER, RETURN, LIMITER, TUNER_TRACK, TUNER} | {c.name + SEND_SUFFIX for c in rig.channels}
+                | {c.name + RIGHT_SEND_SUFFIX for c in rig.channels})
     for channel in rig.channels:
         if not _is_width(channel.width):
             problems.append(
@@ -1445,7 +1744,9 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
       heel channel full before its span and silent after it, the toe
       channel silent before its own and full after it, as `fades`, the
       heel channel's first, only where either is not the whole travel.
-      Nothing is written for Sushi.
+      Nothing is written for Sushi. A panned channel's (#141) is blended a
+      side at a time: `right_sends` and `right_levels` beside `sends` and
+      `levels`, which are then its left side's.
     - **bypass**: Sushi has no CC-to-bypass connection, so nothing is
       written whether the control is a note or a CC; the binding is returned
       for the agent to serve over gRPC (a CC as a switch: on at 64 and above).
@@ -1461,7 +1762,11 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
       back above it. Sushi scales 0 to 127 whatever the `range` says: a pedal
       whose toe stops short of 127 stops short of the level, never above it.
       The level is the rig file's, as compiled: a level moved live is not the
-      pedal's top until the rig is saved and brought up again.
+      pedal's top until the rig is saved and brought up again. A panned
+      channel (#141) has a mapping on each of its two sends, each side's
+      from `VOLUME_FLOOR_DB` below that side's level to it, so the pan holds
+      at every position, and a side panned away has none; the snap carries
+      the right send's ends as `right`.
 
     A controller with a type (#191) describes each control (`model`): a
     switch takes a bypass or a mute, an expression pedal a volume, a
@@ -1482,6 +1787,7 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     channel = controller.get("channel", "all")
     port = rig.midi.port
     levels = {c.name: c.level for c in rig.channels}
+    pans = {c.name: c.pan for c in rig.channels}
     mappings: list[dict[str, Any]] = []
     agent: list[dict[str, Any]] = []
     jobs = job_controls(controller)
@@ -1537,13 +1843,30 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
             _, plugin, parameter = control.target.split("/", 2)
             mappings.append(mapping(plugin, parameter, *control.range, number))
         elif control.binding == "volume":
-            level = levels[control.target]
-            low, high = max(0.0, level_to_gain(level - VOLUME_FLOOR_DB)), level_to_gain(level)
-            mappings.append(mapping(control.target + SEND_SUFFIX, "gain", low, high, number))
             heel = (typed.get("range") or [0])[0] if typed else 0
+            pan = pans[control.target]
+            if pan == 0.0:
+                level = levels[control.target]
+                low, high = max(0.0, level_to_gain(level - VOLUME_FLOOR_DB)), level_to_gain(level)
+                mappings.append(mapping(control.target + SEND_SUFFIX, "gain", low, high, number))
+                agent.append({"control": control.control, "cc": number, "channel": channel,
+                              "snap": control.target, "heel": heel,
+                              "low": round(low, 6), "high": round(high, 6)})
+                continue
+            # Panned (#141): a mapping a side, each from VOLUME_FLOOR_DB
+            # below that side's level to it, so the pedal keeps the pan at
+            # every position; a side panned away is silent and left alone.
+            # The snap silences both and puts both back.
+            ends = []
+            for send, side in zip(channel_sends(control.target, True), side_levels(levels[control.target], pan)):
+                low, high = db_to_gain(side - VOLUME_FLOOR_DB), db_to_gain(side)
+                if high > 0.0:
+                    mappings.append(mapping(send, "gain", low, high, number))
+                ends.append((round(low, 6), round(high, 6)))
             agent.append({"control": control.control, "cc": number, "channel": channel,
                           "snap": control.target, "heel": heel,
-                          "low": round(low, 6), "high": round(high, 6)})
+                          "low": ends[0][0], "high": ends[0][1],
+                          "right": {"low": ends[1][0], "high": ends[1][1]}})
         else:
             from .midi_listener import BLEND_CURVE, BLEND_FADES, BLEND_HEEL, BLEND_TOE
 
@@ -1556,11 +1879,23 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
             # `sends` and `levels` are: written only where they are not the
             # whole travel, so a blend without them compiles as before.
             fades = (control.fade_of(first), control.fade_of(second))
+            # A panned channel (#141) is blended a side at a time, each
+            # side's send from its own level (`side_gains`): `levels` holds
+            # its left side's, `right_sends` and `right_levels` its right
+            # send and side, null for a channel at the centre. Written only
+            # where either channel is panned, so a blend of two at the centre
+            # compiles as before.
+            sides = [side_gains(levels[name], pans[name]) if pans[name] else None for name in (first, second)]
             agent.append({"control": control.control, "cc": number, "channel": channel,
                           "blend": [first, second], "sends": [first + SEND_SUFFIX, second + SEND_SUFFIX],
-                          "levels": [round(level_to_gain(levels[first]), 6), round(level_to_gain(levels[second]), 6)],
+                          "levels": [round(side[0] if side else level_to_gain(levels[name]), 6)
+                                     for name, side in zip((first, second), sides)],
                           "curve": BLEND_CURVE, "heel": heel, "toe": toe,
-                          **({"fades": [list(f) for f in fades]} if fades != BLEND_FADES else {})})
+                          **({"fades": [list(f) for f in fades]} if fades != BLEND_FADES else {}),
+                          **({"right_sends": [name + RIGHT_SEND_SUFFIX if side else None
+                                              for name, side in zip((first, second), sides)],
+                              "right_levels": [round(side[1], 6) if side else None for side in sides]}
+                             if any(sides) else {})})
     if rig.midi.programs:
         agent.append({"programs": rig.midi.programs, "port": port, "channel": channel})
     if problems:
@@ -1659,22 +1994,44 @@ def compile_rig(
         host["midi_inputs"] = max(host.get("midi_inputs") or 0, rig.midi.port + 1)
     tracks = []
     processors: dict[str, Any] = copy.deepcopy(rig.settings)
+    # Each send's channel, by the compiler's own names (#141's review): a
+    # name's suffix cannot say it, since a plugin or a channel may itself
+    # end in `_send_r`.
+    owners: dict[str, str] = {}
     next_input = 0
     for index, channel in enumerate(rig.channels):
         send = channel.name + SEND_SUFFIX
+        sends = channel_sends(channel.name, channel.pan != 0.0)
+        owners.update({name: channel.name for name in sends})
         tracks.append(TrackSpec(
             name=channel.name,
             channels=2,
             inputs=_inputs(next_input, channel.width),
             outputs=[{"engine_bus": MASTER_BUS + 1 + index, "track_bus": 0}],
-            plugins=chains[channel.name] + [PluginSpec(name=send, uid=SEND_UID, type="internal")],
+            plugins=chains[channel.name] + [PluginSpec(name=s, uid=SEND_UID, type="internal") for s in sends],
             source=channel.input,
         ))
         processors[send] = {"properties": {"destination_name": RETURN}}
-        if channel.level != 0.0:
+        if channel.pan != 0.0:
+            # Panned (#141): one send a side, each one channel wide, at its
+            # side's gain. Every parameter stated, since the send's own
+            # defaults are both channels at unity.
+            left, right = side_gains(channel.level, channel.pan)
+            processors[send]["parameters"] = {"gain": left, "channel_count": send_channel(1)}
+            processors[sends[1]] = {
+                "properties": {"destination_name": RETURN},
+                "parameters": {"gain": right, "channel_count": send_channel(1),
+                               "start_channel": send_channel(1), "dest_channel": send_channel(1)},
+            }
+        elif channel.level != 0.0:
             # Unity is the send's default, so a channel at 0 dB writes nothing
             # and every existing rig compiles exactly as before.
             processors[send]["parameters"] = {"gain": level_to_gain(channel.level)}  # emit rounds
+        if channel.mute:
+            # Out of the mix (#141): the sends bypassed, their gain kept, as a
+            # pedal's mute does it (#210). Nothing is written unmuted.
+            for name in sends:
+                processors[name]["bypassed"] = True
         next_input += channel.inputs_used
     guitar = tuner_channel(rig)
     if guitar is not None:
@@ -1715,7 +2072,7 @@ def compile_rig(
     problems = spec.validate()
     if problems:
         raise RigFileError(problems)
-    fixed: dict[str, Any] = {"processors": processors}
+    fixed: dict[str, Any] = {"processors": processors, "sends": owners}
     if agent_bindings:
         # Their own key, not a pseudo-processor in the map above: that map is
         # read as processors by everything that touches it. `emit_compiled`
@@ -1777,9 +2134,30 @@ def merged_state(
     `blended` names the channels a blend drives (`blended_channels`). The
     captured `gain` of their sends is not merged: it is the pedal's position,
     and the compiler's value, from the channel's `level`, holds.
+
+    A send's routing (`SEND_ROUTING`: which channels it carries, #141) is
+    the compiler's too, as its destination is: the file's pan decides it,
+    and a capture of a channel panned live, one send become two, would
+    otherwise leave the file's one send carrying the left side alone. A
+    captured gain of a channel's sends is kept only where the capture has
+    the shape the file compiles to, one send or two: across the two, a gain
+    is a side's in one and the whole channel's in the other. A captured
+    right send the file does not compile is dropped.
     """
     captured = captured or {}
     merged = {key: value for key, value in captured.items() if key != "processors"}
+    took = captured.get("processors") or {}
+    sends = {name for name, values in fixed["processors"].items()
+             if "destination_name" in (values.get("properties") or {})}
+    # Each send's channel as the compiler named them, never read off a
+    # name's suffix: a plugin `drive_send_r`, or a channel `x_send_r`, is no
+    # send's (#141's review). A right send added live is the one name a
+    # channel's right send would have.
+    owners = fixed.get("sends") or {}
+    rights = {channel + RIGHT_SEND_SUFFIX: channel for channel in set(owners.values())}
+    # The channels whose capture has another shape than the file's (#141).
+    reshaped = {channel for channel in set(owners.values())
+                if (channel + RIGHT_SEND_SUFFIX in sends) != (channel + RIGHT_SEND_SUFFIX in took)}
     # The file's settings first, a capture over them: a capture is newer, the
     # same relation a capture has to a v1 rig.yaml's.
     processors = copy.deepcopy(fixed["processors"])
@@ -1788,8 +2166,11 @@ def merged_state(
             # A copy to stereo is the compiler's, with nothing to set: a
             # captured bypass of one is never written into the config.
             continue
+        if name in rights and name not in sends:
+            continue  # a right send added live (#141): the file's pan decides
         entry = processors.setdefault(name, {})
-        if name.endswith(SEND_SUFFIX) and name.removesuffix(SEND_SUFFIX) in blended:
+        channel = owners.get(name)
+        if name in sends and channel is not None and (channel in blended or channel in reshaped):
             if isinstance(values.get("parameters"), dict):
                 kept = {k: v for k, v in values["parameters"].items() if k != "gain"}
                 values = {k: v for k, v in values.items() if k != "parameters"}
@@ -1807,12 +2188,20 @@ def merged_state(
                 entry[key] = {**(entry.get(key) or {}), **value}
             elif value is not None:
                 entry[key] = value
-    for name, values in fixed["processors"].items():
-        if name.endswith(SEND_SUFFIX) and "destination_name" in (values.get("properties") or {}):
-            processors[name]["properties"] = {
-                **(processors[name].get("properties") or {}),
-                "destination_name": values["properties"]["destination_name"],
-            }
+    for name in sends:
+        values = fixed["processors"][name]
+        processors[name]["properties"] = {
+            **(processors[name].get("properties") or {}),
+            "destination_name": values["properties"]["destination_name"],
+        }
+        # Its routing as the file compiles it (#141): the compiler's values,
+        # and a key it does not write left to the send's default.
+        routing = {k: v for k, v in (processors[name].get("parameters") or {}).items() if k not in SEND_ROUTING}
+        routing.update({k: v for k, v in (values.get("parameters") or {}).items() if k in SEND_ROUTING})
+        if routing:
+            processors[name]["parameters"] = routing
+        else:
+            processors[name].pop("parameters", None)
     if LIMITER in fixed["processors"]:
         # The limiter's settings are the compiler's (#137), as a send's
         # destination is: a capture that read it bypassed or retuned (set
@@ -1909,7 +2298,7 @@ def _differs(value: Any, defaults: dict[str, Any], name: str) -> bool:
 
 def fold_state(
     raw: dict[str, Any], captured: dict[str, Any] | None, edits: dict[str, Any] | None = None,
-    ignore: Any = frozenset(),
+    ignore: Any = frozenset(), *, unsure_mute: Collection[str] = (), notes: list[str] | None = None,
 ) -> dict[str, Any]:
     """The rig file's document with a live capture folded into it: what SAVE
     writes for a rig of channels (#30's last slice).
@@ -1955,6 +2344,14 @@ def fold_state(
 
     A `meta.version` (`RETIRED_META`, #143) is left out of what is written,
     so a save, in place or as a new name, writes the file without it.
+
+    A channel's level, pan and mute (#141) are taken from its sends only
+    where the capture can say them: two sends routed as a pan compiles them
+    (`_two_sends_routed`), sends that agree on their bypass, and not a
+    channel in `unsure_mute` (the agent could not check its mute after the
+    start). Elsewhere the file's stay, and `notes`, when given, gets a line
+    saying which and why. Sends whose gains are the file's, to float32's
+    precision, keep the file's level and pan as written (`_same_gains`).
     """
     rig = parse_rig(copy.deepcopy(raw))  # refuse what load_rig would refuse
     captured = captured or {}
@@ -1967,7 +2364,8 @@ def fold_state(
     files |= {p.name: (MASTER, p) for p in rig.master.chain}
     known = set(files) | {ch.name for ch in rig.channels} | {MASTER}
     # The guitar's tuner and its track (#58) are the compiler's too.
-    internal = {ch.name + SEND_SUFFIX for ch in rig.channels} | {RETURN, LIMITER, TUNER_TRACK, TUNER}
+    internal = ({ch.name + SEND_SUFFIX for ch in rig.channels} | {ch.name + RIGHT_SEND_SUFFIX for ch in rig.channels}
+                | {RETURN, LIMITER, TUNER_TRACK, TUNER})
     named = set(processors) | {n for order in orders.values() for n in (order or [])}
 
     def captured_on(name: str) -> str | None:
@@ -2085,6 +2483,10 @@ def fold_state(
             return said["defaults"]
         return None
 
+    def said(note: str) -> None:
+        if notes is not None:
+            notes.append(note)
+
     # A line on a switch with a job (`ignore`, #266) drives no volume.
     blended = blended_channels(rig, ignore)
     out = copy.deepcopy(raw)
@@ -2101,20 +2503,76 @@ def fold_state(
             continue
         if channel.get("chain") or any(captured_on(n) == channel.get("name") for n in new):
             channel["chain"] = fold_chain(channel.get("chain") or [], channel["name"])
+        name = str(channel.get("name"))
+        send = processors.get(name + SEND_SUFFIX) or {}
+        right = processors.get(name + RIGHT_SEND_SUFFIX)
+        sides = [send] + ([right] if isinstance(right, dict) else [])
+        # Muted (#141): the sends bypassed, live by the web UI or a pedal
+        # (#210). Written as `bypassed` is: `true` where it is, and `false`
+        # only over a file's `true`, so an unmuted channel's file is untouched.
+        # Only where the capture can say: every send of the channel read, and
+        # all alike. Sends that disagree (a mute half done), or a channel the
+        # agent could not mute after the start (`unsure_mute`), keep the
+        # file's mute, said in `notes`, rather than a reading of half a mute.
+        held = {side.get("bypassed") if isinstance(side, dict) else None for side in sides}
+        reading = True if held == {True} else False if held == {False} else None
+        if held == {True, False}:
+            said(f"channel {name!r}: its mute is kept as the file says, since its two sends disagree "
+                 "(one bypassed, one not)")
+        elif reading is not None and reading != (channel.get("mute") is True) and name in unsure_mute:
+            said(f"channel {name!r}: its mute is kept as the file says, since the agent could not "
+                 "check or bypass its sends after the start")
+        elif reading is True:
+            channel["mute"] = True
+        elif reading is False and channel.get("mute"):
+            channel["mute"] = False
         # The send's gain moved live is the channel's level (#18). Written
         # when it differs from what the file says, as a level in dB. Not for
         # a channel a blend drives: there the gain is the pedal's position,
         # and saving it as the level would make the next blend silent at
-        # every position (found by review, 2026-11-02).
+        # every position (found by review, 2026-11-02). Nor its pan, which a
+        # pedal's gains say nothing of either.
         if channel.get("name") in blended:
             continue
-        send = processors.get(str(channel.get("name")) + SEND_SUFFIX) or {}
         gain = (send.get("parameters") or {}).get("gain") if isinstance(send, dict) else None
-        if isinstance(gain, (int, float)) and not isinstance(gain, bool):
-            level = gain_to_level(gain)
-            current = channel.get("level", 0.0)
-            if level != current:
-                channel["level"] = level
+        if not _is_number(gain):
+            continue
+        # The file's level and pan as it compiles them (`_pan`), and the
+        # gains that gives its sends.
+        file_level, file_pan = channel.get("level", 0.0), pan_fraction(channel.get("pan", 0))
+        if isinstance(right, dict):
+            # Two sends (#141): the level and the pan, read back from the
+            # sides' gains (`mix_of`). A pan brought back to the centre live
+            # keeps both sends until the rig reloads, and is saved as no pan.
+            right_gain = (right.get("parameters") or {}).get("gain")
+            if not _is_number(right_gain):
+                continue
+            routed = _two_sends_routed(send, right)
+            if routed is not None:
+                # Not the two sends a pan compiles to (a live add half done
+                # leaves the right one at Sushi's defaults): their gains are
+                # not a channel's sides, so the file's level and pan stay.
+                said(f"channel {name!r}: its level and pan are kept as the file says, since its two sends "
+                     f"are not routed one channel a side ({routed})")
+                continue
+            if _same_gains((gain, right_gain), side_gains(file_level, file_pan)):
+                continue  # moved nothing: the file stays as written (#141's review)
+            level, pan = mix_of(gain, right_gain)
+        elif file_pan != 0.0:
+            # A file panned, its capture with one send: not a reading of the
+            # mix this can take apart, so the file's level and pan stay.
+            continue
+        else:
+            if _same_gains((gain,), (level_to_gain(file_level),)):
+                continue
+            level, pan = gain_to_level(gain), 0.0
+        if level != file_level:
+            channel["level"] = level
+        if pan != file_pan:
+            if pan == 0.0:
+                del channel["pan"]
+            else:
+                channel["pan"] = pan_percent(pan)
     master = out.get("master")
     if isinstance(master, dict) and (master.get("chain") or any(captured_on(n) == MASTER for n in new)):
         master["chain"] = fold_chain(master.get("chain") or [], MASTER)
@@ -2135,6 +2593,40 @@ def fold_state(
             if level != master.get("level", 0.0):
                 master["level"] = level
     return out
+
+
+# A gain read back from Sushi is float32 (0.35 reads 0.3500000238418579), so
+# a send's gain is the file's when it is within float32's step of it: an
+# eighth of a millionth on gains of at most 1.
+GAIN_READ_TOLERANCE = 1.2e-7
+
+
+def _same_gains(read: tuple[Any, ...], compiled: tuple[float, ...]) -> bool:
+    """Whether the sends' captured gains are what the file compiles to, as
+    `emit` writes them (six decimals) and to float32's precision: a save
+    that moved nothing then keeps the file's level and pan as written, where
+    `mix_of` would read a very quiet side as another pan (-118 dB at 0.5
+    came back as -119.371 hard right), or round a level finer than its
+    thousandth of a dB. Pure."""
+    return all(abs(float(r) - round(float(c), 6)) <= GAIN_READ_TOLERANCE for r, c in zip(read, compiled))
+
+
+def _two_sends_routed(left: dict[str, Any], right: dict[str, Any]) -> str | None:
+    """None when a captured left and right send are routed as a panned
+    channel compiles them (one channel wide each, 0 to 0 and 1 to 1);
+    otherwise what is not, in a few words. A routing the capture does not
+    hold is not that routing. Pure."""
+    wanted = ((left, {"channel_count": send_channel(1), "start_channel": 0.0, "dest_channel": 0.0}, "left"),
+              (right, {"channel_count": send_channel(1), "start_channel": send_channel(1),
+                       "dest_channel": send_channel(1)}, "right"))
+    for side, routing, which in wanted:
+        held = side.get("parameters") or {}
+        for key, value in routing.items():
+            got = held.get(key)
+            if not _is_number(got) or abs(float(got) - value) > GAIN_READ_TOLERANCE:
+                shown = "not read" if not _is_number(got) else f"{round(float(got) * SEND_CHANNELS, 2):g}"
+                return f"the {which} send's {key} is {shown}, not {round(value * SEND_CHANNELS):g}"
+    return None
 
 
 def pin_monitor_path(config: dict[str, Any]) -> dict[str, Any]:
@@ -2161,9 +2653,11 @@ def pin_monitor_path(config: dict[str, Any]) -> dict[str, Any]:
                 + [p for p in plugins if p["name"] == LIMITER]
             )
         else:
-            send = track["name"] + SEND_SUFFIX
+            # A panned channel's two (#141), the left's first.
+            sends = channel_sends(track["name"], True)
             track["plugins"] = (
-                [p for p in plugins if p["name"] != send] + [p for p in plugins if p["name"] == send]
+                [p for p in plugins if p["name"] not in sends]
+                + [p for s in sends for p in plugins if p["name"] == s]
             )
     return config
 
@@ -2209,6 +2703,8 @@ def emit_compiled(
     config = pin_monitor_path(emit(spec, state))
     if rig.amp:
         config["_amp"] = copy.deepcopy(rig.amp)
+    if rig.visualiser:
+        config[VISUALISER] = copy.deepcopy(rig.visualiser)
     if bindings:
         # What the agent serves: Sushi ignores an underscored key, as it does
         # `_amp` and `_meta`, and `up` leaves nothing of the map unrecorded.
@@ -2614,7 +3110,7 @@ def diff(
 
     # -- what Sushi takes only at load, and what the agent cannot reach -------
     handled = {"tracks", "initial_state", "host_config", "midi", "_amp", WIRING,
-               "_meta", AGENT_BINDINGS, MIDI_UNCONFIRMED}
+               "_meta", AGENT_BINDINGS, MIDI_UNCONFIRMED, VISUALISER}
     if running.get("host_config") != next_config.get("host_config"):
         need("host", f"host config {running.get('host_config')} is {next_config.get('host_config')} in the next rig")
     if (running.get("midi") or {}) != (next_config.get("midi") or {}):
@@ -2623,7 +3119,8 @@ def diff(
         need("midi_unconfirmed", f"the running rig's CC mappings are not known: {running[MIDI_UNCONFIRMED]}")
     for key in sorted((set(running) | set(next_config)) - handled):
         # `_meta` is provenance and `_midi_agent` is the agent's own listener,
-        # which follows the next rig on its own; anything else unknown is
+        # which follows the next rig on its own, and `_visualiser` the page's
+        # (#229), read from the running config; anything else unknown is
         # refused rather than assumed harmless.
         if running.get(key) != next_config.get(key):
             need("config_section", f"{key!r} differs")
