@@ -22,6 +22,7 @@ aiohttp = pytest.importorskip("aiohttp")
 from test_agent import UP, FakeRunner, call  # noqa: E402
 from test_agent_events import next_event, opened, served  # noqa: E402
 from test_midi_listener import FBV_MACHINE, OLD_FBV_MACHINE, UNMAPPED_RIG, rig_files  # noqa: E402
+from ui_fake import FBV_HEEL  # noqa: E402
 
 from sushi_rig import events as events_module  # noqa: E402
 from sushi_rig import midi_listener, rigfile  # noqa: E402
@@ -301,6 +302,7 @@ def test_the_plan_gives_a_typed_boards_pedal_its_range(tmp_path):
     plan = plan_for(rig_files(tmp_path / "c", bindings_=False, machine=FBV_MACHINE, rig=UNMAPPED_RIG), tmp_path / "c")
     assert plan.feeds[0].sweeps == (("pedal", 20, 127), ("wah", 20, 127))
     assert plan.feeds[0].position(Message("cc", 0, 11, 20)) == ("wah", 0.0)
+    assert plan.feeds[0].position(Message("cc", 0, 7, FBV_HEEL)) == ("pedal", 0.0), "the heel at rest, below 20"
 
 
 def test_an_untyped_controller_has_no_sweeps(tmp_path):

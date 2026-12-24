@@ -31,7 +31,7 @@ pytest.importorskip("aiohttp")
 from sushi_rig import agent_client  # noqa: E402
 from sushi_rig.rigfile import AGENT_BINDINGS, level_to_gain  # noqa: E402
 
-from ui_fake import FBV_CONTROLLERS, MACHINE_FILE, RIG_FILE, Served  # noqa: E402
+from ui_fake import FBV_CONTROLLERS, FBV_HEEL, MACHINE_FILE, RIG_FILE, Served  # noqa: E402
 
 RIG = "electric_board"
 
@@ -561,7 +561,7 @@ def test_a_re_plan_while_the_heel_is_being_silenced_keeps_the_silence_it_lands()
             return real(connection, processor, parameter, value)
 
         s.rig.set_parameter = slow
-        s.pedals.sweep(0)
+        s.pedals.sweep(FBV_HEEL)
         until(entered.is_set, what="the silencing to reach Sushi")
         # The plan changes (A given the drive, as an assignment applied live
         # leaves the running config) while that call is out.
@@ -860,7 +860,7 @@ def test_a_heel_silencing_refused_as_busy_lands_once_the_agent_is_free():
         t = threading.Thread(target=lambda: answer.update(r=assign(s, control="a", bypass="board/overdrive")))
         t.start()
         until(compiling.is_set, what="the assignment to hold the agent")
-        s.pedals.sweep(0)
+        s.pedals.sweep(FBV_HEEL)
         until(lambda: s.agent._midi_snapping, what="the silencing to start")
         assert s.rig.info["vocal_send"]["gain"]["value"] != 0.0
         gate.set()
@@ -915,7 +915,7 @@ def test_a_heel_silencing_waiting_on_a_busy_agent_stops_if_its_binding_goes():
     with Served(save=True, pedals=True, rig_file=mapped) as s:
         listening(s)
         on_loop(s, s.agent._lock.acquire())  # the agent held, as a lifecycle command holds it
-        s.pedals.sweep(0)
+        s.pedals.sweep(FBV_HEEL)
         until(lambda: s.agent._midi_snapping, what="the silencing to wait")
         config = json.loads(json.dumps(s.save.config))
         config.pop(AGENT_BINDINGS)

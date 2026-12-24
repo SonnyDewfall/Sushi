@@ -73,20 +73,20 @@ def summary(p, control):
 # --------------------------------------------------------------------------- #
 
 # #224: A and B free, C Next and D Mute all, which take nothing (#266: a job
-# always wins), as GET /midi says them, for the board as #204 captured it:
-# A to D `single`, the pedal and the wah (CC 7 and 11, heel 20) and the toe
-# switch, latching (#205).
-FBV = {"name": "fbv", "type": "pedal", "port": "FBV", "channel": 0, "controls": [
-    {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "single", "range": None, "job": None, "takes": ["bypass", "mute"]},
-    {"name": "b", "sends": {"cc": 21}, "kind": "switch", "behaviour": "single", "range": None, "job": None, "takes": ["bypass", "mute"]},
-    {"name": "c", "sends": {"cc": 22}, "kind": "switch", "behaviour": "single", "range": None, "job": "next", "takes": []},
-    {"name": "d", "sends": {"cc": 23}, "kind": "switch", "behaviour": "single", "range": None, "job": "mute-all", "takes": []},
-    {"name": "pedal", "sends": {"cc": 7}, "kind": "expression", "behaviour": None, "range": [20, 127], "job": None,
-     "takes": ["volume", "parameter", "blend"]},
-    {"name": "wah", "sends": {"cc": 11}, "kind": "expression", "behaviour": None, "range": [20, 127], "job": None,
-     "takes": ["volume", "parameter", "blend"]},
-    {"name": "toe", "sends": {"cc": 43}, "kind": "switch", "behaviour": "latching", "range": None, "job": None,
-     "takes": ["bypass", "mute"]}]}
+# always wins), as GET /midi says them: the fake's own board (#205), asked of
+# an agent once, so a change to the frozen machine file (a range, a CC, a
+# control) is a change here too (#414's review).
+def _fbv_as_midi_says() -> dict:
+    from sushi_rig import agent_client
+
+    with Served(save=True, pedals=True) as s:
+        status, answer = agent_client.ask(s.url, "GET", "/midi")
+    assert status == 200, answer
+    (fbv,) = [c for c in answer["controllers"] if c["name"] == "fbv"]
+    return fbv
+
+
+FBV = _fbv_as_midi_says()
 MIDI = {"ok": True, "status": 200, "body": {"ok": True, "controllers": [FBV], "rig": "electric_board",
         "assignments": {"controller": "fbv", "port": 0, "programs": None, "controls": [
             {"control": "a", "bypass": "board/overdrive"}, {"control": "pedal", "volume": "vocal"}]}, "ignored": [],
@@ -719,8 +719,10 @@ def test_the_wah_sweeps_an_effects_parameter_from_its_row_and_offers_the_restart
 
 def test_the_toe_on_an_effects_on_off_plays_now_and_each_press_of_it_flips_the_effect(browser, pedals_served):
     """The toe switch, latching, is offered beside A to D for an effect's
-    on/off; assigned, it plays now: its first press sends 127, the effect
-    on as it is, its second 0, the effect off, and its third 127 again."""
+    on/off; assigned, it plays now. The effect is off (bypassed) first, so
+    each press changes it: the first sends 127, on; the second 0, off; the
+    third 127, on again (#414's review: an effect already on showed
+    nothing of the first)."""
     s = pedals_served
     page = rack(browser, s)
     p = page.page
@@ -733,13 +735,17 @@ def test_the_toe_on_an_effects_on_off_plays_now_and_each_press_of_it_flips_the_e
     expect(p.locator(".activity .pedal-result")).to_contain_text("Assigned toe: board/overdrive on/off")
     assert midi_of(s) == {"controller": "fbv", "controls": [{"control": "toe", "bypass": "board/overdrive"}]}
     toe = p.locator('section.pedals .pedal-row[data-control="toe"]')
+    calls = lambda: [c[2] for c in s.rig.calls if c[:2] == ("set_bypass", "overdrive")]  # noqa: E731
+    with s.rig.lock:
+        s.rig.bypassed["overdrive"] = True  # off, as a press of the page's light leaves it
+    assert calls() == []
     s.pedals.press("toe")
     expect(toe).to_have_class(re.compile(r"\bheard-once\b"))
-    assert s.rig.bypassed["overdrive"] is False
+    until(lambda: calls() == [False] and s.rig.bypassed["overdrive"] is False)
     s.pedals.press("toe")
-    until(lambda: s.rig.bypassed["overdrive"] is True)
+    until(lambda: calls() == [False, True] and s.rig.bypassed["overdrive"] is True)
     s.pedals.press("toe")
-    until(lambda: s.rig.bypassed["overdrive"] is False)
+    until(lambda: calls() == [False, True, False] and s.rig.bypassed["overdrive"] is False)
     page.close()
 
 

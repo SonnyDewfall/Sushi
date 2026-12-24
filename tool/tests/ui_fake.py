@@ -923,8 +923,11 @@ _FBV = yaml.safe_load(FBV_CONTROLLERS)["controllers"]["fbv"]
 FBV_PORT = _FBV["port"]
 FBV_CC = {name: control["cc"] for name, control in _FBV["controls"].items()}
 FBV_BEHAVIOUR = {name: control.get("behaviour") for name, control in _FBV["controls"].items()}
-# Where the heel rests: 8 to 13 on the board, never 0 (the entry's comment).
+# Where the heel rests: 8 to 13 on the board, never 0 (the entry's comment,
+# aseqdump on the laptop, 2026-11-22). Below 8 the board was never heard to
+# send, so `UiPedals.sweep` will not send it either (#414's review).
 FBV_HEEL = 12
+FBV_LOWEST = 8
 
 
 class PedalPort:
@@ -1048,7 +1051,12 @@ class UiPedals:
         return "wah" if self.latched.get("toe") == 127 else "pedal"
 
     def sweep(self, value):
-        """The pedal at `value`, on the CC of the mode the toe left it in."""
+        """The pedal at `value`, on the CC of the mode the toe left it in:
+        `FBV_LOWEST` to 127, what the board was heard to send (its heel
+        rests at `FBV_HEEL`); anything else is refused, not sent."""
+        if not FBV_LOWEST <= value <= 127:
+            raise ValueError(f"the board sends {FBV_LOWEST} to 127 from its pedal, not {value}: "
+                             f"its heel is FBV_HEEL ({FBV_HEEL})")
         self.send(0xB0, FBV_CC[self.pedal_mode], value)
 
 

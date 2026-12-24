@@ -12493,5 +12493,13 @@ tried). New: assigning the toe to an effect's on/off, which plays now and
 follows its value; the wah sweeping a parameter, Sushi's mapping on CC 11;
 the pedal's sweep heard as the wah after the toe and as the pedal after it
 again; and the same from the rack in Chromium. A pedal with no range
-is still tested, on the file written before the board came. Invented
-still: that the board starts in Vol. The rig is not changed. *(2026-12-24)*
+is still tested, on the file written before the board came. After the
+review: the rack's pure tests take the board from a fake agent's own GET
+/midi, not a copy written out, so the frozen file's ranges reach them (its
+CCs are pinned by the listener's tests); `board_of` refuses a control the
+board has, and gives a board of one pedal for the tests of one; the fake
+pedal sends only what the board was heard to (8 to 127), its heel at rest
+12, and the heel tests sweep there; the toe test starts with the effect
+off, so each press is seen to change it. The heel of 20 is Sonny's,
+confirmed on 24 Dec. Invented still: that the board starts in Vol. The
+rig is not changed. *(2026-12-24)*
