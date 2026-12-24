@@ -94,6 +94,77 @@ MkII's entry was checked with `aseqdump`, and how another board is, is in [MIDI]
 that is not plugged in is "not connected", not a fault, unless the running rig's
 map is written for it; it is picked up when it is plugged in.
 
+### An instrument: a MIDI pickup (#286)
+
+An entry with `type: instrument` is a MIDI device a rig's synth channels
+play from ([the rig file](rig-file.md#synth-channels-286)), not a controller:
+it has no `controls`, nothing it sends is bound to anything, and a rig's
+`midi:` map cannot name it.
+
+```yaml
+controllers:
+  pickup:
+    type: instrument
+    port: "<client>:<port>"      # as `aseqdump -l` lists it
+    mode: mono                   # mono: a MIDI channel per string; poly: one channel
+    strings: [0, 1, 2, 3, 4, 5]  # mono only: the six channels it sends on; these if left out
+    # channel: 0                 # poly only: the one channel it sends on, or all
+```
+
+`port` is required, in the same `<client>:<port>` form as a controller's.
+`mode` is `mono` or `poly`. A pickup in mono mode sends each string on its
+own MIDI channel, so each string can bend on its own and a rig can split
+them across channels; `strings` lists those six channels, string 1 (high
+E) to string 6, 0 to 15 as everywhere in this file, different from each
+other. In poly mode it sends every string on one `channel` (0 to 15, or
+`all` when it is not known; 0 if left out, the TriplePlay's default).
+`machine check` refuses an instrument without a port, a mode it does not
+know, `channel` in mono mode or `strings` in poly, and a `strings` that is
+not six different channels. A rig whose synth channel listens on a channel
+its instrument never sends on (a split by string on a pickup in poly mode)
+is refused when it compiles, as it would be silent.
+
+An instrument that is not plugged in when a rig that plays from it is up is
+a fault, as the pedal a rig's map is on is: the agent shows it ("is not
+connected ... Waiting for it") and the rig plays on, its other channels
+untouched; it is picked up when it is plugged in. On a rig that does not
+play from it, it is not opened at all.
+
+### When the pickup arrives
+
+The Fishman TriplePlay Express's port name is not known until it is plugged
+in, so it is not in any machine file yet; `tool/tests/fixtures/synth/` has
+one with a placeholder. On the day:
+
+1. Plug the receiver in and list the MIDI ports:
+
+   ```sh
+   aseqdump -l
+   ```
+
+   Its line gives the client and port names, for example
+   `24:0  <Client name>  <Port name>`. Write them as `"<Client name>:<Port name>"`.
+   `aseqdump -p "<Client name>:<Port name>"` then prints what it sends as
+   the strings are played: a note's line names its channel, which says
+   whether it is in mono mode (a channel per string) and which channels.
+2. Add to the machine's file, under `controllers:`, with the name and the
+   channels just read (Sonny's file; nothing does this for him):
+
+   ```yaml
+     pickup:
+       type: instrument
+       port: "<Client name>:<Port name>"
+       mode: mono
+       strings: [<ch>, <ch>, <ch>, <ch>, <ch>, <ch>]   # high E first, as aseqdump showed them
+   ```
+
+   or, in poly mode, `mode: poly` and `channel: <ch>` in place of
+   `strings`.
+3. Run `sushi-rig machine check` and `sushi-rig doctor`.
+4. A rig with a synth channel on `device: pickup` then plays from it
+   ([the rig file](rig-file.md#synth-channels-286)); what to listen for the
+   first time is in [MIDI](midi.md#open-until-the-pickup-is-here).
+
 ## The recorder (#225)
 
 `recorder:` sets **Keep that**, the recorder's buffer of what was just played,

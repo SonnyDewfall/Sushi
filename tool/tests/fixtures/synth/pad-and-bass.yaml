@@ -1,0 +1,40 @@
+# A small synth rig, for the synth channels' tests (#286): the dry guitar,
+# a pad on four strings and a bass, transposed down by Sushi's own MIDI
+# effect, on the other two, split by MIDI channel from a pickup in mono mode
+# (a MIDI channel per string; which string is which is the pickup's, unknown
+# until it arrives). Test data: frozen, and pinned by test_rig_fixtures.py's
+# CHECKSUMS; not a rig of config/rigs/.
+kind: rig
+schema_version: 1
+name: pad-and-bass
+channels:
+  - name: guitar
+    input: guitar-in
+    width: mono
+    chain:
+      - {name: drive, uri: "http://drobilla.net/plugins/mda/Overdrive"}
+  - name: pad
+    input: midi
+    device: pickup
+    midi_channels: [0, 1, 2, 3]
+    chain:
+      - {name: pad_synth, uri: "http://drobilla.net/plugins/mda/JX10"}
+    level: -6.0
+  - name: bass
+    input: midi
+    device: pickup
+    midi_channels: [4, 5]
+    chain:
+      - name: octave_down
+        uid: sushi.testing.transposer
+        type: internal
+        parameters: {transpose: 0.375}   # Sushi's normalised 0 to 1; 0.5 is none
+      - {name: bass_synth, uri: "http://drobilla.net/plugins/mda/DX10"}
+master:
+  output: monitor-out
+  chain: []
+midi:
+  controller: fbv
+  controls:
+    - {control: pedal, volume: pad}
+    - {control: a, bypass: guitar/drive}

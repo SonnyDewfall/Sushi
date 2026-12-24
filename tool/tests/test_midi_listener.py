@@ -2017,3 +2017,54 @@ def test_a_blend_is_served_by_the_listener_and_an_older_configs_is_left_to_sushi
     (feed,) = plan_for(described, tmp_path).feeds
     assert not [b for b in feed.bindings.controls if b.action == "blend"], "the old mapping is Sushi's alone"
     assert feed.sushi_port == 0 and feed.sushi_ccs == ((7, 0), (7, 0))
+
+
+# --------------------------------------------------------------------------- #
+# A synth channel's instrument (#286)
+# --------------------------------------------------------------------------- #
+
+PICKUP_NAME = "PICKUP-CLIENT:PICKUP-PORT"
+PICKUP_MACHINE = FBV_MACHINE + f"""\
+  pickup:
+    type: instrument
+    port: "{PICKUP_NAME}"
+    mode: mono
+"""
+
+
+def synth_files(tmp_path, instruments, machine=PICKUP_MACHINE):
+    """The running rig's files, its compiled config naming `instruments` as
+    `compile_rig` writes them: `{device: Sushi's MIDI input}`."""
+    described = rig_files(tmp_path, bindings_=False, machine=machine, rig=UNMAPPED_RIG)
+    Path(described["config"]).write_text(json.dumps({"tracks": [], "_meta": {"midi_instruments": instruments}}))
+    return described
+
+
+def test_a_synth_rigs_instrument_is_a_required_feed_linked_to_its_own_sushi_input(tmp_path):
+    """Required, so one not plugged in is a problem the page shows, as a
+    pedal the rig's map is on is; linked to the input its track connections
+    are on; and nothing of what it sends is the agent's to act on."""
+    feeds = {f.controller: f for f in plan_for(synth_files(tmp_path, {"pickup": 1}), tmp_path).feeds}
+    assert set(feeds) == {"fbv", "pickup"}
+    pickup = feeds["pickup"]
+    assert (pickup.port, pickup.required, pickup.sushi_port) == (PICKUP_NAME, True, 1)
+    assert pickup.bindings.controls == () and pickup.bindings.programs is None, "no CC or Program Change of it acts"
+    assert pickup.sushi_ccs == () and pickup.sweeps == ()
+    assert feeds["fbv"].sushi_port is None, "the FBV steps rigs here, and this rig maps nothing of it"
+
+
+def test_a_synth_rig_on_a_machine_whose_file_lacks_its_instrument_says_so(tmp_path):
+    with pytest.raises(ml.MidiError, match="'pickup'.*does not describe"):
+        plan_for(synth_files(tmp_path, {"pickup": 1}, machine=FBV_MACHINE), tmp_path)
+    with pytest.raises(ml.MidiError, match="names its instruments wrongly"):
+        plan_for(synth_files(tmp_path / "b", {"pickup": "1"}), tmp_path / "b")
+
+
+def test_up_with_no_agent_links_the_pickup_to_sushis_second_input(tmp_path, monkeypatch):
+    """With two inputs Sushi lists `listen:in_1` and `listen:in_2`
+    (alsa_midi_frontend.cpp:262-288), the pickup's the second."""
+    alsa = fake_alsa(monkeypatch, sushi=False)
+    alsa.inputs += [("Sushi", "listen:in_1", 129, 0), ("Sushi", "listen:in_2", 129, 1)]
+    alsa.ports.append(("PICKUP-CLIENT", "PICKUP-PORT", 24, 0))
+    (said,) = ml.link_once(synth_files(tmp_path, {"pickup": 1}), tmp_path)
+    assert said.startswith("pickup: linked by the agent") and alsa.links == [((24, 0), (129, 1))], said

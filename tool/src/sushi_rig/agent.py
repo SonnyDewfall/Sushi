@@ -6877,7 +6877,8 @@ class Agent:
                         "controller": rig.midi.controller, "port": rig.midi.port, "programs": rig.midi.programs,
                         "controls": [rigfile.control_line(c) for c in rig.midi.controls],
                     }
-                    if machine is not None and rig.midi.controller in (machine.controllers or {}):
+                    if (machine is not None and rig.midi.controller in (machine.controllers or {})
+                            and not machine.is_instrument(rig.midi.controller)):  # an instrument has no controls (#286)
                         answer["ignored"] = rigfile.ignored_controls(rig, machine.controller(rig.midi.controller))
         return answer
 
