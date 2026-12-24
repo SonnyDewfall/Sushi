@@ -12451,3 +12451,29 @@ in PR #198 on 2026-11-20: the multiarch folder among `add`'s and
 the check before Sushi starts, and a test of a bundle only in the multiarch
 folder. A dated note at its top says so. Its text is otherwise as Sonny
 wrote it, file and line numbers of 19 Nov included. *(2026-12-22)*
+
+**No test of frozen data can sit in the non-blocking job unseen, whatever
+it is called.** *Before:* the check that no frozen case was left to the
+rig set-up's job (`test_ci_split.py`, the review of #399) asked only whether
+a `rig_setup` case's id said "frozen". A frozen test whose name does not,
+`test_patchbay.py`'s check of the hand-made patchbay say, could be marked
+`rig_setup` and gate nowhere with the check green; tried, and it was.
+*Now:* a slow test beside it runs every case `-m rig_setup` selects with
+the set-up emptied, collects them again with another machine's set-up in
+its place, and requires each to be seen to read the set-up: pytest's case
+for a parametrize over nothing; a parameter, or a global its code names,
+holding a path into it; a use of one of `rig_fixtures`' ways to it
+(`committed`, `valid_committed`, ...) by the test or a helper of its module;
+what it is given changing with the set-up (a mapping indexed by its
+parameter taken at that key alone); or a file of it opened, scanned or
+listed while it ran. What the cases find is not asked. Tried by marking
+the hand-made patchbay check, a mixed test whole (`test_patchbay.py`'s
+check of the committed patchbay against the capture, as #399's three
+were) and the frozen cases of `test_rig_diff.py`'s two tests over its sets.
+All but one were named, and everything passed again once the marks came off.
+The one not named shows what the check cannot tell: a case given a global that
+holds frozen and live data alike and picks its half in its body
+(`COMMITTED_COMPILED if where == "committed" else {}`, in
+`test_the_reasons_that_cannot_arise_between_two_rig_files_do_not`). Nor does
+it see a read by a child process. The quick check by id stays, on every leg.
+*(2026-12-24)*

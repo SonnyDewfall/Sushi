@@ -13,6 +13,7 @@ skip, as the container's does.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -431,11 +432,286 @@ def test_no_frozen_case_is_left_to_the_non_blocking_job():
     (review of #399: two of test_probes.py's and one of
     test_rigfile_master.py's were marked whole, and 39 frozen cases gated
     nowhere). Every frozen case says so in its id (test_probes.py's v1
-    sources do not, but share their test with frozen cases that do)."""
+    sources do not, but share their test with frozen cases that do).
+
+    The quick half, by id, on every leg; the case that does not say it is
+    frozen is `test_every_case_left_to_the_non_blocking_job_reads_the_rig_set_up`'s,
+    which asks what each case reads."""
     marked = _collect("-m", COMMITTED_RIGS)
     # Not vacuous, whatever the set-up holds (a count would follow it):
     assert "tests/test_rig_fixtures.py::test_a_test_marked_as_reading_the_committed_rigs_may" in marked
     assert [i for i in marked if "frozen" in i.lower()] == []
+
+
+_EVIDENCE_PLUGIN = """
+import hashlib, inspect, json, os, sys, types
+from pathlib import Path
+
+import pytest
+
+_live = []  # the set-up's three folders, the checkout's own and the stand-in's
+_root = ""
+_current = [None]
+_read = set()
+
+
+def _within(path, folder):
+    return path == folder or path.startswith(folder + os.sep)
+
+
+def _a_path(value):
+    if isinstance(value, os.PathLike) or (isinstance(value, str) and os.sep in value and len(value) < 4096):
+        return os.path.realpath(os.fsdecode(value))
+    return None
+
+
+def _holds_set_up(value, depth=0):
+    \"\"\"Whether a path into the set-up is anywhere in `value`.\"\"\"
+    if depth > 6:
+        return False
+    path = _a_path(value)
+    if path is not None:
+        return any(_within(path, folder) for folder in _live)
+    if isinstance(value, dict):
+        return any(_holds_set_up(v, depth + 1) for v in value.values())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_holds_set_up(v, depth + 1) for v in value)
+    return False
+
+
+def _data(value, depth=0):
+    \"\"\"`value` as data alone, for a digest that is the same in every
+    process: an object that is not data, or a path outside the checkout,
+    is a placeholder, so that only what was read can make two differ.\"\"\"
+    if depth > 8:
+        return "<deep>"
+    if value is None or isinstance(value, (bool, int, float)):
+        return repr(value)
+    if isinstance(value, (str, os.PathLike)):
+        path = _a_path(value)
+        if path is not None:
+            return path if _within(path, _root) else "<path>"
+        return value
+    if isinstance(value, dict):
+        return sorted([_data(k, depth + 1), _data(v, depth + 1)] for k, v in value.items())
+    if isinstance(value, (set, frozenset)):
+        return sorted((_data(v, depth + 1) for v in value), key=repr)
+    if isinstance(value, (list, tuple)):
+        return [_data(v, depth + 1) for v in value]
+    return "<object>"
+
+
+# rig_fixtures' ways to the set-up ("The committed rigs, and the only ways
+# to them"): a case whose code, or a helper's of its module, names one reads it.
+_READERS = {"committed", "valid_committed", "committed_that", "controller_of",
+            "COMMITTED", "COMMITTED_MACHINE", "LIVE_MACHINES", "LIVE_PATCHBAY"}
+
+
+def _given(item):
+    \"\"\"What a case is given, and whether it names a way to the set-up:
+    its parameters, and the module globals its test's code names, and those
+    of each helper of its own module it calls (three calls deep). A mapping indexed by one of the case's parameters, or by a string
+    its test's code holds, is taken at that key alone (`SETS[where]`).\"\"\"
+    params = dict(item.callspec.params) if hasattr(item, "callspec") else {}
+    fn = getattr(item, "obj", None)
+    fn = inspect.unwrap(getattr(fn, "__func__", fn))
+    tests = os.environ["RIGS_STANDIN_TESTS"]
+    named, seen, reads = {}, set(), [False]
+
+    def names_of(code):
+        names, consts = set(code.co_names), set()
+        for const in code.co_consts:
+            if isinstance(const, types.CodeType):
+                more, more_consts = names_of(const)
+                names |= more
+                consts |= more_consts
+            elif isinstance(const, str):
+                consts.add(const)
+        return names, consts
+
+    top, keys = names_of(fn.__code__) if getattr(fn, "__code__", None) is not None else (set(), set())
+    keys |= {v for v in params.values() if isinstance(v, str)}
+
+    def walk(fn, names, depth):
+        scope = fn.__globals__
+        for name in sorted(names):
+            if name in _READERS and ("rig_fixtures" in names or getattr(scope.get(name), "__module__", "") == "rig_fixtures"):
+                reads[0] = True
+            if name not in scope or isinstance(scope[name], types.ModuleType):
+                continue
+            value = scope[name]
+            if isinstance(value, dict):
+                picked = [value[k] for k in sorted(keys) if k in value]
+                value = picked or value
+            named[f"{scope.get('__name__')}.{name}"] = value
+            # A helper of the test's own module; not rig_fixtures' insides,
+            # where every way to the set-up is named.
+            if (isinstance(value, types.FunctionType) and value not in seen and depth < 3
+                    and value.__module__ == fn.__module__ and value.__code__.co_filename.startswith(tests)):
+                seen.add(value)
+                walk(value, names_of(value.__code__)[0], depth + 1)
+
+    if getattr(fn, "__globals__", None) is not None:
+        walk(fn, top, 0)
+    return params, named, reads[0]
+
+
+def _audit(event, args):
+    if _current[0] is None or event not in ("open", "os.scandir", "os.listdir") or not args:
+        return
+    try:
+        path = _a_path(args[0])
+        if path is not None and any(_within(path, folder) for folder in _live):
+            _read.add(_current[0])
+    except Exception:
+        return
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    global _root
+    import rig_fixtures
+
+    from sushi_rig.paths import checkout_root
+
+    standin = Path(os.environ["RIGS_STANDIN"])
+    _root = os.path.realpath(checkout_root())
+    _live[:] = sorted({*rig_fixtures._LIVE, *(os.path.realpath(standin / f) for f in ("rigs", "machines", "Patchbay"))})
+    cases = {}
+    for item in items:
+        params, named, reader = _given(item)
+        skip = item.get_closest_marker("skip")
+        cases[item.nodeid] = {
+            # pytest's own case for a parametrize over nothing: the set-up's files, with none there.
+            "over_nothing": bool(skip and str(skip.kwargs.get("reason", "")).startswith("got empty parameter set")),
+            "path": reader or _holds_set_up(params) or _holds_set_up(named),
+            "given": hashlib.sha256(json.dumps(_data([params, named])).encode()).hexdigest(),
+        }
+    config.stash_evidence = cases
+    sys.addaudithook(_audit)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    _current[0] = item.nodeid
+    yield
+    _current[0] = None
+
+
+def pytest_sessionfinish(session):
+    cases = getattr(session.config, "stash_evidence", {})
+    for nodeid, case in cases.items():
+        case["read"] = nodeid in _read
+    Path(os.environ["RIGS_EVIDENCE"]).write_text(json.dumps(cases))
+"""
+
+
+def _set_up_evidence(tmp_path, *, run: bool, standin, extra=()) -> dict:
+    """Each `rig_setup` case, and what says it reads the rig set-up, from a
+    pytest run (or, `run=False`, a collection) with `standin` for the
+    set-up: `_EVIDENCE_PLUGIN`'s report."""
+    plugin = tmp_path / "plugin"
+    plugin.mkdir(exist_ok=True)
+    (plugin / "rigs_standin.py").write_text(_STANDIN_PLUGIN)
+    (plugin / "rigs_evidence.py").write_text(_EVIDENCE_PLUGIN)
+    report = tmp_path / f"evidence-{standin.name}-{'run' if run else 'collect'}.json"
+    env = dict(os.environ)
+    env.update(RIGS_STANDIN=str(standin), RIGS_STANDIN_TESTS=str(TOOL / "tests"), RIGS_EVIDENCE=str(report),
+               PYTHONPATH=os.pathsep.join([str(plugin), env.get("PYTHONPATH", "")]))
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "rigs_standin", "-p", "rigs_evidence",
+         *([] if run else ["--collect-only"]), "-m", COMMITTED_RIGS, *extra],
+        cwd=TOOL, capture_output=True, text=True, timeout=1500, env=env,
+    )
+    # What the cases find does not matter here, only what they read: passed
+    # (0) and failed (1) are both a run that finished.
+    assert done.returncode in (0, 1), done.stdout[-3000:] + done.stderr[-3000:]
+    return json.loads(report.read_text())
+
+
+def _set_ups(tmp_path):
+    """Two stand-ins for the set-up: `none`, its three folders empty, and
+    `others`, another machine's (eleven rigs under other names, another
+    machine file and patchbay)."""
+    from rig_fixtures import FIXTURES, FROZEN, FROZEN_MACHINE
+
+    none, others = tmp_path / "none", tmp_path / "others"
+    for standin in (none, others):
+        for folder in ("rigs", "machines", "Patchbay"):
+            (standin / folder).mkdir(parents=True)
+    for path in sorted(FROZEN.glob("*.yaml")):
+        (others / "rigs" / f"other-{path.name}").write_bytes(path.read_bytes())
+    (others / "machines" / "other-host.yaml").write_bytes(FROZEN_MACHINE.read_bytes())
+    (others / "Patchbay" / "rig.qpwgraph").write_bytes((FIXTURES / "patchbay-handmade.qpwgraph").read_bytes())
+    return none, others
+
+
+def unevidenced(run: dict, other: dict) -> list[str]:
+    """The cases of `run` (a run with the set-up emptied) that nothing says
+    read the set-up. A case reads it if any of these holds:
+
+    - it is pytest's case for a parametrize over nothing (the set-up's files,
+      with none there);
+    - its parameters, or a module global its test's code names, hold a path
+      into the set-up, or its code names one of rig_fixtures' ways to it
+      (`committed`, `valid_committed`, ...), itself or through a helper of
+      its module;
+    - what it is given (those parameters and globals, as data) differs with
+      another set-up in its place (`other`), or it is not there at all then:
+      it was made from what the set-up holds;
+    - it opened, scanned or listed something in the set-up while it ran.
+
+    What it does not see: a case given a global that holds frozen and live
+    data alike, and that picks its half in the test's body rather than by
+    a key (`COMMITTED_COMPILED if where == "committed" else {}`): the global
+    differs with the set-up, so each of its cases is taken to read it.
+    A read by a child process is not seen either; nor is anything of a case
+    that is not collected here.
+    """
+    return sorted(
+        nodeid for nodeid, case in run.items()
+        if not (case["over_nothing"] or case["path"] or case["read"]
+                or nodeid not in other or other[nodeid]["given"] != case["given"])
+    )
+
+
+@pytest.mark.slow
+def test_every_case_left_to_the_non_blocking_job_reads_the_rig_set_up(tmp_path):
+    """The marker is for the set-up's tests alone: a test of frozen data
+    marked `rig_setup` gates nowhere, whatever it is called (review of
+    #399: two of test_probes.py's and one of test_rigfile_master.py's were
+    marked whole, and 39 frozen cases gated nowhere). Asked of what each
+    case does, not of its id: every case `-m rig_setup` selects is run with
+    the set-up emptied, and collected with another in its place, and each
+    must be seen to read the set-up (`unevidenced`). What the cases find is
+    not asked; slow, since it runs every one of them."""
+    none, others = _set_ups(tmp_path)
+    run = _set_up_evidence(tmp_path, run=True, standin=none)
+    other = _set_up_evidence(tmp_path, run=False, standin=others)
+    # Not vacuous: one case of each kind of evidence, whatever the set-up holds.
+    assert run["tests/test_rig_fixtures.py::test_every_committed_rig_parses_compiles_and_wires[NOTSET]"]["over_nothing"]
+    assert run["tests/test_patchbay.py::test_the_committed_patchbay_is_clean_against_the_capture[live]"]["path"]
+    assert run["tests/test_doctor.py::test_the_command_runs_end_to_end_and_names_every_check"]["read"]
+    assert "tests/test_rig_fixtures.py::test_every_committed_rig_parses_compiles_and_wires[other-accustomed]" in other
+    assert unevidenced(run, other) == []
+
+
+def _case(**evidence):
+    return {"over_nothing": False, "path": False, "read": False, "given": "a", **evidence}
+
+
+@pytest.mark.parametrize("case, there, ok", [
+    (_case(), _case(), False),
+    (_case(over_nothing=True), _case(), True),
+    (_case(path=True), _case(), True),
+    (_case(read=True), _case(), True),
+    (_case(), _case(given="b"), True),
+    (_case(), None, True),
+])
+def test_what_counts_as_a_case_reading_the_set_up(case, there, ok):
+    run = {"t::x": case}
+    other = {} if there is None else {"t::x": there}
+    assert (unevidenced(run, other) == []) is ok
 
 
 _STANDIN_PLUGIN = """
