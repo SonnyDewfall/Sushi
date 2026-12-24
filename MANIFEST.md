@@ -12486,3 +12486,22 @@ AppImage could not be fetched into this container (the download was refused
 with HTTP 403), so the CPU figures are earlier measurements, the totals are
 estimates, and no live add was run. No code, rig file or machine file
 changed. *(2026-12-24)*
+
+**ADR-0002 accepted (#400).** *Before:* ADR-0002 (many channels) was
+Proposed, with three questions open for Sonny. *Now:* it is Accepted,
+decided by Sonny on 24 Dec: B (recording decides the stems), then C1 (a
+channel added live, as a new track, for synth channels first), not A. His
+decisions are listed in it: three separate stems in one take is enough; a
+live-added channel may sit out of the rig file's order until the next
+restart; live mode is a switch on the desk that turns recording off for
+the night, while each rig's recording groups stay a setting of the rig;
+three recording groups, A, B and C, that each rig names and fills;
+channels named by input and amp. The input layout, the tuner and the amps
+are referred to ADR-0003, and the set-up screen to #408. A new table says
+which of the ADR's facts are measured and which are still read from
+source: none of the live-add facts is measured yet. The live-add probe
+(`tests/test_live_add_sushi.py`, not merged here) asserts them in CI and
+has not yet run against Sushi. In `docs/design/channels.md`, the person in
+the diagrams is now the user, the live-mode diagram is the desk's switch,
+and the page points to the ADR as the later word. Every diagram was
+rendered again with mermaid-cli and parses. *(2026-12-24)*

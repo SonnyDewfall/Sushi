@@ -67,4 +67,4 @@ What becomes easier, what becomes harder, and what has to be done.
 | ADR | Title | Status | Date |
 |---|---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted | 2026-12-24 |
-| [0002](0002-many-channels.md) | Many channels, and adding one without a restart | Proposed | 2026-12-24 |
+| [0002](0002-many-channels.md) | Many channels, and adding one without a restart | Accepted | 2026-12-24 |

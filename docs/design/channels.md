@@ -2,9 +2,11 @@
 
 How a rig could have more than three channels, and how a channel could be
 added without stopping the sound. Written 2026-12-24 for Sonny to discuss.
-Nothing here is built. The decision it leads to is
-[ADR-0002](../adr/0002-many-channels.md), which stays *Proposed* until Sonny
-decides.
+Nothing here is built. The decision it led to is
+[ADR-0002](../adr/0002-many-channels.md), which Sonny accepted on 24 Dec: B,
+then C1, with live mode a switch on the desk. The ADR lists his decisions,
+and what is measured and what is still read from source. Where this page and
+the ADR differ, the ADR is the later word.
 
 ## In short
 
@@ -73,16 +75,16 @@ That's fine between songs, but not for bringing a layer in.
 ```mermaid
 flowchart TB
   %% C4 system context, drawn as a flowchart: Mermaid's C4Context put labels over boxes
-  sonny(["<b>Sonny</b><br/>[Person]<br/>Plays the guitar, builds rigs on the desk"])
+  user(["<b>The user</b><br/>[Person]<br/>Plays the guitar, builds rigs on the desk"])
   pickup["<b>Fishman TriplePlay Express</b><br/>[External: hardware]<br/>Hex MIDI pickup on the guitar"]
   fbv["<b>Line 6 FBV pedal</b><br/>[External: hardware]<br/>Switches, the volume pedal, the wah"]
   id14["<b>Audient iD14</b><br/>[External: hardware]<br/>Guitar and mic sockets, the monitors"]
   desk["<b>The desk</b><br/>[External: a browser]<br/>The agent's page, on the laptop or elsewhere"]
   rig["<b>The rig</b><br/>[Software system]<br/>A Linux laptop running Sushi 1.3.0, the amp and the agent"]
 
-  sonny -- plays --> pickup
-  sonny -- "presses, sweeps" --> fbv
-  sonny -- "builds, mixes, records" --> desk
+  user -- plays --> pickup
+  user -- "presses, sweeps" --> fbv
+  user -- "builds, mixes, records" --> desk
   pickup -- "MIDI notes and bends<br/>[USB MIDI]" --> rig
   fbv -- "MIDI CC and PC<br/>[USB MIDI]" --> rig
   id14 <-- "audio in, the mix out<br/>[USB audio]" --> rig
@@ -93,7 +95,7 @@ flowchart TB
   classDef container fill:#438dd5,stroke:#2e6295,color:#fff
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000
   classDef external fill:#999999,stroke:#6b6b6b,color:#fff
-  class sonny person
+  class user person
   class rig system
   class pickup,fbv,id14,desk external
 ```
@@ -101,7 +103,7 @@ flowchart TB
 ```mermaid
 flowchart TB
   %% C4 containers, drawn as a flowchart: Mermaid's C4Container put labels over boxes
-  sonny(["<b>Sonny</b><br/>[Person]"])
+  user(["<b>The user</b><br/>[Person]"])
   desk["<b>The desk</b><br/>[External: a browser]"]
   subgraph laptop ["The laptop"]
     agent["<b>Agent</b><br/>[Container: Python, aiohttp]<br/>Serves the desk. Compiles rig files,<br/>starts and switches rigs, makes live edits"]
@@ -114,7 +116,7 @@ flowchart TB
     recorder["<b>Recorder</b><br/>[Container: Python, JACK client]<br/>Stems from Sushi's outputs,<br/>dry files from the sockets"]
   end
 
-  sonny -- uses --> desk
+  user -- uses --> desk
   desk -- "[HTTP]" --> agent
   agent -- "reads, writes" --> rigs
   agent -- "reads only" --> machine
@@ -132,7 +134,7 @@ flowchart TB
   classDef container fill:#438dd5,stroke:#2e6295,color:#fff
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000
   classDef external fill:#999999,stroke:#6b6b6b,color:#fff
-  class sonny person
+  class user person
   class desk external
   class agent,supervisor,sushi,amp,pw,recorder,rigs,machine container
 ```
@@ -411,20 +413,20 @@ flowchart TD
 ```mermaid
 sequenceDiagram
   autonumber
-  actor Sonny
+  actor User
   participant Desk
   participant Agent
   participant Sushi
-  Sonny->>Desk: Recording panel: live mode
-  Desk->>Agent: set the rig's recording to "off"
-  Agent->>Agent: write recording: off to the rig file, recompile
+  User->>Desk: Live mode on (a switch on the desk)
+  Desk->>Agent: recording off for the night, whatever the rig says
+  Agent->>Agent: recompile with no stems, the rig file and its groups unchanged
   alt the outputs can be changed live (to be probed)
     Agent->>Sushi: disconnect each stem's outputs
     Sushi-->>Agent: done
     Agent-->>Desk: Live mode. No stems, RECORD is off
   else they cannot
     Agent-->>Desk: Restart?
-    Sonny->>Desk: Yes
+    User->>Desk: Yes
     Agent->>Sushi: restart with the new config
     Agent-->>Desk: Live mode, after a restart
   end
@@ -541,16 +543,16 @@ flowchart LR
 sequenceDiagram
   autonumber
   title Today: adding a channel is a restart
-  actor Sonny
+  actor User
   participant Desk
   participant Agent
   participant Sushi
   participant PipeWire
-  Sonny->>Desk: Add channel
+  User->>Desk: Add channel
   Desk->>Agent: add the channel to the rig file
   Agent->>Agent: compile, check it fits: at most 3 channels
   Agent-->>Desk: Added. Restart?
-  Sonny->>Desk: Reload, Yes
+  User->>Desk: Reload, Yes
   Agent->>Sushi: stop
   Note over Sushi,PipeWire: the sound stops for a few seconds
   Agent->>Sushi: start with the new config
@@ -562,11 +564,11 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   title Recommended: a synth channel added live
-  actor Sonny
+  actor User
   participant Desk
   participant Agent
   participant Sushi
-  Sonny->>Desk: Add channel: a pad on the pickup
+  User->>Desk: Add channel: a pad on the pickup
   Desk->>Agent: add the channel to the rig file
   Agent->>Agent: compile with its recording setting: no new stem
   Agent->>Agent: plan the live steps (rigfile.diff)
