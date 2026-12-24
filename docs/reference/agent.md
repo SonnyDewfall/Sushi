@@ -1416,8 +1416,11 @@ only into the same rig (`keeps_no_amp`); a switch to another rig drops it
 its `up` without `--no-amp`, and a next rig with none switches live and asks
 for the amp from then on. Before, the request was carried into every switch,
 and the owner switched to a rig with an amp and heard none. One `op: "rig"` entry goes in
-`/live/log` either way, and undo stops at it. A rig that would not compile is
-refused (`409 rig_problem`) with the running one left playing, and so is one
+`/live/log` either way, and undo stops at it. A rig that would not compile, or
+that compiles but cannot be wired on this machine's file (a stereo channel on
+a one-port role without `mono_to_stereo`, say: the patchbay's refusal, checked
+offline as a rig file's edit is), is refused (`409 rig_problem`) with the
+running one left playing, by the page, a pedal or a reload alike, and so is one
 that loads a plugin `plugins/` lacks (`409 plugins_missing`, #188), with the
 words `sushi-rig up` refuses it in: each plugin, where it is instead, and the
 command that puts it there ([Plugins](plugins.md)). A revert or a channel

@@ -13548,8 +13548,13 @@ class Switching:
     its own (found by review: a test's `World(read_state=...)` had stopped
     steering the switch while looking as if it did)."""
 
+    # Wired as well as compiled (offline, no graph), so a rig the patchbay
+    # refuses is refused before anything is touched, the running rig
+    # playing, and not by the `up` of a restart that has already taken it
+    # down: every switch (the route, a pedal's Next/Back or Program Change,
+    # a setlist's song, a revert, a reload) compiles through here.
     compile: Callable[[str, Path, "str | None"], dict[str, Any]] = (
-        lambda name, root, machine: compile_named_rig(name, root, Path(machine) if machine else None))
+        lambda name, root, machine: compile_named_rig(name, root, Path(machine) if machine else None, wired=True))
     read_config: Callable[[Any], dict[str, Any]] = _read_compiled
     write_config: Callable[[str, dict[str, Any]], Any] = _write_compiled
     read_state: Callable[[], "dict[str, Any] | None"] = read_state

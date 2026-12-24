@@ -604,10 +604,31 @@ def compile_rig_draft(raw: Any, root: Path, machine_file: Path | None = None) ->
     return compiled
 
 
-def compile_named_rig(name: str, root: Path, machine_file: Path | None = None) -> dict[str, Any]:
+def compile_named_rig(name: str, root: Path, machine_file: Path | None = None, *,
+                      wired: bool = False) -> dict[str, Any]:
     """The config `up --rig name` would run, compiled and not written, or
-    `RigError`: what a live switch (#93) diffs against the running one."""
-    return _compile_named_rig(name, root, machine_file)[-1]
+    `RigError`: what a live switch (#93) diffs against the running one.
+
+    `wired`: also wired offline (`patchbay_for` with no graph), as
+    `compile_rig_draft` wires a rig file's edit, so a rig the patchbay
+    refuses (a stereo channel on a one-port role without `mono_to_stereo`,
+    a role with two ports on a mono channel) is a `RigError` here. A switch
+    asks for it: without it, such a rig passed the switch's check, the
+    restart took the running rig down, the `up` failed at the wiring and the
+    previous rig came back, two restarts of silence mid-gig."""
+    _, _, machine, spec, compiled = _compile_named_rig(name, root, machine_file)
+    if wired:
+        from .patchbay import PatchbayError, patchbay_for
+
+        try:
+            patchbay_for(spec, machine, None, rig_name=f"{name}.yaml")
+        except PatchbayError as exc:
+            raise RigError(f"{name}.yaml cannot be wired on this machine:\n  " + "\n  ".join(exc.problems)) from exc
+        except RigError:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- every failure is a RigError, as the compile's are
+            raise RigError(f"{name}.yaml: {type(exc).__name__}: {exc}") from exc
+    return compiled
 
 
 def write_compiled(name: str, compiled: dict[str, Any], runtime: Path) -> Path:

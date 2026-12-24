@@ -12526,3 +12526,18 @@ description, else the nick, else `node.name`, else the word "node", with
 `<application.name>/` in front when the application name is set and is not
 the label itself. That is the order the code already used. Which qpwgraph
 version Sonny's laptop runs was not checked. *(2026-12-24)*
+
+**A switch to a rig that cannot be wired is refused before anything stops.**
+*Before:* a switch checked that the next rig compiled, not that it could be
+wired on this machine. A rig the patchbay refuses (a stereo channel on a
+one-port role without `mono_to_stereo`, after the machine file changed)
+passed; the switch restarted, took the running rig down, the restart's `up`
+failed at the wiring and the previous rig was brought back: two restarts of
+silence mid-gig. *Now:* every switch (the page, Next/Back, a Program Change
+or a footswitch assigned to a rig, a setlist's song, a revert, a reload)
+also wires the next rig offline, as a rig file's edit is wired, and refuses
+it with `rig_problem`, naming it, the running rig still playing. The wiring
+costs about 0.1 ms beside a compile's 11 to 23 ms (11 frozen rigs on the
+frozen laptop file). Tested against the real compile and patchbay with a
+fake Sushi; not tried on the rig.
+*(2026-12-24)*
