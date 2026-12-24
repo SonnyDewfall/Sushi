@@ -857,13 +857,15 @@ def test_git_of_the_source_is_read_outside_the_lifecycle_lock(root, monkeypatch)
 
 def test_a_git_that_does_not_answer_leaves_the_sources_git_not_known(root, monkeypatch):
     """Git is held until the load has answered (`calls`' `answered`), so it
-    cannot answer within any budget, and the budget can be one the real
-    write keeps to on a loaded runner. Until 2026-11-29 git was held for 5 s
-    against a budget of 0.5 s, which the write itself (0.25 s here) then had
-    to keep to as well, and once in CI did not (0e9009c). What git says
-    when let go is a state, so an agent that waited for it is seen; let go
-    after 30 s if nothing answers, so such an agent fails and does not hang."""
+    cannot answer within any budget. The budget is git's own, `GIT_TIMEOUT`
+    (#239): the load's write keeps `SAVE_TIMEOUT`, and is made slower here
+    than git's budget, so a write held to git's deadline is a 504, as it
+    once was in CI (0e9009c), and later 1 run in 5 to 8 at 2 s. What git
+    says when let go is a state, so an agent that waited for it is seen;
+    let go after 30 s if nothing answers, so such an agent fails and does
+    not hang."""
     import threading
+    import time
 
     import sushi_rig.agent as agent_module
     import sushi_rig.save as save
@@ -876,12 +878,19 @@ def test_a_git_that_does_not_answer_leaves_the_sources_git_not_known(root, monke
         answered.wait(30)
         return {"file": "unchanged", "others": False}
 
-    monkeypatch.setattr(agent_module, "SAVE_TIMEOUT", 2.0)
+    real_write = Agent._write_load
+
+    def slow_write(self, *args, **kwargs):
+        time.sleep(1.0)  # past git's budget, far inside the write's
+        return real_write(self, *args, **kwargs)
+
+    monkeypatch.setattr(agent_module, "GIT_TIMEOUT", 0.5)
+    monkeypatch.setattr(Agent, "_write_load", slow_write)
     monkeypatch.setattr(save, "file_git_state", held)
     status, body = call(agent, "POST", "/rig/channels/vocal/load", answered=answered,
                         json={"from": {"rig": "accustomed", "channel": "board"}})
     assert status == 200 and body["from"]["git"] is None, body
     assert asked[:1] == ["accustomed.yaml"], f"git was not asked of the source first: {asked}"
-    assert body["library"] is None and "git did not answer within 2s" in body["library_note"], body
+    assert body["library"] is None and "git did not answer within 0.5s" in body["library_note"], body
     assert rig_file(root, "guitar_vocal").read_text().count("accustomed / board") == 1, "the load is written"
     assert not agent._lock.locked()
