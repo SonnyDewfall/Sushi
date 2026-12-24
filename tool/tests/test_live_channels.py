@@ -433,7 +433,7 @@ def test_a_track_is_built_silent_its_sends_pointed_and_bypassed_then_fed_then_ra
         "its outputs before its source"
     # The ramp out runs on silence: a wait between the last bypass and the
     # first connection, `ramp.SETTLE` with no block given (#428's review, L1).
-    assert sushi.at[min(feeds)] - sushi.at[max(offs)] >= ramp.SETTLE
+    assert sushi.at[min(feeds)] - sushi.at[max(offs)] >= ramp.SETTLE - 1e-9
     assert [r for r in done if r[0] == "in"] == [("in", "vox2", 0, 1), ("in", "vox2", 1, 1)]
     assert [r for r in done if r[0] == "out"] == [("out", "vox2", 0, 4), ("out", "vox2", 1, 5)], \
         "bus 2 is engine channels 4 and 5"
@@ -497,7 +497,7 @@ def test_a_track_is_taken_out_by_its_sends_ramp_then_let_go_then_deleted_whole(c
     live.remove_live_track("vox2", controller=sushi)
     done = sushi.done
     assert done[:2] == [("bypass", "vox2_send", True), ("bypass", "vox2_send_r", True)], done
-    assert sushi.at[2] - sushi.at[1] >= ramp.SETTLE, "the ramp runs out before anything is let go"
+    assert sushi.at[2] - sushi.at[1] >= ramp.SETTLE - 1e-9, "the ramp runs out before anything is let go"
     assert [r[0] for r in done[2:]] == ["kbd off", "in off", "in off", "out off", "out off", "delete_track"]
     assert not [r for r in done if r[0] == "delete"], "delete_track alone, its processors still on it"
     assert [sushi.names[t] for t in sushi.tracks] == ["stays"] and sushi.kbd == []
@@ -513,11 +513,13 @@ def test_the_ramps_wait_is_the_settle_the_caller_gives(clock):
     done = sushi.done
     offs = [i for i, r in enumerate(done) if r[0] == "bypass" and r[2] is True]
     feeds = [i for i, r in enumerate(done) if r[0] in ("in", "out")]
-    assert sushi.at[min(feeds)] - sushi.at[max(offs)] >= wait
+    # The stand-in clock is a sum of sleeps: compared within a nanosecond of
+    # float rounding, which a whole gate's worth of sleeps first showed.
+    assert sushi.at[min(feeds)] - sushi.at[max(offs)] >= wait - 1e-9
     sushi.done.clear()
     sushi.at.clear()
     live.remove_live_track("vox2", controller=sushi, settle_s=wait)
-    assert sushi.at[2] - sushi.at[1] >= wait
+    assert sushi.at[2] - sushi.at[1] >= wait - 1e-9
 
 
 def test_a_muted_track_is_taken_out_without_touching_its_sends(clock):
