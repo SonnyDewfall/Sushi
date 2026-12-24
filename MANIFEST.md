@@ -12452,6 +12452,29 @@ the check before Sushi starts, and a test of a bundle only in the multiarch
 folder. A dated note at its top says so. Its text is otherwise as Sonny
 wrote it, file and line numbers of 19 Nov included. *(2026-12-22)*
 
+**A synth's MIDI input no longer makes it undrivable (#285).** *Before:*
+`probe.is_config_drivable` failed any plugin with an atom port it needs
+connected, and a synth's MIDI input is one, so mda JX10 and DX10 probed not
+drivable and `profile.py` refused controls for any synth. *Now:* an atom
+input that declares `atom:supports midi:MidiEvent` and no other type does
+not count; probe reports these as `midi_atom_inputs`, and `sushi-rig probe
+URI` says so under "config drivable". It is where notes and performance
+messages arrive, which Sushi sends from the track's MIDI connections, and it
+takes no `patch:` or `state:` message; MIDI can still change a synth's sound
+inside it (a Program Change loading one of its presets), which is the
+compiler's to keep off synth channels (#286). Everything
+else the check guards stays: a `patch:writable` or `state:interface` still
+fails a plugin, Calf Monosynth still fails on `state:interface`, and an atom
+input that supports anything beside MIDI, or declares nothing, still counts
+(x42's MIDI delay, which takes `time:Position` too, and x42's tuner). Over
+the manifest four plugins change, all mda: DX10, EPiano, JX10 and Piano.
+Tested against the TTL of Ubuntu 24.04's mda-lv2, calf-plugins and
+x42-plugins as installed (the CI image's), and a JX10 profile, from a frozen
+probe, is accepted, and a profile's `instrument.midi_in` is now a fact,
+checked against `midi_atom_inputs`. The plugin-profile skill says how to
+profile a synth.
+No rig and no profile changed. *(2026-12-24)*
+
 **qpwgraph's node label is checked against the capture, and against
 qpwgraph's source (#62).** *Before:* the one assumption #62 named, that
 qpwgraph labels a node by `node.description`, falling back to the nick and

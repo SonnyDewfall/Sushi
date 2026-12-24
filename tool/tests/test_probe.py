@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from sushi_rig.probe import (
+    carries_only_midi,
     is_config_drivable,
     parameter_units,
     scale_points_from,
@@ -408,3 +409,99 @@ def test_an_atom_input_still_does():
     d = _describe_installed(TUNA)
     assert d["atom_ports"] - d["output_atom_ports"] - d["optional_atom_ports"] >= 1
     assert not d["config_drivable"]
+
+
+# --- a synth's MIDI input (#285) ----------------------------------------------
+#
+# The installed plugins read here are Ubuntu 24.04's packages, as the CI image
+# installs them (ci/Dockerfile): mda-lv2 1.2.10-2build1, calf-plugins
+# 0.90.3-4build2 and x42-plugins 20230915+ds-1build2, read by lilv 0.24.22.
+# Each test skips where its plugin is not installed.
+
+JX10 = "http://drobilla.net/plugins/mda/JX10"
+DX10 = "http://drobilla.net/plugins/mda/DX10"
+MONOSYNTH = "http://calf.sourceforge.net/plugins/Monosynth"
+MIDIDELAY = "http://gareus.org/oss/lv2/midifilter#mididelay"
+MIDI_EVENT = "http://lv2plug.in/ns/ext/midi#MidiEvent"
+
+
+def test_an_atom_input_that_carries_only_midi_does_not_count():
+    """A synth's MIDI input is an atom port it needs connected; it is where
+    notes and performance messages come in, which Sushi sends from the
+    track's MIDI connections, and no patch: or state: message."""
+    assert is_config_drivable(atom_ports=1, patch_writables=[], state_interface=False, midi_atom_inputs=1)
+    assert not is_config_drivable(atom_ports=2, patch_writables=[], state_interface=False, midi_atom_inputs=1)
+
+
+def test_a_midi_only_input_excuses_neither_a_patch_writable_nor_state():
+    """Calf Monosynth's case: a synth whose own state is outside its control
+    ports still says so, whatever its MIDI input carries."""
+    assert not is_config_drivable(atom_ports=1, patch_writables=[], state_interface=True, midi_atom_inputs=1)
+    assert not is_config_drivable(atom_ports=1, patch_writables=["urn:example:patch"], state_interface=False,
+                                  midi_atom_inputs=1)
+
+
+def test_only_midi_and_nothing_else_is_midi_only():
+    assert carries_only_midi([MIDI_EVENT])
+    assert carries_only_midi([MIDI_EVENT, MIDI_EVENT])
+    # declared nothing: it carries whatever the plugin likes (x42's tuner)
+    assert not carries_only_midi([])
+    for other in ("http://lv2plug.in/ns/ext/patch#Message", "http://lv2plug.in/ns/ext/atom#Property",
+                  "http://lv2plug.in/ns/ext/time#Position", "http://lv2plug.in/ns/ext/atom#Object"):
+        assert not carries_only_midi([MIDI_EVENT, other]), other
+        assert not carries_only_midi([other]), other
+
+
+@pytest.mark.parametrize("uri", [JX10, DX10])
+def test_mda_synths_are_drivable(uri):
+    """Each has one atom port, `event_in`, a required input declaring
+    `atom:supports midi:MidiEvent` alone (mda.lv2/JX10.ttl, DX10.ttl), no
+    patch:writable and no state:interface. Before #285 the probe said not
+    drivable; every sound either makes is set by its control ports."""
+    d = _describe_installed(uri)
+    assert (d["atom_ports"], d["optional_atom_ports"], d["output_atom_ports"], d["midi_atom_inputs"]) == (1, 0, 0, 1)
+    assert (d["audio_in"], d["audio_out"]) == (0, 2)
+    assert d["config_drivable"]
+
+
+def test_calf_monosynth_still_fails_on_its_state_interface():
+    """Its MIDI input is lv2:connectionOptional, so the atom ports were never
+    what failed it: Calf declares state:interface on every plugin, and the
+    Monosynth keeps that."""
+    d = _describe_installed(MONOSYNTH)
+    assert d["state_interface"] and d["midi_atom_inputs"] == 0
+    assert not d["config_drivable"]
+
+
+def test_an_atom_input_that_also_takes_time_still_fails():
+    """x42's MIDI delay: its required atom input supports midi:MidiEvent and
+    time:Position (the host's transport, for tempo-synced delay), so it is
+    not MIDI alone, and still counts."""
+    d = _describe_installed(MIDIDELAY)
+    assert d["midi_atom_inputs"] == 0
+    assert d["atom_ports"] - d["optional_atom_ports"] - d["output_atom_ports"] >= 1
+    assert not d["patch_writables"] and not d["state_interface"]
+    assert not d["config_drivable"]
+
+
+def test_the_tuner_input_is_not_midi_only():
+    """x42's tuner declares nothing its atom input supports: still counts."""
+    assert _describe_installed(TUNA)["midi_atom_inputs"] == 0
+
+
+def test_probe_cli_says_why_a_synth_is_drivable():
+    """`sushi-rig probe URI` on the synth, through the CLI's own code, with
+    lilv's default path (the system's /usr/lib/lv2)."""
+    _describe_installed(JX10)
+    import os
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-m", "sushi_rig.cli", "probe", JX10],
+        capture_output=True, text=True,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "config  drivable" in result.stdout
+    assert "its atom input carries MIDI events and nothing else" in result.stdout
+    assert "never state" not in result.stdout
