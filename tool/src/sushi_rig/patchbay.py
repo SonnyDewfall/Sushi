@@ -545,6 +545,45 @@ def _display_name(props: dict) -> str | None:
     return None
 
 
+def _pw_bool(value) -> bool:
+    """A PipeWire boolean property as `pw_properties_parse_bool` reads one
+    (spa_atob: the string "true", or a number that is 1). pw-dump writes
+    such a property as JSON `true`, the form every port of the rig capture
+    has; the string forms are what the property is to PipeWire itself."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value == 1
+    if isinstance(value, str):
+        if value == "true":
+            return True
+        try:
+            return int(value) == 1
+        except ValueError:
+            return False
+    return False
+
+
+# What qpwgraph adds to a node's label for one of its ports (#430): a port
+# that is not `port.physical` and is a monitor, or a control, is drawn under
+# a node of its own, `<label> [Monitor]` or `<label> [Control]` (both, in
+# that order, for one that is both), and its links are saved under that
+# name. `findNodePort` in qpwgraph's src/qpwgraph_pipewire.cpp, the same in
+# v0.9.9 and v1.1.0 (read 24 Dec 2026); the flags are read from
+# `port.physical`, `port.monitor` and `port.control` in
+# `qpwgraph_registry_event_global`, each with `pw_properties_parse_bool`.
+PORT_NODE_SUFFIXES = (("port.monitor", " [Monitor]"), ("port.control", " [Control]"))
+
+
+def _port_node_label(label: str, port: dict) -> str:
+    """The name qpwgraph shows the node of `port` (its properties) under,
+    from the node's own `label`: with ` [Monitor]` and ` [Control]` for a
+    non-physical monitor or control port (`PORT_NODE_SUFFIXES`)."""
+    if _pw_bool(port.get("port.physical")):
+        return label
+    return label + "".join(suffix for key, suffix in PORT_NODE_SUFFIXES if _pw_bool(port.get(key)))
+
+
 def _jack_node_name(props: dict) -> str | None:
     """The client name a JACK client sees this node under through `pw-jack`.
 
@@ -625,7 +664,10 @@ def live_node_names(dump: str) -> set[str]:
     against the nick and `node.name` as well as the description, because a node
     can carry an `application.name` and no description at all -- this capture's
     `speech-dispatcher-dummy` does -- and composing only against the description
-    would leave that node's saved name unmatchable for ever.
+    would leave that node's saved name unmatchable for ever. Each of those
+    names with ` [Monitor]` or ` [Control]` is live too, for a node with such
+    a port (`_port_node_label`, #430): qpwgraph shows a sink's monitor ports
+    under that node.
 
     Raises if the graph holds no nodes at all. PipeWire answering with nothing
     is a check that could not look, and reporting every link stale on that would
@@ -633,16 +675,28 @@ def live_node_names(dump: str) -> set[str]:
     """
     names: set[str] = set()
     found_node = False
-    for obj in _objects(dump):
+    objects = _objects(dump)
+    # Each node's port suffixes as qpwgraph adds them (#430): a sink with
+    # monitor ports is also `<label> [Monitor]`, and a patchbay that links
+    # one names that node, so it is live too.
+    suffixes: dict = {}
+    for obj in objects:
+        if obj.get("type") == _PORT:
+            port = _props(obj)
+            suffix = _port_node_label("", port)
+            if suffix:
+                suffixes.setdefault(port.get("node.id"), set()).add(suffix)
+    for obj in objects:
         if obj.get("type") != _NODE:
             continue
         found_node = True
         props = _props(obj)
         own = [props[k] for k in ("node.description", "node.nick", "node.name") if props.get(k)]
-        names.update(own)
         app = props.get("application.name")
         if app:
-            names.update(f"{app}/{name}" for name in own)
+            own += [f"{app}/{name}" for name in own]
+        names.update(own)
+        names.update(f"{name}{suffix}" for name in own for suffix in suffixes.get(obj.get("id"), ()))
     if not found_node:
         raise PatchbayError(["the PipeWire graph holds no nodes — cannot tell what is missing"])
     return names
@@ -690,7 +744,9 @@ def live_port_nodes(dump: str) -> dict[str, list[LivePort]]:
             name = f"{node_name}:{port_name}" if node_name and port_name else None
             client = _jack_node_name(node)
             jack_name = f"{client}:{port_name}" if client and port_name else None
-            port = LivePort(owner, props.get("port.direction"), name, jack_name)
+            # qpwgraph's node for this port: a sink's monitor ports are under
+            # `<label> [Monitor]`, not the sink's own label (#430).
+            port = LivePort(_port_node_label(owner, props), props.get("port.direction"), name, jack_name)
             if port not in found.setdefault(alias, []):
                 found[alias].append(port)
     return found

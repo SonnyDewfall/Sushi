@@ -43,6 +43,7 @@ from sushi_rig.patchbay import (
     parse_patchbay,
     render_patchbay,
     resolve_nodes,
+    resolve_port,
     routes_from_rig,
     check_nodes,
 )
@@ -1392,3 +1393,98 @@ def test_one_port_resolves_to_its_node_or_says_why_not():
     assert found.node == "Audient iD14 Multichannel"
     assert "no live port with alias" in patchbay.resolve_port("Audient iD14:capture_AUX42", "out", port_nodes)
     assert "must have direction 'out'" in patchbay.resolve_port("sushi:audio_input_0", "out", port_nodes)
+
+
+# --------------------------------------------------------------------------- #
+# A sink's monitor ports, under qpwgraph's ` [Monitor]` node (#430)
+# --------------------------------------------------------------------------- #
+
+def _qpwgraph_port_node(node_label: str, port: dict) -> str:
+    """qpwgraph's node for one port, as `findNodePort` names it in
+    src/qpwgraph_pipewire.cpp (v0.9.9 and v1.1.0 alike, read 24 Dec 2026): a
+    port that is not `Port::Physical` gets ` [Monitor]` for `Port::Monitor`
+    and then ` [Control]` for `Port::Control`, each flag read from its
+    property with `pw_properties_parse_bool`. Written here from the source,
+    apart from patchbay.py's own."""
+    def flag(key):
+        value = port.get(key)
+        return value is True or value == "true" or (not isinstance(value, bool) and str(value) == "1")
+
+    if flag("port.physical"):
+        return node_label
+    return node_label + (" [Monitor]" if flag("port.monitor") else "") + (" [Control]" if flag("port.control") else "")
+
+
+def _captured_ports():
+    objects = json.loads(CAPTURED)
+    props = lambda o: (o.get("info") or {}).get("props") or {}  # noqa: E731
+    nodes = {o["id"]: props(o) for o in objects if o.get("type") == "PipeWire:Interface:Node"}
+    return [(props(o), nodes.get(props(o).get("node.id"))) for o in objects if o.get("type") == "PipeWire:Interface:Port"]
+
+
+def test_the_captures_17_monitor_ports_are_under_qpwgraphs_monitor_node():
+    """The rig capture's sinks have 17 monitor ports, none physical: each is
+    drawn by qpwgraph under `<label> [Monitor]`, so a patchbay link to one
+    must name that node, not the sink's own label."""
+    found = live_port_nodes(CAPTURED)
+    monitors = [(port, node) for port, node in _captured_ports() if port.get("port.monitor") is True]
+    assert len(monitors) == 17
+    assert not any(port.get("port.physical") for port, _ in monitors)
+    for port, node in monitors:
+        # The node's own label as patchbay.py composes it, which #429 brings
+        # to qpwgraph's (`<application.name>/` in front): this is the suffix.
+        expected = _qpwgraph_port_node(patchbay._display_name(node), port)
+        assert expected.endswith(" [Monitor]")
+        nodes = {p.node for p in found[port["port.alias"]] if p.name == f"{node['node.name']}:{port['port.name']}"}
+        assert nodes == {expected}, port["port.alias"]
+
+
+def test_every_other_port_of_the_capture_keeps_its_nodes_own_label():
+    found = live_port_nodes(CAPTURED)
+    others = [(port, node) for port, node in _captured_ports()
+              if port.get("port.alias") and node and port.get("port.monitor") is not True]
+    assert len(others) > 80
+    for port, node in others:
+        assert _qpwgraph_port_node("label", port) == "label"
+        name = f"{node['node.name']}:{port['port.name']}"
+        assert all(not p.node.endswith((" [Monitor]", " [Control]")) for p in found[port["port.alias"]] if p.name == name)
+
+
+def test_a_monitor_port_resolves_to_the_monitor_node_and_that_node_is_live():
+    """A role naming a sink's monitor (to record what goes to the speakers,
+    say) resolves to the node qpwgraph shows, and `patchbay check` finds a
+    saved link to it live, not stale."""
+    port, node = next((p, n) for p, n in _captured_ports() if p.get("port.monitor") is True)
+    resolved = resolve_port(port["port.alias"], "out", live_port_nodes(CAPTURED))
+    assert not isinstance(resolved, str), resolved
+    label = patchbay._display_name(node)
+    assert resolved.node == f"{label} [Monitor]"
+    # pw-link's and a JACK client's names for the port carry no suffix.
+    assert resolved.name == f"{node['node.name']}:{port['port.name']}"
+    names = live_node_names(CAPTURED)
+    assert resolved.node in names and label in names
+    assert f"{label} [Control]" not in names
+
+
+@pytest.mark.parametrize("flags, suffix", [
+    ({"port.monitor": True}, " [Monitor]"),
+    ({"port.control": True}, " [Control]"),
+    ({"port.monitor": True, "port.control": True}, " [Monitor] [Control]"),
+    ({"port.monitor": True, "port.physical": True}, ""),
+    ({"port.control": "true", "port.physical": "false"}, " [Control]"),
+    ({"port.monitor": "1"}, " [Monitor]"),
+    ({"port.monitor": "false"}, ""),
+    ({"port.monitor": False}, ""),
+    ({}, ""),
+])
+def test_a_ports_node_gets_qpwgraphs_suffix_for_a_non_physical_monitor_or_control(flags, suffix):
+    dump = json.dumps([
+        _node(40, **{"node.description": "Speaker", "node.name": "alsa_output.speaker"}),
+        {"id": 50, "type": "PipeWire:Interface:Port", "info": {"props": {
+            "node.id": 40, "port.alias": "Speaker:x", "port.name": "x", "port.direction": "out", **flags}}},
+    ])
+    [port] = live_port_nodes(dump)["Speaker:x"]
+    assert port.node == "Speaker" + suffix
+    assert port.node == _qpwgraph_port_node("Speaker", flags)
+    assert port.jack_name == "Speaker:x", "a JACK client sees no suffix"
+    assert ("Speaker" + suffix) in live_node_names(dump)
