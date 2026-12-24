@@ -628,6 +628,7 @@ associates each node with the driver it runs under.
 driver has no symptom other than latency, and nothing in the tool said so; with
 this line the webcam above would have been obvious at a glance.
 
+
 ### 🟢 `panel.py` defaulted every fader to 0.5 normalised — real clipping on real hardware
 
 Found by testing with an actual guitar and audio interface, not in review.
@@ -708,6 +709,7 @@ was fixed for real on 2026-09-13 (see below) and renamed to
 has the exact defect described below and needs the same treatment: author
 `config/src/acoustic_reverb.yaml`, tweak by ear through a generated panel,
 capture, emit.
+
 
 Both plugins carry a `properties` block *inside the plugin entry*, holding
 real-world values:
@@ -1211,6 +1213,7 @@ the rig as it stands, since killing `up` does not stop the supervisor it
 detached; every request argument is checked before anything runs (a config
 name and an amp model are file names, never paths); the real agent was run against this container
 (no rig, no PipeWire) and every route answered as the tests say. *(2026-10-31)*
+
 
 **A take carries the v2 rig it was compiled from and the library commit.**
 config.json is what ran; rig.yaml, copied in beside it when the config came
@@ -7412,6 +7415,7 @@ message's decision (`_midi_decided`) and an action's failure
 `midi`. (3) A lights-only read is dropped if a poll began meanwhile, and a
 `midi` push while one reads asks for one more after it. Not run on the rig.
 *(2026-11-24)*
+
 
 **The amp goes missing after a no-amp rig, causes 2 to 4 (#246).** Traced in
 the code at 6fbcd51, not reproduced on the rig; cause 1 (giving an amp-less
