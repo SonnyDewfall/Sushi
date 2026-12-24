@@ -655,7 +655,7 @@ def validate(profile: Any, facts: dict[str, Any]) -> list[Finding]:
     _check_plugin(c, profile.get("plugin"), facts)
     _check_kind_and_host(c, profile)
     _check_ports(c, profile.get("ports"), facts)
-    _check_instrument(c, profile)
+    _check_instrument(c, profile, facts)
     group_ids = _check_groups(c, profile.get("groups"))
     declared = _check_parameters(c, profile.get("parameters"), facts, group_ids)
     controls = _check_controls(c, profile.get("controls"), profile.get("parameters"), facts, group_ids)
@@ -779,7 +779,14 @@ def _check_ports(c: _Collector, ports: Any, facts: dict[str, Any]) -> None:
             )
 
 
-def _check_instrument(c: _Collector, profile: dict) -> None:
+def _check_instrument(c: _Collector, profile: dict, facts: dict[str, Any] | None = None) -> None:
+    """The instrument extras' shape, and `midi_in`, which is a fact (#285's
+    review): whether the plugin has an atom input that carries MIDI and
+    nothing else, probe's `midi_atom_inputs`. A synth whose only MIDI input
+    is optional (Calf Monosynth's) or takes more than MIDI is not counted
+    there, and is not drivable anyway. Probe output from before #285 has no
+    `midi_atom_inputs`, and a `midi_in` against it is unverifiable, so an
+    error, as any restated fact probe does not report is."""
     extras = profile.get("instrument")
     if extras is None:
         return
@@ -792,6 +799,15 @@ def _check_instrument(c: _Collector, profile: dict) -> None:
     _unknown_keys(c, "instrument", extras, _INSTRUMENT_KEYS)
     if "midi_in" in extras and not isinstance(extras["midi_in"], bool):
         c.error("bad-type", "instrument.midi_in", "midi_in must be true or false")
+    elif "midi_in" in extras and facts is not None:
+        if "midi_atom_inputs" not in facts:
+            c.error("unverifiable-fact", "instrument.midi_in",
+                    "midi_in is restated but probe did not report midi_atom_inputs, so it cannot be "
+                    "checked; probe the plugin again, or remove it")
+        elif extras["midi_in"] != (facts["midi_atom_inputs"] > 0):
+            c.error("fact-mismatch", "instrument.midi_in",
+                    f"restated {extras['midi_in']!r} but probe says the plugin has "
+                    f"{facts['midi_atom_inputs']} atom input(s) carrying MIDI alone")
     poly = extras.get("polyphony")
     if poly is not None and (not _is_int(poly) or poly < 1):
         c.error("bad-type", "instrument.polyphony",
