@@ -12560,3 +12560,36 @@ elkpy not in the versions it was read against and what of it is missing,
 and /health carries it (`agent.elkpy`), since a close the seam cannot finish
 leaves a connection's descriptors behind. Like every elkpy test they skip without elkpy, and CI's 3.14
 leg and the rig container fail on such a skip. *(2026-12-24)*
+
+**No test of frozen data can sit in the non-blocking job unseen, whatever
+it is called.** *Before:* the check that no frozen case was left to the
+rig set-up's job (`test_ci_split.py`, the review of #399) asked only whether
+a `rig_setup` case's id said "frozen". A frozen test whose name does not,
+`test_patchbay.py`'s check of the hand-made patchbay say, could be marked
+`rig_setup` and gate nowhere with the check green; tried, and it was.
+*Now:* a slow test beside it runs every case `-m rig_setup` selects with
+the set-up emptied, collects them again with another machine's set-up in
+its place, and requires each to be seen to read the set-up: pytest's case
+for a parametrize over nothing; a parameter, or a global its code names,
+holding a path into it; a use of one of `rig_fixtures`' ways to it
+(`committed`, `valid_committed`, ...) by the test or a helper of its module;
+what it is given changing with the set-up (a mapping indexed by its
+parameter taken at that key alone); or a file of it opened, scanned or
+listed while it ran. A mapping is taken at the key a case picks: a
+parameter, a string in its code, or a string default of a helper it calls
+(`compiled(name, where="frozen")`). A case whose set-up did not finish (no
+browser, say) is not judged, and said as a warning, since its code never
+ran. What the cases find is not asked. Tried by marking eleven modules
+`rig_setup` whole (`test_rig_diff`, `test_patchbay`, `test_ui_mix`,
+`test_doctor`, `test_probes`, `test_rigfile_master`, `test_ui_pedals`,
+`test_stereo`, `test_stereo_compile`, `test_render_spread`, `test_machine`):
+of their 1,171 cases not marked already, 1,051 were named, 106 were not
+judged (their set-up skips without Sushi, lilv or the plugins), and 14
+passed. Thirteen of the 14 have "frozen" in their ids, which the quick check
+by id names; `test_rig_diff.py`'s `test_steps_name_only_what_the_routes_take`
+passes both. What the check cannot tell: a case that picks its frozen half
+in its body by a test of a value, of a reader it names or a global holding
+both (`valid_committed() if which == "committed" else []`), a helper that
+computes its key, a read by a child process, and `rig_fixtures.controller_of`,
+which globs the checkout's machines/ rather than the set-up's folder. The
+quick check by id stays, on every leg. *(2026-12-24)*
