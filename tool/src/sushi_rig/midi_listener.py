@@ -34,8 +34,9 @@ opening the controller's port itself:
   (C's) steps on through that same order, from the last rig round to the
   first, or through the playing setlist's songs (#224, the agent's
   `_song_change`); `mute-all` (D's) toggles the master's mute, which the agent keeps in
-  the state file; `previous-rig`, what A did before #224, steps back,
-  stopping at the first.
+  the state file; `keep` saves what the recorder has just heard as a take
+  (#225, Keep that, the agent's `_keep_that`); `previous-rig`, what A did
+  before #224, steps back, stopping at the first.
 
 A rig whose map names one controller, on a machine with another that steps
 rigs (the MPD218 and the FBV), is two ports: a `Plan` is a `Feed` per port.
@@ -346,7 +347,7 @@ class Binding:
     kind: str  # "note" | "cc"
     number: int
     channel: int | None
-    action: str  # "bypass" | "mute" | "step" | "mute_all" | "snap" | "blend"
+    action: str  # "bypass" | "mute" | "step" | "mute_all" | "keep" | "snap" | "blend"
     target: str  # for a step, "previous" or "next"; for mute_all, the master; for a blend, the heel's send
     written: str
     # A CC's switch behaviour (#191): "momentary" is pressed when its value
@@ -374,6 +375,15 @@ class Binding:
     curve: str | None = None
     toe: int = MIDI_MAX
     fades: tuple[tuple[int, int], ...] = BLEND_FADES
+    # A panned channel's right send (#141), its own side. A snap's: `right`
+    # with its `(low, high)`, as `low` and `high` are the left send's; "" for
+    # a channel at the centre, which has one send. A blend's: each channel's
+    # right send and its right side's level, the heel channel's first, None
+    # for one at the centre; `right_sends` empty where neither is panned.
+    right: str = ""
+    right_ends: tuple[float, float] = (0.0, 0.0)
+    right_sends: tuple[str | None, ...] = ()
+    right_levels: tuple[float | None, ...] = ()
 
     def describe(self) -> str:
         on = "all channels" if self.channel is None else f"channel {self.channel}"
@@ -384,19 +394,36 @@ class Binding:
             return f"{self.control}: {self.kind} {self.number} on {on}, blend {self.written} ({self.curve})"
         return f"{self.control}: {self.kind} {self.number} on {on}{how}, {self.action} {self.written}"
 
-    def blend_at(self, value: int) -> tuple[tuple[str, float], tuple[str, float]]:
-        """The two sets a blend binding's pedal at `value` makes, in the
-        order they are sent: the heel channel's send, then the toe
-        channel's, each with its normalised gain (`blend_gains`)."""
+    def blend_at(self, value: int) -> tuple[tuple[str, float], ...]:
+        """The sets a blend binding's pedal at `value` makes, in the order
+        they are sent: the heel channel's send, then the toe channel's, each
+        with its normalised gain (`blend_gains`); then a panned channel's
+        right send (#141), the heel channel's first, from its right side's
+        level at the same place on the curve."""
         heel_gain, toe_gain = blend_gains(value, self.levels, self.heel, self.toe, self.fades)
-        return (self.sends[0], heel_gain), (self.sends[1], toe_gain)
+        sets = [(self.sends[0], heel_gain), (self.sends[1], toe_gain)]
+        if self.right_sends:
+            levels = tuple(0.0 if level is None else level for level in self.right_levels)
+            gains = blend_gains(value, levels, self.heel, self.toe, self.fades)
+            sets += [(send, gain) for send, gain in zip(self.right_sends, gains) if send is not None]
+        return tuple(sets)
 
-    def gain_at(self, value: int) -> float:
+    def gain_at(self, value: int, ends: tuple[float, float] | None = None) -> float:
         """The send gain a snap binding's pedal at `value` should have: silent
-        at or below the heel, otherwise what Sushi's mapping gives."""
+        at or below the heel, otherwise what Sushi's mapping gives, between
+        `ends` (the left send's, `low` and `high`, unless given)."""
         if value <= self.heel:
             return 0.0
-        return self.low + (self.high - self.low) * value / MIDI_MAX
+        low, high = (self.low, self.high) if ends is None else ends
+        return low + (high - low) * value / MIDI_MAX
+
+    def snap_at(self, value: int) -> tuple[tuple[str, float], ...]:
+        """The sets a snap binding's pedal at `value` makes: its send's
+        (`gain_at`), then a panned channel's right send's (#141)."""
+        sets = [(self.target, self.gain_at(value))]
+        if self.right:
+            sets.append((self.right, self.gain_at(value, self.right_ends)))
+        return tuple(sets)
 
 
 @dataclass(frozen=True)
@@ -416,8 +443,9 @@ class Bindings:
 
 
 _CONTROL_KEYS = ("control", "note", "cc", "channel", "bypass", "mute", "switch")
-_SNAP_KEYS = ("control", "cc", "channel", "snap", "heel", "low", "high")
-_BLEND_KEYS = ("control", "cc", "channel", "blend", "sends", "levels", "curve", "heel", "toe", "fades")
+_SNAP_KEYS = ("control", "cc", "channel", "snap", "heel", "low", "high", "right")
+_BLEND_KEYS = ("control", "cc", "channel", "blend", "sends", "levels", "curve", "heel", "toe", "fades",
+               "right_sends", "right_levels")
 SWITCH_BEHAVIOURS = ("momentary", "single", "latching")  # machine.BEHAVIOURS, which this must not import
 PRESSED = ("momentary", "single")  # the behaviours whose press toggles
 _PROGRAM_KEYS = ("programs", "port", "channel")
@@ -542,13 +570,27 @@ def _snap(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | None
     if type(heel) is not int or not 0 <= heel < MIDI_MAX:
         problems.append(f"{at}: heel must be 0 to 126 (got {heel!r})")
         return None
-    gains = [v for v in (low, high) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1]
-    if len(gains) != 2 or low > high:
+    if not _ends(low, high):
         problems.append(f"{at}: low and high must be the send's gain, 0 to 1, low at most high (got {low!r}, {high!r})")
+        return None
+    right = entry.get("right")
+    if right is not None and not (isinstance(right, dict) and set(right) == {"low", "high"}
+                                  and _ends(right["low"], right["high"])):
+        problems.append(f"{at}: right must be the right send's low and high, as low and high are the left's "
+                        f"(got {right!r})")
         return None
     channel = _channel(entry.get("channel", "all"), at, problems)
     return Binding(name, "cc", number, channel, "snap", channel_name + "_send", channel_name,
-                   heel=heel, low=float(low), high=float(high))
+                   heel=heel, low=float(low), high=float(high),
+                   **({"right": channel_name + "_send_r", "right_ends": (float(right["low"]), float(right["high"]))}
+                      if right is not None else {}))
+
+
+def _ends(low: Any, high: Any) -> bool:
+    """Whether `low` and `high` are a send's gain at a pedal's two ends: each
+    0 to 1, low at most high."""
+    gains = [v for v in (low, high) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1]
+    return len(gains) == 2 and low <= high
 
 
 def _blend(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | None:
@@ -601,10 +643,25 @@ def _blend(entry: dict[str, Any], at: str, problems: list[str]) -> Binding | Non
         problems.append(f"{at}: fades must be each channel's span of the travel, two whole percents "
                         f"from 0 to 100, the first below the second (got {fades!r})")
         return None
+    right_sends, right_levels = entry.get("right_sends"), entry.get("right_levels")
+    if right_sends is not None or right_levels is not None:
+        # A panned channel's right side (#141): both lists, null for a
+        # channel at the centre in both, at least one channel panned.
+        if not (two(right_sends, lambda v: v is None or text(v)) and two(right_levels, lambda v: v is None or gain(v))
+                and all((s is None) == (v is None) for s, v in zip(right_sends, right_levels))
+                and any(s is not None for s in right_sends)
+                and not set(sends) & {s for s in right_sends if s is not None}):
+            problems.append(f"{at}: right_sends and right_levels must be each channel's right send and its "
+                            f"side's gain, 0 to 1, null in both for a channel at the centre "
+                            f"(got {right_sends!r}, {right_levels!r})")
+            return None
     channel = _channel(entry.get("channel", "all"), at, problems)
     return Binding(name, "cc", number, channel, "blend", sends[0], f"{pair[0]} and {pair[1]}",
                    heel=heel, toe=toe, sends=tuple(sends), levels=tuple(float(v) for v in levels), curve=curve,
-                   fades=tuple((f[0], f[1]) for f in fades))
+                   fades=tuple((f[0], f[1]) for f in fades),
+                   **({"right_sends": tuple(right_sends),
+                       "right_levels": tuple(None if v is None else float(v) for v in right_levels)}
+                      if right_sends is not None else {}))
 
 
 # The master track, whose own mute Mute all sets (#224): rigfile.MASTER and
@@ -617,7 +674,8 @@ def job_bindings(controller: dict[str, Any]) -> tuple[Binding, ...]:
     `model` and all) that have a job, as bindings: the device's own, read
     from the machine file and not from any rig's map (#191, #224). `next`
     and `previous-rig` step rigs (`step`, "next" or "previous"); `mute-all`
-    toggles the master's mute (`mute_all`). On every rig, whatever its map
+    toggles the master's mute (`mute_all`); `keep` is Keep that (`keep`,
+    #225). On every rig, whatever its map
     says (#266: a job always wins; `plan_for` drops a running config's own
     binding of the control, which a config compiled before #266 may hold)."""
     channel = controller.get("channel", "all")
@@ -629,6 +687,8 @@ def job_bindings(controller: dict[str, Any]) -> tuple[Binding, ...]:
         kind, number = controller["controls"][control]
         if job == "mute-all":
             action, target = "mute_all", MASTER
+        elif job == "keep":
+            action, target = "keep", MASTER
         else:
             action, target = "step", ("previous" if job == "previous-rig" else "next")
         found.append(Binding(control, kind, number, None if channel == "all" else channel, action,
@@ -730,6 +790,18 @@ class MuteAll:
 
 
 @dataclass(frozen=True)
+class KeepThat:
+    """A press of a switch whose job is Keep that (#225): what the recorder
+    holds of the last minute or so saved as a take, by the agent
+    (`_keep_that`), as `POST /record/keep` saves it."""
+
+    control: str
+
+    def describe(self) -> str:
+        return f"{self.control}: Keep that"
+
+
+@dataclass(frozen=True)
 class Snap:
     """A pedal on a channel's volume has reached its heel (#191): the agent
     silences the send, which Sushi's mapping leaves at its floor."""
@@ -767,8 +839,8 @@ class Refused:
 
 
 # What `dispatch` decides: one of these, or None for nothing to do.
-Action = Union[ToggleBypass, SetBypass, ToggleMute, SetMute, SelectRig, StepRig, StepTo, MuteAll, Snap, Blend,
-               Refused]
+Action = Union[ToggleBypass, SetBypass, ToggleMute, SetMute, SelectRig, StepRig, StepTo, MuteAll, KeepThat,
+               Snap, Blend, Refused]
 
 
 def _on(channel: int | None, message: Message) -> bool:
@@ -882,7 +954,7 @@ def dispatch(
         if switches.get(binding.control) == on:
             return None, switches
         crossed = {**switches, binding.control: on}
-        if binding.action in ("step", "mute_all"):
+        if binding.action in ("step", "mute_all", "keep"):
             # A latching switch with a job: each crossing is a press.
             return _press(binding), crossed
         if binding.action == "mute":
@@ -911,6 +983,8 @@ def _press(binding: Binding) -> Action:
         return StepRig(binding.control, binding.target)
     if binding.action == "mute_all":
         return MuteAll(binding.control)
+    if binding.action == "keep":
+        return KeepThat(binding.control)
     if binding.action == "mute":
         return ToggleMute(binding.control, binding.target)
     return ToggleBypass(binding.control, binding.target)
@@ -1018,6 +1092,24 @@ class Feed:
     # a message of one changes is in /live, not only /health. (A blend is
     # the agent's own write since #267, and pushes "live" itself.)
     sushi_ccs: tuple[tuple[int, int | None], ...] = ()
+    # Its expression pedals (#229), `(name, heel, toe)`: what each sends at
+    # either end of its travel, the machine file's `range`, so a message of
+    # one says where the pedal is (`position`). Empty for a controller with
+    # no type, whose controls say nothing of their travel.
+    sweeps: tuple[tuple[str, int, int], ...] = ()
+
+    def position(self, message: "Message") -> tuple[str, float] | None:
+        """`(control, where)` for a CC of one of its expression pedals
+        (`sweeps`), `where` 0 at the heel to 1 at the toe, clamped (a pedal
+        set to send less than its range still reads within it); None for
+        any other message (a sweep is only ever a CC control, `_sweeps_of`,
+        so `control_of` names one only for a CC). What the visualiser's
+        swirl follows (#229). Pure."""
+        control = self.control_of(message)
+        for name, heel, toe in self.sweeps:
+            if name == control and toe != heel:
+                return name, min(1.0, max(0.0, (message.value - heel) / (toe - heel)))
+        return None
 
     def moves_sushi(self, message: "Message") -> bool:
         """Whether `message` is a CC Sushi moves a parameter by (`sushi_ccs`)."""
@@ -1234,7 +1326,7 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
         ccs = tuple((m["cc_number"], m.get("channel") if type(m.get("channel")) is int else None)
                     for m in mappings if type(m.get("cc_number")) is int) if sushi_port is not None else ()
         out.append(Feed(c, port, b, c == required, *heard, sushi_port=sushi_port, link_reason=reason,
-                        sushi_ccs=ccs))
+                        sushi_ccs=ccs, sweeps=_sweeps_of(by_controller.get(c))))
     return Plan(rig_name, feeds=tuple(out), running=rig_name or name, rig_problem=rig_problem)
 
 
@@ -1266,6 +1358,21 @@ def _heard_by(controller: dict[str, Any] | None) -> tuple[tuple[tuple[str, str, 
     channel = controller.get("channel", "all")
     controls = tuple((name, kind, number) for name, (kind, number) in sorted(controller.get("controls", {}).items()))
     return controls, None if channel == "all" else channel
+
+
+def _sweeps_of(controller: dict[str, Any] | None) -> tuple[tuple[str, int, int], ...]:
+    """A feed's `sweeps`: each expression pedal of `MachineSpec.controller`'s
+    description of its controller that sends a CC, with its range."""
+    if not controller:
+        return ()
+    model, controls = controller.get("model") or {}, controller.get("controls") or {}
+    out = []
+    for name, (kind, _number) in sorted(controls.items()):
+        m = model.get(name) or {}
+        ends = m.get("range")
+        if kind == "cc" and m.get("kind") == "expression" and isinstance(ends, list) and len(ends) == 2:
+            out.append((name, int(ends[0]), int(ends[1])))
+    return tuple(out)
 
 
 def rig_in_order(source: Any, root: Path) -> str | None:

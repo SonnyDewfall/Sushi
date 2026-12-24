@@ -359,6 +359,7 @@ def test_a_childs_exit_is_its_record_without_its_logs_path():
     ("starting amp", "spawn_amp"),
     ("starting vistap", "spawn_vistap"),
     ("waiting for Sushi's gRPC on localhost:51051", "sushi_up"),
+    ("keeping qpwgraph: seeing it stay up, and starting it again if it died", "qpwgraph_kept"),
     ("checking the patchbay's links were made", "links"),
     ("restoring the amp's knobs", "amp_knobs"),
     ("stopping the rig (rig.down: the shutdown escalation)", "stop"),
@@ -667,6 +668,15 @@ def test_a_lifecycle_event_has_its_phases_and_a_failures_last_line():
     assert event["reason"] == "Sushi exited during startup"
 
 
+def test_a_start_says_how_many_qpwgraph_starts_it_took():
+    """#349's run on the rig: a retry showed only as a long `qpwgraph_kept`."""
+    log = PlayLog(Path("/nonexistent"), say=lambda m: None)
+    log.lifecycle("up", ok=True, seconds=2.0, marks=[], rig="board", qpwgraph_attempts=2)
+    assert json.loads(log._pending[-1])["qpwgraph_attempts"] == 2
+    log.lifecycle("down", ok=True, seconds=1.0, marks=[], rig="board")
+    assert "qpwgraph_attempts" not in json.loads(log._pending[-1]), "none given, none written"
+
+
 def test_a_restart_that_brought_the_rig_back_logs_why_as_well_as_what_became_of_it():
     """Review of PR #324: the last line of a restart that failed and brought
     the rig back says only that it was brought back; why it failed is the
@@ -685,6 +695,223 @@ def test_a_restart_that_brought_the_rig_back_logs_why_as_well_as_what_became_of_
     log._started_here = False
     log.lifecycle("restart", ok=False, seconds=1.0, marks=[], rig="board", reason="refused")
     assert "cause" not in json.loads(log._pending[-1]) and log._started_here is False
+
+
+def test_a_stop_while_a_write_waits_its_turn_loses_no_line_and_keeps_their_order(tmp_path):
+    """#384's review: `stop` cancelled the sampling task while its flush,
+    the lines already taken off the queue, waited for a thread to write
+    them. A write not yet begun was cancelled with it, and the log lost its
+    last lines (seen as 3 samples of 4 under full load). Here the one thread
+    is held busy, so the flush's write waits its turn when `stop` comes."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        pool = ThreadPoolExecutor(max_workers=1)
+        loop.set_default_executor(pool)
+        log._loop = loop
+        release = threading.Event()
+        busy = loop.run_in_executor(None, release.wait, 30.0)  # the one thread, busy
+        log._queue({"type": "event", "t": "x", "event": "one"})
+        log._queue({"type": "event", "t": "x", "event": "two"})
+        log._task = asyncio.ensure_future(log._flush())  # as the sampling task, flushing
+        deadline = time.monotonic() + 10.0
+        while log._pending:
+            assert time.monotonic() < deadline, "the flush never took its lines"
+            await asyncio.sleep(0.01)
+        stopping = asyncio.ensure_future(log.stop())
+        while not log._task.done():
+            assert time.monotonic() < deadline, "stop never cancelled the sampling task"
+            await asyncio.sleep(0.01)
+        release.set()
+        await asyncio.wait_for(stopping, 10.0)
+        await busy
+
+    asyncio.run(go())
+    events = [line.get("event") for line in written(tmp_path) if line["type"] == "event"]
+    assert events == ["one", "two", "agent_stop"]
+
+
+def test_a_write_waits_for_the_one_before_it_so_agent_stop_is_last(tmp_path):
+    """The other half of that fix: with a thread for each, a later write
+    (stop's) could land before an earlier one still writing. Each waits for
+    the one before. The pause before the first is let go gives an unordered
+    write the time to land first; with the order kept it changes nothing."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+    real, entered, release = log.writer.write, threading.Event(), threading.Event()
+
+    def write(lines):
+        if not entered.is_set():
+            entered.set()
+            release.wait(30.0)
+        return real(lines)
+
+    log.writer.write = write
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=4))
+        log._loop = loop
+        log._queue({"type": "event", "t": "x", "event": "one"})
+        log._task = asyncio.ensure_future(log._flush())
+        assert await asyncio.to_thread(entered.wait, 10.0), "the first write never began"
+        stopping = asyncio.ensure_future(log.stop())
+        await asyncio.sleep(0.2)
+        release.set()
+        await asyncio.wait_for(stopping, 10.0)
+
+    asyncio.run(go())
+    events = [line.get("event") for line in written(tmp_path) if line["type"] == "event"]
+    assert events == ["one", "agent_stop"]
+
+
+def test_a_stop_with_no_line_of_its_own_still_waits_for_a_write_under_way(tmp_path):
+    """The #384 re-review: `stop` waited for a write under way only by
+    queuing its own behind it, so a stop with no line to write (here the
+    queue refuses `agent_stop`, as `event` swallows that) returned while
+    the write was still going."""
+    import threading
+
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+    real, entered, release = log.writer.write, threading.Event(), threading.Event()
+
+    def write(lines):
+        entered.set()
+        release.wait(30.0)
+        return real(lines)
+
+    log.writer.write = write
+
+    async def go():
+        log._loop = asyncio.get_running_loop()
+        log._queue({"type": "event", "t": "x", "event": "one"})
+        log._task = asyncio.ensure_future(log._flush())
+        assert await asyncio.to_thread(entered.wait, 10.0), "the write never began"
+
+        def refuse(line):
+            raise RuntimeError("the queue refuses it")
+
+        log._queue = refuse
+        stopping = asyncio.ensure_future(log.stop())
+        await asyncio.sleep(0.2)
+        still_writing = not stopping.done()
+        release.set()
+        await asyncio.wait_for(stopping, 10.0)
+        return still_writing
+
+    try:
+        assert asyncio.run(go()), "stop returned with the write still under way"
+    finally:
+        release.set()
+    assert [line.get("event") for line in written(tmp_path) if line["type"] == "event"] == ["one"]
+
+
+@pytest.mark.parametrize("own_line", [True, False], ids=["agent_stop queued behind it", "no line of its own"])
+def test_a_stop_gives_up_a_write_whose_thread_never_returns_and_says_so(tmp_path, own_line):
+    """The #386 review: with a write stuck in its thread (a stuck disk),
+    `stop` waited for it for ever and the agent's shutdown hung. It waits
+    `stop_wait` seconds, here a fraction of one, then says what it left.
+    Given up, the write is not cancelled (`asyncio.shield`): it may yet
+    land, and its lines are counted among those left; the lines of a write
+    that ended before it are not."""
+    import threading
+
+    said: list[str] = []
+    log = PlayLog(tmp_path / "logs", say=said.append, today=lambda: DAY, scrub=Scrubber(None, []),
+                  stop_wait=0.3)
+    real, entered, release = log.writer.write, threading.Event(), threading.Event()
+
+    def stuck(lines):
+        if any('"before"' in line for line in lines):
+            return real(lines)  # the write that ends first
+        entered.set()
+        release.wait(30.0)
+
+    log.writer.write = stuck
+
+    async def go():
+        try:
+            log._loop = asyncio.get_running_loop()
+            for n in range(3):
+                log._queue({"type": "event", "t": "x", "event": "before", "n": n})
+            await asyncio.wait_for(log._flush(), 10.0)
+            assert log._unwritten == 0
+            log._queue({"type": "event", "t": "x", "event": "one"})
+            log._task = asyncio.ensure_future(log._flush())
+            assert await asyncio.to_thread(entered.wait, 10.0), "the write never began"
+            if not own_line:
+                def refuse(line):
+                    raise RuntimeError("the queue refuses it")
+
+                log._queue = refuse
+            began = time.monotonic()
+            await asyncio.wait_for(log.stop(), 5.0)
+            return time.monotonic() - began
+        finally:
+            release.set()
+
+    try:
+        took = asyncio.run(go())
+    finally:
+        release.set()
+    assert took < 5.0
+    assert len(said) == 1 and "stopped without its last writes, still not done after 0.3 s" in said[0]
+    left = 2 if own_line else 1  # "one", and agent_stop if it was queued behind it; not the three before
+    assert f"; {left} line(s) may not have been written" in said[0]
+    assert [line.get("n") for line in written(tmp_path) if line.get("event") == "before"] == [0, 1, 2]
+
+
+def test_a_stop_leaves_no_flush_of_the_log_pending(tmp_path):
+    """`stop` writes what the delayed flush would have, so that flush, and
+    the one `agent_stop` asks for, are cancelled rather than left to wake
+    after the log has stopped, or sat out by `stop` waiting for it: half a
+    second of a shutdown spent on a flush with nothing left to write. The
+    #384 re-review found nothing failed with the cancelling taken out."""
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+
+    async def go():
+        log._loop = asyncio.get_running_loop()
+        log.event("one")  # its flush is delayed half a second
+        assert log._flush_task is not None and not log._flush_task.done()
+        await asyncio.wait_for(log.stop(), 10.0)
+        assert log._flush_task.cancelled(), "stop waited the delayed flush out"
+        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+
+    assert asyncio.run(go()) == []
+    assert [line.get("event") for line in written(tmp_path) if line["type"] == "event"] == ["one", "agent_stop"]
+
+
+def test_a_log_run_again_in_a_new_loop_writes_without_waiting_on_the_old_ones_writes(tmp_path):
+    """#384's CI: chaining each write onto the one before broke a log used
+    under a second `asyncio.run`, whose first write waited on a task of the
+    first loop, closed by then (3.11 and 3.14 refused it, 3.13 let it by).
+    A write done needs no waiting for, and one of another loop cannot be
+    waited for here: one left pending in a closed loop stands for that, and
+    fails on every Python without the check."""
+    log = PlayLog(tmp_path / "logs", say=lambda m: None, today=lambda: DAY, scrub=Scrubber(None, []))
+
+    async def flush(event):
+        log._loop = asyncio.get_running_loop()
+        log._queue({"type": "event", "t": "x", "event": event})
+        await asyncio.wait_for(log._flush(), 10.0)
+
+    asyncio.run(flush("one"))
+    assert log._writing is not None and log._writing.done()
+    asyncio.run(flush("two"))
+    gone = asyncio.new_event_loop()
+    try:
+        log._writing = gone.create_future()  # a write that never finished, its loop closed
+    finally:
+        gone.close()
+    asyncio.run(flush("three"))
+    events = [line.get("event") for line in written(tmp_path) if line["type"] == "event"]
+    assert events == ["one", "two", "three"]
 
 
 def test_the_queue_drops_its_oldest_past_its_most_and_counts_them(tmp_path, monkeypatch):
@@ -997,6 +1224,20 @@ def test_the_sleep_locks_exit_is_a_child_exit_in_the_log_as_a_crash_is(tmp_path)
     assert "log" not in exits[0], "no log path in the play log"
 
 
+def test_the_power_holds_exit_is_a_child_exit_in_the_log_as_the_sleep_locks_is(tmp_path):
+    """The power hold's exit, kept out of `crashed` as the sleep lock's is,
+    is a `child_exit` event, once."""
+    lost = {"name": "power-hold", "pid": 98, "returncode": 1, "signal": None, "phase": "startup",
+            "at": "2026-12-22T20:01:00", "means": "nothing holds the performance power profile",
+            "log": "/logs/power-hold.log"}
+    log = driven(tmp_path, [snap(), snap(power_hold_lost=lost), snap(power_hold_lost=lost)])
+    asyncio.run(tick(log, 3))
+    exits = [line for line in written(tmp_path) if line.get("event") == "child_exit"]
+    assert len(exits) == 1, exits
+    assert {k: exits[0][k] for k in ("name", "pid", "returncode", "phase")} == \
+        {"name": "power-hold", "pid": 98, "returncode": 1, "phase": "startup"}
+
+
 def test_a_live_switch_is_the_same_run_and_its_nodes_counts_go_on(tmp_path):
     """Found in the review's rework: the run was keyed by the rig's name too,
     so a live switch began a "new" run and counted Sushi's whole ERR again."""
@@ -1068,6 +1309,87 @@ def test_the_scrubber_takes_out_the_home_folder_and_the_hosts_names_in_any_case(
     name = os.uname().nodename
     if len(name) >= 4:
         assert Scrubber.here().text(f"on {name.upper()}") == "on <host>"
+
+
+def test_the_scrubber_takes_out_the_logins_names_as_whole_tokens(monkeypatch):
+    """A desktop may name itself by the login in what logind lists (the
+    laptop run, #349), and a login name may be its owner's. Fake names."""
+    scrub = Scrubber("/home/alice-test", ["alice-test-xps"], ["alice-test", "bob", "pi", "root", "sushi"])
+    assert scrub.text("by alice-test and ALICE-TEST") == "by <user> and <user>"
+    assert scrub.text("/home/alice-test/x on alice-test-xps") == "~/x on <host>", "home, then host whole"
+    assert scrub.text("bob, bobsleigh and pi") == "<user>, bobsleigh and pi", "whole tokens, three letters up"
+    assert scrub.text("the checkout root and sushi-rig") == "the checkout root and sushi-rig", \
+        "root is nobody's, and the log's own words stay"
+    assert scrub.value({"who": ["alice-test"], "alice-test": 1}) == {"who": ["<user>"], "alice-test": 1}, \
+        "a key is the log's own word (#381's review); only a map of names has the login's taken out"
+    assert scrub.value({"procs": {"alice-test": {"pid": 3}}}) == {"procs": {"<user>": {"pid": 3}}}
+    monkeypatch.setenv("USER", "alice-test")
+    monkeypatch.setenv("LOGNAME", "carol-test")
+    assert {"alice-test", "carol-test"} <= playlog.login_names()
+    assert Scrubber.here().text("held by alice-test for carol-test") == "held by <user> for <user>"
+
+
+@pytest.mark.parametrize("login", ["rig", "max", "why"])
+def test_a_login_that_is_one_of_the_logs_words_leaves_its_keys_and_whys_alone(monkeypatch, login):
+    """#381's review: with the login `rig`, the key `rig` was written
+    `<user>`, `rig_seen` `<user>_seen` and `sushi-rig` `sushi-<user>`, and
+    the play log's own readers lost them. Such a login is not taken out."""
+    monkeypatch.setenv("USER", login)
+    monkeypatch.setenv("LOGNAME", login)
+    assert login in playlog.log_words()
+    scrub = Scrubber.here()
+    line = {"type": "meta", "why": "rig_seen", "rig": "board", "child": "sushi-rig",
+            "load": {"max": 1.0, "min": 0.5}, "procs": {"sushi": {"pid": 3}}, "note": f"why the {login} max"}
+    assert scrub.value(line) == line
+    log = PlayLog(Path("/nonexistent"), say=lambda m: None)  # its own Scrubber.here()
+    log.lifecycle("up", ok=False, seconds=1.0, marks=[], rig="board", reason="Sushi exited during startup")
+    event = json.loads(log._pending[-1])
+    assert event["rig"] == "board" and event["event"] == "start"
+    lines = a_session()
+    assert summarise([scrub.value(one) for one in lines]) == summarise(lines)
+    assert format_summary(summarise([scrub.value(one) for one in lines])) == format_summary(summarise(lines))
+
+
+def test_a_login_is_taken_out_whole_never_from_a_word_joined_by_an_underscore_nor_all_digits():
+    scrub = Scrubber(None, [], ["alice", "1000"])
+    assert scrub.text("alice, alice-test, alice_seen, x_alice") == "<user>, <user>-test, alice_seen, x_alice"
+    assert scrub.text("uid 1000 at 2026-12-04T10:00:00.1000Z") == "uid 1000 at 2026-12-04T10:00:00.1000Z", \
+        "an all-digit login is not taken out: it would take digits out of times and counts"
+
+
+@pytest.mark.parametrize("users, hosts", [(["user"], []), (["host"], []), (["alice-test"], ["host"]),
+                                          (["alice-test", "user"], ["alice-test-xps", "user"])])
+def test_scrubbing_twice_is_scrubbing_once(users, hosts):
+    """#381's review: a bundle scrubs each line again, and a login `user`
+    wrote `<<user>>`; one called `host` broke `<host>`."""
+    scrub = Scrubber("/home/alice-test", hosts, users)
+    text = "/home/alice-test/x on alice-test-xps by alice-test, user and host <host> <user>"
+    once = scrub.text(text)
+    assert scrub.text(once) == once
+    value = {"who": text, "procs": {"alice-test": text}}
+    assert scrub.value(scrub.value(value)) == scrub.value(value)
+
+
+def test_no_line_and_no_bundle_member_names_the_login(tmp_path):
+    """What the agent writes of the lid (a holder named by the login) and
+    anything else that names it is scrubbed as queued and again as bundled."""
+    login = "alice-test"
+    scrub = Scrubber(None, [], [login])
+    log = driven(tmp_path, [], scrub=scrub)
+    log.event("note", lid=f"{login} holds the lid switch", who=[login.upper()])
+    asyncio.run(log._flush())
+    text = (tmp_path / "logs" / f"{DAY}.jsonl").read_text()
+    assert "<user> holds the lid switch" in text and login not in text.lower()
+    old = tmp_path / "logs" / "2026-12-04.jsonl"
+    old.write_text(json.dumps({"type": "meta", "t": "2026-12-04T10:00:00.000Z", "who": login}) + "\n"
+                   + json.dumps(sample(0) | {"t": "2026-12-04T10:00:10.000Z", "load_error": f"as {login}"}) + "\n")
+    out = tmp_path / "out.tar.gz"
+    assert playlog.main("2026-12-04", make_bundle=True, out=out, directory=tmp_path / "logs", scrub=scrub) == 0
+    with tarfile.open(out) as tar:
+        members = [(m.name, tar.extractfile(m).read().decode()) for m in tar.getmembers()]
+    assert members
+    for name, content in members:
+        assert login not in content.lower() and login not in name.lower(), name
 
 
 def test_no_line_and_no_bundle_member_names_the_home_folder_or_the_host(tmp_path, capsys):

@@ -14,8 +14,8 @@ amp:
   plugin: nam
   model: amp/models/Neve 2.nam
   parameters:
-    Input Lvl: -2.8
-    Output Lvl: 8.0
+    Input Lvl: -4.0
+    Output Lvl: 3.0
     Quality: 1.0
 channels:
 - name: board
@@ -51,7 +51,7 @@ channels:
       Low: 0.49
       Mid: 0.46
       High: 0.62
-      Master: 0.56
+      Master: 0.5
       Low-Mid Freq: 0.48
       Mid-High Freq: 0.06
   - name: chorus

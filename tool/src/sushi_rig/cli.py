@@ -512,12 +512,20 @@ def _nulltest(args: argparse.Namespace) -> int:
     from .rigfile import RigFileError
 
     root = checkout_root()
+    if args.only and not args.check_all:
+        sys.exit("--only picks half of what --all checks: give --all too")
     if args.check_all:
         # A v1 config left in config/ is still held to its reference; none is
-        # since they were retired to config/retired/v1/ (#218).
+        # since they were retired to config/retired/v1/ (#218). `--only`
+        # (22 Dec 2026): the committed rigs change often, so the gating job
+        # checks the rest (`frozen`) and reads nothing of config/rigs/, and
+        # the rigs job, which never blocks a merge, the committed ones.
+        # config/rigs/ is not even listed for `frozen`.
         targets = ([(path, "v1") for path in sorted((root / "config").glob("*.json"))]
-                   + [(path, "rig") for path in rigs_to_check(root)]
-                   + [(path, "frozen") for path in frozen_rigs_to_check(root)])
+                   if args.only != "committed" else [])
+        targets += [(path, "rig") for path in rigs_to_check(root)] if args.only != "frozen" else []
+        targets += ([(path, "frozen") for path in frozen_rigs_to_check(root)]
+                    if args.only != "committed" else [])
     elif args.config:
         kind = ("frozen" if is_frozen(root, args.config)
                 else "rig" if args.config.suffix in (".yaml", ".yml") else "v1")
@@ -811,7 +819,16 @@ def _nulltest(args: argparse.Namespace) -> int:
         # (#144): renaming a rig or a channel is the owner's to do. A v1
         # config's, or a frozen rig's, fails.
         for folder, which in ((root / "config" / SOUND_DIR, "sound"), (root / FROZEN_SOUND, "frozen")):
+            if which == "frozen" and args.only == "committed":
+                continue  # the frozen references are the other half's
             for ref in sorted(folder.glob("*.yaml")) if folder.is_dir() else []:
+                # config/sound/ holds both halves' references: a v1 config's
+                # (`.v1-mono`) with the frozen half, a committed rig's with
+                # its own. Each `--only` looks at its own alone.
+                v1_ref = ref.stem.endswith(V1_REFERENCE_SUFFIX)
+                if which == "sound" and (args.only == "frozen" and not v1_ref
+                                         or args.only == "committed" and v1_ref):
+                    continue
                 if ref.stem in expected[which] or any(
                     _references_of(ref.stem, stem, kind != "v1") for stem, kind in unexpanded
                     if (kind == "frozen") == (which == "frozen")
@@ -1146,6 +1163,13 @@ def _main(argv: list[str] | None = None) -> int:
         "--all", action="store_true", dest="check_all",
         help="every rig in config/rigs/, every frozen rig in tool/tests/fixtures/rigs/, and any "
         "v1 config left in config/ (none since #218)",
+    )
+    p.add_argument(
+        "--only", choices=("frozen", "committed"),
+        help="with --all, one half of its set: `frozen`, the frozen rigs and any v1 config, which "
+        "pin the code's sound and read nothing of config/rigs/ (the gating CI job's); `committed`, "
+        "the rigs of config/rigs/ alone, Sonny's (the rigs job's, which never blocks a merge). "
+        "Each half's orphan check is its own folder's. [default: both]",
     )
     p.add_argument(
         "--calibrate", action="store_true",

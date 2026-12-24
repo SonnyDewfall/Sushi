@@ -183,7 +183,7 @@ def test_the_ui_folder_itself_sends_the_browser_to_the_page(path):
     assert asyncio.run(go()) == (302, "/")
 
 
-@pytest.mark.parametrize("which", ["frozen", pytest.param("committed", marks=pytest.mark.committed_rigs)])
+@pytest.mark.parametrize("which", ["frozen", pytest.param("committed", marks=pytest.mark.rig_setup)])
 def test_the_rigs_a_start_or_switch_can_name_are_config_rigs(which, frozen_root):
     """The picker's list: config/rigs/ by name, in program order, whether or
     not the running rig's MIDI map switches rigs (which is when /rig lists
@@ -365,6 +365,57 @@ def test_the_ui_files_are_plain_and_need_no_build():
             if line.startswith("import "):
                 assert line.endswith(('from "./rig.js";', 'from "./visualiser-presets.js";',
                                       'from "./visualiser-tap.js";', 'from "./visualiser-eq.js";')), line
+
+
+def test_a_connection_the_stand_in_takes_as_it_closes_is_closed_with_it(monkeypatch):
+    """`Served.close` while a browser is still connecting: a connection taken
+    off the listening socket in the loop's last turn before the close is
+    closed with the rest, not left half-made with its socket open. Left so,
+    the garbage collector found it later, in whatever test was running, and
+    asyncio raised in its `__del__` (`PytestUnraisableExceptionWarning`).
+    The turn is forced: the loop is held while the client connects and the
+    close is asked for, so both are waiting when it runs again."""
+    import gc
+    import socket
+    import sys
+    import threading
+    import warnings
+
+    gc.collect()  # what earlier tests left is theirs
+    unraisable = []
+    monkeypatch.setattr(sys, "unraisablehook", lambda u: unraisable.append(f"{u.exc_type.__name__}: {u.exc_value}"))
+    s = Served()
+    held, go, asked = threading.Event(), threading.Event(), threading.Event()
+    s._loop.call_soon_threadsafe(lambda: (held.set(), go.wait(10)))
+    assert held.wait(10)
+    queue = s._loop.call_soon_threadsafe
+
+    def asking(*a, **k):
+        handle = queue(*a, **k)
+        asked.set()
+        return handle
+
+    monkeypatch.setattr(s._loop, "call_soon_threadsafe", asking)
+    closed = []
+    closing = threading.Thread(target=lambda: closed.append(s.close() or "closed"))
+    try:
+        client = socket.create_connection(("127.0.0.1", int(s.url.rsplit(":", 1)[1])), timeout=10)
+        closing.start()
+        assert asked.wait(10)
+    finally:
+        go.set()
+        if closing.is_alive():
+            closing.join(30)
+        else:
+            s.close()
+    assert closed == ["closed"]
+    with warnings.catch_warnings(record=True) as said:
+        warnings.simplefilter("always")
+        gc.collect()
+    with client:
+        assert client.recv(1) == b""
+    assert unraisable == []
+    assert [str(w.message) for w in said if "unclosed transport" in str(w.message)] == []
 
 
 # --------------------------------------------------------------------------- #

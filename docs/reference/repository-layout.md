@@ -39,7 +39,8 @@ then.
 ├── docs/
 │   ├── guide/                    the user guides, and their screenshots in img/
 │   ├── reference/                the detail: files, commands, the agent, tests
-│   ├── design/                   why it is built this way; the original brief
+│   ├── design/                   why it is built this way; the original brief; the
+│   │                             synth-lead post-mortem (synth-lead-exit.md)
 │   └── ui/                       the two screenshots the web UI reference shows
 ├── ci/                         Dockerfile for the container the full suite runs in
 ├── scripts/                    the two plugins built from source, for plugins/ on the rig
