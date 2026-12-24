@@ -1026,6 +1026,8 @@ class LiveCC:
         self.made_then_failed = False  # a connect Sushi makes, then fails to say it made
         self.stuck = False  # a disconnect that takes nothing off
         self.disconnect_fails = None  # a disconnect that raises this, taking nothing off
+        self.disconnect_fails_after = None  # a disconnect that takes it off, then raises this
+        self.read_fails = None  # a read of Sushi's list that raises this
         self.skew = 0.0  # Sushi holds each connect's ranges this far off
         # Sushi 1.3.0 lists a range by its whole part (static_cast<int> in
         # midi_controller.cpp:59-60; seen on the real binary, 2026-12-08).
@@ -1052,8 +1054,12 @@ class LiveCC:
             raise RuntimeError(self.disconnect_fails)
         if not self.stuck:
             self.held = [m for m in self.held if self.key(m) != self.key(mapping)]
+        if self.disconnect_fails_after:
+            raise RuntimeError(self.disconnect_fails_after)
 
     def read(self, controller):
+        if self.read_fails:
+            raise RuntimeError(self.read_fails)
         if self.whole:
             return [dict(m, min_range=float(int(m["min_range"])), max_range=float(int(m["max_range"])))
                     for m in self.held]
@@ -1225,6 +1231,61 @@ def test_an_undo_sushi_refuses_marks_the_running_config_unconfirmed(served):
     said = served.save.config.get(MIDI_UNCONFIRMED)
     assert said and "Sushi refused the disconnect" in said, served.save.config
     assert midi_of_midi_route(served)["behind"]["unconfirmed"] == said
+
+
+def test_a_remove_that_fails_taking_nothing_off_is_not_connected_again(served):
+    """#233 (3): taking a mapping off live, the disconnect fails and Sushi
+    still has the mapping. The undo connected it again, and Sushi 1.3.0
+    connects a second of the same (`MidiDispatcher::connect_cc_to_parameter`
+    appends, midi_dispatcher.cpp:177, read, not run): two where the running
+    config says one. Sushi's list, read before the undo, says it is still
+    there, so it is left as it is: one, and Sushi known."""
+    sushi = LiveCC(served.rig)
+    listening(served)
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    running_before = json.loads(json.dumps(served.save.config))
+    sushi.disconnect_fails = "Sushi refused the disconnect"
+    status, body = assign(served, control="pedal", none=True)
+    assert status == 200 and body["how"] == "restart", body
+    assert sushi.calls == [("connect", "vocal_send", 7), ("disconnect", "vocal_send", 7)], sushi.calls
+    assert [m["cc_number"] for m in sushi.held] == [7], "one, not a second connected over it"
+    assert served.save.config == running_before
+    assert midi_of_midi_route(served)["behind"]["unconfirmed"] is None
+
+
+def test_a_remove_that_takes_it_off_and_then_fails_is_connected_again(served):
+    """The other side of #233 (3): the disconnect took the mapping off and
+    then failed. Sushi's list says it is gone, so the undo connects it
+    again, and Sushi is back as the running config says."""
+    sushi = LiveCC(served.rig)
+    listening(served)
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    sushi.disconnect_fails_after = "Sushi did not confirm the disconnect"
+    status, body = assign(served, control="pedal", none=True)
+    assert status == 200 and body["how"] == "restart", body
+    assert sushi.calls == [("connect", "vocal_send", 7), ("disconnect", "vocal_send", 7),
+                           ("connect", "vocal_send", 7)], sushi.calls
+    assert [m["cc_number"] for m in sushi.held] == [7]
+    assert midi_of_midi_route(served)["behind"]["unconfirmed"] is None
+
+
+def test_a_remove_that_fails_with_sushis_list_unreadable_is_left_and_not_known(served):
+    """#233 (3): the disconnect fails and Sushi's list cannot be read, so
+    whether the mapping came off is not known: it is not connected again
+    (that could make two), and the running config is marked for the
+    restart, saying why."""
+    from sushi_rig.rigfile import MIDI_UNCONFIRMED
+
+    sushi = LiveCC(served.rig)
+    listening(served)
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    sushi.disconnect_fails = "Sushi refused the disconnect"
+    sushi.read_fails = "Sushi did not answer"
+    status, body = assign(served, control="pedal", none=True)
+    assert status == 200 and body["how"] == "restart", body
+    assert sushi.calls == [("connect", "vocal_send", 7), ("disconnect", "vocal_send", 7)], sushi.calls
+    said = served.save.config.get(MIDI_UNCONFIRMED)
+    assert said and "came off is not known" in said and "Sushi did not answer" in said, said
 
 
 def test_sushis_list_of_whole_number_ranges_is_read_as_sushi_writes_it():

@@ -12474,3 +12474,27 @@ probe, is accepted, and a profile's `instrument.midi_in` is now a fact,
 checked against `midi_atom_inputs`. The plugin-profile skill says how to
 profile a synth.
 No rig and no profile changed. *(2026-12-24)*
+
+**The pedal's link to Sushi: which Sushi, and a remove's undo (#233).**
+Three edge cases from the re-review of #223. *Before:* (1) the record of the
+links the agent made to Sushi was kept by ALSA address alone, and ALSA gives
+the next Sushi the last one's client number, so after a Sushi stopped with
+no listener up to hear it go, a link made by hand to the next one counted as
+the agent's, and a re-plan that wanted no link took it down. (2) A link taken
+down by hand was remembered by the port, so a port opened again after a read
+error, or a listener a refresh restarted, linked it again for the same Sushi.
+(3) A live CC remove whose disconnect failed with the mapping still on was
+undone by connecting it again, and Sushi 1.3.0 connects a second of one it
+has (`MidiDispatcher::connect_cc_to_parameter` appends,
+`src/engine/midi_dispatcher.cpp:177`, read in the cloned source, not run):
+two where the running config says one, which the read-back marked
+unconfirmed. *Now:* (1) and (2) are kept for the process with the Sushi
+they are for, its client number and its process id from ALSA's client info
+(`SequencerClient.get_client_info`, `ClientInfo.pid`, now in `ALSA_NAMES`);
+where ALSA gives no pid, the number alone, as before. (3) The undo connects
+an in-flight remove again only where Sushi's list says it came off; with
+the list unreadable it is left, and Sushi's mappings marked not known. The
+same read of the source shows a disconnect takes off every mapping of that
+processor on that CC and channel, whatever its parameter (lines 198-206).
+Shown against the stand-ins for alsa-midi and Sushi's connection only; not
+run with a sequencer or a real Sushi. *(2026-12-24)*

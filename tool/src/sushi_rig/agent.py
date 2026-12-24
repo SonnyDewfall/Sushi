@@ -7208,7 +7208,9 @@ class Agent:
         done is undone as far as Sushi lets it, the call that was in flight
         when it failed (a connect Sushi may have made before it timed out or
         refused to say) is taken back too, best effort, and the list is read
-        once more. `unknown` is None when Sushi then holds what `was` says,
+        once more. A disconnect in flight is taken back, connected again,
+        only where Sushi's list says it took the mapping off: Sushi 1.3.0
+        connects a second of one it has (#233). `unknown` is None when Sushi then holds what `was` says,
         else why its mappings are not known, for the caller to mark the
         running config with (`rigfile.MIDI_UNCONFIRMED`), so the next switch
         restarts rather than trust it. A call that timed out leaves them not
@@ -7252,8 +7254,21 @@ class Agent:
                                             + "; ".join(wrong) + ")")
                     except BaseException:
                         back = list(reversed(done))
-                        if flight is not None:
-                            back.insert(0, ("added" if flight[0] == "adding" else "removed", flight[1]))
+                        if flight is not None and flight[0] == "adding":
+                            back.insert(0, ("added", flight[1]))
+                        elif flight is not None:
+                            # A disconnect that failed may have taken nothing off, and
+                            # Sushi 1.3.0 connects a second of a mapping it already
+                            # has (#233): connected again only once its list says the
+                            # mapping is gone.
+                            try:
+                                listed = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
+                            except Exception as again:  # noqa: BLE001 -- not known, and said so
+                                unknown.append(f"whether {said(flight[1])} came off is not known "
+                                               f"(Sushi's list could not be read: {again})")
+                            else:
+                                if not any(cc_held_as(flight[1], h) for h in listed or []):
+                                    back.insert(0, ("removed", flight[1]))
                         for what, mapping in back:
                             undo = self.live.connect_cc if what == "removed" else self.live.disconnect_cc
                             try:
