@@ -7575,8 +7575,14 @@ export function deskSongChoices(rigsAnswer, songs) {
 // rows stay where they are, each key held until what comes back is drawn.
 export const DESK_SETLIST_READING = "Reading the setlist again: it may have changed since it was shown.";
 
+// Why a setlist's keys wait while this page's Undo is in flight (#393):
+// the agent has put the file back before it answers, and an edit or a song
+// change sent before its answer is refused busy. Held until the answer
+// comes, as an edit in flight holds them.
+const DESK_UNDO_WAIT = "Wait: the Undo is still under way.";
+
 export function deskSongKeys(row, { setlist, count, locked = false, running = null, playing = null,
-  pending = false, editing = false, reading = false } = {}) {
+  pending = false, editing = false, reading = false, undoing = false } = {}) {
   const here = !!playing && playing.name === setlist;
   const switches = !!running && row.rig !== running;
   // Go never asks (the owner, 3 Dec 2026): its title says what happens,
@@ -7590,12 +7596,13 @@ export function deskSongKeys(row, { setlist, count, locked = false, running = nu
     off: reading ? { text: "Reading…", title: DESK_SETLIST_READING }
       : !running ? { text: "No rig", title: "Start a rig first: a song switches from the rig that is up." }
       : row.missing ? { text: "Missing", title: row.why } : now ? { text: "Playing", title: `Song ${row.n} is playing now.` } : null,
-    busy: pending ? "Wait: a song change is under way." : null,
+    busy: pending ? "Wait: a song change is under way." : undoing ? DESK_UNDO_WAIT : null,
     title: `${verb}, on ${row.rig}${switches ? `: switches rig from ${running}.` : ", the rig up now: nothing switches."}${other}`
       + " Not an Undo step." });
   const read = reading ? { text: "Reading…", title: DESK_SETLIST_READING } : null;
   const edit = (label, base, off) => libKey(label, base, { action: "setlist", locked, off: read || off,
-    busy: editing ? "One setlist change at a time: the last is still being written." : null, title: `${base}. Undo puts it back.` });
+    busy: editing ? "One setlist change at a time: the last is still being written." : undoing ? DESK_UNDO_WAIT : null,
+    title: `${base}. Undo puts it back.` });
   const up = edit("Up", `Move song ${row.n}, ${row.title}, up`, row.index === 0 ? { text: "First", title: `Song ${row.n} is first.` } : null);
   const down = edit("Down", `Move song ${row.n}, ${row.title}, down`,
     row.index === count - 1 ? { text: "Last", title: `Song ${row.n} is last.` } : null);
@@ -7674,14 +7681,16 @@ export function deskSongGapSays(gap, rig, setlist) {
 // Delete. `open` is the setlist shown, or null; `rig` the rig chosen to add.
 // `kept`, with no rig up, is the setlist the agent kept for the rig that
 // stopped (`deskStartResume`'s): Leave is live for it, and drops it.
+// `undoing`: this page's Undo is in flight (`DESK_UNDO_WAIT`).
 export function deskSetlistKeys({ open = null, locked = false, playing = null, pending = false, editing = false,
-  rig = null, name = "", taken = [], kept = null } = {}) {
+  rig = null, name = "", taken = [], kept = null, undoing = false } = {}) {
   const here = !!open && !!playing && playing.name === open;
-  const busyEdit = editing ? "One setlist change at a time: the last is still being written." : null;
+  const busyEdit = editing ? "One setlist change at a time: the last is still being written."
+    : undoing ? DESK_UNDO_WAIT : null;
   const noList = !open ? { text: "No setlist", title: "Pick a setlist first, or make one." } : null;
   const held = !playing && kept && typeof kept === "object" && kept.name ? kept : null;
   const leave = libKey("Leave", playing ? `Leave ${playing.name}` : held ? `Leave ${held.name}` : "Leave the setlist", {
-    action: "leave", locked, busy: pending ? "Wait: a song change is under way." : null,
+    action: "leave", locked, busy: pending ? "Wait: a song change is under way." : undoing ? DESK_UNDO_WAIT : null,
     off: !playing && !held ? { text: "Not playing", title: "No setlist is playing." } : null,
     title: playing ? `Leave ${playing.name}: the rig up stays up, and C steps through every rig again.`
       : held ? `Leave ${held.name}: ${held.rig} was playing it at song ${held.song + 1} when it stopped, and its next `

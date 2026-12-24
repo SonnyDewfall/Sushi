@@ -1127,6 +1127,68 @@ def test_setlist_edits_new_and_delete_act_at_once_and_undo_takes_them_back(brows
         s.__exit__(None, None, None)
 
 
+def test_create_pressed_straight_after_undo_waits_for_its_answer_and_is_never_refused(browser, monkeypatch):
+    """#393: the agent puts an Undo's file back before it answers, and is
+    busy until it does, so a setlist edit sent in that gap was refused
+    ("Not created"). Here the agent is held, the Undo's file written, until
+    the test lets it answer: meanwhile Create and the other setlist keys
+    wait, saying why, and a press sends nothing and is never refused; once
+    the Undo has answered, one press of Create makes the setlist."""
+    from sushi_rig import setlist as setlist_module
+
+    s = lib_served()
+    release = threading.Event()
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        open_tab(p, "song", "setlists")
+        key(p, "s:down:0").click()
+        until(lambda: songs_of(s) == ["clean", "electric_board", "electric-delay"])
+        p.locator('#desk-panel input[name="desk-setlist-name"]').fill("saturday")
+        create = key(p, "s:create")
+        expect(create).not_to_have_attribute("aria-disabled", "true")
+        expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo songs of friday")
+        sent = posts(p, "/setlists")
+        # From here a setlist file written stays held in the agent, under
+        # its lock, until released: an Undo slow to answer, as on the rig.
+        written = threading.Event()
+        write = setlist_module.write
+
+        def held_write(*args, **kwargs):
+            out = write(*args, **kwargs)
+            written.set()
+            release.wait(20)
+            return out
+
+        monkeypatch.setattr(setlist_module, "write", held_write)
+        p.locator(".desk-undo").click()
+        assert written.wait(10), "the Undo never wrote the setlist back"
+        assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
+        # The file is back and the agent is still busy with the Undo.
+        status, answer = agent_client.ask(s.url, "POST", "/setlists/new", {"name": "probe"})
+        assert status == 409 and answer.get("code") == "busy", (status, answer)
+        wait = "Wait: the Undo is still under way."
+        for k in ("s:create", "s:delete", "s:down:0", "s:up:1", "s:rm:0"):
+            expect(key(p, k)).to_have_attribute("aria-disabled", "true")
+            expect(key(p, k)).to_have_attribute("title", re.compile(re.escape(wait)))
+        create.click(force=True)
+        p.wait_for_timeout(300)
+        assert sent == [], sent
+        expect(line(p)).not_to_have_text(re.compile("Not created"))
+        release.set()
+        expect(p.locator(".desk-undo")).not_to_have_attribute("title", "Undoing…")
+        expect(create).not_to_have_attribute("aria-disabled", "true")
+        expect(create).not_to_have_attribute("title", re.compile(re.escape(wait)))
+        create.click()
+        until(lambda: songs_of(s, "saturday") == [])
+        assert [x[0] for x in sent] == ["setlists/new"], sent
+        expect(line(p)).not_to_have_text(re.compile("Not created"))
+        page.close()
+    finally:
+        release.set()
+        s.__exit__(None, None, None)
+
+
 def test_a_plugin_added_from_the_library_at_the_place_chosen_and_undo_takes_it_out(browser):
     s = lib_served(library=fixture_library)
     try:

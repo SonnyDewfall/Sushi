@@ -2710,7 +2710,8 @@ function setlistActivity() {
 async function setlistApply(edit, base = openSetlist()) {
   const ui = state.setlistUi;
   const open = base;
-  if (!open || open.name !== ui.open || ui.pending) return;
+  // Not while this page's Undo is in flight (#393): its keys wait for it.
+  if (!open || open.name !== ui.open || ui.pending || state.undo.pending) return;
   const verb = { add: "added", remove: "removed", move: "moved" }[edit.op];
   const refusal = R.setlistEditBlocked({ locked: state.locked });
   if (refusal) {
@@ -2830,7 +2831,7 @@ async function createSetlist() {
   const ui = state.setlistUi;
   const name = ui.newName;
   const taken = state.setlists && state.setlists.ok ? state.setlists.body.setlists.map((s) => s.name) : [];
-  if (ui.pending || state.locked || R.checkSetlistName(name, taken)) return;
+  if (ui.pending || state.undo.pending || state.locked || R.checkSetlistName(name, taken)) return;
   ui.pending = "edit";
   // A read of the setlists in flight from before is dropped (`refreshSetlists`):
   // it would open what it saw, not the setlist made.
@@ -2863,7 +2864,7 @@ async function createSetlist() {
 // is not deleted (the agent refuses it too): Leave it first.
 async function deleteSetlist(name) {
   const ui = state.setlistUi;
-  if (ui.pending) return;
+  if (ui.pending || state.undo.pending) return;
   if (state.locked) { ui.said = { ok: false, title: "Not deleted", said: R.PLAY_HELD_WORDS, detail: playRefusal("setlist") }; render(); return; }
   ui.pending = "edit";
   // As a new setlist's: a read from before would open the setlist deleted.
@@ -7748,6 +7749,9 @@ function deskSetlistsDraw(lib, views) {
 
   const pending = ui.pending === "song" || !!state.pending;
   const editing = ui.pending === "edit";
+  // This page's Undo in flight (#393): the agent is busy with it until it
+  // answers, so every setlist key waits for that, as for an edit.
+  const undoing = !!state.undo.pending;
   // Rebuilt only when the songs change, not as one becomes the current one.
   deskLibPatch(s.songs, JSON.stringify([open ? open.name : null, rows.map((x) => [x.rig, x.title, x.missing])]), () => rows.map((row) => h("li", {
     class: `desk-lib-song${row.missing ? " missing" : ""}`, "data-index": row.index, "data-rig": row.rig },
@@ -7758,7 +7762,7 @@ function deskSetlistsDraw(lib, views) {
   key(`s:down:${row.index}`, "desk-lib-step"), key(`s:rm:${row.index}`, "desk-lib-mid"))));
   rows.forEach((row, i) => {
     const k = R.deskSongKeys(row, { setlist: open.name, count: rows.length, locked: state.locked, running, playing,
-      pending, editing, reading });
+      pending, editing, reading, undoing });
     const li = s.songs.children[i];
     if (li) {
       li.classList.toggle("current", k.tag === "Now");
@@ -7791,7 +7795,7 @@ function deskSetlistsDraw(lib, views) {
 
   const taken = list && list.ok ? list.body.setlists.map((x) => x.name) : [];
   const keys = R.deskSetlistKeys({ open: open ? open.name : null, locked: state.locked, playing, pending, editing,
-    rig: dl.addRig || null, name: ui.newName, taken, kept: deskKeptSetlist() });
+    rig: dl.addRig || null, name: ui.newName, taken, kept: deskKeptSetlist(), undoing });
   if (document.activeElement !== s.name && s.name.value !== ui.newName) s.name.value = ui.newName;
   views.set("s:leave", { view: keys.leave, run: () => setlistLeave() });
   views.set("s:delete", { view: keys.del, run: async () => { await deleteSetlist(open.name); ui.focus = null; } });

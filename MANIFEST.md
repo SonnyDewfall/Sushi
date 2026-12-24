@@ -13347,3 +13347,21 @@ in PR #198 on 2026-11-20: the multiarch folder among `add`'s and
 the check before Sushi starts, and a test of a bundle only in the multiarch
 folder. A dated note at its top says so. Its text is otherwise as Sonny
 wrote it, file and line numbers of 19 Nov included. *(2026-12-22)*
+
+**A setlist edit pressed just after Undo waits for the Undo (#393).**
+*Before:* the agent puts an Undo's file back, then answers, and stays busy
+until it has answered. A setlist edit pressed in that gap (Create, most
+often, as the setlist's file was already back on the page) was sent, refused
+409 `busy`, and said "Not created", to be pressed again. Only an edit of the
+page's own in flight held the keys. *Now:* while this page's Undo is in
+flight (`state.undo.pending`) the Setlists tab's keys wait as they do for an
+edit in flight: New setlist, Add, Delete, each song's Up, Down, Remove and
+Go, and Leave are held busy, their titles saying "Wait: the Undo is still
+under way.", and a press sends nothing. A drag let go over the songs adds
+nothing meanwhile either. Once the Undo has answered, one press works. The
+test holds the agent, under its lock, after the Undo has written the file
+back, checks that the agent refuses an edit then, presses Create, and finds
+nothing sent and no "Not created"; released, one press makes the setlist. It
+fails without the change. Left: the desk's other keys that the agent
+refuses while an Undo runs (the Song plate's Next and Back, a rig's Start)
+do not wait for it. **Not run** on the rig. *(2026-12-24)*
