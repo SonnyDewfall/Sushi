@@ -525,6 +525,57 @@ def test_the_name_the_patchbay_saves_is_node_description():
     assert {"Audient iD14 Multichannel", "Audient iD14 Analog Surround 4.0"} <= live_node_names(CAPTURED)
 
 
+def _qpwgraph_label(props: dict) -> str:
+    """qpwgraph's own node label, as `qpwgraph_registry_event_global` composes
+    it in `src/qpwgraph_pipewire.cpp` (main branch, read 24 Dec 2026):
+    `node.description`, else `node.nick`, else `node.name`, else "node", with
+    `<application.name>/` in front when the application name is set and is
+    not the label itself."""
+    label = next((props[k] for k in ("node.description", "node.nick", "node.name") if props.get(k)), "node")
+    app = props.get("application.name")
+    return f"{app}/{label}" if app and app != label else label
+
+
+def test_each_label_qpwgraph_saved_is_the_capture_nodes_description_not_its_nick_or_name():
+    """#62's named assumption, asserted against the capture rather than `LIVE`.
+
+    `HANDMADE` was saved by qpwgraph's own GUI, so its `node=` strings are
+    qpwgraph's labels. For every one whose node is in the capture, the label is
+    that node's `node.description` (behind the client's application name, for
+    the tuner), and the node's nick and `node.name` are both something else, so
+    this tells the three apart: were the label the nick, the interface's two
+    profiles would both have been saved as `Audient iD14`. `_display_name`, the
+    chain `live_port_nodes` names a port's node by, gives the same label.
+
+    What the capture cannot show is the fallback below the description: no
+    node qpwgraph saved a label for lacks one. That half rests on qpwgraph's
+    source (`_qpwgraph_label`), not on anything captured."""
+    nodes = [obj["info"]["props"] for obj in json.loads(CAPTURED)
+             if obj.get("type") == "PipeWire:Interface:Node"]
+    saved = {name for link in parse_patchbay(HANDMADE) for name in (link.out_node, link.in_node)}
+    matched = {}
+    for label in saved:
+        owners = [p for p in nodes if label in {_qpwgraph_label(p), p.get("node.description"),
+                                                p.get("node.nick"), p.get("node.name")}]
+        if owners:
+            (props,) = owners
+            matched[label] = props
+    # The two profiles of the interface, the tuner's ALSA stream, and Sushi.
+    # `Audient iD14 Pro` and the bare `fmit` are not in the capture.
+    assert set(matched) == {"Audient iD14 Multichannel", "Audient iD14 Analog Surround 4.0",
+                            "PipeWire ALSA [fmit]/ALSA Capture [fmit]", "sushi"}
+    for label, props in matched.items():
+        assert _qpwgraph_label(props) == label
+        app = props.get("application.name")
+        assert label == (f"{app}/" if app else "") + props["node.description"]
+    telling = {label for label, props in matched.items()
+               if props["node.description"] not in {props.get("node.nick"), props.get("node.name")}}
+    # Sushi's three names are one, so it tells nothing apart; the other three do.
+    assert telling == set(matched) - {"sushi"}
+    for label, props in matched.items():
+        assert patchbay._display_name(props) == props["node.description"]
+
+
 def test_the_port_alias_prefix_is_shared_across_profiles_and_so_cannot_name_a_node():
     """`node.nick` is `Audient iD14` for both the input and the output profile.
     A check that matched on it would call the dead `Pro` profile live."""
