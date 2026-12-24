@@ -533,10 +533,11 @@ def _objects(dump: str) -> list[dict]:
 
 
 def _display_name(props: dict) -> str | None:
-    # description, then nick, then name: what qpwgraph's node labels look like
-    # for the one device whose labels we have ("Audient iD14 Multichannel" reads
-    # as a description). The order is inferred from that, not read from
-    # qpwgraph's source.
+    # description, then nick, then name: qpwgraph's own order, read from
+    # `qpwgraph_registry_event_global` in its `src/qpwgraph_pipewire.cpp`
+    # (main branch, 24 Dec 2026), and matching every label the hand-made
+    # patchbay saved for a node in the capture (#62). qpwgraph's last resort,
+    # the word "node", is left out: a node with none of the three has no name.
     for key in ("node.description", "node.nick", "node.name"):
         if props.get(key):
             return props[key]
