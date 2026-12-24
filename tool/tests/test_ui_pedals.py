@@ -3,7 +3,7 @@ the agent, laid out by rig.js (`unitPanel`) over the parameter info Sushi
 would give the plugin (its ports from `fixtures/probe_gx*.json`). The values
 are worked out from each profile's own controls (`test_pedals.at`), or are
 the plugin's own defaults, which is what a pedal added from the library has;
-the committed rigs are read only by the test marked `committed_rigs`.
+the committed rigs are read only by the test marked `rig_setup`.
 Nothing here is a real Sushi; that the plugins load and sound is
 test_pedals.py's.
 """
@@ -73,20 +73,20 @@ def positions(page, uri, info_):
       }));""", {"uri": uri, "info": info_})
 
 
-def test_the_tremolo_shows_speed_and_depth_then_its_dry_wet(blank):
+def test_the_tremolo_shows_speed_and_depth_then_its_dry_wet(blank, served):
     out = panel(blank, TREMOLO)
     assert out["groups"] == [["Tremolo", ["Speed", "Depth"]], ["Mix", ["Dry/Wet"]]]
     assert out["advanced"] == ["Wave"] and out["missing"] == []
     assert out["dials"][0] == "Speed", out["dials"]
 
 
-def test_the_flanger_shows_its_sweep_then_its_dry_wet(blank):
+def test_the_flanger_shows_its_sweep_then_its_dry_wet(blank, served):
     out = panel(blank, FLANGER)
     assert out["groups"] == [["Sweep", ["Speed", "Width", "Feedback"]], ["Mix", ["Dry/Wet"]]]
     assert out["advanced"] == ["Delay", "Mix"] and out["missing"] == []
 
 
-def test_the_shimmer_shows_mix_first_and_hides_its_own_dry_wet(blank):
+def test_the_shimmer_shows_mix_first_and_hides_its_own_dry_wet(blank, served):
     out = panel(blank, SHIMMER)
     assert out["groups"] == [["Mix", ["Mix"]], ["Shimmer", ["Shift", "Pitch mix"]], ["Space", ["Decay"]]]
     assert out["advanced"] == ["Low decay", "Crossover", "Damping", "Mod depth", "Mod speed", "Mode",
@@ -97,7 +97,7 @@ def test_the_shimmer_shows_mix_first_and_hides_its_own_dry_wet(blank):
     assert out["mixDial"] == "50", out["mixDial"]
 
 
-def test_the_echo_shows_mix_repeats_and_tempo_and_its_three_heads_and_hides_input(blank):
+def test_the_echo_shows_mix_repeats_and_tempo_and_its_three_heads_and_hides_input(blank, served):
     out = panel(blank, ECHO)
     assert out["groups"] == [["Mix", ["Mix"]], ["Echo", ["Repeats", "Tempo"]],
                              ["Heads", ["Head 1", "Head 2", "Head 3"]]]
@@ -112,7 +112,7 @@ def test_the_echo_shows_mix_repeats_and_tempo_and_its_three_heads_and_hides_inpu
 
 
 @pytest.mark.parametrize("uri, cid", [(SHIMMER, "mix"), (ECHO, "mix"), (ECHO, "repeats"), (ECHO, "level")])
-def test_a_control_on_the_page_sets_what_the_profile_says(blank, uri, cid):
+def test_a_control_on_the_page_sets_what_the_profile_says(blank, served, uri, cid):
     prof = load_profile(PROFILES / FILES[uri])
     (control,) = [c for c in prof["controls"] if c["id"] == cid]
     out = rigjs(blank, """
@@ -130,7 +130,7 @@ def test_a_control_on_the_page_sets_what_the_profile_says(blank, uri, cid):
                                       for d in control["drives"]["value"]}, abs=1e-9)
 
 
-def test_the_echo_at_the_plugins_own_settings_is_on_its_mix_and_level(blank):
+def test_the_echo_at_the_plugins_own_settings_is_on_its_mix_and_level(blank, served):
     """Added from the library, the echo has Swell 0, Sustain 0 and Output 1.0:
     Mix and Repeats show 0 % and Level 62 %, each on its curve, so a turn of
     any of them starts from the curve and not from somewhere off it."""
@@ -140,7 +140,7 @@ def test_the_echo_at_the_plugins_own_settings_is_on_its_mix_and_level(blank):
     assert out["level"]["v"] == pytest.approx((1.0 - 0.725) / (1.17 - 0.725), abs=1e-3) and out["level"]["off"] < 1e-6
 
 
-def test_the_shimmer_at_the_plugins_own_settings_is_past_its_mix_and_turns_down_from_there(blank):
+def test_the_shimmer_at_the_plugins_own_settings_is_past_its_mix_and_turns_down_from_there(blank, served):
     """The documented exception (PR #173): added from the library, the
     shimmer has Dry/Wet 0.5, past Mix's top of 0.15, since an add cannot set
     starting values. The page shows it at 100 %, off the curve and saying so,
@@ -157,8 +157,8 @@ def test_the_shimmer_at_the_plugins_own_settings_is_past_its_mix_and_turns_down_
     assert 0.5 > out["down"][0] > out["down"][1] > out["down"][2] == pytest.approx(0, abs=1e-9)
 
 
-@pytest.mark.committed_rigs
-def test_every_committed_channel_with_these_pedals_is_shown_on_its_controls_curves(blank):
+@pytest.mark.rig_setup
+def test_every_committed_channel_with_these_pedals_is_shown_on_its_controls_curves(blank, served):
     """Each committed rig's channel with the echo or the shimmer in it
     (whatever there is): the page shows each of its controls on its curve,
     inside its travel, with no "off the curve" note (`MIX_OFF_CURVE`)."""

@@ -12,7 +12,7 @@ amp:
   model: amp/models/Neve 2.nam
   parameters:
     Input Lvl: 0.0
-    Output Lvl: 6.0
+    Output Lvl: 0.0
     Quality: 1.0
 channels:
 - name: board
@@ -22,8 +22,10 @@ channels:
     gain: 0.833333
     pan: 0.5
     mute: 0.0
+  # Chain copied from hard-feelings / board (config/rigs/hard-feelings.yaml), 2026-12-17. Editing
+  #   that rig later changes nothing here.
   chain:
-  - name: compressor
+  - name: board_compressor
     uri: http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor
     bypassed: false
     parameters:
@@ -32,26 +34,26 @@ channels:
       THRESHOLD: 0.8
       RELEASE: 0.02
       ATTACK: 0.002
-      BYPASS: 1
-  - name: overdrive
+      BYPASS: 1.0
+  - name: board_overdrive
     uri: http://guitarix.sourceforge.net/plugins/gxts9#ts9sim
     bypassed: true
     parameters:
       Level: 0.93
       Tone: 0.13
-      Drive: 0
-      BYPASS: 1
-  - name: eq
+      Drive: 0.0
+      BYPASS: 1.0
+  - name: board_eq
     uri: http://distrho.sf.net/plugins/3BandEQ
     bypassed: false
     parameters:
-      Low: 0.520833
+      Low: 0.5
       Mid: 0.56
       High: 0.62
       Master: 0.56
       Low-Mid Freq: 0.48
       Mid-High Freq: 0.06
-  - name: chorus
+  - name: board_chorus
     uri: http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo
     bypassed: false
     parameters:
@@ -59,8 +61,8 @@ channels:
       Delay: 0.5
       Depth: 0.03
       Freq: 0.08
-      BYPASS: 1
-  - name: delay
+      BYPASS: 1.0
+  - name: board_delay
     uri: http://plugin.org.uk/swh-plugins/lcrDelay
     bypassed: true
     parameters:
@@ -74,27 +76,26 @@ channels:
       High damp (%): 0.5
       Low damp (%): 0.5
       Spread: 0.5
-      Dry/Wet level: 0
-  - name: room
+      Dry/Wet level: 0.0
+  - name: board_room
     uri: urn:ardour:a-reverb
     bypassed: false
     parameters:
       Blend: 0.15
       Room Size: 0.41
-      Enable: 1
-  - name: hall
+      Enable: 1.0
+  - name: board_hall
     uri: http://distrho.sf.net/plugins/MaGigaverb
     bypassed: true
     parameters:
       damping: 0.12
       revtime: 0.01
       roomsize: 0.29
-      spread: 0
+      spread: 0.0
       bandwidth: 0.12
       tail: 0.08
       dry: 0.92
       early: 0.16
-  level: -10.0
 - name: vocal
   input: vocal-in
   width: mono
@@ -152,3 +153,4 @@ channels:
 master:
   output: monitor-out
   chain: []
+  level: -4.0

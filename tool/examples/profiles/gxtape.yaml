@@ -1,0 +1,240 @@
+# sushi-rig component profile (schema 1).
+# Machine-written and canonical: edit by hand if you like, but comments
+# do not survive the next rewrite. Facts are checked against `sushi-rig
+# probe`; judgements carry provenance (draft / reviewed / fact).
+# Check with:  sushi-rig profile validate <this file>
+schema_version: 1
+
+plugin:
+  uri: http://guitarix.sourceforge.net/plugins/gxtape#tape
+  version: '43.0'
+  name: GxTape
+kind: effect
+host: sushi-lv2
+
+ports:
+  audio_in: 1
+  audio_out: 1
+  config_drivable: true
+
+groups:
+  - id: drive
+    label: Drive
+    provenance: draft
+  - id: tape
+    label: Tape
+    provenance: draft
+  - id: motion
+    label: Wow and flutter
+    provenance: draft
+
+parameters:
+  - name: Drive
+    symbol: drive
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.5
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: drive, provenance: draft}
+    order: {value: 1, provenance: draft}
+    label: {value: Drive, provenance: fact}
+    description:
+      value: Saturation and level at once; silent at 0. On a pedal, about 35 to 75 %.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 1, provenance: draft}
+
+  - name: Gain
+    symbol: gain
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.5
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: primary, provenance: draft}
+    group: {value: drive, provenance: draft}
+    order: {value: 2, provenance: draft}
+    label: {value: Level, provenance: draft}
+    description:
+      value: 'Output level: a few dB only, so Drive sets the loudness.'
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+    phone: {value: 2, provenance: draft}
+
+  - name: Hiss
+    symbol: hiss
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.4000000059604645
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: advanced, provenance: draft}
+    group: {value: tape, provenance: draft}
+    order: {value: 1, provenance: draft}
+    label: {value: Hiss, provenance: fact}
+    description:
+      value: 'Tape hiss, on at 0.4 by default: 0 for none.'
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+
+  - name: Type
+    symbol: type
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.0
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: advanced, provenance: draft}
+    group: {value: tape, provenance: draft}
+    order: {value: 2, provenance: draft}
+    label: {value: Machine, provenance: draft}
+    description:
+      value: 0 is a Revox B77-like response, 1 a Tascam-like one (its Faust source).
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+
+  - name: Speed
+    symbol: speed
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 0.0
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: advanced, provenance: draft}
+    group: {value: tape, provenance: draft}
+    order: {value: 3, provenance: draft}
+    label: {value: Speed, provenance: fact}
+    description:
+      value: 0 is 15 ips, 1 is 7.5 ips, with less treble (its Faust source).
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+
+  - name: WowDepth
+    symbol: wowdepth
+    facts:
+      min: 0.0
+      max: 0.029999999329447746
+      default: 0.019999999552965164
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: advanced, provenance: draft}
+    group: {value: motion, provenance: draft}
+    order: {value: 1, provenance: draft}
+    label: {value: Wow, provenance: draft}
+    description:
+      value: How far the slow pitch drift goes.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+
+  - name: WowFreq
+    symbol: wowfreq
+    facts:
+      min: 0.0
+      max: 4.0
+      default: 1.399999976158142
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: advanced, provenance: draft}
+    group: {value: motion, provenance: draft}
+    order: {value: 2, provenance: draft}
+    label: {value: Wow rate, provenance: draft}
+    description:
+      value: How fast the slow drift moves; the range suggests Hz.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+
+  - name: FlutterDepth
+    symbol: flutdepth
+    facts:
+      min: 0.0
+      max: 0.029999999329447746
+      default: 0.019999999552965164
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: advanced, provenance: draft}
+    group: {value: motion, provenance: draft}
+    order: {value: 3, provenance: draft}
+    label: {value: Flutter, provenance: draft}
+    description:
+      value: How far the fast pitch wobble goes.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+
+  - name: FluterFreq
+    symbol: flutfreq
+    facts:
+      min: 4.0
+      max: 60.0
+      default: 20.0
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: advanced, provenance: draft}
+    group: {value: motion, provenance: draft}
+    order: {value: 4, provenance: draft}
+    label: {value: Flutter rate, provenance: draft}
+    description:
+      value: How fast the fast wobble moves; the range suggests Hz.
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
+
+  - name: 'On'
+    symbol: 'on'
+    facts:
+      min: 0.0
+      max: 1.0
+      default: 1.0
+      toggled: false
+      integer: false
+      enumeration: false
+      logarithmic: false
+      settable: true
+    visibility: {value: hidden, provenance: draft}
+    label: {value: 'On', provenance: fact}
+    description:
+      value: 'The plugin''s own switch, left on: the rack''s bypass is the one to use.'
+      provenance: draft
+    scale: {value: linear, provenance: fact}
+    control: {value: knob, provenance: draft}
