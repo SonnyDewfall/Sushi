@@ -3994,6 +3994,57 @@ def test_the_cli_on_this_machine_can_name_a_model_by_path():
     assert runner.calls == [["up", "x", "--amp-model", "/m/M.nam"]]
 
 
+def _id14_after(agent, state, timeout=5.0):
+    """/health's agent half once its `id14` state is `state`, or the last after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while True:
+        health = call(agent, "GET", "/health")[1]["agent"]
+        if health["id14"]["state"] == state or time.monotonic() > deadline:
+            return health
+        time.sleep(0.01)
+
+
+def test_health_carries_the_id14_check_and_its_fault_as_a_warning():
+    """#136: doctor's `id14-volume` check on /health, looked at off the loop
+    as the power profile is, and a fault a line in `warnings` saying the
+    right side will be quiet, with the commands. A stand-in for the
+    interface; whether a rig is up does not matter, the fix is the laptop's."""
+    from sushi_rig import doctor
+
+    answers = [doctor.check_id14_volume(True, "iD14", [127] * 4, True, "/rule")]
+    agent = Agent(describe=lambda: {"running": False})
+    agent.id14_check = lambda: answers[-1]
+    agent.ID14_REFRESH = 0.0
+    health = _id14_after(agent, OK)
+    assert health["id14"]["name"] == "id14-volume" and health["id14"]["warning"] is None
+    assert health["warnings"] == []
+
+    answers.append(doctor.check_id14_volume(True, "iD14", [83] * 4, True, "/rule"))
+    health = _id14_after(agent, FAULT)
+    [line] = health["warnings"]
+    assert line.startswith("the iD14's right side will be quiet or silent: the control reads 83,83,83,83")
+    assert "amixer -c iD14 cset name='Speaker Playback Volume' 127,127,127,127" in line and "sudo alsactl store" in line
+    assert health["id14"]["warning"] == line
+
+    # No iD14 attached: unchecked, and nothing to warn of.
+    answers.append(doctor.check_id14_volume(True, None, None, None, None))
+    health = _id14_after(agent, UNCHECKED)
+    assert health["warnings"] == [] and "no iD14 is attached" in health["id14"]["message"]
+
+
+def test_a_failed_id14_look_is_unchecked_and_health_still_answers():
+    def broken():
+        raise RuntimeError("no amixer here")
+
+    agent = Agent(describe=lambda: {"running": False})
+    agent.id14_check = broken
+    deadline = time.monotonic() + 5
+    while "could not be looked at" not in (said := call(agent, "GET", "/health")[1]["agent"]["id14"])["message"]:
+        assert time.monotonic() < deadline, said
+        time.sleep(0.01)
+    assert said["state"] == UNCHECKED and "RuntimeError: no amixer here" in said["message"]
+
+
 def test_health_says_whether_the_elkpy_installed_is_the_one_the_tool_was_read_against(monkeypatch):
     """#403's review: `agent.elkpy` is `live.elkpy_fit`, None before the
     process's first connection, else what of elkpy the seam does not fit."""
