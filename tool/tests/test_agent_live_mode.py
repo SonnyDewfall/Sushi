@@ -356,9 +356,12 @@ def test_a_change_wakes_the_arm_loop_at_once(root):
 
     agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
 
-    async def waited(count):
-        for _ in range(100):  # a second, well inside KEEP_ARM_S
-            if len(arms(link)) >= count:
+    async def waited(count, until=lambda: True):
+        # A second, well inside KEEP_ARM_S. An arm is in `link.asked` as it
+        # is sent, before the recorder has handled it (off the loop), so
+        # what it did is waited for too, inside the same second.
+        for _ in range(100):
+            if len(arms(link)) >= count and until():
                 return True
             await asyncio.sleep(0.01)
         return False
@@ -368,7 +371,7 @@ def test_a_change_wakes_the_arm_loop_at_once(root):
         try:
             assert await waited(1)
             await client.post("/live-mode", json={"live": True})
-            assert await waited(2), "live mode on did not arm at once"
+            assert await waited(2, lambda: Held.made[0].stopped == 1), "live mode on did not let the buffer go at once"
             assert arms(link)[1].get("live") is True and Held.made[0].stopped == 1
             await client.post("/live-mode", json={"live": False})
             assert await waited(3), "live mode off did not arm again at once"
