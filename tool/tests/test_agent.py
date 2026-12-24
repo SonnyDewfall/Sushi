@@ -1509,6 +1509,18 @@ def test_the_load_is_the_running_rigs_nodes_from_one_pw_top_sample():
     assert timeouts == [agent_module.LOAD_TIMEOUT], "always with a deadline"
 
 
+def test_the_load_tile_counts_each_channel_amp_as_its_own_nodes():
+    """#128 part 3's review, M1: LOAD and XRUNS read each channel's own amp,
+    `NAM-<channel>` and `Carla-<channel>`, owned by its child."""
+    sample = PW_TOP_SAMPLE.replace(" Carla\n", " Carla-in1-amp\n").replace(" NAM\n", " NAM-in1-amp\n")
+    agent = load_agent(lambda timeout: sample, rig={**UP, "children": {"sushi": 1, "amp-in1-amp": 2}})
+    status, body = call(agent, "GET", "/rig/load")
+    assert status == 200 and body["ok"], body
+    assert [(n["name"], n["child"]) for n in body["nodes"]] == [
+        ("NAM-in1-amp", "amp-in1-amp"), ("Carla-in1-amp", "amp-in1-amp"), ("sushi", "sushi")]
+    assert body["total_load"] == pytest.approx(0.26) and body["missing"] == []
+
+
 def test_no_load_is_read_with_no_rig_up():
     asked = []
     status, body = call(load_agent(lambda t: asked.append(t), rig=DOWN), "GET", "/rig/load")

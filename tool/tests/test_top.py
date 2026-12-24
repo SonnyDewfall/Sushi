@@ -132,6 +132,18 @@ def test_each_channel_amp_is_shown_as_its_own_nodes_in_front_of_sushi():
     assert report["total_load"] == 0.26, "both amps' load is the rig's"
 
 
+def test_sushi_rig_top_shows_a_row_for_each_channel_amp_in_its_own_columns():
+    """#128 part 3's review, M1: `sushi-rig top` is where two amps' CPU is
+    to be measured, so each channel amp is a row of its own, its name whole
+    and the columns lined up under it."""
+    sample = PW_TOP.replace("+ Carla\n", "+ Carla-in1-amp\n").replace("+ NAM\n", "+ NAM-in1-amp\n")
+    nodes = rig_nodes(parse_pw_top(sample), {"sushi": 4, "amp-in1-amp": 5})
+    text = format_sample(nodes, {}, "rig")
+    rows = [line for line in text.splitlines() if line.startswith("  NAM-in1-amp") or line.startswith("  sushi")]
+    assert [row.split()[0] for row in rows] == ["NAM-in1-amp", "sushi"]
+    assert len({row.index("%") for row in rows}) == 1, "the load column lines up"
+
+
 def test_a_rig_with_no_amp_shows_no_amp():
     names = [n["name"] for n in rig_nodes(parse_pw_top(PW_TOP), {"sushi": 1})]
     assert "NAM" not in names and "Carla" not in names

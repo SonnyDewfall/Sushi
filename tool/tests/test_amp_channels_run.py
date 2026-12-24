@@ -214,6 +214,30 @@ def test_the_start_restores_each_running_channel_amps_knobs_and_checks_it(tmp_pa
     assert any("amp-b exited during startup" in p and "channel b has NO AMP" in p for p in problems)
 
 
+def test_each_channel_amps_knobs_go_to_its_own_osc_port_and_engine(tmp_path, monkeypatch):
+    """#128 part 3's review, L2 (mutant R5): the start's own replay, with no
+    stand-in, sends each channel amp's values to the port and engine its
+    entry names, never the shared amp's (22752, `/Carla`), where they would
+    reach nothing or the wrong Carla. Then through the real sender to an OSC
+    listener on that port, so the path is the engine's."""
+    from carla_fake import OscCarla
+
+    sent = []
+    monkeypatch.setattr(rig, "_replay_amp", lambda values, timeout=5.0, **where: sent.append((dict(values), where)))
+    _, problems, failure = _start(tmp_path, AMPS, check=lambda amps, procs: [])
+    assert failure is None, problems
+    assert sent == [({"Input Lvl": 1.0}, {"port": 22760, "engine": "Carla-a"}),
+                    ({}, {"port": 22770, "engine": "Carla-b"})]
+    monkeypatch.undo()
+
+    with OscCarla() as carla:
+        amps = ({**AMPS[0], "osc_port": carla.port},)
+        _, problems, failure = _start(tmp_path, amps, check=lambda amps, procs: [])
+        assert failure is None and problems == [], problems
+        assert carla.got.wait(5)
+        assert carla.received == [("/Carla_a/0/set_parameter_value", [amp.PARAMETER_INDEX["Input Lvl"], 1.0])]
+
+
 def test_a_knob_replay_or_a_check_that_fails_is_a_warning_not_a_failed_start(tmp_path):
     def replay(a):
         raise RuntimeError("Carla's OSC server never came up")
@@ -241,6 +265,31 @@ def test_a_channel_amp_with_its_ports_has_no_port_problem_and_one_renamed_is_sai
     assert "Carla.01/NAM-b:Input" in said and "name was taken" in said
     [none] = amp_group.port_problems(AMPS[1:], {"sushi:audio_input_0"})
     assert "registered no ports" in none
+
+
+def test_the_identity_check_waits_for_the_ports_carla_registers_after_its_osc(monkeypatch):
+    """#128 part 3's review, L1: a real Carla answered OSC 30 to 80 ms before
+    its NAM-<channel> ports appeared, and a check at once said they were
+    missing two times in five. It looks again until they are there, within
+    a bound, and says only what is still missing then."""
+    monkeypatch.setattr(amp_group, "osc_problems", lambda *args, **kwargs: [])
+    both = {"NAM-a:Input", "NAM-a:Output", "NAM-b:Input", "NAM-b:Output"}
+    looks = iter([set(), {"NAM-a:Input", "NAM-a:Output"}, both])
+    now = [0.0]
+    slept = []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        now[0] += seconds
+
+    assert amp_group.identity_problems(AMPS, {}, ports=lambda: next(looks), sleep=sleep,
+                                       clock=lambda: now[0]) == []
+    assert slept == [amp_group.PORTS_EVERY] * 2, "looked again until both were there, and no longer"
+
+    slept.clear()
+    said = amp_group.identity_problems(AMPS, {}, ports=lambda: {"NAM-a:Input", "NAM-a:Output"}, sleep=sleep,
+                                       clock=lambda: now[0], settle=1.0, every=0.25)
+    assert len(slept) == 4 and len(said) == 1 and said[0].startswith("channel b's amp")
 
 
 def _holders(table):

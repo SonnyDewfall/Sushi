@@ -426,7 +426,9 @@ def format_sample(
         )
 
     lines = [title, budget, ""]
-    lines.append(f"  {'node':<10} {'busy':>9}  {'load':<{BAR_WIDTH}}  {'':>5}  xruns")
+    # Wide enough for a channel amp's names (#128: NAM-<channel>, Carla-<channel>).
+    width = max([10, *(len(str(node["name"])) for node in nodes)])
+    lines.append(f"  {'node':<{width}} {'busy':>9}  {'load':<{BAR_WIDTH}}  {'':>5}  xruns")
 
     total_busy = 0.0
     total_load = 0.0
@@ -443,13 +445,13 @@ def format_sample(
         dead = "" if node["running"] else "  (not running)"
         shown = "   —" if load is None else f"{load * 100:4.0f}"
         lines.append(
-            f"  {node['name']:<10} {_ms(busy):>9}  {bar(load or 0.0)} "
+            f"  {node['name']:<{width}} {_ms(busy):>9}  {bar(load or 0.0)} "
             f"{shown}%{mark} {xruns}{dead}"
         )
 
-    lines.append(f"  {'-' * (BAR_WIDTH + 34)}")
+    lines.append(f"  {'-' * (BAR_WIDTH + 24 + width)}")
     lines.append(
-        f"  {'total':<10} {_ms(total_busy):>9}  {bar(total_load)} "
+        f"  {'total':<{width}} {_ms(total_busy):>9}  {bar(total_load)} "
         f"{total_load * 100:4.0f}%{' !' if total_load >= BUSY_WARN else '  '}"
     )
 

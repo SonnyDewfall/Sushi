@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterable, Mapping
 
@@ -202,14 +203,32 @@ def graph_ports() -> set[str]:
     return names
 
 
+# How long the identity check waits for each channel amp's ports to appear
+# (#128 part 3's review, L1): with a real Carla, its OSC port opened 30 to
+# 80 ms before its NAM-<channel> ports did, so a check at once failed two
+# times in five. A bound, not a measurement of how long Carla can take.
+PORTS_SETTLE = 5.0
+PORTS_EVERY = 0.1
+
+
 def identity_problems(
     amps: tuple, procs: Mapping[str, subprocess.Popen],
-    *, ports: Callable[[], Collection[str]] = graph_ports,
+    *, ports: Callable[[], Collection[str]] = graph_ports, settle: float = PORTS_SETTLE,
+    every: float = PORTS_EVERY, sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> list[str]:
     """`port_problems` and `osc_problems` for the channel amps `amps` (a
     Launch's `channel_amps`, those running) whose processes are `procs`, by
-    child name: what `rig.start_children` warns of. Blocking."""
-    problems = port_problems(amps, set(ports()))
+    child name: what `rig.start_children` warns of. The graph's ports are
+    looked at again every `every` seconds, for `settle` at most, until each
+    amp's are there: Carla answers OSC before its plugin's ports appear.
+    What is still missing then is said. Blocking."""
+    deadline = clock() + settle
+    while True:
+        problems = port_problems(amps, set(ports()))
+        if not problems or clock() >= deadline:
+            break
+        sleep(every)
     problems += osc_problems(amps, {name: proc.pid for name, proc in procs.items()},
                              socket_holders, process_tree, process_name)
     return problems
