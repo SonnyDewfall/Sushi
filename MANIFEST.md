@@ -12669,6 +12669,137 @@ because `up` starts rigs only from there. It builds nothing and copies no
 plugin without asking. Each part saves the writeup, so the day can be split.
 Not run. *(2026-12-24)*
 
+**The tests' stand-in FBV is the board as it is set up (#205).** *Before:*
+the UI and agent tests' fake board (`tests/ui_fake.py`) and the listener
+tests' description of it still had the guess from before the board came:
+momentary switches pressed as CC n = 127 then 0, a heel of 0, and no wah or
+toe switch. *Now:* both take the board's entry whole from the frozen copy of
+`machines/example.yaml` (`rig_fixtures.frozen_controller_entry`), which
+aseqdump checked against the board on 2026-11-22 (#204). The fake sends
+what the board sends: A to D a CC n = 0 and then CC 0 = 0 (`single`), the
+toe CC 43, 127 then 0, one message a press (`latching`), and the pedal CC 7,
+or CC 11 once the toe has put it in Wah. The tests that held the old
+shape say the real one now: a switch's binding is `single`, a press of B is
+heard once (its release is on CC 0), the rack offers the toe beside A to D
+and the wah beside the pedal. The tests of a momentary job switch keep a
+board set to momentary proper, as the entry says FBV Control could (not
+tried). New: assigning the toe to an effect's on/off, which plays now and
+follows its value; the wah sweeping a parameter, Sushi's mapping on CC 11;
+the pedal's sweep heard as the wah after the toe and as the pedal after it
+again; and the same from the rack in Chromium. A pedal with no range
+is still tested, on the file written before the board came. After the
+review: the rack's pure tests take the board from a fake agent's own GET
+/midi, not a copy written out, so the frozen file's ranges reach them (its
+CCs are pinned by the listener's tests); `board_of` refuses a control the
+board has, and gives a board of one pedal for the tests of one; the fake
+pedal sends only what the board was heard to (8 to 127), its heel at rest
+12, and the heel tests sweep there; the toe test starts with the effect
+off, so each press is seen to change it. The heel of 20 is Sonny's,
+confirmed on 24 Dec. Invented still: that the board starts in Vol. The
+rig is not changed. *(2026-12-24)*
+
+**A design for setting up inputs, amps and recording on the desk (#408).**
+*Before:* a new interface, the RØDE USB mic or another laptop meant editing
+the machine file by hand, and nothing showed which of Sushi's 8 inputs, 8
+outputs and 32 tracks a rig used. *Now:* `docs/design/io-setup.md` designs
+two desk screens, Sonny's tables of 24 Dec made editable: a rig's inputs,
+tracks and outputs, each row's source, amp and recording group picked in
+place, one shared amp or an amp per channel (with a CPU warning), the tuner
+fixed on input 1, and a layout that does not fit refused with the arithmetic; and this
+machine's devices, where ports are named and typed (instrument, mic,
+output, MIDI) instead of written in YAML. It proposes one schema for the
+two files (a role's optional `label` and `kind`; a channel's `amp:` as
+ADR-0003 has it; groups left to #400), the saving rules (the machine file
+written only when the user presses Save, never by tests) and the API. An interactive
+mock-up, `tool/spikes/io-setup/mock.html`, standalone in the desk's Glass
+and Rack skins, shows Sonny's layout on his laptop's real ports and a
+second machine that is invented; its renders are beside it. The one piece
+of code is read-only: `devices.from_pw_dump` lists a snapshot's devices and
+their physical ports (the iD14 as one device of two nodes, the RØDE's
+`capture_MONO`, no program's ports), on `patchbay.ports_with_nodes`, tested
+against the rig's capture. No endpoint, screen, rig or machine file changed.
+*(2026-12-24)*
+
+**The set-up screens' back end: devices, a layout check and the machine file's Save (#408).**
+*Before:* naming a new interface's ports, or the RØDE USB mic, meant
+editing the machine file by hand, and nothing could say whether a rig and
+a machine file together fit Sushi without starting it. *Now:* the agent
+answers `GET /devices` (this machine's devices and ports from one
+`pw-dump`, which role or controller names each, and what is not plugged
+in), `GET /machine`, `POST /layout/check` (an edit of the machine file and
+a rig, compiled and wired as `up --rig` would, with which of Sushi's 8
+inputs, 8 outputs and 32 tracks each track takes, refused in the
+compiler's own words), and `POST /machine`, the Save: the only thing that
+writes the machine file, keeping its comments, refusing a file changed
+since it was read and a role a rig still uses. A role may carry a `label`
+and a `kind` (instrument, mic, output) and a controller a `label`, checked
+by `machine check`; a pickup (#286's instrument) may have a label too.
+The answers carry the option lists the screens'
+dropdowns need, and the mock-up now uses dropdowns for every choice, as
+Sonny asked. No screen yet; the channel amp and the recording groups
+are left to their own issues. Tested on copies of the frozen machine file
+and the rig's pw-dump capture; not tried on the rig.
+*(2026-12-24)*
+
+**The machine file's Save no longer leaves a rig unable to start (#408, #418's review).**
+*Before:* the Save refused only taking away a role a rig used. Making
+guitar-in stereo, as the Devices screen's "Stereo, with the next port"
+writes it, saved, and two rigs then failed to wire at their next start or
+switch; an `output` kind on a capture saved; a role edit dropped the label
+and kind it did not repeat; a tab could go into a label; a dict of ports
+was taken and None a 500; every check read all of config/rigs/. *Now:* an
+edit that takes a role away or rewires one (its ports, `mono_to_stereo`,
+`kind`) compiles and wires every rig naming it against the edited file
+and is refused naming any that would not come up, in the compiler's
+words, and while a rig file will not read; with a graph, a kind its ports
+contradict is refused; a role edit patches; labels refuse control
+characters; config/rigs/ is read only when a role is taken away or
+rewired. The busy refusal and two saves at once are tested. Not tried on
+the rig.
+*(2026-12-24)*
+
+**CI plays the amp end to end (#212).** *Before:* CI's image had no Carla
+and no NAM, so nothing in CI had loaded the amp: its tests were pure, and
+the amp half of the rig was checked only on the rig machine. *Now:* the
+image has Ubuntu 24.04's Carla (2.5.8-0ubuntu5) and jackd2
+(1.9.21~dfsg-3ubuntu3), both pinned, and neural-amp-modeler-lv2 v0.2.5
+(commit `e9a4e4a`, its submodules pinned by that commit) built by the new
+`scripts/build-nam.sh` into `/opt/nam`, with NAM Core's 4 KB example WaveNet
+model (MIT, checked by sha256). `tests/test_amp_e2e.py` (marked `slow`, so
+in the rig-container job, which fails on a skip) starts a dummy jackd and
+Carla from the supervisor's own plan (`rig.plan_children`, less `pw-jack`),
+on the project and patchbay `amp.prepare` writes, links the patchbay's
+links, and plays a 220 Hz sine. Measured where it was written: dry −15.1
+dBFS RMS with no harmonics to speak of; amped −34.7 dBFS, THD 2.7 %, over
+selftest's 1 % and the bands above 220 Hz up by more than 20 dB against the
+fundamental's; `Output Lvl` −20 sent by `rig._replay_amp` is −20.00 dB;
+`Input Lvl` +12 raises the distortion several-fold. Those are the
+assertions, with `selftest.level_findings` and `nonlinearity_findings` as
+the verdicts. A control starts the same Carla on a model that is not there:
+it registers the same ports, answers OSC and passes the sine through
+untouched, which selftest calls linear. So, for NAM v0.2.5 at least, an
+amp with no model plays the guitar dry, not silent as `amp.resolve_model`'s
+docstring says; that text is left as it was. The amp's links are retried
+until they hold: jackd refuses (-1) a link to a port whose client has
+registered it but not yet activated, and the test waits only for Carla's
+ports to be registered. That is the harness's own race; on the rig the
+amp's links are qpwgraph's. The dummy jackd runs without realtime
+scheduling, and under load a client misses its cycle (jackd logs "XRun:
+client = NAM was not finished"); in review that failed 2 runs in 26. So a
+take is played in JACK's freewheel mode, where each cycle waits for every
+client and there is no clock to miss, and the stand-in counts the xruns the
+server reports while it freewheels: a take with one is taken again, up to
+three times, failing with "an xrun in every take" otherwise. No tolerance
+changed. Retaking alone was not enough: under four busy loops on a machine
+already at a load of about 10, every take had an xrun and 4 of the 5 tests
+failed in each of 5 runs. With freewheel, 30 runs in 30 passed under the
+same, with 2 takes taken again in all; the xruns left are the dummy
+driver's as it leaves freewheel, outside the take. NAM stays out of CI's `plugins/`,
+and stays waived there. The module takes about 6 to 15 s; the image build gains
+a NAM stage, about 2 minutes of compiling on four cores, and Carla's Qt
+and PyQt5 packages. Not yet run in CI: the image was not built where this
+was written, which has no Docker daemon. *(2026-12-24)*
+
 **A sink's monitor ports are named under qpwgraph's ` [Monitor]` node
 (#430).** *Before:* `patchbay.live_port_nodes` put every port under its
 node's own label, so a role naming a sink's monitor port (to record what
