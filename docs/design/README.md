@@ -11,6 +11,7 @@ Why the rig is built the way it is. None of this is needed to play it (the
 | [Where this is going: v2](v2.md) | The direction: a live-first rig that writes its own readable files |
 | [What this project owns](ownership.md) | What other Sushi tools do, and why this one keeps a file as the source of truth |
 | [A MIDI rig](midi-rig.md) | The guitar as a MIDI instrument through a Fishman TriplePlay Express: what is known, what is not, and the plan |
+| [Pickup day](pickup-day.md) | The prompt Sonny pastes into Claude Code on the laptop the day the pickup arrives: #284's checks, the machine file, what is still open about synth channels, and a first listen to the shortlisted synths |
 | [The implementation brief](IMPLEMENTATION_BRIEF.md) | The brief the project started from |
 | [synth-lead exited on `up`](synth-lead-exit.md) | Sonny's post-mortem of 19 Nov 2026: why `plugins add` searches the multiarch LV2 folder and `up` checks `plugins/` before starting Sushi (#188, since fixed) |
 
