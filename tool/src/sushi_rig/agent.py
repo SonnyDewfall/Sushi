@@ -2461,6 +2461,7 @@ class Agent:
         switching: "Switching | None" = None,
         pw_top: Callable[[float], str] | None = None,
         carla: "amp_live.Carla | None" = None,
+        channel_carla: "Callable[[int], amp_live.Carla] | None" = None,
         recorder: Any = None,
         takes_dir: Path | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -2567,6 +2568,7 @@ class Agent:
         self._midi_init(midi)  # the MIDI listener's state: see the MIDI section
         self.switching = switching or Switching()  # the live switch (#93): see its section
         self._amp_init(carla)  # the amp: see its block
+        self._channel_amp_init(channel_carla)  # each channel's own amp: see its block
         self._record_init(recorder, takes_dir)  # recording (S7): see its block
         self._tuner: tuner_module.TunerReader | None = None  # the guitar's tuner (#58): GET /tuner
         # How many starts, stops, restarts or switches of the rig are under
@@ -2679,6 +2681,7 @@ class Agent:
         self._midi_routes(app)  # GET /midi, the pedals and their assignments (#191)
         self._ui_routes(app)  # the web UI (#31): see its block
         self._amp_routes(app)  # the amp: see its block
+        self._channel_amp_routes(app)  # each channel's own amp: see its block
         self._save_routes(app)  # saving the running rig (S4): see its block
         self._record_routes(app)  # recording from the web UI (S7): see its block
         self._rigfile_routes(app)  # the New rig screen's rig files: see its block
@@ -7879,7 +7882,7 @@ class Agent:
     @staticmethod
     def _amp_http(exc: "amp_live.AmpRefused", hint: str = ""):
         """The HTTP error for a refusal, carrying its `code`."""
-        kind = {400: web.HTTPBadRequest, 409: web.HTTPConflict, 500: web.HTTPInternalServerError,
+        kind = {400: web.HTTPBadRequest, 404: web.HTTPNotFound, 409: web.HTTPConflict, 500: web.HTTPInternalServerError,
                 502: web.HTTPBadGateway}.get(exc.status, web.HTTPConflict)
         error = kind(reason=" ".join((str(exc) + hint).split()))
         if exc.code:
@@ -8565,7 +8568,10 @@ class Agent:
         parameter goes back to what was last sent before it, through the
         route's own call; a model goes back by restarting Carla on the one
         before. Stale (409) unless the amp is still as the change left it, by
-        what was last sent: amp_live.undo_check. The rest as `live_undo`."""
+        what was last sent: amp_live.undo_check. The rest as `live_undo`. A
+        channel amp's parameter is `_undo_channel_amp`'s."""
+        if op == amp_live.CHANNEL_OP:
+            return await self._undo_channel_amp(request, skip, expect)
         if op == "amp_model":
             index, undone = self._pick_undo()
             self._expect_pick((index, undone), expect)
@@ -8621,6 +8627,218 @@ class Agent:
 
     # ======================================================================= #
     # (end of the amp)
+    # ======================================================================= #
+
+    # ======================================================================= #
+    # Each channel's own amp (#128 part 4, ADR-0003): GET /channels/<name>/amp,
+    # POST /channels/<name>/amp/parameter
+    # ======================================================================= #
+    #
+    # Kept in one block so it merges past other work on this file. Outside it
+    # the agent calls in at: __init__ (`_channel_amp_init`), `app`
+    # (`_channel_amp_routes`), `_undo_amp` (`_undo_channel_amp`) and the live
+    # switch (`_channel_amps_sent`, `_channel_amp_set`).
+    #
+    # A channel amp is a Carla of its own, `amp-<channel>`, on the engine and
+    # OSC port its `_amps` entry names. The agent holds what it last sent each
+    # (`amp_live.AmpState`), seeded per run from that entry, as it holds the
+    # shared amp's. Its changes are logged as op `channel_amp`, so nothing
+    # that reads an `amp` entry as the shared amp's takes it for one. The
+    # shared amp's lock is taken for them too, so the agent's one order
+    # (lifecycle, live, amp) holds. Not here yet: a model change or a restart
+    # of one channel's Carla, which are the supervisor's: POST /rig/restart
+    # brings a channel amp back.
+
+    def _channel_amp_init(self, carla: "Callable[[int], amp_live.Carla] | None") -> None:
+        # The agent's sender for a Carla on an OSC port.
+        self._channel_carla = carla or (lambda port: amp_live.Carla.at(port=port))
+        # Each channel's link: {channel: [port, its Carla, the run (pid) its
+        # UDP client was used with, (run, clock) of the last probe that
+        # answered]}.
+        self._channel_links: dict[str, list[Any]] = {}
+        # {channel: AmpState}, seeded per run (`amp_live.seed_channel`).
+        self._channel_amps: dict[str, amp_live.AmpState] = {}
+
+    def _channel_amp_routes(self, app) -> None:
+        app.router.add_get("/channels/{name}/amp", self.channel_amp_route)
+        app.router.add_post("/channels/{name}/amp/parameter", self.channel_amp_parameter_route)
+
+    def _channel_amp_for(self, state: dict[str, Any], config: Any, channel: str) -> "amp_live.AmpState | None":
+        """`channel`'s amp state for the run `state` describes: the one held,
+        or a new seed from its entry in `config` when the run is another.
+        None for a channel with no entry."""
+        entry = amp_live.channel_entry(config, channel)
+        if entry is None:
+            return None
+        held = self._channel_amps.get(channel)
+        if held is None or held.run != amp_live.run_of(state):
+            held = self._channel_amps[channel] = amp_live.seed_channel(state, entry)
+        return held
+
+    def _channel_amps_sent(self, state: dict[str, Any], config: Any) -> dict[str, dict[str, Any]]:
+        """`{channel: {"parameters": sent}}` for each channel amp of the
+        running `config`: what a switch's plan compares the next rig's
+        `_amps` with (`rigfile.diff`'s `live["channel_amps"]`)."""
+        out = {}
+        for channel in amp_live.channel_amps_of(config):
+            amp = self._channel_amp_for(state, config, channel)
+            if amp is not None:
+                out[channel] = {"parameters": amp.sent()}
+        return out
+
+    async def _channel_amp_now(
+        self, channel: str, *, writing: bool,
+    ) -> tuple["amp_live.AmpState", dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+        """`(amp, entry, state, described, config)` for `channel`'s own amp
+        in the running rig, or `AmpRefused` (`amp_live.channel_amp_problem`)."""
+        described = self.describe()
+        state = await asyncio.to_thread(self.switching.read_state) or {}
+        config = await asyncio.to_thread(self._read_running_config, state) if described.get("running") else None
+        problem = amp_live.channel_amp_problem(state, described, config, channel, writing=writing)
+        if problem is not None:
+            raise problem
+        amp = self._channel_amp_for(state, config, channel)
+        return amp, amp_live.channel_entry(config, channel), state, described, config
+
+    async def _channel_amp_send(
+        self, origin, channel: str, amp: "amp_live.AmpState", entry: dict[str, Any], name: str, value: float,
+        described: dict[str, Any],
+    ) -> None:
+        """Send one parameter to `channel`'s Carla, and only once it is sent,
+        record it: as `_amp_send` does for the shared amp, on the entry's
+        engine and port, with that Carla's own probe and UDP client."""
+        from .amp import AmpError, amp_child, parameter_message
+
+        engine, port = entry.get("engine") or "Carla", entry.get("osc_port")
+        if isinstance(port, bool) or not isinstance(port, int):
+            raise amp_live.AmpRefused(f"channel {channel}'s amp has no OSC port in the running config", 409,
+                                      "no_config")
+        address, payload = parameter_message(name, value, engine)
+        where = [origin.method, origin.path]
+        run = ((described.get("children") or {}).get(amp_child(channel)) or {}).get("pid")
+        link = self._channel_links.get(channel)
+        if link is None or link[0] != port:
+            if link is not None:
+                await asyncio.to_thread(link[1].forget)
+            link = self._channel_links[channel] = [port, self._channel_carla(port), None, None]
+        carla = link[1]
+        if run != link[2]:
+            await asyncio.to_thread(carla.forget)
+            link[2], link[3] = run, None
+        if amp_live.needs_probe(link[3], run, self.clock()):
+            if not await asyncio.to_thread(carla.answering):
+                link[3] = None
+                reason = (f"channel {channel}'s Carla is not answering on its OSC port ({port}), so {name} was "
+                          "not sent and its amp is where it was")
+                self._remember(where, reason, kind="live")
+                raise amp_live.AmpRefused(reason, 502, "carla_not_answering")
+            link[3] = (run, self.clock())
+        try:
+            await asyncio.to_thread(carla.send, address, payload)
+        except AmpError as exc:
+            self._remember(where, str(exc), kind="live")
+            raise amp_live.AmpRefused(str(exc), 500) from exc
+        except OSError as exc:
+            link[3] = None
+            await asyncio.to_thread(carla.forget)
+            reason = f"sending {name} to channel {channel}'s Carla failed: {type(exc).__name__}: {exc}"
+            self._remember(where, reason, kind="live")
+            raise amp_live.AmpRefused(reason, 502, "carla_not_answering") from exc
+        amp.values[name] = payload[1]
+        amp.sources[name] = amp_live.SENT
+
+    async def _channel_amp_set(self, origin, channel: str, name: str, value: float) -> tuple[float | None, float]:
+        """`(previous, sent)`: one parameter of `channel`'s amp set, under the
+        amp's lock, with the checks a write makes. What the route, an undo
+        and a switch's step share."""
+        async with self._amp_lock:
+            amp, entry, _, described, _ = await self._channel_amp_now(channel, writing=True)
+            previous = amp.values.get(name)
+            await self._channel_amp_send(origin, channel, amp, entry, name, value, described)
+            return previous, amp.values[name]
+
+    async def channel_amp_route(self, request):
+        """`GET /channels/<name>/amp`: that channel's own amp as the agent
+        last sent it (`amp_live.channel_amp_view`): the model, each parameter
+        with its range and source, the role it plays from, its Carla's engine,
+        port and process. 404 `no_channel_amp` for a channel with none (one
+        behind the shared amp is GET /amp's); 409 `no_rig`, `no_config`,
+        `no_amp`, and `busy` while a lifecycle command runs, as /amp."""
+        from .amp import amp_child
+
+        self._refuse_while_busy()
+        channel = request.match_info["name"]
+        try:
+            amp, entry, state, described, config = await self._channel_amp_now(channel, writing=False)
+        except amp_live.AmpRefused as exc:
+            raise self._amp_http(exc)
+        model = await asyncio.to_thread(amp_live.model_view, amp.model, self._amp_root(), self._amp_shelf)
+        wiring = config.get(rigfile.WIRING)
+        role = ((wiring.get(channel) or {}).get("source")) if isinstance(wiring, dict) else None
+        view = amp_live.channel_amp_view(channel, amp, entry, model, role)
+        view["carla"] = (described.get("children") or {}).get(amp_child(channel))
+        view["held"] = self._amp_held()
+        return web.json_response(view)
+
+    async def channel_amp_parameter_route(self, request):
+        """`POST /channels/<name>/amp/parameter {"name", "value"}`: send one
+        parameter to that channel's Carla and log it (op `channel_amp`,
+        `args` with the channel, `previous` what was last sent). As POST
+        /amp/parameter otherwise: a value outside the range is clamped and
+        said; 400 for a name the amp lacks or a value that is not a number;
+        404 `no_channel_amp`; 409 `busy`, `no_rig`, `no_amp`; 502
+        `carla_down` or `carla_not_answering`, with nothing recorded."""
+        channel = request.match_info["name"]
+        try:
+            name, asked, sent = amp_live.parameter_request(await self._json_body(request))
+        except amp_live.AmpRefused as exc:
+            raise self._amp_http(exc)
+        self._refuse_while_busy()
+        try:
+            previous, sent = await self._channel_amp_set(request, channel, name, sent)
+        except amp_live.AmpRefused as exc:
+            raise self._amp_http(exc)
+        entry = self._record(amp_live.CHANNEL_OP, {"channel": channel, "name": name, "value": sent}, previous)
+        return web.json_response({"ok": True, **entry, "asked": asked,
+                                  "clamped": amp_live.clamped_said(name, asked, sent)})
+
+    async def _undo_channel_amp(self, request, skip: bool, expect: int | None = None):
+        """Undo the newest change, a channel amp's parameter: back to what
+        was last sent before it, stale (409) unless that amp is still as the
+        change left it (`amp_live.undo_check`). As `_undo_amp`'s parameter."""
+        async with self._amp_lock:
+            self._refuse_while_busy()
+            picked = self._pick_undo()
+            if picked is None:
+                raise _conflict("nothing to undo", "nothing_to_undo")
+            self._expect_pick(picked, expect)
+            index, undone = picked
+            if undone["op"] != amp_live.CHANNEL_OP:
+                raise _conflict("the newest change changed while this undo waited: undo again", "changed")
+            channel, name, value = undone["args"]["channel"], undone["args"]["name"], undone["previous"]
+            try:
+                amp, entry, _, described, _ = await self._channel_amp_now(channel, writing=True)
+                amp_live.undo_check(undone, amp, self._amp_root())
+            except amp_live.AmpRefused as exc:
+                if skip and exc.code in ("stale", "no_amp", "no_channel_amp"):
+                    return web.json_response(self._amp_skip(index, undone, exc))
+                hint = '; to give up on this entry and go on to the one before it, send {"skip": true}'
+                raise self._amp_http(exc, hint if exc.code == "stale" else "")
+            if skip:
+                raise _conflict("the newest change can be undone as it stands: undo it, "
+                                "a skip is only for one that cannot be", "not_stale")
+            try:
+                previous = amp.values.get(name)
+                await self._channel_amp_send(request, channel, amp, entry, name, value, described)
+            except amp_live.AmpRefused as exc:
+                raise self._amp_http(exc)
+            entry = self._record("undo", {"of": amp_live.CHANNEL_OP, "channel": channel, "name": name,
+                                          "value": amp.values[name]}, previous, undoes=index)
+        return web.json_response({"ok": True, **entry, "undone": undone,
+                                  "state": {"channel": channel, "name": name, "value": amp.values[name]}})
+
+    # ======================================================================= #
+    # (end of each channel's own amp)
     # ======================================================================= #
 
     # ======================================================================= #

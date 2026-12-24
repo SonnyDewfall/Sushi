@@ -1,0 +1,242 @@
+"""The agent's channel amps (#128 part 4, ADR-0003): GET
+/channels/<name>/amp, POST /channels/<name>/amp/parameter, and undo of one,
+against a fake Carla per OSC port (`carla_fake.py`).
+
+What these pin is what the agent decides and records for a channel's own
+amp: which Carla a value goes to (its engine's path, its port), what it
+knows (what it last sent, seeded from the running config's `_amps`), when it
+refuses, and what undo puts back. As test_agent_amp.py does for the shared
+amp.
+
+NOT shown: any of it against a real Carla. test_amp_channels_e2e.py starts
+two real Carlas with their own names and ports; that a value sent here is
+applied by one is not shown anywhere.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+
+import pytest
+
+pytest.importorskip("aiohttp")
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+from sushi_rig.agent import Agent, Switching  # noqa: E402
+from sushi_rig.amp import PARAMETER_INDEX  # noqa: E402
+from sushi_rig.supervisor import Outcome  # noqa: E402
+
+from carla_fake import FakeCarla  # noqa: E402
+
+BY_INDEX = {index: name for name, index in PARAMETER_INDEX.items()}
+
+
+@pytest.fixture(autouse=True)
+def _agents_release_their_pools(monkeypatch):
+    made = []
+    original = Agent.__init__
+
+    def recording(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        made.append(self)
+
+    monkeypatch.setattr(Agent, "__init__", recording)
+    yield
+    for agent in made:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+
+
+def calls(agent, *requests):
+    async def go():
+        out = []
+        async with TestClient(TestServer(agent.app())) as client:
+            for method, path, kwargs in requests:
+                response = await client.request(method, path, **kwargs)
+                out.append((response.status, await response.json()))
+        return out
+
+    return asyncio.run(go())
+
+
+def call(agent, method, path, **kwargs):
+    return calls(agent, (method, path, kwargs))[0]
+
+
+def _entry(channel, port, **parameters):
+    return {"channel": channel, "plugin": "nam", "model": f"amp/models/{channel}.nam",
+            "parameters": parameters, "engine": f"Carla-{channel}", "client": f"NAM-{channel}",
+            "osc_port": port}
+
+
+# Two channels with amps of their own, one dry, as `_prepare_channel_amps` runs them.
+CONFIG = {
+    "tracks": [{"name": n} for n in ("in1-amp", "in2-amp", "in1-dry", "master")],
+    "_amps": [_entry("in1-amp", 22760, **{"Input Lvl": -2.0, "Output Lvl": 6.0}),
+              _entry("in2-amp", 22770, **{"Output Lvl": 1.0})],
+    "_wiring": {"in1-amp": {"source": "guitar-in"}, "in2-amp": {"source": "line-in-2"},
+                "in1-dry": {"source": "guitar-in"}},
+}
+
+
+class World:
+    def __init__(self, config=None, children=None, alive=True):
+        self.state = {
+            "supervisor_pid": 10, "pgid": 10, "config_name": "board", "config": "/run/rigs/board.json",
+            "started_at": "2026-12-24T10:00:00+00:00", "amp_model": None, "amp_requested": True,
+            "amp_model_requested": None,
+            "children": children if children is not None else {"sushi": 11, "amp-in1-amp": 12, "amp-in2-amp": 13},
+        }
+        self.config = copy.deepcopy(CONFIG if config is None else config)
+        self.alive = alive
+        self.running = True
+        self.carlas: dict[int, FakeCarla] = {}
+
+    def channel_carla(self, port):
+        return self.carlas.setdefault(port, FakeCarla()).carla()
+
+    def described(self):
+        if not self.running:
+            return {"verdict": "absent", "running": False, "message": "No rig is running."}
+        return {"verdict": "running", "running": True, "config_name": "board",
+                "children": {n: {"pid": p, "alive": self.alive if n.startswith("amp") else True}
+                             for n, p in self.state["children"].items()}}
+
+    def switching(self):
+        return Switching(read_state=lambda: dict(self.state), read_config=lambda path: copy.deepcopy(self.config),
+                         write_state=lambda state: self.state.update(state))
+
+
+async def _runner(args):
+    return Outcome(True, 0, "", "")
+
+
+def channel_agent(tmp_path, world=None):
+    world = world or World()
+    agent = Agent(root=tmp_path, describe=world.described, switching=world.switching(),
+                  carla=FakeCarla().carla(), channel_carla=world.channel_carla, run=_runner)
+    return agent, world
+
+
+def by_name(answer):
+    return {p["name"]: p for p in answer["parameters"]}
+
+
+def test_a_channel_amp_is_what_up_replayed_into_it_with_its_own_engine_and_port(tmp_path):
+    agent, _ = channel_agent(tmp_path)
+    status, body = call(agent, "GET", "/channels/in2-amp/amp")
+    assert status == 200, body
+    assert (body["channel"], body["engine"], body["osc_port"], body["role"]) == (
+        "in2-amp", "Carla-in2-amp", 22770, "line-in-2")
+    assert body["known"] == "sent" and body["carla"] == {"pid": 13, "alive": True}
+    parameters = by_name(body)
+    assert (parameters["Output Lvl"]["value"], parameters["Output Lvl"]["source"]) == (1.0, "replayed")
+    assert parameters["Input Lvl"]["value"] is None, "a value the rig did not state was never sent"
+
+
+def test_a_parameter_goes_to_that_channels_carla_on_its_engines_path_and_no_other(tmp_path):
+    agent, world = channel_agent(tmp_path)
+    status, body = call(agent, "POST", "/channels/in2-amp/amp/parameter", json={"name": "Input Lvl", "value": 30})
+    assert status == 200, body
+    assert world.carlas[22770].sent == [("/Carla_in2_amp/0/set_parameter_value", [PARAMETER_INDEX["Input Lvl"], 20.0])]
+    assert set(world.carlas) == {22770}, "nothing went to another channel's Carla"
+    assert (body["op"], body["args"], body["previous"]) == (
+        "channel_amp", {"channel": "in2-amp", "name": "Input Lvl", "value": 20.0}, None)
+    assert body["clamped"], "the clamp is said"
+    _, after = call(agent, "GET", "/channels/in2-amp/amp")
+    assert (by_name(after)["Input Lvl"]["value"], by_name(after)["Input Lvl"]["source"]) == (20.0, "sent")
+
+
+def test_each_channel_keeps_what_was_sent_it_apart_from_the_others(tmp_path):
+    agent, world = channel_agent(tmp_path)
+    out = calls(agent,
+                ("POST", "/channels/in1-amp/amp/parameter", {"json": {"name": "Output Lvl", "value": 2.0}}),
+                ("POST", "/channels/in2-amp/amp/parameter", {"json": {"name": "Output Lvl", "value": -3.0}}),
+                ("GET", "/channels/in1-amp/amp", {}), ("GET", "/channels/in2-amp/amp", {}))
+    assert [s for s, _ in out] == [200] * 4, out
+    assert out[0][1]["previous"] == 6.0 and out[1][1]["previous"] == 1.0
+    assert by_name(out[2][1])["Output Lvl"]["value"] == 2.0 and by_name(out[3][1])["Output Lvl"]["value"] == -3.0
+    assert world.carlas[22760].sent[0][0] == "/Carla_in1_amp/0/set_parameter_value"
+
+
+@pytest.mark.parametrize("channel, said", [
+    ("in1-dry", "behind the rig's shared amp"),
+    ("nowhere", "not a channel of the running rig"),
+])
+def test_a_channel_with_no_amp_of_its_own_is_404_with_why(tmp_path, channel, said):
+    config = {**CONFIG, "_amp": {"plugin": "nam", "model": "amp/models/x.nam"}} if channel == "in1-dry" else None
+    agent, _ = channel_agent(tmp_path, World(config=config))
+    status, body = call(agent, "GET", f"/channels/{channel}/amp")
+    assert (status, body["code"]) == (404, "no_channel_amp"), body
+    assert said in body["reason"]
+
+
+def test_a_channel_set_to_no_amp_says_so(tmp_path):
+    agent, _ = channel_agent(tmp_path, World(config={**CONFIG, "_amp_dry": ["in1-dry"]}))
+    status, body = call(agent, "GET", "/channels/in1-dry/amp")
+    assert (status, body["code"]) == (404, "no_channel_amp") and "amp: none" in body["reason"]
+
+
+def test_a_channel_amp_whose_carla_did_not_start_is_409_no_amp_and_nothing_is_sent(tmp_path):
+    world = World(children={"sushi": 11, "amp-in1-amp": 12})
+    agent, _ = channel_agent(tmp_path, world)
+    status, body = call(agent, "POST", "/channels/in2-amp/amp/parameter", json={"name": "Output Lvl", "value": 0})
+    assert (status, body["code"]) == (409, "no_amp"), body
+    assert "plays dry" in body["reason"] and world.carlas == {}
+
+
+def test_a_dead_channel_carla_is_read_but_not_written(tmp_path):
+    agent, world = channel_agent(tmp_path, World(alive=False))
+    assert call(agent, "GET", "/channels/in1-amp/amp")[0] == 200
+    status, body = call(agent, "POST", "/channels/in1-amp/amp/parameter", json={"name": "Output Lvl", "value": 0})
+    assert (status, body["code"]) == (502, "carla_down") and world.carlas == {}
+
+
+def test_a_channel_carla_that_does_not_answer_is_502_and_nothing_is_recorded(tmp_path):
+    agent, world = channel_agent(tmp_path)
+    world.carlas[22760] = FakeCarla(answering=False)
+    status, body = call(agent, "POST", "/channels/in1-amp/amp/parameter", json={"name": "Output Lvl", "value": 0})
+    assert (status, body["code"]) == (502, "carla_not_answering") and "22760" in body["reason"]
+    assert world.carlas[22760].sent == []
+    assert call(agent, "GET", "/live/log")[1]["log"] == []
+
+
+def test_no_rig_is_409_no_rig(tmp_path):
+    agent, world = channel_agent(tmp_path)
+    world.running = False
+    status, body = call(agent, "GET", "/channels/in1-amp/amp")
+    assert (status, body["code"]) == (409, "no_rig")
+
+
+def test_a_bad_parameter_is_400_before_any_carla(tmp_path):
+    agent, world = channel_agent(tmp_path)
+    status, _ = call(agent, "POST", "/channels/in1-amp/amp/parameter", json={"name": "Gain", "value": 1})
+    assert status == 400 and world.carlas == {}
+
+
+def test_undo_puts_a_channel_amps_value_back_on_that_channel(tmp_path):
+    agent, world = channel_agent(tmp_path)
+    _, (status, body) = calls(
+        agent, ("POST", "/channels/in1-amp/amp/parameter", {"json": {"name": "Output Lvl", "value": 3.0}}),
+        ("POST", "/live/undo", {}))
+    assert status == 200, body
+    assert body["args"] == {"of": "channel_amp", "channel": "in1-amp", "name": "Output Lvl", "value": 6.0}
+    assert body["previous"] == 3.0 and body["undoes"] == 0
+    assert [p for _, p in world.carlas[22760].sent] == [[1, 3.0], [1, 6.0]]
+
+
+def test_undo_of_a_channel_value_never_sent_before_is_stale_and_can_be_skipped(tmp_path):
+    agent, _ = channel_agent(tmp_path)
+    out = calls(agent, ("POST", "/channels/in2-amp/amp/parameter", {"json": {"name": "Input Lvl", "value": 1.0}}),
+                ("POST", "/live/undo", {}), ("POST", "/live/undo", {"json": {"skip": True}}))
+    assert (out[1][0], out[1][1]["code"]) == (409, "stale"), out[1]
+    assert "channel in2-amp's amp's Input Lvl" in out[1][1]["reason"]
+    assert out[2][0] == 200 and out[2][1]["op"] == "stale"
+
+
+def test_a_new_run_seeds_each_channel_amp_again(tmp_path):
+    agent, world = channel_agent(tmp_path)
+    call(agent, "POST", "/channels/in1-amp/amp/parameter", json={"name": "Output Lvl", "value": 3.0})
+    world.state["started_at"] = "2026-12-24T11:00:00+00:00"  # a restart replayed the config
+    _, body = call(agent, "GET", "/channels/in1-amp/amp")
+    assert (by_name(body)["Output Lvl"]["value"], by_name(body)["Output Lvl"]["source"]) == (6.0, "replayed")
