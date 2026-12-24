@@ -636,3 +636,39 @@ def test_an_impulse_reaches_a_groups_stem_and_the_master_on_the_sample_it_went_i
         arrived = [int(i) for i in np.flatnonzero(np.abs(out[:, 0]) > 1e-4)]
         tell(f"an impulse fed at sample {AT} reaches {name} at {arrived}")
         assert arrived == [AT], f"{name}: the impulse fed at {AT} arrived at {arrived}"
+
+
+# --------------------------------------------------------------------------- #
+# Synth channels (#286) are channels too
+# --------------------------------------------------------------------------- #
+
+def synth_grouped() -> dict:
+    """The frozen synth rig with groups: the guitar in a, both synths in b,
+    and c empty."""
+    from rig_fixtures import FROZEN_SYNTH_RIG
+
+    raw = yaml.safe_load(FROZEN_SYNTH_RIG.read_text())
+    raw["recording"] = {"groups": ["a", "b", "c"]}
+    groups = {"guitar": "a", "pad": "b", "bass": "b"}
+    for entry in raw["channels"]:
+        entry["group"] = groups[entry["name"]]
+    return raw
+
+
+def test_a_synth_channel_sends_to_its_group_and_has_no_stem_of_its_own():
+    from rig_fixtures import FROZEN_SYNTH_MACHINE
+
+    spec = MachineSpec.load(FROZEN_SYNTH_MACHINE)
+    rig = parse_rig(synth_grouped())
+    config = rigfile.emit_rig(rig, controller=spec.controller_for(rig.midi.controller))
+    tracks = {t["name"]: t for t in config["tracks"]}
+    assert [t["name"] for t in config["tracks"]][-4:] == ["group_a", "group_b", "group_c", "master"]
+    assert tracks["pad"]["outputs"] == [] and tracks["bass"]["outputs"] == []
+    assert tracks["pad"]["inputs"] == [] and tracks["bass"]["inputs"] == []
+    to = destinations(config)
+    assert (to["pad_send"], to["bass_send"], to["guitar_send"]) == ("group_b_return", "group_b_return",
+                                                                     "group_a_return")
+    stems = rig_stems(rig, spec, config)
+    assert [(s.channel, s.tap) for s, _ in stems] == [
+        ("guitar", DRY), ("group_a", PROCESSED), ("group_b", PROCESSED), ("master", PROCESSED),
+    ], "no dry tap for a synth, and no stem of the empty group"
