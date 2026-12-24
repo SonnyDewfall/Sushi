@@ -448,3 +448,28 @@ def test_two_saves_on_one_hash_at_once_exactly_one_is_written(root, monkeypatch)
     text = machine_file(root).read_text()
     assert won["hash"] == iosetup.text_hash(text)
     assert yaml.safe_load(text)["roles"]["guitar-in"]["label"] in ("First", "Second")
+
+
+def test_a_saves_graph_is_read_before_its_lock_and_a_stale_hash_reads_none(root, graph):
+    """#432's review: the graph was read under the Save's lock, so a hung
+    pw-dump held starts, switches and a pedal's Next off as busy for its
+    5 s. Now it is read first, outside the lock, for the file as it is; a
+    stale hash is refused before any of it."""
+    agent = setup_agent(root)
+    seen = []
+    real = agent._graph_directions
+
+    def read():
+        seen.append({"busy": agent.busy, "locked": agent._lock.locked()})
+        return real()
+
+    agent._graph_directions = read
+    status, body = call(agent, "POST", "/machine",
+                        json={"hash": iosetup.text_hash(LAPTOP), "roles": {"guitar-in": {"kind": "instrument"}}})
+    assert status == 200, body
+    assert seen == [{"busy": None, "locked": False}] and graph["calls"] == 1
+    seen.clear()
+    graph["calls"] = 0
+    status, body = call(agent, "POST", "/machine", json={"hash": "not-the-files", "roles": {"guitar-in": {"kind": "mic"}}})
+    assert status == 409 and body["code"] == "stale", body
+    assert seen == [] and graph["calls"] == 0

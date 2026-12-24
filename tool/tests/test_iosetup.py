@@ -280,6 +280,42 @@ def test_a_kind_the_graphs_ports_contradict_is_refused_and_none_without_a_graph(
     assert done["problems"] == [] and done["warnings"] == []
 
 
+def broken_on_vocal_in():
+    """The laptop's file with vocal-in given two ports and no
+    `mono_to_stereo`: guitar_vocal's mono vocal channel already cannot be
+    wired on it (#432's review)."""
+    data = yaml.safe_load(LAPTOP)
+    data["roles"]["vocal-in"] = {"ports": ["Audient iD14:capture_AUX1", "Audient iD14:capture_AUX2"]}
+    return yaml.safe_dump(data, sort_keys=False)
+
+
+def test_a_rig_already_broken_on_one_role_is_refused_when_the_edit_breaks_another(root):
+    """#432's review: with guitar_vocal already failing on vocal-in, an edit
+    that broke it on guitar-in too was saved with only a warning, and once
+    vocal-in was mended the rig still would not start. A failure that says
+    more than the one before is the edit's: refused, naming what it adds."""
+    broken = broken_on_vocal_in()
+    # guitar-in made a stereo pair: guitar_vocal's guitar channel is mono.
+    done = iosetup.machine_edit(broken, edit({"guitar-in": {
+        "ports": ["Audient iD14:capture_AUX0", "Audient iD14:capture_AUX3"], "mono_to_stereo": None}}), root)
+    assert done["text"] is None
+    refused = [p for p in done["problems"] if p.startswith("guitar_vocal would not come up: ")]
+    assert len(refused) == 1, done["problems"]
+    assert "role 'guitar-in'" in refused[0] and "role 'vocal-in'" not in refused[0], refused[0]
+    assert not any(w.startswith("guitar_vocal") for w in done["warnings"]), done["warnings"]
+
+
+def test_a_rig_broken_the_same_way_before_and_after_is_a_warning_that_the_change_adds_nothing(root):
+    broken = broken_on_vocal_in()
+    done = iosetup.machine_edit(broken, edit({"vocal-in": {"ports": ["Audient iD14:capture_AUX1",
+                                                                     "Audient iD14:capture_AUX3"]}}), root)
+    assert done["problems"] == [] and done["text"] is not None
+    said = [w for w in done["warnings"] if w.startswith("guitar_vocal")]
+    assert len(said) == 1 and said[0].startswith(
+        "guitar_vocal does not come up on this machine as it is, and this change adds no problem to it: "), said
+    assert "role 'vocal-in' has 2 port(s)" in said[0]
+
+
 def test_a_kind_not_checked_is_saved_with_a_warning_that_says_so():
     """#418 review, L2: offline, or with the role's ports unplugged, a kind
     change was a plain 200."""
@@ -326,7 +362,7 @@ def test_a_rig_broken_before_the_edit_is_a_warning_not_a_refusal(root):
     done = iosetup.machine_edit(LAPTOP, edit({"vocal-in": {"ports": ["Audient iD14:capture_AUX2"]}}), root)
     assert done["problems"] == [] and done["text"] is not None
     assert len(done["warnings"]) == 1 and done["warnings"][0].startswith(
-        "guitar_vocal does not come up on this machine as it is, with or without this change, so it was not checked: ")
+        "guitar_vocal does not come up on this machine as it is, so this change could not be checked against it: ")
     # One the edit breaks is still refused beside it.
     stereo = {"monitor-out": {"ports": ["Audient iD14:playback_FL"]}}
     done = iosetup.machine_edit(LAPTOP, edit(stereo), root)

@@ -465,18 +465,22 @@ def rigs_broken(rigs: dict[str, Any], names: list[str], machine_text: str, root:
     naming it, in the compiler's words (#418 review, H1: a role made stereo
     saved, and two rigs could no longer start). A rig that fails after is
     compiled against `before_text` too, the file as it is: if it fails
-    there as well (a plugin missing from plugin-ports.txt, a device this
-    machine lacks), the edit did not break it, and it is in `already`, a
-    warning, not a refusal (#418 review, L1). Without `before_text`, every
-    failure is the edit's. The texts are written to `scratch`, never
+    there for the same reasons (a plugin missing from plugin-ports.txt, a
+    device this machine lacks), the edit did not break it, and it is in
+    `already`, a warning, not a refusal (#418 review, L1). A failure after
+    that says anything the one before did not is the edit's, refused with
+    what it adds (#432's review). Without `before_text`, every failure is
+    the edit's. The texts are written to `scratch`, never
     machines/."""
     from .rig import RigError, compile_rig_draft
 
-    def fails(raw: dict[str, Any], machine_file: Path) -> str | None:
+    def fails(raw: dict[str, Any], machine_file: Path) -> list[str] | None:
+        """The compiler's words, a line each (the first names the rig), or
+        None when the rig compiles and wires."""
         try:
             compile_rig_draft(raw, root, machine_file)
         except RigError as exc:
-            return " ".join(str(exc).split())
+            return [" ".join(line.split()) for line in str(exc).splitlines() if line.strip()] or [str(exc)]
         return None
 
     after_file = Path(scratch) / "machine-edited.yaml"
@@ -488,19 +492,57 @@ def rigs_broken(rigs: dict[str, Any], names: list[str], machine_text: str, root:
         raw = rigs[name]
         if not isinstance(raw.get("name"), str):
             raw = {**raw, "name": name}
-        why = fails(raw, after_file)
-        if why is None:
+        after = fails(raw, after_file)
+        if after is None:
             continue
         if before_text is not None:
             if before_file is None:
                 before_file = Path(scratch) / "machine-as-is.yaml"
                 before_file.write_text(before_text)
-            if fails(raw, before_file) is not None:
-                already.append(f"{name} does not come up on this machine as it is, with or without this "
-                               f"change, so it was not checked: {why}")
+            before = fails(raw, before_file)
+            # Already broken only for the same reasons: a failure after
+            # the edit that says something the one before did not is the
+            # edit's, refused, naming what it adds (#432's review: a rig
+            # already failing on vocal-in let guitar-in be broken too).
+            new = [line for line in after[1:] if before is None or line not in before[1:]]
+            if before is not None and after == before and not _wired(after):
+                # The compile stopped before the wiring (a plugin missing):
+                # what the edit does to the rig was never reached.
+                already.append(f"{name} does not come up on this machine as it is, so this change could not "
+                               f"be checked against it: {' '.join(after)}")
                 continue
-        broken.append(f"{name} would not come up: {why}")
+            if before is not None and after[0] == before[0] and not new:
+                already.append(f"{name} does not come up on this machine as it is, and this change adds no "
+                               f"problem to it: {' '.join(after)}")
+                continue
+            if before is not None and new:
+                broken.append(f"{name} would not come up: {after[0]} " + " ".join(new))
+                continue
+        broken.append(f"{name} would not come up: {' '.join(after)}")
     return broken, already
+
+
+def _wired(lines: list[str]) -> bool:
+    """Whether a compile's refusal (`rigs_broken`'s lines) is the wiring's,
+    which is reached only once the rig has compiled."""
+    return bool(lines) and "cannot be wired on this machine" in lines[0]
+
+
+def graph_wanted(text: str, edit: dict[str, dict[str, Any]]) -> bool:
+    """Whether `machine_edit` of the file `text` with `edit` would read the
+    graph (`kind_roles`), asked before the Save's lock so a slow pw-dump
+    holds nothing up (#432's review). False for a file or an edit that will
+    not read: `machine_edit` refuses it without the graph."""
+    import yaml
+
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    after, problems = edited(data, edit)
+    return not problems and bool(kind_roles(data.get("roles"), after.get("roles")))
 
 
 def kind_roles(before: Any, after: Any) -> list[str]:

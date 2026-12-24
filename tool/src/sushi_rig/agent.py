@@ -9748,6 +9748,18 @@ class Agent:
             raise web.HTTPBadRequest(reason="give the hash GET /machine answered, so a file changed since "
                                             "is not overwritten")
         root = self._midi_root()
+        # Before the lock (#432's review): a stale hash refused at once, and
+        # the graph read here, when the edit needs it (a kind, or its role's
+        # ports, changed), so a slow pw-dump holds no start, switch or pedal
+        # up. Under the lock the hash is asked again, so the graph read is
+        # of the file the edit is made on.
+        machine_now, text_now = await self._machine_text()
+        if iosetup.text_hash(text_now) != seen:
+            raise _conflict(f"{self._save_shown(machine_now)} changed since it was read: nothing was written. "
+                            "Read it again and make the change on that", "stale")
+        directions = None
+        if await asyncio.to_thread(iosetup.graph_wanted, text_now, edit):
+            directions = await asyncio.to_thread(self._graph_directions)
 
         async def write(run: dict[str, Any]) -> dict[str, Any]:
             machine_file = run["machine"]
@@ -9761,10 +9773,8 @@ class Agent:
                 if iosetup.text_hash(text) != seen:
                     raise RigFileRefused(f"{shown} changed since it was read: nothing was written. Read it "
                                          "again and make the change on that", "stale")
-                # The graph is read, if at all, under the lock: only for a
-                # kind or its ports changed, which is rare, and what the
-                # edit changes is known only from the file as it is now.
-                done = iosetup.machine_edit(text, edit, root, shown, graph=self._graph_directions)
+                # The graph as read before the lock, for the same file.
+                done = iosetup.machine_edit(text, edit, root, shown, graph=lambda: directions)
                 if done["problems"]:
                     raise RigFileRefused("nothing was written: " + "; ".join(done["problems"]), "machine",
                                          {"problems": done["problems"]})
