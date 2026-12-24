@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import queue
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -497,6 +498,202 @@ def test_a_port_that_fails_while_listening_is_reported_and_closed():
     assert port.closed.is_set()
 
 
+def reopening_listener(ports, reopen=(0.05, 0.1, 0.2), reopen_reset=30.0, clock=time.monotonic, reading=False):
+    """A listener with `on_reopen`, whose opener hands out `ports` in turn (an
+    exception in it is an open that fails), and the times each event came."""
+    events: queue.Queue = queue.Queue()
+    handed = iter(ports)
+
+    def open_port(name):
+        item = next(handed)
+        events.put(("open", time.monotonic()))
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    listener = ml.Listener(
+        "FBV:FBV 1", open_port, post=lambda fn, *args: fn(*args),
+        on_open=lambda: events.put(("opened",)),
+        on_message=lambda m: events.put(("message", m)),
+        on_failure=lambda exc, opened: events.put(("failed", str(exc), opened)),
+        on_reopen=lambda exc, failures, wait: events.put(("reopen", str(exc), failures, wait)),
+        reopen=reopen, reopen_reset=reopen_reset, clock=clock, poll=0.01,
+        on_reading=(lambda: events.put(("reading",))) if reading else None,
+    )
+    listener.start()
+    return listener, events
+
+
+def test_a_reopened_port_is_read_again_at_its_first_read_that_does_not_fail_not_at_its_open():
+    """#339's re-review: `on_open` comes as the port opens, before it is
+    read, and a recovery said then was said for a port that failed its
+    first read every 5 s. `on_reading` comes once an opening has read with
+    its pedal attached and not failed, once per opening; a port whose first
+    read fails never says it."""
+    flapping = [FakePort() for _ in range(3)]
+    for port in flapping:
+        port.inbox.put(PortError("Input/output error"))
+    good = FakePort()
+    listener, events = reopening_listener([*flapping, good], reading=True)
+    try:
+        kinds = []
+        while kinds.count("open") < 4:
+            kinds.append(events.get(timeout=3)[0])
+        assert "reading" not in kinds, kinds
+        assert events.get(timeout=2) == ("opened",)
+        assert events.get(timeout=2) == ("reading",)
+        good.inbox.put(bytes([0xB0, 21, 127]))
+        assert events.get(timeout=2) == ("message", Message("cc", 0, 21, 127))
+        time.sleep(0.1)  # more reads of the same opening
+        assert events.empty(), "once per opening"
+    finally:
+        assert listener.stop(2)
+
+
+def test_a_read_error_closes_the_port_and_opens_it_again_after_a_pause():
+    """B7 (the rig review of 4 Dec): one read error, the sequencer's input
+    overflowing say (ALSA's -ENOSPC), ended the listener, and the pedals were
+    off until the rig was restarted. Now the port is closed and opened again
+    after the first wait, and read as before."""
+    first, second = FakePort(), FakePort()
+    listener, events = reopening_listener([first, second])
+    try:
+        assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+        first.inbox.put(PortError("reading the controller failed: No space left on device"))
+        assert events.get(timeout=2) == ("reopen", "reading the controller failed: No space left on device", 1, 0.05)
+        assert first.closed.is_set(), "closed before it is opened again"
+        kind, opened_at = events.get(timeout=2)
+        assert kind == "open" and events.get(timeout=2) == ("opened",)
+        second.inbox.put(bytes([0xB0, 21, 127]))
+        assert events.get(timeout=2) == ("message", Message("cc", 0, 21, 127))
+        assert listener.thread.is_alive()
+    finally:
+        assert listener.stop(2)
+    assert second.closed.is_set() and events.empty()
+
+
+def test_a_port_that_keeps_failing_is_tried_after_1_2_then_5_seconds_never_faster():
+    """The waits grow and stop growing: a port that fails for good is a try
+    every last wait, not a hot thread on the machine running the audio. A
+    reopen that fails counts as one more failure. Shown at a twentieth of
+    the real waits (`REOPEN_SECONDS`, 1, 2 and 5 s)."""
+    assert ml.REOPEN_SECONDS == (1.0, 2.0, 5.0)
+    gone = PortError("cannot subscribe to 'FBV:FBV 1': No such device")
+    broken = FakePort()
+    broken.inbox.put(PortError("reading the controller failed: Input/output error"))
+    listener, events = reopening_listener([broken, gone, gone, gone, gone, FakePort()],
+                                          reopen=(0.05, 0.1, 0.25))
+    try:
+        assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+        seen, opens = [], []
+        while len(seen) < 5:
+            event = events.get(timeout=3)
+            if event[0] == "reopen":
+                seen.append(event[2:])
+            elif event[0] == "open":
+                opens.append(event[1])
+        assert seen == [(1, 0.05), (2, 0.1), (3, 0.25), (4, 0.25), (5, 0.25)]
+        gaps = [b - a for a, b in zip(opens, opens[1:])]
+        assert all(gap >= 0.24 for gap in gaps[1:]), gaps
+        assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+    finally:
+        assert listener.stop(2)
+
+
+def test_a_port_that_read_for_a_good_while_starts_again_at_the_first_wait():
+    now = [0.0]
+    ports = [FakePort(), FakePort(), FakePort()]
+    listener, events = reopening_listener(ports, reopen=(0.05, 0.1, 0.2), reopen_reset=30.0,
+                                          clock=lambda: now[0])
+    try:
+        assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+        ports[0].inbox.put(PortError("overflow"))
+        assert events.get(timeout=2)[2:] == (1, 0.05)
+        assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+        now[0] = 31.0  # the reopened port has read for longer than `reopen_reset`
+        ports[1].inbox.put(PortError("overflow"))
+        assert events.get(timeout=2)[2:] == (1, 0.05), "a new fault, from the first wait"
+    finally:
+        assert listener.stop(2)
+
+
+def test_a_listener_told_to_stop_while_it_waits_to_reopen_stops_at_once():
+    first = FakePort()
+    listener, events = reopening_listener([first, FakePort()], reopen=(5.0,))
+    assert events.get(timeout=2)[0] == "open" and events.get(timeout=2) == ("opened",)
+    first.inbox.put(PortError("overflow"))
+    assert events.get(timeout=2)[0] == "reopen"
+    started = time.monotonic()
+    assert listener.stop(2) and time.monotonic() - started < 1.0
+    assert events.empty(), "no second open"
+
+
+def test_a_reopen_asks_for_the_link_to_sushi_again():
+    """#336's review: the port opened again after a read error is asked for
+    the same link to Sushi's input as the first, so the pedal reaches Sushi
+    again however its link went."""
+    asked: queue.Queue = queue.Queue()
+    first = FakePort()
+    handed = iter([first, FakePort()])
+
+    def open_port(name, link=None):
+        asked.put((name, link))
+        return next(handed)
+
+    listener = ml.Listener("FBV:FBV 1", open_port, post=lambda fn, *args: fn(*args), link=3,
+                           on_open=lambda: None, on_message=lambda m: None, on_failure=lambda exc, opened: None,
+                           on_reopen=lambda exc, failures, wait: None, reopen=(0.05,), poll=0.01)
+    listener.start()
+    try:
+        assert asked.get(timeout=2) == ("FBV:FBV 1", 3)
+        first.inbox.put(PortError("overflow"))
+        assert asked.get(timeout=2) == ("FBV:FBV 1", 3), "the link asked for again"
+    finally:
+        assert listener.stop(2)
+
+
+def test_a_reopened_alsa_port_subscribes_to_the_pedal_again(monkeypatch):
+    """#336's review: the reopen is a new `AlsaPort`, which subscribes to the
+    FBV by its name again (a new sequencer client, so the old subscription
+    is gone with the old one), and is given the link to Sushi asked for.
+    Through the stand-in for alsa-midi, with a read error from ALSA."""
+    import sys
+
+    alsa = FakeAlsa()
+    reading = alsa.SequencerClient.event_input
+
+    def event_input(self, prefer_bytes, timeout):
+        event = reading(self, prefer_bytes, timeout)
+        if isinstance(event, Exception):
+            raise event
+        return event
+
+    alsa.SequencerClient.event_input = event_input
+    alsa.ports.append(("FBV", "FBV 1", 24, 0))
+    monkeypatch.setitem(sys.modules, "alsa_midi", alsa)
+    opened: queue.Queue = queue.Queue()
+
+    def open_port(name, link=None):
+        port = ml.AlsaPort(name, link)
+        opened.put(port)
+        return port
+
+    listener = ml.Listener("FBV:FBV 1", open_port, post=lambda fn, *args: fn(*args), link=0,
+                           on_open=lambda: None, on_message=lambda m: None, on_failure=lambda exc, opened: None,
+                           on_reopen=lambda exc, failures, wait: None, reopen=(0.05,), poll=0.01)
+    listener.start()
+    try:
+        first = opened.get(timeout=2)
+        assert alsa.subscribed.count((24, 0)) == 1
+        alsa.events.put(alsa.ALSAError("No space left on device"))
+        second = opened.get(timeout=2)
+        assert second is not first and second.attached
+        assert alsa.subscribed.count((24, 0)) == 2, "subscribed to the FBV again"
+        assert second._sushi_port == 0, "and asked for the same link to Sushi"
+    finally:
+        assert listener.stop(2)
+
+
 def test_a_rig_to_switch_to_is_checked_to_compile_from_its_files(tmp_path, monkeypatch):
     """What a switch checks before taking the running rig down: the real
     files, through the real compiler, without a pw-dump or a Sushi. One
@@ -640,6 +837,25 @@ def test_a_job_press_is_its_job_and_its_release_nothing():
     assert dispatch(cc(127, 20), parsed, {})[0] is None, "A has no job"
 
 
+def test_a_switch_whose_job_is_keep_is_keep_that_and_nothing_else():
+    """#225: the job is bound to no switch by any machine file; one that
+    gives it a switch gets Keep that on its press, latching or not."""
+    machine = {**FBV, "model": {**FBV["model"], "a": {**FBV["model"]["a"], "job": "keep"}}}
+    jobs = ml.job_bindings(machine)
+    assert jobs[0] == Binding("a", "cc", 20, 0, "keep", "master", "keep", "momentary")
+    parsed = ml.Bindings(jobs)
+    assert dispatch(cc(127, 20), parsed, {})[0] == ml.KeepThat("a")
+    assert dispatch(cc(0, 20), parsed, {})[0] is None
+    assert ml.KeepThat("a").describe() == "a: Keep that"
+    latching = ml.Bindings((Binding("a", "cc", 20, 0, "keep", "master", "keep", "latching"),))
+    switches: dict = {}
+    seen = []
+    for value in (127, 0):
+        action, switches = dispatch(cc(value, 20), latching, switches)
+        seen.append(action)
+    assert seen == [ml.KeepThat("a"), ml.KeepThat("a")]
+
+
 def test_a_latching_switch_with_a_job_does_it_on_every_change_of_its_value():
     latching = ml.Bindings((Binding("c", "cc", 22, 0, "step", "next", "next", "latching"),
                             Binding("d", "cc", 23, 0, "mute_all", "master", "mute-all", "latching")))
@@ -764,7 +980,7 @@ def test_a_rig_that_maps_c_compiles_to_bindings_that_leave_c_its_job(tmp_path):
 def test_a_machine_file_that_does_not_validate_is_a_named_problem_not_silently_no_jobs(tmp_path):
     described = rig_files(tmp_path, bindings_=False, machine=FBV_MACHINE.replace("job: next}", "job: onwards}"),
                           rig=UNMAPPED_RIG)
-    with pytest.raises(MidiError, match="job must be next, mute-all or previous-rig"):
+    with pytest.raises(MidiError, match="job must be next, mute-all, keep or previous-rig"):
         plan_for(described, tmp_path)
 
 
@@ -1315,7 +1531,21 @@ def test_an_unreadable_rig_file_behind_a_map_of_sweeps_is_said_not_swallowed(tmp
     assert plan_for(described, tmp_path).rig_problem is None, "no map of sweeps, nothing it needs"
 
 
-def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_using_every_control():
+# The laptop's machine file: frozen with the tests (rig_fixtures.FROZEN_LAPTOP),
+# which gates, and machines/ as it is, Sonny's set-up, `rig_setup` (22 Dec
+# 2026: each machine the rig runs on will have its own).
+def _laptop_files(*names):
+    from rig_fixtures import FROZEN_EXAMPLE, FROZEN_LAPTOP, LIVE_MACHINES
+
+    frozen = [pytest.param(FROZEN_LAPTOP, id="frozen")]
+    if "example.yaml" in names:
+        frozen.append(pytest.param(FROZEN_EXAMPLE, id="frozen-example"))
+    return frozen + [
+        pytest.param(LIVE_MACHINES / name, id=name, marks=pytest.mark.rig_setup) for name in names]
+
+
+@pytest.mark.parametrize("machine_file", _laptop_files("sonny-dewfall-XPS-9320.yaml"))
+def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_using_every_control(machine_file):
     """What the FBV Express MkII was heard to send on the laptop (2026-11-22,
     after FBV Control): each switch CC n = 0 on a press and CC 0 = 0 on
     release, the pedal CC 7 in Vol and CC 11 in Wah with the heel resting at 8
@@ -1325,10 +1555,9 @@ def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_usi
     press is one action and its release none, the heel silences the volume
     and the travel above it does not, the toe follows its mode."""
     from sushi_rig.machine import MachineSpec
-    from sushi_rig.paths import checkout_root
     from sushi_rig.rigfile import compile_midi, parse_rig
 
-    fbv = MachineSpec.load(checkout_root() / "machines" / "sonny-dewfall-XPS-9320.yaml").controller("fbv")
+    fbv = MachineSpec.load(machine_file).controller("fbv")
     rig = parse_rig({
         "kind": "rig", "schema_version": 1, "name": "fbv-all",
         "channels": [
@@ -1379,23 +1608,23 @@ def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_usi
     ]
 
 
-def test_the_real_fbvs_c_and_d_do_their_jobs_through_the_committed_machine_file():
+@pytest.mark.parametrize("machine_file", _laptop_files("sonny-dewfall-XPS-9320.yaml", "example.yaml"))
+def test_the_real_fbvs_c_and_d_do_their_jobs_through_the_committed_machine_file(machine_file):
     """#224: on a rig whose map takes A and B only, the real board's C (CC 22,
     a single press of CC n = 0) steps on, round from the last rig to the
     first, and D (CC 23) toggles Mute all; their releases (CC 0) do nothing."""
     from sushi_rig.machine import MachineSpec
-    from sushi_rig.paths import checkout_root
 
-    for name in ("sonny-dewfall-XPS-9320.yaml", "example.yaml"):
-        fbv = MachineSpec.load(checkout_root() / "machines" / name).controller("fbv")
-        parsed = ml.Bindings(ml.job_bindings(fbv))
-        switches: dict = {}
-        seen = []
-        for number, value, at in ((22, 0, 0.0), (0, 0, 0.3), (23, 0, 1.0), (0, 0, 1.3), (23, 0, 2.0)):
-            action, switches = dispatch(cc(value, number), parsed, switches, now=at)
-            seen.append(action)
-        assert seen == [ml.StepRig("c", "next"), None, ml.MuteAll("d"), None, ml.MuteAll("d")], name
-        assert ml.step_to(seen[0], ["a", "fbv-all", "z"], "z") == ml.StepTo("c", "next", 0, "a")
+    name = machine_file.name
+    fbv = MachineSpec.load(machine_file).controller("fbv")
+    parsed = ml.Bindings(ml.job_bindings(fbv))
+    switches: dict = {}
+    seen = []
+    for number, value, at in ((22, 0, 0.0), (0, 0, 0.3), (23, 0, 1.0), (0, 0, 1.3), (23, 0, 2.0)):
+        action, switches = dispatch(cc(value, number), parsed, switches, now=at)
+        seen.append(action)
+    assert seen == [ml.StepRig("c", "next"), None, ml.MuteAll("d"), None, ml.MuteAll("d")], name
+    assert ml.step_to(seen[0], ["a", "fbv-all", "z"], "z") == ml.StepTo("c", "next", 0, "a")
 
 
 # --------------------------------------------------------------------------- #
