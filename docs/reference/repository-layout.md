@@ -41,6 +41,8 @@ then.
 │   ├── reference/                the detail: files, commands, the agent, tests
 │   ├── design/                   why it is built this way; the original brief; the
 │   │                             synth-lead post-mortem (synth-lead-exit.md)
+│   ├── adr/                      architecture decision records, one decision per numbered
+│   │                             file, with their index and template in README.md
 │   └── ui/                       the two screenshots the web UI reference shows
 ├── ci/                         Dockerfile for the container the full suite runs in
 ├── scripts/                    the two plugins built from source, for plugins/ on the rig
@@ -79,7 +81,9 @@ then.
 │   └── spikes/                   experiments, kept as dated records with their
 │                                 findings: virtual_ui/ (headless plugin GUI, #28),
 │                                 live_rig/ (the capture engine, the live paths, the
-│                                 web UI and the iD14 on the rig) and gx_detune_nan/
+│                                 web UI and the iD14 on the rig), gx_detune_nan/ and
+│                                 channels/ (#400: the many-channels spike, and the
+│                                 check that renders a page's Mermaid diagrams)
 │
 ├── MANIFEST.md                 the change log: what was done, found and decided
 └── README.md                   the front page
