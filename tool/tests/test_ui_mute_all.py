@@ -181,7 +181,7 @@ def test_c_and_d_are_shown_disabled_in_a_badges_select_with_the_reason(browser, 
 
     onoff = open_panel(p, "overdrive").get_by_label("overdrive on/off")
     expect(onoff.locator("option")).to_have_text(
-        ["none", "A", "B", "C · Next", "D · Mute all"])
+        ["none", "A", "B", "C · Next", "D · Mute all", "toe"])
     for control, word in (("c", "Next"), ("d", "Mute all")):
         option = onoff.locator(f'option[value="{control}"]')
         expect(option).to_be_disabled()

@@ -12668,3 +12668,32 @@ on the laptop, the latency from a take's stems. It changes nothing in
 because `up` starts rigs only from there. It builds nothing and copies no
 plugin without asking. Each part saves the writeup, so the day can be split.
 Not run. *(2026-12-24)*
+
+**The tests' stand-in FBV is the board as it is set up (#205).** *Before:*
+the UI and agent tests' fake board (`tests/ui_fake.py`) and the listener
+tests' description of it still had the guess from before the board came:
+momentary switches pressed as CC n = 127 then 0, a heel of 0, and no wah or
+toe switch. *Now:* both take the board's entry whole from the frozen copy of
+`machines/example.yaml` (`rig_fixtures.frozen_controller_entry`), which
+aseqdump checked against the board on 2026-11-22 (#204). The fake sends
+what the board sends: A to D a CC n = 0 and then CC 0 = 0 (`single`), the
+toe CC 43, 127 then 0, one message a press (`latching`), and the pedal CC 7,
+or CC 11 once the toe has put it in Wah. The tests that held the old
+shape say the real one now: a switch's binding is `single`, a press of B is
+heard once (its release is on CC 0), the rack offers the toe beside A to D
+and the wah beside the pedal. The tests of a momentary job switch keep a
+board set to momentary proper, as the entry says FBV Control could (not
+tried). New: assigning the toe to an effect's on/off, which plays now and
+follows its value; the wah sweeping a parameter, Sushi's mapping on CC 11;
+the pedal's sweep heard as the wah after the toe and as the pedal after it
+again; and the same from the rack in Chromium. A pedal with no range
+is still tested, on the file written before the board came. After the
+review: the rack's pure tests take the board from a fake agent's own GET
+/midi, not a copy written out, so the frozen file's ranges reach them (its
+CCs are pinned by the listener's tests); `board_of` refuses a control the
+board has, and gives a board of one pedal for the tests of one; the fake
+pedal sends only what the board was heard to (8 to 127), its heel at rest
+12, and the heel tests sweep there; the toe test starts with the effect
+off, so each press is seen to change it. The heel of 20 is Sonny's,
+confirmed on 24 Dec. Invented still: that the board starts in Vol. The
+rig is not changed. *(2026-12-24)*
