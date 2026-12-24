@@ -23,11 +23,22 @@ the iD14 attached.
 
 ## Capturing the real ones (about two minutes, rig down or up)
 
-With the iD14 plugged in, from the project's folder:
+Turn the monitors down first: the second step drops the right side 44 dB
+and the last puts it back to full.
+
+With the iD14 plugged in:
 
 ```bash
 mkdir -p /tmp/id14 && cd /tmp/id14
 amixer -c iD14 cget name='Speaker Playback Volume' > amixer-cget-0db.txt
+grep ': values=' amixer-cget-0db.txt
+```
+
+That must say `: values=127,127,127,127`. If it says anything else, stop
+here and send that one file: the fix has slipped, which is what the check
+is for, and the rest would hide it. If it does, go on:
+
+```bash
 amixer -c iD14 cset name='Speaker Playback Volume' 83,83,83,83 > /dev/null
 amixer -c iD14 cget name='Speaker Playback Volume' > amixer-cget-83.txt
 amixer -c iD14 cset name='Speaker Playback Volume' 127,127,127,127 > /dev/null

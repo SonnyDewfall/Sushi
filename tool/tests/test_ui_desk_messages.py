@@ -413,7 +413,7 @@ def test_the_id14_warning_lights_the_engine_and_is_a_box_but_never_the_broken_ba
     leaves the laptop's settings as they were, so it is never that band."""
     from sushi_rig import doctor
 
-    line = doctor.id14_warning(doctor.check_id14_volume(True, 1, [83] * 4, True, "/rule"))
+    line = doctor.id14_warning(doctor.check_id14_volume(True, "iD14", [83] * 4, True, "/rule"))
     got = rigjs(blank, """return {
       desk: R.deskLampItems(R.deskLamps(arg.h, arg.live, arg.ready)),
       lamp: R.deskLamps(arg.h, arg.live, arg.ready).find((l) => l.key === 'engine'),
@@ -427,6 +427,24 @@ def test_the_id14_warning_lights_the_engine_and_is_a_box_but_never_the_broken_ba
     assert got["old"] == [["Right side quiet", line]]
     assert got["boxed"] == [line]
     assert got["band"] is None
+
+
+def test_with_no_rig_up_the_id14_warning_still_lights_the_engine(blank):
+    """#405's review: the iD14's fix is the laptop's, to be in place before
+    anything plays, so its line lights the Engine lamp with no rig up too,
+    where the lamp would otherwise say off. /health gives the line with no
+    rig up (test_agent.py's iD14 test runs its agent with none)."""
+    from sushi_rig import doctor
+
+    line = doctor.id14_warning(doctor.check_id14_volume(True, "iD14", [83] * 4, True, "/rule"))
+    down = {"running": False, "verdict": "absent"}
+    got = rigjs(blank, """
+      const engine = (h) => R.deskLamps(h, arg.live, arg.ready).find((l) => l.key === 'engine');
+      return {id14: engine(arg.id14), none: engine(arg.none)};""",
+                {"id14": health(down, warnings=[line]), "none": health(down), "live": LIVE_OK, "ready": READY})
+    assert got["id14"]["state"] == "bad" and got["id14"]["word"] == "right side quiet"
+    assert line in got["id14"]["title"]
+    assert (got["none"]["state"], got["none"]["word"]) == ("off", "off")
 
 
 def test_the_power_warning_is_on_the_desk_line_while_it_holds_and_goes_when_performance_is_back(browser):

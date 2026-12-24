@@ -2939,11 +2939,12 @@ class Agent:
         from .machine import MachineError, MachineSpec, machine_path
         from .paths import checkout_root
 
+        root = self.root or checkout_root()
         try:
-            spec = MachineSpec.load(machine_path(self.root or checkout_root()))
+            spec = MachineSpec.load(machine_path(root))
         except MachineError:
             spec = None  # doctor's `machine-file` says why; this has nothing to look at
-        return id14_now(spec, None)
+        return id14_now(spec, None, root=root)
 
     def _id14_look(self) -> None:
         """One look at the iD14's volume fix, on its own thread (`id14_status`)."""

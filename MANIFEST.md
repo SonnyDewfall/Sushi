@@ -12459,7 +12459,7 @@ iD14's `Speaker Playback Volume` stored at 127, and a reinstall or an update
 could undo either with nothing saying so; the guide said doctor did not
 check. *Now:* doctor's `id14-volume`, when the machine file's monitor output
 is on an iD14 and one is attached (its card from the iD14's nodes in
-`pw-dump`), reads the control with `amixer -c <card> cget` and requires 127
+`pw-dump`), reads the control with `amixer -c iD14 cget` and requires 127
 on all four values, and requires PipeWire to do the iD14's volume in
 software: `api.alsa.soft-mixer` on its device in `pw-dump`, or, where the
 graph does not say, the rule in one of WirePlumber's folders. Either missing
@@ -12474,4 +12474,11 @@ and the iD14's PipeWire device the tests read (`tests/fixtures/id14/`, whose
 README says from what, and gives the two-minute capture). The capture's
 nodes do not carry `api.alsa.soft-mixer`, so whether the device does is the
 one thing the check rests on that has not been seen. Not yet run on the
-laptop. *(2026-12-24)*
+laptop. After its review: the card is named by its id
+(`iD14`), never a number a replug can hand to a laptop's own speaker
+control, in the reading and in the fix; with two iD14s it takes the one the
+monitor output is on, and with two that both answer to its name reads
+neither; the fix is for the rig down and in the guide's order, the rule
+first, the rule's path absolute; the graph is parsed once a look; and no
+test runs the machine's `amixer` or looks in its WirePlumber folders, a
+fake `amixer` first on the PATH showing it. *(2026-12-24)*

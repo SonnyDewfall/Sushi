@@ -583,11 +583,21 @@ def devices_by_id(dump: str) -> dict[int, dict]:
     card as WirePlumber made it, with what its rules set on it (the iD14's
     `api.alsa.soft-mixer`, #136). `nodes_by_id`'s twin, here for the reason
     it gives."""
-    found: dict[int, dict] = {}
+    return nodes_and_devices(dump)[1]
+
+
+def nodes_and_devices(dump: str) -> tuple[dict[int, dict], dict[int, dict]]:
+    """`nodes_by_id` and `devices_by_id` from one reading of `dump`, for a
+    caller that wants both (doctor's iD14 check, looked at once a minute)."""
+    nodes: dict[int, dict] = {}
+    devices: dict[int, dict] = {}
     for obj in _objects(dump):
-        if obj.get("type") == _DEVICE and isinstance(obj.get("id"), int):
-            found[obj["id"]] = _props(obj)
-    return found
+        if isinstance(obj.get("id"), int):
+            if obj.get("type") == _NODE:
+                nodes[obj["id"]] = _props(obj)
+            elif obj.get("type") == _DEVICE:
+                devices[obj["id"]] = _props(obj)
+    return nodes, devices
 
 
 def live_node_names(dump: str) -> set[str]:

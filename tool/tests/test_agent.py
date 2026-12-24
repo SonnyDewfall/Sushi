@@ -3976,7 +3976,7 @@ def test_health_carries_the_id14_check_and_its_fault_as_a_warning():
     interface; whether a rig is up does not matter, the fix is the laptop's."""
     from sushi_rig import doctor
 
-    answers = [doctor.check_id14_volume(True, 1, [127] * 4, True, "/rule")]
+    answers = [doctor.check_id14_volume(True, "iD14", [127] * 4, True, "/rule")]
     agent = Agent(describe=lambda: {"running": False})
     agent.id14_check = lambda: answers[-1]
     agent.ID14_REFRESH = 0.0
@@ -3984,11 +3984,11 @@ def test_health_carries_the_id14_check_and_its_fault_as_a_warning():
     assert health["id14"]["name"] == "id14-volume" and health["id14"]["warning"] is None
     assert health["warnings"] == []
 
-    answers.append(doctor.check_id14_volume(True, 1, [83] * 4, True, "/rule"))
+    answers.append(doctor.check_id14_volume(True, "iD14", [83] * 4, True, "/rule"))
     health = _id14_after(agent, FAULT)
     [line] = health["warnings"]
     assert line.startswith("the iD14's right side will be quiet or silent: the control reads 83,83,83,83")
-    assert "amixer -c 1 cset name='Speaker Playback Volume' 127,127,127,127" in line and "sudo alsactl store" in line
+    assert "amixer -c iD14 cset name='Speaker Playback Volume' 127,127,127,127" in line and "sudo alsactl store" in line
     assert health["id14"]["warning"] == line
 
     # No iD14 attached: unchecked, and nothing to warn of.

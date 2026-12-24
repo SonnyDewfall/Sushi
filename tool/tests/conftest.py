@@ -166,6 +166,20 @@ def _no_test_agent_looks_at_the_id14(monkeypatch):
     monkeypatch.setattr(Agent, "id14_check", staticmethod(lambda: said))
 
 
+@pytest.fixture(autouse=True)
+def _no_test_reads_the_machines_id14(monkeypatch):
+    """Doctor's iD14 check reads the card's control with `amixer` and looks
+    for the WirePlumber rule in the user's and the system's folders
+    (`doctor._id14_amixer`, `doctor._id14_rule_file`). No test does: on the
+    laptop that is Sonny's card and his ~/.config. The stand-ins say amixer
+    was not run and no rule was found; a test of either gives its own, or
+    the real one back (test_doctor_id14.py keeps them)."""
+    from sushi_rig import doctor
+
+    monkeypatch.setattr(doctor, "_id14_amixer", lambda card: (None, "amixer is not run under the tests"))
+    monkeypatch.setattr(doctor, "_id14_rule_file", lambda: None)
+
+
 @pytest.fixture(scope="session")
 def page_files_origin():
     """An origin that serves the page's own files, `/ui/<file>` from
