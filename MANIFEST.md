@@ -12572,3 +12572,19 @@ parameter is normalised linearly over its port's range, log ports included.
 parameter some profile limits by name (Input, Output, Input Gain, Output
 Gain, Wet gain, Dry gain) fails with a 502, whichever plugin it is on.
 *(2026-12-24)*
+
+**Profile limits: the re-review's two.** Which plugin each processor is was
+dropped on every set when the state file named no running rig, so a drag on
+a limited knob asked Sushi for its session (a SaveSession) at every step:
+with no state file, with one that would not read, and with a Sushi left up
+after its supervisor went. The run is now the state file's start, process
+group and Sushi's pid whatever its verdict, so the orphaned case keeps it;
+with no state file, or one that will not read, it is kept for 2 s
+(`agent.UNKNOWN_RUN_KEEP`), so a drag looks at most that often. A
+processor's "no limit held" line now leaves /health when the processors
+change (a switch, a remove). A slow test starts Sushi on a compiled channel
+of GxEchoCat and a Calf Multi Chorus: the session names each by its
+profile's URI, Sushi's range for EchoCat's Output is the Turtle's 0 to 4, a
+set at the limit is let through and one a step past is refused, a drag asks
+the session once, and the look's time goes in CI's log. It is not run here
+(no Sushi in this container); CI's rig container runs it. *(2026-12-24)*

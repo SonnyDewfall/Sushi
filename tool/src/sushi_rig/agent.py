@@ -669,6 +669,12 @@ LIVE_TIMEOUT = 20.0
 # knob's stream of sets between looks costs no file system call.
 LIMITS_LOOK_EVERY = 2.0
 
+# How long which plugin each processor is (#178, `Agent._plugin_uri`) is kept
+# when the state file names no run to key it to (none there, or one that will
+# not read): a drag on a limited knob then reads Sushi's session (SaveSession)
+# at most this often, not on every step (#409's re-review).
+UNKNOWN_RUN_KEEP = 2.0
+
 # How many calls to Sushi may be in flight at once, stuck ones included. Sushi
 # calls run in a pool of this size that is the agent's own, not the loop's
 # default executor: the default has min(32, cpus + 4) workers and is shared
@@ -2597,8 +2603,12 @@ class Agent:
         # process, so a Sushi started again outside this agent (`up --direct`,
         # `restart --direct`) gives the same layout the same ids, and a
         # processor of the same name and id may now be another plugin (#409's
-        # review). A run that cannot be told keeps nothing.
+        # review). A run that cannot be told (no state file, or one that will
+        # not read) keeps it for `UNKNOWN_RUN_KEEP` only, so a knob's stream
+        # of sets reads the session at most that often (#409's re-review).
         self._plugin_uris_run: tuple | None = None
+        self._plugin_uris_at = 0.0
+        self._uri_clock = time.monotonic  # its own, not the agent's: a test's stand-in clock counts its ticks
         # Processors whose plugin could not be told when a limited parameter
         # of theirs was set, so no limit was held on them (#409's review):
         # by processor, for /health's `agent.limits`; and every such line
@@ -5628,22 +5638,31 @@ class Agent:
         Sushi's id for each as well as its name, so a processor made again
         under its old name by a path that did not say so is still a miss,
         and by the Sushi run (`_sushi_run`), for a Sushi started again by a
-        path that did not."""
+        path that did not. And what could not be told of the processors that
+        were (`_limits_unheld`) is for them: a switch or a remove may have
+        taken them away."""
         self._plugin_uris = None
+        self._limits_unheld.clear()
 
     def _sushi_run(self) -> tuple | None:
         """Which Sushi is running, as the state file says: its run's start,
         process group and Sushi's pid, which `up` and `restart` write afresh
-        whether the agent ran them or not (`--direct`). None when no rig is
-        running by it, or it cannot be read: then nothing is kept."""
+        whether the agent ran them or not (`--direct`). Whatever its verdict:
+        a Sushi still up after its supervisor went (orphaned) is the same
+        run until another is started (#409's re-review). None when there is
+        no state file, or it cannot be read: then what is kept is kept for
+        `UNKNOWN_RUN_KEEP` only."""
         try:
-            described = self.describe()
-        except Exception:  # noqa: BLE001 -- an unreadable state file: nothing is kept, so nothing is stale
+            state = self.switching.read_state()
+        except Exception:  # noqa: BLE001 -- an unreadable state file: kept only a moment
             return None
-        if not isinstance(described, dict) or not described.get("running"):
+        if not isinstance(state, dict):
             return None
-        sushi = (described.get("children") or {}).get("sushi") or {}
-        run = (described.get("started_at"), described.get("pgid"), sushi.get("pid") if isinstance(sushi, dict) else None)
+        children = state.get("children")
+        sushi = children.get("sushi") if isinstance(children, dict) else None
+        if isinstance(sushi, dict):  # as `describe` gives it, should a stand-in
+            sushi = sushi.get("pid")
+        run = (state.get("started_at"), state.get("pgid"), sushi)
         return None if run == (None, None, None) else run
 
     def _limits_problem(self, said: str) -> None:
@@ -5712,8 +5731,9 @@ class Agent:
         ids = (reading or {}).get("ids") or {}
         key = (processor, ids.get(processor))
         run = self._sushi_run()
-        if run is None or run != self._plugin_uris_run:
-            self._plugin_uris = None  # another Sushi, or one that cannot be told: read again
+        if run != self._plugin_uris_run or (
+                run is None and self._uri_clock() - self._plugin_uris_at >= UNKNOWN_RUN_KEEP):
+            self._plugin_uris = None  # another Sushi, or one that cannot be told for a while: read again
         if self._plugin_uris is not None and key in self._plugin_uris:
             return self._plugin_uris[key]
         plugins = getattr(self.live, "plugins", None)
@@ -5723,6 +5743,7 @@ class Agent:
         self._plugin_uris = {(name, ids.get(name)): plugin.get("uri") if isinstance(plugin, dict) else None
                              for name, plugin in found.items()}
         self._plugin_uris_run = run
+        self._plugin_uris_at = self._uri_clock()
         self._plugin_uris.setdefault(key, None)
         return self._plugin_uris[key]
 

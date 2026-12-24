@@ -276,7 +276,7 @@ def test_a_live_switch_says_what_the_next_rigs_limits_hold():
 aiohttp = pytest.importorskip("aiohttp")
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
-from sushi_rig.agent import Agent, AgentError, Switching  # noqa: E402
+from sushi_rig.agent import UNKNOWN_RUN_KEEP, Agent, AgentError, Switching  # noqa: E402
 from sushi_rig.library import PROFILES_DIR  # noqa: E402
 
 # A run the state file names (`Agent._sushi_run`): which plugin each processor
@@ -378,10 +378,22 @@ def served(tmp_path):
     config = {"midi": {"cc_mappings": []}}
     fake.described = copy.deepcopy(UP)  # what the state file says: a test may start another Sushi
     agent = Agent(root=tmp_path, live=fake, describe=lambda: copy.deepcopy(fake.described),
-                  switching=Switching(read_state=lambda: {"config": "running.json"},
+                  switching=Switching(read_state=lambda: state_of(fake.described),
                                       read_config=lambda path: copy.deepcopy(config)))
     yield agent, fake, tmp_path
     agent._executor.shutdown(wait=True, cancel_futures=True)
+
+
+def state_of(described: dict) -> dict:
+    """The state file `described` was read from: a run's start, its process
+    group and its children's pids, whatever its verdict; nothing when absent."""
+    if isinstance(described, Exception):
+        raise described
+    if described.get("verdict") == "absent":
+        return {}
+    children = {name: child["pid"] for name, child in (described.get("children") or {}).items()}
+    return {"config": "running.json", "started_at": described.get("started_at"), "pgid": described.get("pgid"),
+            "children": children}
 
 
 def set_one(agent, processor, parameter, value):
@@ -612,12 +624,55 @@ def test_a_sushi_started_again_outside_the_agent_is_asked_which_plugin_each_is_a
     assert fake.looks() == 2
 
 
-def test_a_run_the_state_file_cannot_name_keeps_nothing(served):
+class Ticks:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.mark.parametrize("state", [{"verdict": "absent", "running": False}, OSError("unreadable")],
+                         ids=["absent", "unreadable"])
+def test_a_run_the_state_file_cannot_name_keeps_it_a_moment_only(served, state):
+    """No state file, or one that will not read: a drag's sets read Sushi's
+    session at most every `UNKNOWN_RUN_KEEP`, not on each step (#409's
+    re-review), and not for longer, since any Sushi may be the one there."""
     agent, fake, _ = served
-    fake.described = {"verdict": "absent", "running": False}
-    for value in (0.1, 0.2):
+    agent._uri_clock = clock = Ticks()
+    fake.described = state
+    for value in (0.1, 0.2, 0.3):
         assert set_one(agent, "echo", "Output", value)[0] == 200
-    assert fake.looks() == 2, "no run to keep it for: read every time"
+    assert fake.looks() == 1, "a drag: one look"
+    clock.now += UNKNOWN_RUN_KEEP
+    assert set_one(agent, "echo", "Output", 0.25)[0] == 200
+    assert fake.looks() == 2, "and again once it has been kept a while"
+    fake.described = copy.deepcopy(UP)
+    assert set_one(agent, "echo", "Output", 0.2)[0] == 200
+    assert fake.looks() == 3, "a run named now is another key"
+
+
+def test_a_sushi_left_up_by_a_supervisor_that_went_is_still_its_run(served):
+    """Orphaned: the state file names the run and `describe` says it is not
+    running. The same run, kept, so a drag never looks twice."""
+    agent, fake, _ = served
+    agent._uri_clock = clock = Ticks()
+    fake.described = {**copy.deepcopy(UP), "verdict": "orphaned", "running": False}
+    for value in (0.1, 0.2, 0.3):
+        clock.now += UNKNOWN_RUN_KEEP
+        assert set_one(agent, "echo", "Output", value)[0] == 200
+    assert fake.looks() == 1
+
+
+def test_an_unheld_line_goes_with_its_processor(served):
+    """A processor whose plugin could not be told, then removed or switched
+    away: its line leaves /health with it (#409's re-review)."""
+    agent, fake, _ = served
+    fake.session["echo"] = {"track": "board", "uri": None, "uid": None, "type": "lv2"}
+    assert set_one(agent, "echo", "Output", 1.0)[0] == 200
+    assert len(agent.limits_status()["problems"]) == 1
+    agent._plugins_changed()
+    assert agent.limits_status()["problems"] == []
 
 
 def test_a_processor_whose_plugin_cannot_be_told_is_let_through_and_said(served, capsys):
