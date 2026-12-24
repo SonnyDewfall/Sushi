@@ -9081,11 +9081,10 @@ export function setupWithRole(edit, key, role) {
   const out = { roles: { ...((edit && edit.roles) || {}) }, controllers: { ...((edit && edit.controllers) || {}) } };
   if (role === null) out.roles[key] = null;
   else {
-    const entry = { ports: [...role.ports] };
-    if (role.mono_to_stereo) entry.mono_to_stereo = true;
-    if (role.label) entry.label = role.label;
-    if (role.kind) entry.kind = role.kind;
-    out.roles[key] = entry;
+    // The whole role, every key: the agent patches a role (a key left out
+    // is kept), so one this role does not have is sent null, taken away.
+    out.roles[key] = { ports: [...role.ports], mono_to_stereo: role.mono_to_stereo ? true : null,
+      label: role.label || null, kind: role.kind || null };
   }
   return out;
 }

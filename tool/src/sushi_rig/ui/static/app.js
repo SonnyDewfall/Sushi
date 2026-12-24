@@ -8575,7 +8575,7 @@ const setupBlank = () => ({
   open: false, view: "io", rig: null, raw: null, draft: null, running: false, machine: null,
   edit: { roles: {}, controllers: {} }, devices: null, models: [], check: null, layout: null, checkSeq: 0,
   checking: false, said: null, saving: false, channel: null, device: null, form: null, group: "", reading: false,
-  showAll: false,
+  showAll: false, devicesAt: 0,
 });
 state.setup = setupBlank();
 
@@ -8592,9 +8592,20 @@ async function setupOpen(rig = null) {
   const up = run.running ? run.config_name || null : null;
   const listed = state.rigs && state.rigs.ok ? state.rigs.body.rigs || [] : [];
   const name = rig || (up && listed.includes(up) ? up : null) || listed[0] || up;
-  state.setup = { ...setupBlank(), open: true, rig: name, reading: true, view: state.setup.view };
+  // The devices read once, when the screens open; again only on Refresh.
+  const devices = state.setup.open ? state.setup.devices : null;
+  state.setup = { ...setupBlank(), open: true, rig: name, reading: true, view: state.setup.view, devices };
   render();
-  await setupRead();
+  await setupRead({ devices: !devices });
+}
+
+async function setupRefreshDevices() {
+  const S = state.setup;
+  const answer = await request("GET", "/devices");
+  if (state.setup !== S) return;
+  S.devices = answer.ok ? answer.body : { devices: null, graph_error: answer.reason };
+  S.devicesAt = Date.now();
+  render();
 }
 
 function setupClose() {
@@ -8602,12 +8613,16 @@ function setupClose() {
   render();
 }
 
-async function setupRead() {
+// The rig, the machine file and the models, read afresh; the devices too
+// with `devices` (on open, and on Refresh: GET /devices runs pw-dump, so it
+// is never polled, and a save does not read it again).
+async function setupRead({ devices: readDevices = false } = {}) {
   const S = state.setup;
   S.reading = true;
   const [layout, machine, devices, models] = await Promise.all([
     S.rig ? request("GET", `/rigs/${encodeURIComponent(S.rig)}/layout`) : Promise.resolve(null),
-    request("GET", "/machine"), request("GET", "/devices"), request("GET", "/amp/models")]);
+    request("GET", "/machine"), readDevices ? request("GET", "/devices") : Promise.resolve(null),
+    request("GET", "/amp/models")]);
   if (state.setup !== S) return;
   S.reading = false;
   S.said = null;
@@ -8618,7 +8633,10 @@ async function setupRead() {
   } else if (layout) S.said = { refused: true, lines: [`${S.rig} could not be read: ${layout.reason}`] };
   if (machine.ok) S.machine = machine.body;
   else S.said = { refused: true, lines: [`The machine file could not be read: ${machine.reason}`] };
-  S.devices = devices.ok ? devices.body : null;
+  if (devices) {
+    S.devices = devices.ok ? devices.body : { devices: null, graph_error: devices.reason };
+    S.devicesAt = Date.now();
+  }
   S.models = models.ok ? models.body.models || [] : [];
   S.edit = { roles: {}, controllers: {} };
   S.form = null;
@@ -8734,7 +8752,7 @@ function setupDraw(s) {
   s.el.hidden = !S.open;
   if (!S.open) { s.drawn = null; return; }
   const key = JSON.stringify([S.view, S.rig, S.draft, S.edit, S.check, S.layout, S.checking, S.said, S.saving, S.channel,
-    S.device, S.form, S.reading, S.showAll, state.locked, S.machine && S.machine.hash, !!S.devices, S.models.length,
+    S.device, S.form, S.reading, S.showAll, S.devicesAt, state.locked, S.machine && S.machine.hash, !!S.devices, S.models.length,
     state.rigs && state.rigs.ok ? state.rigs.body.rigs : null]);
   if (s.drawn === key) return;
   s.drawn = key;
@@ -8979,7 +8997,9 @@ function setupDevicesScreen(S) {
   const devices = S.devices && S.devices.devices;
   if (!devices) {
     el.append(deskPlate("setup-ports", "Devices", h("p", { class: "setup-why" },
-      `No snapshot of this machine's ports: ${(S.devices && S.devices.graph_error) || "GET /devices was not answered"}.`)));
+      `No snapshot of this machine's ports: ${(S.devices && S.devices.graph_error) || "GET /devices was not answered"}.`),
+    h("div", { class: "setup-channel-keys" }, deskKey("setup-refresh", "Refresh", { "data-setup": "refresh-devices",
+      title: "Read this machine's devices again.", onclick: () => setupRefreshDevices() }))));
     return el;
   }
   // By default the devices with a port named, as the mock-up has it; the
@@ -8994,7 +9014,9 @@ function setupDevicesScreen(S) {
   list.push(h("label", { class: "setup-line" }, h("input", { type: "checkbox", "data-setup": "show-all", checked: S.showAll,
     onchange: (e) => { S.showAll = e.target.checked; render(); } }), "Show devices with nothing named"));
   const rows = R.setupPortRows(device, roles, controllers).map((row) => setupPortRow(S, device, row, roles));
-  el.append(deskPlate("setup-devlist", "Devices", h("div", { class: "setup-rows" }, list)),
+  const refresh = deskKey("setup-refresh", "Refresh", { "data-setup": "refresh-devices",
+    title: "Read this machine's devices again: what is plugged in now.", onclick: () => setupRefreshDevices() });
+  el.append(deskPlate("setup-devlist", "Devices", h("div", { class: "setup-rows" }, list), h("div", { class: "setup-channel-keys" }, refresh)),
     deskPlate("setup-ports", `Ports · ${device.name}`, h("div", { class: "setup-rows" }, rows),
       h("p", { class: "setup-why" }, "Save writes this machine's file, and nothing else does; its comments are kept. A name is what rigs use; the label is what the screens show.")));
   return el;
@@ -9042,7 +9064,10 @@ function setupPortRow(S, device, row, roles) {
       options: [{ value: "mono", label: "Mono" }, { value: "stereo", label: "Stereo, with the next port" }],
       value: row.pair ? "stereo" : "mono", onchange: (v) => {
         const role = roles[row.role];
-        setupChange({ edit: R.setupWithRole(S.edit, row.role, { ...role, ports: v === "stereo" ? [row.alias, row.next] : [row.alias] }) });
+        // A pair is stereo by its two ports: `mono_to_stereo` is for one
+        // port feeding both halves, and a pair with it is refused.
+        setupChange({ edit: R.setupWithRole(S.edit, row.role, v === "stereo"
+          ? { ...role, ports: [row.alias, row.next], mono_to_stereo: false } : { ...role, ports: [row.alias] }) });
       } }));
   }
   const name = row.role

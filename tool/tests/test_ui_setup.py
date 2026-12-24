@@ -163,7 +163,9 @@ def test_the_port_rows_and_a_new_names_key(blank):
     assert rows["capture_AUX2"]["pair"] is True and rows["capture_AUX3"]["rightOf"] == "two"
     assert rows["midi"]["controller"] == "fbv" and rows["midi"]["controllers"] == [{"value": "fbv", "label": "FBV"}]
     assert got["keys"] == ["audient-capture-aux1", "audient-capture-aux1-2"]
-    assert got["edit"] == {"roles": {"one": None, "new": {"ports": ["x"], "label": "X", "kind": "mic"}}, "controllers": {}}
+    # Whole, nulls and all: the agent patches a role, so a key not sent would be kept.
+    assert got["edit"] == {"roles": {"one": None, "new": {"ports": ["x"], "mono_to_stereo": None, "label": "X",
+                                                          "kind": "mic"}}, "controllers": {}}
 
 
 def test_what_save_will_do_is_said_before_it_is_pressed_and_play_holds_it(blank):
@@ -230,6 +232,9 @@ def pick(p, which, value=None, label=None):
     if label is not None:
         sel.select_option(label=label)
     else:
+        # Offered first, within expect's few seconds: select_option would
+        # wait its full 30 for an option that is not there.
+        expect(sel.locator(f'option[value="{value}"]')).to_have_count(1)
         sel.select_option(value)
 
 
@@ -427,4 +432,50 @@ def test_a_new_name_is_offered_to_a_channel_once_named(browser, setup_served):
     checked(p)
     expect(p.locator(SAID)).to_have_attribute("data-setup-said", "ok")
     expect(p.locator(f'{SETUP} [data-input="1"]')).to_contain_text("Audient iD14 capture_AUX2")
+    page.close()
+
+
+def test_the_devices_are_read_on_open_and_on_refresh_never_polled(browser, setup_served):
+    """GET /devices runs pw-dump: read when the screens open and when
+    Refresh is pressed, not on a timer and not after a save (#418 review)."""
+    page = desk_page(browser, setup_served, unlocked=True)
+    p = page.page
+    asked = []
+    p.on("request", lambda r: asked.append(r.url) if r.url.endswith("/devices") else None)
+    p.locator('[data-opener="rig"]').click()
+    p.locator('#desk-panel [data-key="r:setup"]').click()
+    expect(p.locator(f'{SETUP} .setup-fit[data-fit="tracks"] b')).to_have_text("4 / 32", timeout=10000)
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    label = p.locator(f'{SETUP} [data-setup="label:Audient iD14:capture_AUX0"]')
+    label.fill("In 1")
+    label.press("Tab")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(p.locator(SAID)).to_contain_text("Saved", timeout=10000)
+    p.wait_for_timeout(2500)  # past the desk's own polls
+    assert len(asked) == 1, asked
+    with p.expect_response(lambda r: r.url.endswith("/devices"), timeout=5000):
+        p.locator(f'{SETUP} [data-setup="refresh-devices"]').click()
+    assert len(asked) == 2, asked
+    page.close()
+
+
+def test_a_pair_that_would_stop_a_rig_coming_up_is_refused_before_save(browser, setup_served):
+    """#418 review, H1, from the screen: vocal-in made stereo with the next
+    port is what the dropdown writes, and electric_board's mono vocal
+    channel could not be wired on it. The check says so, naming the rig,
+    and Save is off."""
+    page, p = opened(browser, setup_served)
+    before = setup_served.save.machine.read_bytes()
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    pick(p, "pair:Audient iD14:capture_AUX1", "stereo")
+    checked(p)
+    said = p.locator(SAID)
+    expect(said).to_have_attribute("data-setup-said", "refused")
+    expect(said).to_contain_text("electric_board would not come up")
+    expect(p.locator(f'{SETUP} [data-setup="save"]')).to_be_disabled()
+    pick(p, "pair:Audient iD14:capture_AUX1", "mono")
+    checked(p)
+    expect(said).to_have_attribute("data-setup-said", "ok")
+    assert setup_served.save.machine.read_bytes() == before
     page.close()
