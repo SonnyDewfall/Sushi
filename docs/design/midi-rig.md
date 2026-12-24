@@ -86,6 +86,9 @@ Terms used here:
    now be on its own MIDI channel.
 4. Measure pluck-to-note latency on each string, especially the low E.
 
+The prompt for a Claude Code session on the laptop that runs these steps,
+with the machine file and a first synth rig, is [Pickup day](pickup-day.md).
+
 **Buy it somewhere with a return policy,** in case step 1 fails.
 
 ### If it needs setting up from Linux: our own control app
