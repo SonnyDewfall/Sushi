@@ -110,6 +110,7 @@ from pathlib import Path
 from typing import Any, Collection
 
 from . import stereo
+from .amp import AMP_CHANNEL_NAME_MAX, ENGINE_PREFIX as AMP_ENGINE_PREFIX
 from .emit import PARAMETER_DECIMALS
 from .save import NAME_PATTERN
 from .spec import PluginSpec, RigSpec, TrackSpec, looks_like_rig_file  # noqa: F401 (re-exported)
@@ -263,7 +264,7 @@ TARGET_SHAPES = {
     "bypass": "channel/plugin",
     "volume": "a channel name, not the master",
 }
-_CHANNEL_KEYS = ("name", "input", "width", "strip", "chain", "level", "pan", "mute", "device", "midi_channels")
+_CHANNEL_KEYS = ("name", "input", "width", "strip", "chain", "level", "pan", "mute", "device", "midi_channels", "amp")
 # A synth channel (#286): `input: midi` and the `device`, an instrument of
 # the machine file (`machine.INSTRUMENT`), it plays from; optionally the MIDI
 # channels it hears (`midi_channels`, 0 to 15 as the machine file counts
@@ -325,6 +326,17 @@ class Channel:
     # plays from, and the MIDI channels it hears, () for all of them.
     device: str | None = None
     midi_channels: tuple[int, ...] = ()
+    # Its own amp (#128, ADR-0003): `{plugin?, model, parameters?}` as
+    # written, a NAM in a Carla of its own in front of this channel alone
+    # (`amp.channel_amp`). None: the channel is dry, or hears the rig-level
+    # amp when the rig has one and the channel is on the guitar's role. A rig
+    # has channel amps or a rig-level amp, never both (`check_rig`).
+    amp: dict[str, Any] | None = None
+    # `amp: none` (Sonny, 24 Dec): no amp on this channel in either form.
+    # Behind the shared amp, the channel takes its socket dry while the rest
+    # stay behind the NAM (`amp.DRY_KEY`); with an amp per channel, or no amp
+    # at all, it is what a channel without `amp:` already is.
+    no_amp: bool = False
 
     @property
     def is_midi(self) -> bool:
@@ -1410,6 +1422,16 @@ def parse_rig(raw: Any) -> Rig:
     for key in ("meta", "amp"):
         if raw.get(key) is not None and not isinstance(raw[key], dict):
             problems.append(f"{key} must be a mapping (got {raw[key]!r})")
+    if isinstance(raw.get("amp"), dict) and "input" in raw["amp"]:
+        # The role the shared amp sits on (#128, Sonny, 24 Dec); left out,
+        # the guitar's. One role: NAM has one input.
+        role = raw["amp"]["input"]
+        if not isinstance(role, str) or not role:
+            problems.append(f"amp: input must name the one role the shared amp sits on, as a "
+                            f"channel's input does (got {role!r})")
+        elif role == MIDI_INPUT:
+            problems.append("amp: input must be an audio role: a NAM takes audio, and midi is "
+                            "the synth channels' (#286)")
     for key in ("name", "description"):
         if isinstance(raw.get("meta"), dict) and key in raw["meta"]:
             problems.append(f"meta: {key!r} is the rig's own {key}, set at the top of the file")
@@ -1456,6 +1478,18 @@ def parse_rig(raw: Any) -> Rig:
         if not isinstance(mute, bool):
             problems.append(f"{where}: mute must be true or false (got {mute!r})")
             mute = False
+        channel_amp, no_amp = None, False
+        if "amp" in entry and is_midi:
+            # A NAM takes audio, and a synth channel (#286) has none in.
+            problems.append(f"{where}: an amp: only on an audio channel; this is a synth channel "
+                            "(input: midi), with no audio input for an amp")
+        elif "amp" in entry:
+            from .amp import NO_AMP, amp_problems
+
+            said = amp_problems(where, entry["amp"])
+            problems += said
+            no_amp = entry["amp"] == NO_AMP
+            channel_amp = None if said or no_amp else copy.deepcopy(entry["amp"])
         if "strip" in entry and isinstance(entry.get("name"), str):
             # The track's own gain, pan and mute, normalised as Sushi stores them.
             strip = _settings(f"{where}: strip", {"parameters": entry["strip"]}, problems)
@@ -1475,7 +1509,8 @@ def parse_rig(raw: Any) -> Rig:
                 settings[entry["name"]] = strip
         if isinstance(entry.get("name"), str) and _is_width(width):
             channels.append(Channel(entry["name"], str(entry.get("input")), width, chain, level,
-                                    pan, mute, device, midi_channels))
+                                    pan, mute, device, midi_channels,
+                                    amp=channel_amp, no_amp=no_amp))
 
     midi = _parse_midi(raw.get("midi"), problems) if "midi" in raw else None
     visualiser = _parse_visualiser(raw.get("visualiser"), problems) if "visualiser" in raw else None
@@ -1510,6 +1545,107 @@ def parse_rig(raw: Any) -> Rig:
 # --------------------------------------------------------------------------- #
 # Decisions
 # --------------------------------------------------------------------------- #
+
+def amp_per_channel(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """A rig file's one shared amp made an amp on each channel that heard it
+    (#128, ADR-0003): `(the new file's mapping, what to tell the user)`.
+
+    The shared amp (the rig's `amp:`) stands in front of every channel on its
+    role (its `input:`, the guitar's when it names none), so each of those
+    channels gets its own `amp:`, a copy of the shared one: the same model
+    and every knob at the value it had, except a channel with `amp: none`,
+    which stays as it is, dry. Nothing else moves. Each copy is a NAM of its
+    own, so two channels on the role become two amps, twice the CPU of one,
+    and the notes say so. Pure: `raw` is untouched. `RigFileError` when there
+    is nothing to convert: no shared amp, a channel that already has one of
+    its own, or no channel on the role to give it to."""
+    from .amp import NO_AMP, SHARED_INPUT_KEY, shared_role
+
+    rig = copy.deepcopy(raw)
+    shared = rig.get("amp")
+    channels = [c for c in rig.get("channels") or [] if isinstance(c, dict)]
+    problems = []
+    if not isinstance(shared, dict) or not shared:
+        problems.append("the rig has no shared amp (no amp: of its own) to give its channels")
+    own = [c for c in channels if "amp" in c and c["amp"] != NO_AMP]
+    if own:
+        problems.append("a channel already has an amp: of its own ("
+                        + ", ".join(str(c.get("name")) for c in own) + ")")
+    role = shared_role(shared)
+    # A channel with `amp: none` took the socket dry, and keeps it: it gets no copy.
+    hearing = [c for c in channels if c.get("input") == role and c.get("amp") != NO_AMP]
+    if not hearing and not problems:
+        problems.append(f"no channel is on {role!r}, so the shared amp is heard by none: "
+                        "there is no channel to give it to")
+    if problems:
+        raise RigFileError(problems)
+    # The role is the channel's own `input:` now, so the copy goes without it.
+    each = {k: v for k, v in shared.items() if k != SHARED_INPUT_KEY}
+    for channel in hearing:
+        channel["amp"] = copy.deepcopy(each)
+    del rig["amp"]
+    names = ", ".join(str(c.get("name")) for c in hearing)
+    notes = [f"{names}: each now has the shared amp's model and settings as its own amp"]
+    if len(hearing) > 1:
+        notes.append(f"{len(hearing)} amps where there was one: each is a NAM of its own, so about "
+                     f"{len(hearing)} times the amp's CPU")
+    return rig, notes
+
+
+def shared_amp(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """A rig file's channel amps made one shared amp again (#128, ADR-0003):
+    `(the new file's mapping, what to tell the user)`. The way back from
+    `amp_per_channel`, and only where the shared form says the same thing.
+
+    The shared amp sits on one role and stands in front of every channel on
+    it: the amped channels' role, written as its `input:` when it is not the
+    guitar's. So this is refused, with the reason, when amped channels are
+    on two roles: two channels on different inputs may not use the same
+    shared amp (Sonny's decision, 24 Dec). A dry channel on that role is written `amp: none`, so it stays
+    dry behind the shared amp, and the notes say so. The shared amp takes
+    the first amped channel's model and settings. Where another channel's
+    differ, they are not kept, and the notes say which. Pure: `raw` is
+    untouched."""
+    from .amp import NO_AMP, SHARED_INPUT_KEY
+    from .patchbay import GUITAR_ROLE
+
+    rig = copy.deepcopy(raw)
+    channels = [c for c in rig.get("channels") or [] if isinstance(c, dict)]
+    amped = [c for c in channels if "amp" in c and c["amp"] != NO_AMP]
+    problems = []
+    if rig.get("amp"):
+        problems.append("the rig already has a shared amp (an amp: of its own)")
+    if not amped:
+        problems.append("no channel has an amp: of its own to share")
+    roles = list(dict.fromkeys(c.get("input") for c in amped))
+    if len(roles) > 1:
+        problems.append(
+            "the amped channels are on " + " and ".join(repr(r) for r in roles) + ", and the shared "
+            f"amp would be on {roles[0]!r}: two channels on different inputs may not use the same "
+            "shared amp (Sonny, 24 Dec). Keep an amp per channel for a second amped input")
+    if problems:
+        raise RigFileError(problems)
+    role = roles[0]
+    first = amped[0]
+    rig["amp"] = copy.deepcopy(first["amp"])
+    if role != GUITAR_ROLE:
+        rig["amp"][SHARED_INPUT_KEY] = role
+    differing = [str(c.get("name")) for c in amped[1:] if c["amp"] != first["amp"]]
+    dry = [c for c in channels if c.get("input") == role and "amp" not in c]
+    for channel in amped:
+        del channel["amp"]
+    for channel in dry:
+        channel["amp"] = NO_AMP
+    notes = [f"the shared amp has {first.get('name')}'s model and settings"]
+    if role != GUITAR_ROLE:
+        notes.append(f"it sits on {role!r}, the amped channels' input")
+    if dry:
+        notes.append(f"{', '.join(str(c.get('name')) for c in dry)}: amp: none, so it stays dry "
+                     "behind the shared amp")
+    if differing:
+        notes.append(f"{', '.join(differing)}'s own amp settings differed and are not kept")
+    return rig, notes
+
 
 def check_rig(rig: Rig) -> list[str]:
     """Names and the channel ceiling. Every problem, with the arithmetic."""
@@ -1546,6 +1682,32 @@ def check_rig(rig: Rig) -> list[str]:
             problems.append(f"channel {channel.name!r} appears twice")
         seen.add(channel.name)
         problems += [p for p in [stereo.reserved_problem("channel", channel.name)] if p]
+        if channel.amp is not None and len(channel.name) > AMP_CHANNEL_NAME_MAX:
+            problems.append(
+                f"channel {channel.name!r}: a channel with its own amp has a name of at most "
+                f"{AMP_CHANNEL_NAME_MAX} characters: its amp's Carla is named after it "
+                f"({AMP_ENGINE_PREFIX}<channel>), and JACK holds no longer name"
+            )
+
+    from .amp import shared_role
+
+    role = shared_role(rig.amp)
+    behind = [c for c in rig.channels if c.input == role]
+    if rig.amp and behind and all(c.no_amp for c in behind):
+        problems.append(
+            "the shared amp (the rig's amp:) is heard by no channel: every channel on "
+            f"{role!r} ({', '.join(c.name for c in behind)}) has amp: none. Take the "
+            "rig's amp: out, or the amp: none from a channel that should hear it"
+        )
+    if rig.amp and any(c.amp is not None for c in rig.channels):
+        problems.append(
+            "the rig has an amp: of its own and a channel with one ("
+            + ", ".join(c.name for c in rig.channels if c.amp is not None)
+            + "): a rig's amp is either the one shared amp, the rig's amp:, in front of every "
+            "channel on the guitar's input, or each channel's own amp:, never both. Move the "
+            "rig's amp: into the channels that should hear it (amp_per_channel does), or take "
+            "the channels' amp: out"
+        )
 
     for owner, chain in [(f"channel {c.name!r}", c.chain) for c in rig.channels] + [
         ("master", rig.master.chain)
@@ -2875,6 +3037,22 @@ def emit_compiled(
     config = pin_monitor_path(emit(spec, state))
     if rig.amp:
         config["_amp"] = copy.deepcopy(rig.amp)
+        # A channel on the shared amp's input with `amp: none` (Sonny,
+        # 24 Dec) takes it dry. Absent when none does, so every rig without
+        # one compiles as it always has.
+        from .amp import DRY_KEY, shared_role
+
+        dry = [c.name for c in rig.channels if c.no_amp and c.input == shared_role(rig.amp)]
+        if dry:
+            config[DRY_KEY] = dry
+    amped = [c for c in rig.channels if c.amp is not None]
+    if amped:
+        # Each channel's own amp (#128), in channel order: its place in the
+        # list is its OSC port's (`amp.channel_osc_port`). Absent with none,
+        # so a rig without channel amps compiles as it always has.
+        from .amp import AMPS_KEY, channel_amp
+
+        config[AMPS_KEY] = [channel_amp(c.name, i, c.amp) for i, c in enumerate(amped)]
     if rig.visualiser:
         config[VISUALISER] = copy.deepcopy(rig.visualiser)
     if bindings:

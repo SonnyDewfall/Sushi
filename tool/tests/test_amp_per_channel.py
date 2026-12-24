@@ -1,0 +1,508 @@
+"""An amp per channel (#128, docs/adr/0003-amp-per-channel.md): a channel's own
+`amp:` in the rig file, what the compiler makes of it, and the conversions
+between one shared amp and an amp on each channel.
+
+The rig-level `amp:` is unchanged: every committed rig compiles as before,
+which the before-and-after compare of every committed rig and machine file
+showed when this was built (MANIFEST, 2026-12-24); these tests pin the new
+form and the rules between the two.
+"""
+
+from __future__ import annotations
+
+import copy
+
+import pytest
+import yaml
+from rig_fixtures import FROZEN, FROZEN_FOUR_INPUTS, FROZEN_TWO_AMPS
+
+from sushi_rig import amp, rigfile
+from sushi_rig.rigfile import (
+    RigFileError, amp_per_channel, check_rig, emit_rig, load_rig, parse_rig, shared_amp, tuner_channel,
+)
+
+
+def raw(path):
+    return yaml.safe_load(path.read_text())
+
+
+def rig_with(**changes):
+    """two-amps.yaml as a mapping, with `changes` applied by a function each."""
+    out = raw(FROZEN_TWO_AMPS)
+    for change in changes.values():
+        change(out)
+    return out
+
+
+def problems_of(document) -> list[str]:
+    with pytest.raises(RigFileError) as caught:
+        parse_rig(document)
+    return caught.value.problems
+
+
+# --- the names and ports each channel amp is started with ---------------------
+
+def test_a_channel_amp_is_named_after_its_channel():
+    assert amp.engine_name("in1-amp") == "Carla-in1-amp"
+    assert amp.client_name("in1-amp") == "NAM-in1-amp"
+
+
+@pytest.mark.parametrize("engine, prefix", [
+    ("Carla", "/Carla"),               # today's: /Carla/0/set_parameter_value
+    ("Carla-in1-amp", "/Carla_in1_amp"),
+    ("Carla-a_b", "/Carla_a_b"),
+    ("Carla-x.y", "/Carla_x_y"),
+])
+def test_an_osc_path_starts_with_the_engine_name_as_carla_makes_it_safe(engine, prefix):
+    """Carla answers only a path that starts with its engine's name, each
+    character but a letter, a digit or `_` made `_` (measured: a message to
+    /Carla/0 was refused by an engine called Carla-in2)."""
+    assert amp.osc_prefix(engine) == prefix
+
+
+def test_channel_amps_take_ports_ten_apart_from_22760_and_never_todays():
+    """Carla tries four ports past the one asked for when it is taken, so ten
+    apart no amp slides onto another's; and none is the shared amp's 22752."""
+    ports = [amp.channel_osc_port(i) for i in range(8)]
+    assert ports[:3] == [22760, 22770, 22780]
+    for a, b in zip(ports, ports[1:]):
+        assert b - a > 4
+    assert all(port - 4 > amp.CARLA_OSC_PORT for port in ports)
+
+
+# --- the rig file ---------------------------------------------------------------
+
+def test_a_channel_may_carry_its_own_amp_and_one_without_is_dry():
+    rig = load_rig(FROZEN_TWO_AMPS)
+    by_name = {c.name: c for c in rig.channels}
+    assert by_name["in1-amp"].amp == {"plugin": "nam", "model": "amp/models/Neve 2.nam",
+                                      "parameters": {"Input Lvl": 2.0, "Output Lvl": -3.0, "Quality": 1.0}}
+    assert by_name["in2-amp"].amp == {"model": "amp/models/Neve 1.nam"}
+    assert by_name["in1-dry"].amp is None
+    assert rig.amp is None
+
+
+def test_a_rig_level_amp_and_a_channel_amp_together_are_refused_by_name():
+    document = rig_with(shared=lambda r: r.update(amp={"plugin": "nam", "model": "amp/models/Neve 2.nam"}))
+    said = problems_of(document)
+    assert len(said) == 1, said
+    assert "never both" in said[0] and "in1-amp, in2-amp" in said[0]
+
+
+@pytest.mark.parametrize("amp_said, expected", [
+    ({"model": "m.nam", "gain": 1}, "unknown key 'gain'"),
+    ({"model": "m.nam", "plugin": "other"}, "plugin must be one of nam"),
+    ({"parameters": {}}, "model must name a .nam file"),
+    ({"model": ""}, "model must name a .nam file"),
+    ({"model": "m.nam", "parameters": {"Drive": 1}}, "unknown parameter 'Drive'"),
+    ({"model": "m.nam", "parameters": {"Input Lvl": "loud"}}, "Input Lvl must be a number"),
+    ({"model": "m.nam", "parameters": {"Quality": True}}, "Quality must be a number"),
+    ({"model": "m.nam", "parameters": {"Output Lvl": 21}}, "Output Lvl must be from -20 to 20"),
+    ({"model": "m.nam", "parameters": [1]}, "parameters must be a mapping"),
+    ("m.nam", "amp must be a mapping with a model"),
+])
+def test_a_channel_amp_that_cannot_be_run_is_refused_with_what_is_wrong(amp_said, expected):
+    document = rig_with(bad=lambda r: r["channels"][0].update(amp=amp_said))
+    said = problems_of(document)
+    assert any(expected in p and "channel 'in1-amp'" in p for p in said), said
+
+
+def test_an_amped_channel_name_too_long_for_jack_is_refused_and_a_dry_one_is_not():
+    long = "a" * (amp.AMP_CHANNEL_NAME_MAX + 1)
+    said = problems_of(rig_with(name=lambda r: r["channels"][0].update(name=long)))
+    assert any("at most 57 characters" in p for p in said), said
+    parse_rig(rig_with(name=lambda r: r["channels"][1].update(name=long)))
+    parse_rig(rig_with(name=lambda r: r["channels"][0].update(name="a" * amp.AMP_CHANNEL_NAME_MAX)))
+
+
+# --- what the compiler makes ----------------------------------------------------
+
+def test_channel_amps_compile_to_amps_with_their_names_ports_and_every_knob():
+    config = emit_rig(load_rig(FROZEN_TWO_AMPS))
+    assert "_amp" not in config
+    assert config["_amps"] == [
+        {"channel": "in1-amp", "plugin": "nam", "model": "amp/models/Neve 2.nam",
+         "parameters": {"Input Lvl": 2.0, "Output Lvl": -3.0, "Quality": 1.0},
+         "engine": "Carla-in1-amp", "client": "NAM-in1-amp", "osc_port": 22760},
+        {"channel": "in2-amp", "plugin": "nam", "model": "amp/models/Neve 1.nam",
+         "parameters": dict(amp.DEFAULTS),
+         "engine": "Carla-in2-amp", "client": "NAM-in2-amp", "osc_port": 22770},
+    ]
+
+
+def test_the_inputs_are_sonnys_layout_and_the_tuner_hears_input_1():
+    """In 0 input 1 through its NAM, in 1 input 1 dry, in 2 input 2 through
+    its NAM; the tuner at in 7 on input 1 (guitar-in, capture_AUX0 on the
+    frozen machine), as it always is (Sonny, 24 Dec)."""
+    config = emit_rig(load_rig(FROZEN_TWO_AMPS))
+    tracks = {t["name"]: t for t in config["tracks"]}
+    first = {name: tracks[name]["inputs"][0]["engine_channel"] for name in ("in1-amp", "in1-dry", "in2-amp")}
+    assert first == {"in1-amp": 0, "in1-dry": 1, "in2-amp": 2}
+    assert [i["engine_channel"] for i in tracks["tuner"]["inputs"]] == [7]
+    assert config["_wiring"]["tuner"]["source"] == "guitar-in"
+    assert tuner_channel(load_rig(FROZEN_TWO_AMPS)).name == "in1-amp"
+
+
+def test_the_tuner_is_on_input_1_even_when_only_input_2_has_an_amp():
+    document = rig_with(
+        swap=lambda r: (r["channels"][0].pop("amp"),),
+    )
+    rig = parse_rig(document)
+    assert tuner_channel(rig).input == "guitar-in"
+
+
+def test_a_rig_with_nothing_on_input_1_has_no_tuner_as_today():
+    document = rig_with(only2=lambda r: r.update(channels=[r["channels"][2]]))
+    rig = parse_rig(document)
+    assert tuner_channel(rig) is None
+    assert "tuner" not in {t["name"] for t in emit_rig(rig)["tracks"]}
+
+
+def test_sonnys_four_channel_layout_is_refused_for_its_outputs_alone_until_400():
+    with pytest.raises(RigFileError) as caught:
+        load_rig(FROZEN_FOUR_INPUTS)
+    assert len(caught.value.problems) == 1, caught.value.problems
+    assert "4 channels need 10 outputs" in caught.value.problems[0]
+
+
+def test_read_amps_gives_one_shape_for_both_forms():
+    shared = {"_amp": {"plugin": "nam", "model": "m.nam", "parameters": {"Input Lvl": 1.0}}}
+    assert amp.read_amps(shared) == [{"plugin": "nam", "model": "m.nam", "parameters": {"Input Lvl": 1.0},
+                                      "channel": None, "engine": "Carla", "client": "NAM", "osc_port": 22752}]
+    config = emit_rig(load_rig(FROZEN_TWO_AMPS))
+    assert amp.read_amps(config) == config["_amps"]
+    assert amp.read_amps({}) == []
+    assert amp.read_amps({**config, **shared}) == config["_amps"]
+
+
+def test_a_channel_amp_does_not_run_yet_and_says_so(tmp_path):
+    """Until the patchbay and the process group run channel amps, a start with
+    one is refused by name, not played dry in silence."""
+    config = tmp_path / "config.json"
+    import json
+
+    config.write_text(json.dumps(emit_rig(load_rig(FROZEN_TWO_AMPS))))
+    with pytest.raises(amp.AmpError, match=r"in1-amp, in2-amp.*does not run yet.*--no-amp"):
+        amp.prepare(config, tmp_path, tmp_path / "runtime")
+
+
+# --- converting between the two forms -------------------------------------------
+
+def _two_on_guitar():
+    """Two channels on guitar-in behind one shared amp, as six committed rigs
+    are: two-amps.yaml's two channels on input 1, with in1-amp's amp made the
+    rig's. Built here, since no frozen rig has that shape and no test reads
+    config/rigs/ for one."""
+    document = raw(FROZEN_TWO_AMPS)
+    document["channels"] = [c for c in document["channels"] if c["input"] == "guitar-in"]
+    document["amp"] = document["channels"][0].pop("amp")
+    parse_rig(document)  # a rig as it stands
+    return document
+
+
+def test_amp_per_channel_copies_the_shared_amp_and_its_knobs_to_each_channel_that_heard_it():
+    before = _two_on_guitar()
+    kept = copy.deepcopy(before)
+    after, notes = amp_per_channel(before)
+    assert before == kept  # pure
+    assert "amp" not in after
+    hearing = [c for c in after["channels"] if c["input"] == "guitar-in"]
+    assert len(hearing) == 2 and all(c["amp"] == before["amp"] for c in hearing)
+    assert any("2 amps where there was one" in n and "CPU" in n for n in notes), notes
+    compiled = emit_rig(parse_rig(after))
+    assert [a["model"] for a in compiled["_amps"]] == [before["amp"]["model"]] * 2
+    for entry in compiled["_amps"]:
+        for name, value in (before["amp"].get("parameters") or {}).items():
+            assert entry["parameters"][name] == pytest.approx(value)
+
+
+def test_shared_amp_takes_it_back_to_exactly_the_file_it_came_from():
+    before = _two_on_guitar()
+    there, _ = amp_per_channel(before)
+    back, notes = shared_amp(there)
+    assert back == before
+    assert notes == [f"the shared amp has {there['channels'][0]['name']}'s model and settings"]
+
+
+def test_shared_amp_keeps_the_first_channels_settings_and_says_whose_are_dropped():
+    there, _ = amp_per_channel(_two_on_guitar())
+    second = [c for c in there["channels"] if "amp" in c][1]
+    second["amp"] = {**second["amp"], "parameters": {"Input Lvl": 5.0}}
+    back, notes = shared_amp(there)
+    first = [c for c in there["channels"] if "amp" in c][0]
+    assert back["amp"] == first["amp"]
+    assert any(second["name"] in n and "not kept" in n for n in notes), notes
+
+
+def test_shared_amp_refuses_amps_on_two_inputs_and_keeps_a_dry_channel_dry():
+    """two-amps.yaml has amps on input 1 and input 2, which one shared NAM
+    can't take at once; with input 2's dry, in1-dry is written amp: none."""
+    with pytest.raises(RigFileError) as caught:
+        shared_amp(raw(FROZEN_TWO_AMPS))
+    assert any("on 'guitar-in' and 'vocal-in'" in p and "the shared amp would be on 'guitar-in'" in p
+               and "may not use the same shared amp" in p and "an amp per channel for a second amped input" in p
+               for p in caught.value.problems), caught.value.problems
+    document = raw(FROZEN_TWO_AMPS)
+    document["channels"][2].pop("amp")
+    back, notes = shared_amp(document)
+    by_name = {c["name"]: c for c in back["channels"]}
+    assert by_name["in1-dry"]["amp"] == "none" and "amp" not in by_name["in1-amp"]
+    assert any("in1-dry: amp: none" in n for n in notes), notes
+    assert emit_rig(parse_rig(back))["_amp_dry"] == ["in1-dry"]
+
+
+def test_amp_per_channel_refuses_with_nothing_to_convert():
+    with pytest.raises(RigFileError, match="no shared amp"):
+        amp_per_channel(raw(FROZEN_TWO_AMPS))
+    document = _two_on_guitar()
+    for channel in document["channels"]:
+        channel["input"] = "vocal-in"
+    with pytest.raises(RigFileError, match="no channel is on 'guitar-in'"):
+        amp_per_channel(document)
+
+
+def test_check_rig_names_both_forms_for_a_rig_built_without_parse():
+    rig = load_rig(FROZEN_TWO_AMPS)
+    import dataclasses
+
+    both = dataclasses.replace(rig, amp={"plugin": "nam", "model": "m.nam"})
+    assert any("never both" in p for p in check_rig(both))
+    assert rigfile.check_rig(rig) == []
+
+
+# --- amp: none, no amp on a channel in either form (Sonny, 24 Dec) -------------
+
+def _shared_with_one_dry():
+    """in1-amp and in1-dry both on input 1 behind one shared amp, in1-dry
+    opted out with amp: none; in2-amp on input 2, dry, as any channel off the
+    shared amp's input is."""
+    document = raw(FROZEN_TWO_AMPS)
+    document["amp"] = document["channels"][0].pop("amp")
+    document["channels"][2].pop("amp")
+    document["channels"][1]["amp"] = "none"
+    return document
+
+
+def test_amp_none_parses_as_no_amp_and_compiles_to_the_dry_list():
+    rig = parse_rig(_shared_with_one_dry())
+    by_name = {c.name: c for c in rig.channels}
+    assert by_name["in1-dry"].no_amp and by_name["in1-dry"].amp is None
+    assert not by_name["in1-amp"].no_amp
+    config = emit_rig(rig)
+    assert config["_amp_dry"] == ["in1-dry"]
+    assert config["_amp"] == rig.amp
+
+
+def _amp_patchbay_of(document, tmp_path):
+    """What amp.prepare wires for `document` on the frozen machine file."""
+    import json
+
+    from rig_fixtures import FROZEN_MACHINE
+
+    from sushi_rig.machine import MachineSpec
+    from sushi_rig.patchbay import parse_patchbay, patchbay_for
+    from sushi_rig.rigfile import compile_rig
+
+    rig = parse_rig(document)
+    config = emit_rig(rig)
+    model = tmp_path / rig.amp["model"]
+    model.parent.mkdir(parents=True)
+    model.write_text(json.dumps({"architecture": "WaveNet", "sample_rate": 48000,
+                                 "config": {"layers": [{"channels": 8}]}, "weights": [0.0] * 10}))
+    base = tmp_path / "rig.qpwgraph"
+    base.write_text(patchbay_for(compile_rig(rig)[0], MachineSpec.load(FROZEN_MACHINE), None)[0])
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    out = amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run", base=base,
+                      machine_file=FROZEN_MACHINE)
+    assert not out.get("warnings"), out.get("warnings")
+    inputs = {t["name"]: [f"sushi:audio_input_{i['engine_channel']}" for i in t["inputs"]]
+              for t in config["tracks"]}
+    return parse_patchbay(out["patchbay"].read_text()), inputs
+
+
+def test_a_channel_with_amp_none_takes_the_socket_dry_and_the_rest_stay_behind_the_nam(tmp_path):
+    links, inputs = _amp_patchbay_of(_shared_with_one_dry(), tmp_path)
+    socket = "Audient iD14:capture_AUX0"
+    feeding = {}
+    for link in links:
+        feeding.setdefault(link.in_port, set()).add(link.out_port)
+    for port in inputs["in1-dry"]:
+        assert feeding[port] == {socket}, (port, feeding.get(port))
+    for port in inputs["in1-amp"]:
+        assert feeding[port] == {amp.AMP_OUTPUT}, (port, feeding.get(port))
+    for port in inputs["tuner"]:
+        assert feeding[port] == {socket}
+    assert feeding[amp.AMP_INPUT] == {socket}
+    assert amp.AMP_OUTPUT not in {o for p in inputs["in1-dry"] + inputs["in2-amp"] for o in feeding[p]}
+
+
+def test_without_amp_none_every_channel_on_the_socket_is_behind_the_nam(tmp_path):
+    """The same rig with in1-dry's amp: none taken out: today's rule."""
+    document = _shared_with_one_dry()
+    document["channels"][1].pop("amp")
+    links, inputs = _amp_patchbay_of(document, tmp_path)
+    for port in inputs["in1-dry"] + inputs["in1-amp"]:
+        assert {link.out_port for link in links if link.in_port == port} == {amp.AMP_OUTPUT}
+    assert "_amp_dry" not in emit_rig(parse_rig(document))
+
+
+def test_amp_none_changes_nothing_compiled_on_a_rig_with_no_amp_or_off_the_shared_amps_input():
+    """Accepted, and ignored where it can say nothing: with no amp anywhere a
+    channel is dry already, and so is one off the shared amp's input."""
+    no_amp = raw(FROZEN_TWO_AMPS)
+    for channel in no_amp["channels"]:
+        channel.pop("amp", None)
+    marked = copy.deepcopy(no_amp)
+    for channel in marked["channels"]:
+        channel["amp"] = "none"
+    assert emit_rig(parse_rig(marked)) == emit_rig(parse_rig(no_amp))
+
+    shared = _shared_with_one_dry()
+    off_input = copy.deepcopy(shared)
+    off_input["channels"][2]["amp"] = "none"
+    assert emit_rig(parse_rig(off_input)) == emit_rig(parse_rig(shared))
+
+
+def test_amp_none_beside_channel_amps_is_a_dry_channel():
+    document = raw(FROZEN_TWO_AMPS)
+    plain = emit_rig(parse_rig(document))
+    document["channels"][1]["amp"] = "none"
+    assert emit_rig(parse_rig(document)) == plain
+    assert "_amp_dry" not in plain
+
+
+def test_a_shared_amp_no_channel_hears_is_refused():
+    document = _shared_with_one_dry()
+    document["channels"][0]["amp"] = "none"
+    said = problems_of(document)
+    assert len(said) == 1 and "heard by no channel" in said[0] and "in1-amp, in1-dry" in said[0], said
+
+
+@pytest.mark.parametrize("value", [None, False, "None", "off", ""])
+def test_anything_but_amp_none_or_a_mapping_is_refused_and_names_none(value):
+    document = _shared_with_one_dry()
+    document["channels"][1]["amp"] = value
+    said = problems_of(document)
+    assert any("or none for no amp on this channel" in p for p in said), said
+
+
+def test_conversions_keep_amp_none_dry_both_ways():
+    shared = _shared_with_one_dry()
+    there, _ = amp_per_channel(shared)
+    by_name = {c["name"]: c for c in there["channels"]}
+    assert by_name["in1-amp"]["amp"] == shared["amp"]
+    assert by_name["in1-dry"]["amp"] == "none"
+    assert "amp" not in by_name["in2-amp"]
+    assert [a["channel"] for a in emit_rig(parse_rig(there))["_amps"]] == ["in1-amp"]
+    back, _ = shared_amp(there)
+    assert back == shared
+
+
+@pytest.mark.parametrize("change", ["opt out", "an amp per channel"])
+def test_the_live_switch_does_not_change_what_an_amp_feeds_and_says_why(change):
+    """Which links go through which NAM is the patchbay's, loaded with the
+    rig, so a change to `_amp_dry` or `_amps` is a reload until part 4 of
+    #128 makes the switch handle it: never a live switch that leaves the
+    links as they were."""
+    from sushi_rig.rigfile import NeedsRestart, diff
+
+    shared = _shared_with_one_dry()
+    shared["channels"][1].pop("amp")
+    running = emit_rig(parse_rig(shared))
+    if change == "opt out":
+        shared["channels"][1]["amp"] = "none"
+        nxt = emit_rig(parse_rig(shared))
+    else:
+        nxt = emit_rig(parse_rig(amp_per_channel(shared)[0]))
+    plan = diff(running, nxt)
+    assert isinstance(plan, NeedsRestart)
+    said = " / ".join(f"{r.code}: {r.detail}" for r in plan.reasons)
+    assert ("'_amp_dry' differs" if change == "opt out" else "'_amps' differs") in said, said
+
+
+# --- the shared amp's input (Sonny, 24 Dec) ---------------------------------------
+
+def _shared_on_input_2():
+    """The shared amp on vocal-in (iD14 input 2 on the frozen machine), in
+    front of in2-amp; in1-amp and in1-dry on input 1, dry."""
+    document = raw(FROZEN_TWO_AMPS)
+    document["amp"] = {**document["channels"][0].pop("amp"), "input": "vocal-in"}
+    document["channels"][2].pop("amp")
+    return document
+
+
+def test_the_shared_amp_can_sit_on_another_input_and_the_tuner_stays_on_input_1(tmp_path):
+    document = _shared_on_input_2()
+    rig = parse_rig(document)
+    config = emit_rig(rig)
+    assert config["_amp"]["input"] == "vocal-in"
+    assert tuner_channel(rig).input == "guitar-in"
+    links, inputs = _amp_patchbay_of(document, tmp_path)
+    feeding = {}
+    for link in links:
+        feeding.setdefault(link.in_port, set()).add(link.out_port)
+    assert feeding[amp.AMP_INPUT] == {"Audient iD14:capture_AUX1"}
+    for port in inputs["in2-amp"]:
+        assert feeding[port] == {amp.AMP_OUTPUT}, (port, feeding.get(port))
+    for port in inputs["in1-amp"] + inputs["in1-dry"] + inputs["tuner"]:
+        assert feeding[port] == {"Audient iD14:capture_AUX0"}, (port, feeding.get(port))
+
+
+def test_amp_none_opts_out_of_the_shared_amp_on_its_own_input_only():
+    document = _shared_on_input_2()
+    document["channels"][1]["amp"] = "none"   # in1-dry, on input 1: the amp isn't there
+    assert "_amp_dry" not in emit_rig(parse_rig(document))
+    document["channels"].append({"name": "in2-dry", "input": "vocal-in", "width": "mono", "amp": "none",
+                                 "chain": [{"name": "in2_delay", "uri": "http://drobilla.net/plugins/mda/Delay"}]})
+    document["channels"].pop(1)
+    assert emit_rig(parse_rig(document))["_amp_dry"] == ["in2-dry"]
+    document["channels"][1]["amp"] = "none"
+    assert any("every channel on 'vocal-in'" in p for p in problems_of(document))
+
+
+@pytest.mark.parametrize("value", [None, "", 2, ["guitar-in", "vocal-in"]])
+def test_a_shared_amp_input_that_is_not_one_role_is_refused(value):
+    document = _shared_on_input_2()
+    document["amp"]["input"] = value
+    assert any("amp: input must name the one role" in p for p in problems_of(document))
+
+
+def test_conversions_carry_the_shared_amps_input_both_ways():
+    shared = _shared_on_input_2()
+    there, _ = amp_per_channel(shared)
+    by_name = {c["name"]: c for c in there["channels"]}
+    assert "input" not in by_name["in2-amp"]["amp"]
+    assert {k: v for k, v in shared["amp"].items() if k != "input"} == by_name["in2-amp"]["amp"]
+    assert "amp" not in by_name["in1-amp"] and "amp" not in by_name["in1-dry"]
+    back, notes = shared_amp(there)
+    assert back == shared
+    assert any("it sits on 'vocal-in'" in n for n in notes), notes
+
+
+def test_a_save_and_a_take_keep_the_shared_amps_input():
+    """`write_amp` rewrites the amp from the listener's model and values; the
+    role is the rig's, and stays."""
+    config = emit_rig(parse_rig(_shared_on_input_2()))
+    out = amp.write_amp(copy.deepcopy(config), "amp/models/Other.nam", {"Input Lvl": 1.0})
+    assert out["_amp"]["input"] == "vocal-in" and out["_amp"]["model"] == "amp/models/Other.nam"
+    assert "input" not in amp.write_amp({}, "m.nam", {})["_amp"]
+
+
+# --- synth channels (#286) ---------------------------------------------------------
+
+@pytest.mark.parametrize("value", [{"model": "amp/models/Neve 1.nam"}, "none"])
+def test_a_synth_channel_takes_no_amp(value):
+    from rig_fixtures import FROZEN_SYNTH_RIG
+
+    document = raw(FROZEN_SYNTH_RIG)
+    synth = next(c for c in document["channels"] if c.get("input") == "midi")
+    synth["amp"] = value
+    said = problems_of(document)
+    assert len(said) == 1, said
+    assert f"channel {synth['name']!r}" in said[0] and "an amp: only on an audio channel" in said[0]
+
+
+def test_the_shared_amp_cannot_sit_on_midi():
+    document = _shared_on_input_2()
+    document["amp"]["input"] = "midi"
+    assert any("amp: input must be an audio role" in p for p in problems_of(document))
