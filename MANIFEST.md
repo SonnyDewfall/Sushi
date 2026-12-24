@@ -1,5 +1,10 @@
 # Work manifest
 
+> **Frozen on 2026-12-24.** New entries go in [changes/](changes/), a file
+> per change, so that two pull requests never write to the same file; `sushi-rig
+> changes` prints them newest first. This file is the record up to then,
+> oldest first, and is not written to again.
+
 What is being worked on, why, and what's been learned along the way. The live
 backlog of what's left to do now lives in
 [GitHub Issues](https://github.com/SonnyDewfall/Sushi/issues) — this file is
@@ -12756,21 +12761,6 @@ contradict is refused; a role edit patches; labels refuse control
 characters; config/rigs/ is read only when a role is taken away or
 rewired. The busy refusal and two saves at once are tested. Not tried on
 the rig.
-*(2026-12-24)*
-
-**The machine file's Save: four small mends from #418's review (#408).**
-*Before:* a rig that already failed to come up on this machine (a plugin
-missing, a device it lacks) blocked every rewire of a role it named; a kind
-saved offline, or with its ports unplugged, was a plain 200; a pw-dump ran
-for any edit that gave `ports` or `kind`, changed or not; and a role named
-as a mapping's key in a rig file was not seen. *Now:* only a rig the edit
-stops coming up is refused, and one already broken is a warning only when
-the edit adds no reason to its failure (after its review: an edit that
-broke such a rig on a second role was saved with the warning; it is now
-refused, naming the new reason); an unchecked kind is saved with a warning
-that says so; the graph is read only for a role with a kind whose kind or
-ports change, and outside the Save's lock, a stale hash refused before it;
-and a mapping's key counts as naming a role. Not tried on the rig.
 *(2026-12-24)*
 
 **CI plays the amp end to end (#212).** *Before:* CI's image had no Carla
