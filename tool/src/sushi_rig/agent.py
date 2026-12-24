@@ -8021,11 +8021,12 @@ class Agent:
         warnings were kept" asks (`_run_warnings`). Never raises.
 
         The look reads the `pw-dump` the supervisor's looks share
-        (`patchbay.SHARED`, up to `amp_live.WIRING_EVERY` old); a `fresh`
-        one, which a restart may be decided on, has it read afresh."""
+        (`patchbay.SHARED`, up to `amp_live.WIRING_EVERY` old), and the
+        `pw-link -l` (`patchbay.SHARED_LINKS`); a `fresh` one, which a
+        restart may be decided on, has both read afresh."""
         began = self.clock()
         if fresh:
-            patchbay_module.SHARED.forget()
+            patchbay_module.forget_shared()
         try:
             said = await asyncio.to_thread(self.carla.links)
         except Exception as exc:  # noqa: BLE001 -- a look that fails is "cannot tell", said

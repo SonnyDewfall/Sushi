@@ -158,6 +158,7 @@ def wait_for_links(
     wanted: list,
     read_names: Callable[[], dict[str, list[str]]],
     settle: float = PATCHBAY_SETTLE,
+    listing: Callable[[], Any] | None = None,
 ) -> list[tuple[str, str]]:
     """The patchbay's links still unmade once qpwgraph has had `settle`
     seconds to make them, returning the moment every link is there.
@@ -168,10 +169,14 @@ def wait_for_links(
     would report its links unmade for ever. Raises `GraphUnreadable` when
     `pw-link` fails, and lets `OSError` and `TimeoutExpired` out, so the
     caller can tell an unwired rig from a question it failed to ask.
+
+    `listing` is what runs `pw-link -l` (as `subprocess.run` answers);
+    the supervisor's one look with no settle passes the shared one
+    (`patchbay.SHARED_LINKS`).
     """
     deadline = time.monotonic() + settle
     while True:
-        result = subprocess.run(
+        result = listing() if listing is not None else subprocess.run(
             ["pw-link", "-l"], capture_output=True, text=True, check=False,
             timeout=PATCHBAY_TIMEOUT,
         )

@@ -12538,3 +12538,16 @@ up and the desk open in one browser tab: the agent's pid is
 30` (or `top -b -d 1 -n 30 -p <pid>` where sysstat is not installed) and the
 average of its %CPU column; `ps`'s %CPU is the average since the agent
 started, not now. *(2026-12-24)*
+
+**One `pw-link -l` for the two looks at links.** The supervisor's look at
+the patchbay's links and the agent's at the amp's wiring each ran a `pw-link
+-l` of their own every 10 s, about 0.2 a second between them. They share one
+now (`patchbay.SHARED_LINKS`), by the rules the shared `pw-dump` follows: the
+latest if it is under the look's interval old and not the one that look had
+last, a listing that exited non-zero is not handed on (each look says it in
+its own words, as before), and the amp's look a restart is decided on lists
+afresh, as it reads the dump afresh. About 0.1 a second, counted in the
+tests, not on the rig. What waits for links to be made and the dry links'
+recheck list their own. A look's dump and listing may now be from moments
+up to a look's interval apart, where they were taken together; a link
+reported missing is still looked at again before it is said. *(2026-12-24)*

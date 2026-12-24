@@ -216,11 +216,14 @@ def _links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
     """`World.links_look`'s default: `rig.patchbay_links_now`, through this
     module's name so that the tests' conftest can stand in for this
     machine's PipeWire in every supervisor at once. On the dump the looks
-    share (`patchbay.SHARED`), at most a look's interval old."""
-    from .patchbay import shared_pw_dump
+    share (`patchbay.SHARED`), and the `pw-link -l` the links' looks share
+    (`patchbay.SHARED_LINKS`), each at most a look's interval old."""
+    from .patchbay import shared_pw_dump, shared_pw_links
+    from .qpwgraph import PATCHBAY_TIMEOUT
 
-    return rig_module.patchbay_links_now(patchbay, running,
-                                         dump=lambda: shared_pw_dump("links", LINKS_EVERY))
+    return rig_module.patchbay_links_now(
+        patchbay, running, dump=lambda: shared_pw_dump("links", LINKS_EVERY),
+        listing=lambda: shared_pw_links("links", LINKS_EVERY, PATCHBAY_TIMEOUT))
 
 
 def _graph_now() -> str | None:
