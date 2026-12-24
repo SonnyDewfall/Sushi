@@ -1126,3 +1126,58 @@ def test_nothing_moves_through_stop_armed_save_lit_no_rig_a_refused_start_and_pl
         hold = assert_holds(p, PLATE, states)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
         page.close()
+
+
+def test_stop_and_the_rigs_switch_wait_while_this_pages_undo_runs_and_send_nothing(browser, monkeypatch):
+    """#393: while this page's Undo is in flight the agent refuses a
+    lifecycle command (409 `busy`), so the Rig plate's Stop and the Rigs
+    tab's Switch wait as they do for another page's command: held, why in
+    their titles, a press sending nothing and arming nothing. /health is
+    held as it was before the Undo (the page between two polls). Once the
+    Undo has answered, both are live again."""
+    from test_ui_desk_back import undo_held, undoable_setlist_step
+    from test_ui_desk_left import setlist_served
+    from test_ui_desk_library import key as lib_key
+    from test_ui_desk_library import open_tab
+    from test_ui_desk_left import left_page
+    from test_ui_song_band import freeze_health
+
+    s = setlist_served()
+    try:
+        undoable_setlist_step(s)
+        running = s.save.state["config_name"]
+        status, answer = agent_client.ask(s.url, "GET", "/rigs")
+        other = next(r for r in answer["rigs"] if r != running)
+        page = left_page(browser, s, unlocked=True)
+        p = page.page
+        stop = power(p)
+        expect(stop).to_have_text("Stop")
+        open_tab(p, "rig", "rigs")
+        switch = lib_key(p, f"r:go:{other}")
+        for k in (stop, switch):
+            expect(k).not_to_have_attribute("aria-disabled", "true")
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Undo songs of probe")
+        sent = posts(p, "/rig/")
+        frozen = freeze_health(p)
+        with undo_held(monkeypatch) as (written, release):
+            undo.click()
+            assert written.wait(10), "the Undo never wrote the setlist back"
+            status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": other})
+            assert status == 409 and answer.get("code") == "busy", (status, answer)
+            for k in (stop, switch):
+                expect(k).to_have_attribute("aria-disabled", "true")
+                expect(k).to_have_attribute("title", re.compile(r"(Undoing|undo is running): wait for it to finish\.$"))
+                press_held(p, k)
+            settled(p)
+            assert sent == [], sent
+            expect(stop).to_have_text("Stop")
+            release.set()
+            expect(undo).not_to_have_attribute("title", "Undoing…")
+            for k in (stop, switch):
+                expect(k).not_to_have_attribute("aria-disabled", "true")
+        p.unroute(frozen)
+        assert s.save.state["config_name"] == running
+        page.close()
+    finally:
+        s.close()

@@ -13362,6 +13362,19 @@ nothing meanwhile either. Once the Undo has answered, one press works. The
 test holds the agent, under its lock, after the Undo has written the file
 back, checks that the agent refuses an edit then, presses Create, and finds
 nothing sent and no "Not created"; released, one press makes the setlist. It
-fails without the change. Left: the desk's other keys that the agent
-refuses while an Undo runs (the Song plate's Next and Back, a rig's Start)
-do not wait for it. **Not run** on the rig. *(2026-12-24)*
+fails without the change. *After review.* The rest of the desk's keys
+that the agent refuses while an Undo runs wait for it too: those that
+already wait for another page's command, read from /health's `busy`, now
+read this page's Undo in flight as `busy: "undo"` (`undoBusyHealth`),
+whether or not a poll has seen it. They are the Song plate's Next and Back,
+the Rig plate's Start or Stop and Save, the Rigs tab's Start and Switch,
+Save as and New rig, Record, Mute all, a plugin's Add, a channel's Reload
+and Messages' Restart. The rest of the page reads /health as heard. A busy
+`undo` is said "Undoing" (`busyWord`). Two more tests hold the agent as
+the first does, with the page's /health held as it was before the Undo (a
+page between two polls): Next and Back, then Stop and the Rigs tab's
+Switch, are held with why in their titles, a press sends nothing, and the
+agent refuses the same command meanwhile; both fail without the change.
+Left: knobs, faders and bypasses, which the agent also refuses while a
+setlist or file Undo holds it, are not held, as they are not for another
+page's command. **Not run** on the rig. *(2026-12-24)*

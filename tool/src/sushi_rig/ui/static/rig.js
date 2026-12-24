@@ -5477,9 +5477,15 @@ const CHILD_QUIET = { "group holder": "Group holder exited", vistap: "Visualiser
 
 // What the agent is busy with, in a word, for the Rig plate and the lamps:
 // never the agent's own name for it ("switch is running").
+// The agent's `busy` on /health, or null: none heard.
+export function agentBusy(health) {
+  return health && health.ok ? (health.body.agent || {}).busy || null : null;
+}
+
 export function busyWord(busy) {
   if (!busy) return null;
-  const words = { up: "Starting", down: "Stopping", restart: "Restarting", switch: "Switching", amp_model: "Amp loading" };
+  const words = { up: "Starting", down: "Stopping", restart: "Restarting", switch: "Switching", amp_model: "Amp loading",
+    undo: "Undoing" };
   return words[busy] || "Busy";
 }
 

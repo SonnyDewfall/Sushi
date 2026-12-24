@@ -1745,6 +1745,17 @@ function undoPressStops(shown, held) {
   return null;
 }
 
+// /health as the keys that wait for a busy agent read it (#393): while
+// this page's Undo is in flight the agent is busy with it until it
+// answers, and refuses what they send (409 `busy`), whether or not the
+// last poll saw it. So it is said as `busy: "undo"`, as another page's
+// command is; the rest of /health is as heard. `health` defaults to the
+// last /health.
+function undoBusyHealth(health = state.health) {
+  if (!state.undo.pending || !health || !health.ok || (health.body.agent || {}).busy) return health;
+  return { ...health, body: { ...health.body, agent: { ...(health.body.agent || {}), busy: "undo" } } };
+}
+
 // The one Undo (#209): POST /undo, and what it said beside the button for
 // R.NOTICE_MS. Whatever it put back may be a rig file, the bin or the
 // pedals, so everything they show is read again.
@@ -2542,7 +2553,7 @@ async function addPlugin(drawer, entry, refuse, sent, { changed = null } = {}) {
   const model = R.rackModel(live, state.plugins, state.profiles);
   const track = model.tracks.find((t) => t.name === drawer.track) || null;
   const slot = track ? R.addSlots(track).find((x) => x.key === drawer.slot.key) || drawer.slot : drawer.slot;
-  const blocked = R.addBlocked({ health: state.health, track, slot, locked: state.locked });
+  const blocked = R.addBlocked({ health: undoBusyHealth(), track, slot, locked: state.locked });
   if (blocked) return refuse(blocked);
   if (!R.libraryEntry(entry).addable) return refuse(`${entry.name} cannot be added: ${R.libraryEntry(entry).why}`);
   const key = `${drawer.track}\u0000${slot.key}`;
@@ -3533,7 +3544,7 @@ function rigFileResult(result, dismiss) {
 
 function newRigView() {
   const nr = state.newRig;
-  return R.newRigView(nr, state.roles, state.rigs, state.health, nr.pending);
+  return R.newRigView(nr, state.roles, state.rigs, undoBusyHealth(), nr.pending);
 }
 
 // On the desk (`desk`, the panel's Rigs tab), the same form: the width's
@@ -4210,12 +4221,12 @@ function deskLeftPlates(regions) {
 }
 
 function deskSongView() {
-  return R.deskSong(state.health, { control: R.nextControl(pedalBoard()), locked: state.locked,
+  return R.deskSong(undoBusyHealth(), { control: R.nextControl(pedalBoard()), locked: state.locked,
     pending: !!state.setlistUi.pending || !!state.pending, start: R.deskStartRig(state.health, lastRig, state.rigs).name });
 }
 
 function deskRecordView() {
-  return R.deskRecord(state.health, R.readsLive(state.health) ? state.record : null,
+  return R.deskRecord(undoBusyHealth(), R.readsLive(state.health) ? state.record : null,
     { pending: state.recordPending, locked: state.locked });
 }
 
@@ -7017,7 +7028,7 @@ function deskChannelDraw(regions, name) {
     loadResult: lu.result && lu.result.rig === view.rig ? lu.result : null,
     removeResult: ru.result && ru.result.rig === view.rig ? ru.result : null, midi: midiControls(),
     lifecycle: state.pending });
-  const agentBusy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
+  const agentBusy = R.agentBusy(undoBusyHealth());
   keys.reload = R.deskReloadKey(name, { locked: state.locked, rig: view.rig || null, look: state.reloadUi.look,
     pending: !!state.reloadUi.pending, arm: state.deskArm,
     busy: agentBusy ? R.busyWord(agentBusy) : state.pending || state.wiring.pending ? "Another change" : null });
@@ -7641,7 +7652,7 @@ function deskRigsDraw(lib, views) {
   const r = lib.rigs;
   const key = lib.key;
   const dl = state.deskLib;
-  const list = R.deskRigRows(state.health, state.rigs, { byRig: state.rigChannels, locked: state.locked, pending: state.pending,
+  const list = R.deskRigRows(undoBusyHealth(), state.rigs, { byRig: state.rigChannels, locked: state.locked, pending: state.pending,
     arm: state.deskArm, deleting: state.bin.pending });
   // Rebuilt only when the rigs listed change; their words drawn in place, so
   // no key is rebuilt under a finger as each rig's channels are read.
@@ -7670,7 +7681,7 @@ function deskRigsDraw(lib, views) {
   // rig: the New rig screen's own form, in the panel, while it is open in
   // Edit (Play holds making a rig, and the form with it).
   const formOpen = dl.rigOpen === "new" && !state.locked;
-  const save = R.saveView(state.health, null, state.saving, state.log, clock);
+  const save = R.saveView(undoBusyHealth(), null, state.saving, state.log, clock);
   const file = R.deskRigFile(save, { locked: state.locked, name: dl.saveAs, newOpen: formOpen });
   views.set("r:newrig", { view: file.newRig, run: () => {
     dl.rigOpen = formOpen ? null : "new";
@@ -7860,7 +7871,7 @@ function deskPluginsDraw(lib, views, track) {
   places.choices.length ? places.choices.map((c) => h("option", { value: c.value, selected: c.value === places.value,
     disabled: !!c.gone, title: c.gone ? places.gone.title : null }, c.label))
     : h("option", { value: "" }, "No chain")));
-  const blocked = run.changed || R.addBlocked({ health: state.health, track, slot: places.slot, locked: false });
+  const blocked = run.changed || R.addBlocked({ health: undoBusyHealth(), track, slot: places.slot, locked: false });
   const gone = blocked ? null : places.gone;
   // Said in the tab's own line while it stands, as "Rig changed" is, and by
   // Add's title and a press of it (on the message line and in Messages).
@@ -8045,7 +8056,7 @@ function deskMessagesDraw(regions, items) {
       h("span", { class: "desk-msg-words" }, h("strong", {}, r.title), r.text ? h("span", { class: "desk-msg-whole" }, r.text) : null),
       lib.key(`m:dis:${r.key}`, "desk-lib-mid")))));
   for (const r of pv.rows) views.set(`m:dis:${r.key}`, { view: r.dismiss, run: () => dismissKeys([r.key], r.from) });
-  const agentBusy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
+  const agentBusy = R.agentBusy(undoBusyHealth());
   const busy = state.pending ? R.busyWord({ start: "up", stop: "down" }[state.pending.op] || state.pending.op)
     : agentBusy ? R.busyWord(agentBusy) : null;
   const rows = R.deskMessageRows(items, state.activity.history, { locked: state.locked, arm: state.deskArm, busy });
@@ -8197,12 +8208,12 @@ async function deskAddPlugin(entry, track, slot) {
 // with none kept, it opens the Rigs tab to choose one.
 
 function deskPowerView() {
-  return R.deskPowerKey(state.health, { last: lastRig, rigs: state.rigs, pending: state.pending, arm: state.deskArm,
+  return R.deskPowerKey(undoBusyHealth(), { last: lastRig, rigs: state.rigs, pending: state.pending, arm: state.deskArm,
     locked: state.locked });
 }
 
 function deskSaveView(unsaved = null) {
-  return R.deskSaveKey(state.health, { unsaved, saving: state.saving, log: state.log, locked: state.locked,
+  return R.deskSaveKey(undoBusyHealth(), { unsaved, saving: state.saving, log: state.log, locked: state.locked,
     pending: state.pending, fmt: clock });
 }
 
@@ -8403,7 +8414,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   regions.loadWell.title = load.title;
   deskVisKeyDraw(regions.visKey, R.deskVisualiserKey(state.visualiser, stacked));
 
-  const mute = R.muteView(health, live, state.heard);
+  const mute = R.muteView(undoBusyHealth(health), live, state.heard);
   const ui = state.muteUi;
   regions.mute.disabled = ui.pending || !mute.can;
   regions.mute.setAttribute("aria-pressed", String(mute.muted));
