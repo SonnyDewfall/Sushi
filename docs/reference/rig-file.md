@@ -248,7 +248,7 @@ channels:
     device: pickup
     midi_channels: [4, 5]        # the other two strings, on a pickup in mono mode
     chain:
-      - {name: octave_down, uid: sushi.testing.transposer, type: internal, parameters: {transpose: 0.375}}
+      - {name: octave_down, uid: sushi.testing.transposer, type: internal, parameters: {transpose: 0.25}}   # -12 semitones
       - {name: bass_synth, uri: "http://drobilla.net/plugins/mda/DX10"}
 ```
 

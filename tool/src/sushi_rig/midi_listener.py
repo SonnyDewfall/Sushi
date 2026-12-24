@@ -1149,6 +1149,11 @@ class Plan:
     # The rig file could not be read to say which pedal its map of sweeps
     # needs: said in /health (`agent.midi.rig_problem`), not swallowed.
     rig_problem: str | None = None
+    # What the running rig needs that the plan cannot serve, a sentence each:
+    # an instrument its synth channels play from that the machine file no
+    # longer describes (#286's review). A fault, as a missing pedal is
+    # (`agent.midi.problem`), while every feed the plan does have is served.
+    faults: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.running:
@@ -1312,21 +1317,31 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
     # rig's map is written for is, so one not plugged in is said and the rig
     # plays on. Nothing of what it sends is the agent's: no bindings, no
     # Program Change rig switching, and no CC of Sushi's mappings, which are
-    # on the pedal's input.
+    # on the pedal's input. One the plan cannot serve (the machine file
+    # edited since `up`, #286's review) is a fault of its own, and takes
+    # nothing else with it: the pedal keeps its link and its bindings.
     instruments = meta.get(MIDI_INSTRUMENTS) if isinstance(meta, dict) else None
     played: list[Feed] = []
+    faults: list[str] = []
     for device, sushi_input in sorted((instruments or {}).items(), key=lambda item: str(item[1])):
         if not isinstance(device, str) or type(sushi_input) is not int:
-            raise MidiError(f"{name}'s compiled config names its instruments wrongly: {instruments!r}")
+            faults.append(f"{name}'s compiled config names its instruments wrongly, so none is played: "
+                          f"{instruments!r}")
+            break
         if not machine_file.is_file():
-            raise MidiError(f"{name} plays synth channels from {device!r}, and there is no {machine_file.name} "
-                            "to say which port it is on")
+            faults.append(f"{name} plays synth channels from {device!r}, and there is no {machine_file.name} "
+                          "to say which port it is on, so they are silent")
+            continue
         try:
             instrument = load_machine().instrument_for(device)
         except MachineError as exc:
-            raise MidiError(str(exc)) from exc
+            faults.append(f"{name} plays synth channels from {device!r}, which is not linked, so they are "
+                          f"silent: {exc}")
+            continue
         played.append(Feed(device, instrument["port"], Bindings(), True, sushi_port=sushi_input))
     if not feeds and not played:
+        if faults:
+            raise MidiError("; ".join(faults))
         return Off(f"{name} has no MIDI bindings for the agent" + (f"; {rig_problem}" if rig_problem else ""))
     programs_port = next((e.get("port") for e in raw or [] if isinstance(e, dict) and "programs" in e), None)
     own_port = next((m.get("port") for m in mappings if type(m.get("port")) is int), programs_port)
@@ -1346,7 +1361,8 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
                     for m in mappings if type(m.get("cc_number")) is int) if sushi_port is not None else ()
         out.append(Feed(c, port, b, c == required, *heard, sushi_port=sushi_port, link_reason=reason,
                         sushi_ccs=ccs, sweeps=_sweeps_of(by_controller.get(c))))
-    return Plan(rig_name, feeds=tuple(out + played), running=rig_name or name, rig_problem=rig_problem)
+    return Plan(rig_name, feeds=tuple(out + played), running=rig_name or name, rig_problem=rig_problem,
+                faults=tuple(faults))
 
 
 def _clash(controller: str, heard: tuple[tuple[tuple[str, str, int], ...], int | None],

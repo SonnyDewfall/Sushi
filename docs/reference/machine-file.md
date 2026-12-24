@@ -142,11 +142,22 @@ one with a placeholder. On the day:
    aseqdump -l
    ```
 
-   Its line gives the client and port names, for example
-   `24:0  <Client name>  <Port name>`. Write them as `"<Client name>:<Port name>"`.
-   `aseqdump -p "<Client name>:<Port name>"` then prints what it sends as
-   the strings are played: a note's line names its channel, which says
-   whether it is in mono mode (a channel per string) and which channels.
+   Each line is a port: its number in the first column, `client:port`
+   (`24:0`, say), then the client's name, then the port's. The machine file
+   takes the two names, written `"<Client name>:<Port name>"`. To watch it,
+   give `aseqdump` the numbers from the first column, not the names:
+
+   ```sh
+   aseqdump -p 24:0   # the first column of the pickup's line
+   ```
+
+   (`-p` reads the part after the `:` as a port number, so a name there
+   works only by luck, and a client name with a `:` or `.` in it not at
+   all.) It
+   prints what the pickup sends as the strings are played: a note's line
+   names its channel, which says whether it is in mono mode (a channel per
+   string) and which channels. The numbers can change when it is plugged
+   in again; the names do not, which is why the machine file has the names.
 2. Add to the machine's file, under `controllers:`, with the name and the
    channels just read (Sonny's file; nothing does this for him):
 
@@ -161,9 +172,17 @@ one with a placeholder. On the day:
    or, in poly mode, `mode: poly` and `channel: <ch>` in place of
    `strings`.
 3. Run `sushi-rig machine check` and `sushi-rig doctor`.
-4. A rig with a synth channel on `device: pickup` then plays from it
-   ([the rig file](rig-file.md#synth-channels-286)); what to listen for the
-   first time is in [MIDI](midi.md#open-until-the-pickup-is-here).
+4. Make a rig with a synth channel. None of the committed rigs has one, so
+   this is a new rig file in `config/rigs/` (Sonny's; nothing adds one for
+   him). The frozen example, `tool/tests/fixtures/synth/pad-and-bass.yaml`,
+   can be copied as a start: give it a new `name:` and file name, check that
+   its roles (`guitar-in`, `monitor-out`) are the machine file's and that
+   its `midi:` map suits the FBV as it is set up, and set each synth
+   channel's `midi_channels` to the channels step 1 showed (or take them out
+   to hear every string). The page cannot add a synth channel yet
+   ([the rig file](rig-file.md#synth-channels-286)).
+5. Bring that rig up. What to listen for the first time is in
+   [MIDI](midi.md#open-until-the-pickup-is-here).
 
 ## The recorder (#225)
 

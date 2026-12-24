@@ -913,7 +913,10 @@ pedal (`link_once`).
 is failed, the pickup's feed `waiting`, and the page says it is not
 connected. The rig is not taken down and its other channels play. Plugged in,
 it is picked up and linked, with no restart. A rig that does not play from
-it does not open it.
+it does not open it. A machine file edited after `up` so that it no longer
+describes the instrument is a fault too (`agent.midi.faults`, and in
+`problem`): its synth channels are silent, and the pedal keeps its feed,
+its link and its bindings.
 
 **Run offline (2026-12-24), with Sushi 1.3.0's release AppImage** (Git commit
 08f24e9) in a container, with mda's plugins from Ubuntu 24.04's `mda-lv2`:

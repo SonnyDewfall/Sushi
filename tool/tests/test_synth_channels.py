@@ -194,6 +194,17 @@ def test_a_split_by_midi_channel_connects_each_channel_to_its_own_track():
     assert config["_meta"]["midi_instruments"] == {"pickup": 1}
 
 
+def test_the_example_bass_is_transposed_an_octave_down():
+    """Sushi's transposer runs from -24 to +24 semitones, and a config's
+    value is normalised linearly over that (Sushi 1.3.0's
+    src/plugins/transposer_plugin.cpp:39-46, src/library/plugin_parameters.h:143-149):
+    an octave down is 0.25, where 0.375 (the fixture's first value) was a
+    tritone."""
+    (state,) = [e for e in compiled()["initial_state"] if e["processor"] == "octave_down"]
+    low, high = -24.0, 24.0
+    assert low + state["parameters"]["transpose"] * (high - low) == -12.0
+
+
 def test_the_pedals_mappings_stay_on_the_pedals_input_and_nothing_of_the_pickup_is_there():
     """Sushi looks a CC up by the input it came in on (midi_dispatcher.cpp:628),
     so the pickup's CC 7 on input 1 cannot move the pad's volume, which the
@@ -378,3 +389,5 @@ def test_sushi_loads_the_synth_rig_and_its_pad_plays_a_note(tmp_path):
     refused = subprocess.run(argv + ["-L", str(tmp_path / "wrong.log")], cwd=ROOT, env=sushi_env(ROOT),
                              capture_output=True, text=True, timeout=120)
     assert refused.returncode != 0, "Sushi refuses a connection on an input it did not open"
+    assert "Invalid port" in (tmp_path / "wrong.log").read_text(), \
+        "refused for the port (json_configurator.cpp:330, INVALID_MIDI_PORT), not for anything else"

@@ -352,7 +352,7 @@ CHECKSUMS = {
     # Written for the synth channels (#286, 2026-12-24), not frozen from
     # config/ or machines/: a machine with a placeholder pickup, and a rig.
     "synth/machine.yaml": "794bca9bfce5f31fe81cec0744be57d7d3c7bac491c4a1bb8a69b02f445a034c",
-    "synth/pad-and-bass.yaml": "1f9ec55ad7b04efb187a6503121637eddd7fc8ef991519bc53b17bc01724bbd2",
+    "synth/pad-and-bass.yaml": "6e0b9116c870c4dd6e1b66366f07b0896671315cb3fd7bbcc53e82973c24071c",
 }
 
 

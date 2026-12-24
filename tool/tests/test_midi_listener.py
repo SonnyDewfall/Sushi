@@ -2053,11 +2053,38 @@ def test_a_synth_rigs_instrument_is_a_required_feed_linked_to_its_own_sushi_inpu
     assert feeds["fbv"].sushi_port is None, "the FBV steps rigs here, and this rig maps nothing of it"
 
 
-def test_a_synth_rig_on_a_machine_whose_file_lacks_its_instrument_says_so(tmp_path):
+def test_an_instrument_the_machine_file_no_longer_describes_is_a_fault_and_the_pedal_plays_on(tmp_path):
+    """#286's review: the machine file edited after `up` to lose the pickup
+    must not take the pedal down. The pickup's feed is left out and said as
+    a fault; the FBV, which the rig's map is on, keeps its feed, its link to
+    Sushi's input 0 and its bindings."""
+    rig = RIG.replace("controller: mpd218", "controller: fbv").replace("  programs: rigs\n", "").replace(
+        "{control: pad1, bypass: lead/drive}", "{control: pedal, parameter: lead/drive/Drive}")
+    described = rig_files(tmp_path, bindings_=False, machine=FBV_MACHINE, rig=rig)
+    config = {"tracks": [], "_meta": {"midi_controller": "fbv", "midi_instruments": {"pickup": 1}},
+              "midi": {"cc_mappings": [{"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "drive",
+                                        "parameter_name": "Drive", "min_range": 0.0, "max_range": 1.0,
+                                        "mode": "absolute"}]}}
+    Path(described["config"]).write_text(json.dumps(config))
+    plan = plan_for(described, tmp_path)
+    (fbv,) = plan.feeds
+    assert (fbv.controller, fbv.required, fbv.sushi_port, fbv.sushi_ccs) == ("fbv", True, 0, ((7, 0),))
+    assert {b.control for b in fbv.bindings.controls} == {"c", "d"}, "its jobs, as on any rig"
+    (fault,) = plan.faults
+    assert "'pickup'" in fault and "silent" in fault and "does not describe" in fault, fault
+    # A compiled config that names its instruments wrongly: the same.
+    config["_meta"]["midi_instruments"] = {"pickup": "1"}
+    Path(described["config"]).write_text(json.dumps(config))
+    plan = plan_for(described, tmp_path)
+    assert [f.controller for f in plan.feeds] == ["fbv"] and "wrongly" in plan.faults[0]
+
+
+def test_an_instrument_that_cannot_be_served_with_nothing_else_to_serve_fails_the_plan(tmp_path):
+    """No pedal to keep: the plan has nothing to listen to, and says why
+    rather than turning MIDI off as if the rig needed none."""
+    described = synth_files(tmp_path, {"pickup": 1}, machine=MACHINE)
     with pytest.raises(ml.MidiError, match="'pickup'.*does not describe"):
-        plan_for(synth_files(tmp_path, {"pickup": 1}, machine=FBV_MACHINE), tmp_path)
-    with pytest.raises(ml.MidiError, match="names its instruments wrongly"):
-        plan_for(synth_files(tmp_path / "b", {"pickup": "1"}), tmp_path / "b")
+        plan_for(described, tmp_path)
 
 
 def test_up_with_no_agent_links_the_pickup_to_sushis_second_input(tmp_path, monkeypatch):

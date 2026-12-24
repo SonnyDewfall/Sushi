@@ -1,5 +1,5 @@
 # A small synth rig, for the synth channels' tests (#286): the dry guitar,
-# a pad on four strings and a bass, transposed down by Sushi's own MIDI
+# a pad on four strings and a bass, an octave down by Sushi's own MIDI
 # effect, on the other two, split by MIDI channel from a pickup in mono mode
 # (a MIDI channel per string; which string is which is the pickup's, unknown
 # until it arrives). Test data: frozen, and pinned by test_rig_fixtures.py's
@@ -28,7 +28,7 @@ channels:
       - name: octave_down
         uid: sushi.testing.transposer
         type: internal
-        parameters: {transpose: 0.375}   # Sushi's normalised 0 to 1; 0.5 is none
+        parameters: {transpose: 0.25}   # normalised over -24 to +24 semitones: -12, an octave down
       - {name: bass_synth, uri: "http://drobilla.net/plugins/mda/DX10"}
 master:
   output: monitor-out

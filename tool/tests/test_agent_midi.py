@@ -2181,3 +2181,30 @@ def test_a_synth_rigs_pickup_unplugged_is_a_fault_and_the_rig_plays_on(tmp_path)
         assert fake.writes() == [] and runner.calls == [], (fake.writes(), runner.calls)
 
     served(agent, test)
+
+
+def test_a_lost_instrument_is_a_fault_and_the_pedal_still_listens(tmp_path):
+    """#286's review: the machine file loses the pickup while a synth rig
+    runs. The agent's MIDI is failed with the pickup named, and the FBV is
+    still opened, still listening, and its C still steps the rig."""
+    described = pedal_files(tmp_path)
+    Path(described["config"]).write_text(json.dumps({"tracks": [], "_meta": {"midi_instruments": {"pickup": 1}}}))
+    world = PickupWorld()
+    agent, fake, _, runner, _ = midi_agent(world, described=described)
+    agent.root = tmp_path
+    agent._midi_world = World(open_port=world.open_port, rigs=lambda root: list(RIGS))
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["feeds"] and agent._midi["feeds"][0]["state"] == "listening")
+        await until(lambda: agent._midi["state"] == "failed")
+        assert [f["controller"] for f in agent._midi["feeds"]] == ["fbv"]
+        assert "'pickup'" in agent._midi["problem"] and "silent" in agent._midi["problem"], agent._midi["problem"]
+        assert agent._midi["faults"] == [agent._midi["problem"]]
+        assert PICKUP_PORT not in world.opened
+        press(world.named[FBV_PORT], 22)  # C, Next
+        await until(lambda: runner.calls)
+        await settle(agent)
+        assert runner.calls[0] == ["down"], runner.calls
+
+    served(agent, test)

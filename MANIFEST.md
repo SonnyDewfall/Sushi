@@ -12494,7 +12494,8 @@ wheel and never a Program Change, so the pickup's Hardware Mode buttons
 cannot load a synth's own preset (#285's review); and each note keeps its
 MIDI channel into the LV2 plugin. The agent links the pickup to its input,
 as it does the pedal, not the patchbay, which links audio alone; a missing
-pickup is a fault and the rig plays on. A take records a synth channel's
+pickup is a fault and the rig plays on, and so is one the machine file stops
+describing after `up`, the pedal kept as it was. A take records a synth channel's
 sound with no dry tap. A sound reference's hash takes in `device` and
 `midi_channels`, which Sushi's part of a render reads; no existing hash
 changes. Run offline with Sushi 1.3.0's release AppImage: the

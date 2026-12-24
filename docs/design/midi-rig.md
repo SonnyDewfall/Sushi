@@ -254,9 +254,11 @@ None of these has been heard on the rig.
   character.
 - A bass layer usually wants the notes an octave down. Sushi's transposer in
   front of the synth or the synth's own octave setting would do that. The
-  transposer plays in front of DX10 offline (#286): at 0.375, Sushi's
-  normalised value, DX10 sounded an octave below 0.5, no transposition
-  (measured roughly, by pitch).
+  transposer's `transpose` runs from -24 to +24 semitones, and a rig file's
+  value is Sushi's normalised 0 to 1 over that range, so an octave down is
+  0.25 (Sushi 1.3.0's src/plugins/transposer_plugin.cpp:39-46, linear by
+  src/library/plugin_parameters.h:143-149). It loaded and played in front of
+  DX10 offline (#286); its pitch was not measured reliably.
 
 **Getting them:** the mda synths are already handled. According to their
 download pages (not checked), Surge XT and sfizz publish Linux builds with LV2.
