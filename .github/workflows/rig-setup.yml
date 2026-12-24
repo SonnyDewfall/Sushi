@@ -1,0 +1,273 @@
+# Sonny's rig set-up: the tests marked `rig_setup`, which read the
+# checkout's own set-up as it is today and assume nothing of what it holds
+# (tests/rig_fixtures.py, docs/reference/testing.md): the rigs of
+# config/rigs/, saved from the page and committed often, and the machine's
+# own files, machines/ and Patchbay/, which differ on each machine the rig
+# runs on. Since 22 Dec 2026 (Sonny's decision, so the rig can run on other
+# machines) no gating job reads any of them: ci.yml and rig-container.yml
+# each say `not rig_setup` in their -m, the suite run by default leaves them
+# out too (conftest.py), and rig-container.yml runs nulltest on the frozen
+# rigs alone. Here they run alone, all of them, slow and browser ones
+# included, in the image rig-container.yml builds (Sushi, lilv, the plugins
+# and Chromium), with `verify --all` and nulltest's committed half.
+#
+# NEVER BLOCKS A MERGE, and must not be made to. Its own workflow and check,
+# "rig set-up (non-blocking) / your rig set-up (non-blocking)", so a broken
+# rig or machine file is a red check on the PR, named, that says which and
+# why, while the gating checks (CI's fast-tests and browser-tests,
+# rig-container's slow) stay green. Not `continue-on-error`, which would show
+# the job green whatever failed and hide what broke. Master has no required
+# checks today; if branch protection is ever turned on, leave this check out
+# of the required ones.
+#
+# The fetch and build steps are rig-container.yml's, word for word
+# (test_ci_split.py holds them so): one image, one Sushi.
+name: rig set-up (non-blocking)
+
+on:
+  pull_request:
+    paths:
+      - ci/**
+      - scripts/**
+      - .github/workflows/rig-container.yml
+      - .github/workflows/rig-setup.yml
+      - plugin-manifest.txt
+      - plugin-ports.txt
+      - config/**
+      - tool/**
+      - machines/**
+      - Patchbay/**
+      - amp/**
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Where Sushi comes from. elk-audio/sushi's 1.3.0 release (the "Sushi 1.3.0" of
+  # docs/reference/environment.md) ships Linux as a zip, not as a bare AppImage: release-page
+  # AppImages stop at 0.12.0. The AppImage is expected inside the zip; if it is
+  # not there, the fetch step's annotation lists what the zip does contain.
+  SUSHI_REPO: elk-audio/sushi
+  SUSHI_TAG: "1.3.0"
+  SUSHI_ASSET: sushi-linux-x86_64_1_3_0.zip
+
+jobs:
+  rigs:
+    name: your rig set-up (non-blocking)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch Sushi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ci/dl
+          if ! gh release download "$SUSHI_TAG" --repo "$SUSHI_REPO" \
+                --pattern "$SUSHI_ASSET" --dir ci/dl 2> fetch.err; then
+            assets="$(gh release view "$SUSHI_TAG" --repo "$SUSHI_REPO" \
+                --json assets --jq '[.assets[].name] | join(", ")' 2>&1 || true)"
+            releases="$(gh release list --repo "$SUSHI_REPO" --limit 8 2>&1 \
+                | cut -f1,3 | tr '\t\n' ' ;' || true)"
+            echo "::error title=Sushi fetch failed::$(tr '\n' ' ' < fetch.err) | assets on ${SUSHI_TAG}: ${assets:-none} | recent releases: ${releases:-none}"
+            exit 1
+          fi
+          unzip -q "ci/dl/$SUSHI_ASSET" -d ci/dl/unzipped
+          found="$(find ci/dl/unzipped -name '*.AppImage' -type f)"
+          if [ "$(printf '%s' "$found" | grep -c .)" != 1 ]; then
+            listing="$(cd ci/dl/unzipped && find . -maxdepth 3 | head -40 | tr '\n' ' ' || true)"
+            echo "::error title=No single AppImage in the Sushi zip::found: ${found:-none} | zip contents: ${listing}"
+            exit 1
+          fi
+          mv "$found" ci/dl/Sushi.AppImage
+          rm -rf ci/dl/unzipped "ci/dl/$SUSHI_ASSET"
+
+      - name: Build the image
+        id: build
+        run: |
+          set -o pipefail
+          if ! docker build --progress=plain -f ci/Dockerfile \
+                --build-context sushi=ci/dl -t sushi-rig-ci . 2>&1 | tee build.log; then
+            echo "::error title=Image build failed::$(tail -n 40 build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
+
+      # Every `rig_setup` test, whatever else it is marked: the image
+      # has all a slow or a browser one needs. `-rfEs`: each failure and
+      # error named in the summary, for the annotation below, which is what
+      # the check run shows without opening the log; skips too, for the
+      # check after it. COLUMNS: pytest cuts each summary line to the
+      # terminal's width, and on a runner that is 80, which leaves out the
+      # message, the part that names the rig when the test is not one case
+      # per rig (seen here with pytest 9.2: "- AssertionError: chorus-wide /
+      # board: ..."). `python -m pytest` and PY_COLORS=0 as in
+      # rig-container.yml, for the same reasons.
+      - name: The rig set-up's tests
+        id: rigs
+        run: |
+          set -o pipefail
+          status=0
+          docker run --rm -e PY_COLORS=0 -e COLUMNS=400 sushi-rig-ci python -m pytest -rfEs -m "rig_setup" 2>&1 | tee rigs.log || status=$?
+          if [ "$status" != 0 ]; then
+            failed="$(grep -E '^(FAILED|ERROR) ' rigs.log || true)"
+            echo "::error title=The rig set-up fails its checks (non-blocking)::$(printf '%s\n\n%s\n' "${failed:-no FAILED or ERROR line: read the log}" "$(tail -n 40 rigs.log)" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
+
+      # As rig-container.yml's: nothing these tests need is missing in the
+      # image, so a skip is a broken image, and would be a green check that
+      # checked nothing.
+      - name: No rig set-up test skipped
+        if: ${{ !cancelled() && (steps.rigs.outcome == 'success' || steps.rigs.outcome == 'failure') }}
+        run: |
+          test -f rigs.log || { echo "::error title=No rigs.log::the run's log is missing, so its skips cannot be checked"; exit 1; }
+          if grep -q '^SKIPPED' rigs.log; then
+            echo "::error title=Rig set-up tests were skipped::$(grep '^SKIPPED' rigs.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
+
+      # Every rig in config/rigs/ loads in Sushi and names what exists
+      # (`verify --all` checks config/rigs/ alone, so the gating job has no
+      # part of it). After the tests whatever they said, as nulltest is.
+      - name: verify --all
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          if ! docker run --rm -w /rig sushi-rig-ci sushi-rig verify --all --sushi ./sushi 2>&1 | tee verify.log; then
+            echo "::error title=verify --all failed::$(tail -n 40 verify.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
+
+      # The committed rigs' half of the sound check (#40, #144), the other
+      # half of rig-container.yml's `nulltest --all --only frozen`. A rig
+      # compared exactly while its reference was made from the rig as it is
+      # (`made_from`, a hash of the parsed rig file); one changed, or with no
+      # reference, is STALE: rendered, held to being finite, two-sided and
+      # balanced, and a warning with its candidate attached. Its orphaned
+      # reference is a warning too. A render that is NaN, silent, one-sided
+      # or unbalanced fails, as does a sound changed under an unchanged rig
+      # (the code's doing, then, or a plugin's).
+      - name: nulltest, the committed rigs
+        id: nulltest
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          # What the references depend on beyond this repository, printed so a
+          # failure on a PR that changed no config can be traced. The image is
+          # rebuilt each run from a floating ubuntu:24.04 and unpinned plugin
+          # packages, so an upstream update changes the sound being checked;
+          # and runners differ in CPU, which can take plugins down different
+          # floating-point paths. Neither is pinned: this makes them visible.
+          docker run --rm sushi-rig-ci bash -c '
+            grep -m1 "model name" /proc/cpuinfo
+            dpkg-query -W -f="\${Package} \${Version}\n" guitarix-lv2 mda-lv2 \
+                dpf-plugins-lv2 x42-plugins zynaddsubfx-lv2 rubberband-lv2 swh-lv2 \
+                ardour-lv2-plugins calf-plugins abgate libc6 libfftw3-double3 libsamplerate0
+            # plugins/ has Rubber Band 4.0.0, built (#164), not the package above,
+            # and string-machine chorus, built (#177), from no package.
+            cat /rig/plugins/rubberband.lv2/BUILT-FROM
+            cat /rig/plugins/string-machine-chorus.lv2/BUILT-FROM'
+          # Made here, so the runner owns it; nulltest writes a candidate into
+          # it for each STALE channel (`--candidates`), and only for those.
+          mkdir -p stale-candidates
+          status=0
+          docker run --rm -w /rig -v "$PWD/stale-candidates:/candidates" sushi-rig-ci \
+              sushi-rig nulltest --all --only committed --sushi ./sushi --candidates /candidates 2>&1 \
+              | tee nulltest.log || status=$?
+          # nulltest's summary prints one `RETRIED-NAN:` line per retry, and
+          # only the summary does; the lines beside each channel are not counted.
+          retries="$(grep -c '^RETRIED-NAN: ' nulltest.log || true)"
+          if [ "$retries" -gt 0 ]; then
+            echo "::warning title=nulltest: ${retries} render(s) retried after a NaN::$(grep '^RETRIED-NAN: ' nulltest.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          fi
+          # The warnings, each a line of the summary alone (`nulltest.STALE_PREFIX`,
+          # `ORPHAN_PREFIX`). A STALE one names the channel, says why, and
+          # carries the candidate to commit as config/sound/<name>.yaml: in
+          # the annotation, printed below, and in the stale-sound-references
+          # artifact. Committing it is the same deliberate act as running
+          # `nulltest --calibrate` by hand: read it first.
+          stale="$(grep -c '^STALE-REFERENCE: ' nulltest.log || true)"
+          if [ "$stale" -gt 0 ]; then
+            body="$(grep '^STALE-REFERENCE: ' nulltest.log
+                    for f in stale-candidates/*.yaml; do
+                      [ -e "$f" ] || continue
+                      echo "===== BEGIN config/sound/${f#stale-candidates/} ====="
+                      cat "$f"
+                      echo "===== END config/sound/${f#stale-candidates/} ====="
+                    done)"
+            printf '%s\n' "$body"
+            names="$(grep '^STALE-REFERENCE: ' nulltest.log | cut -d' ' -f2 | tr -d ':' | tr '\n' ' ')"
+            # The names go in the message, not the title: a workflow command's
+            # properties are split on `,` and end at `::`, so a title holds
+            # neither (review of PR #158; test_sound_refs.py parses it so).
+            body="$(printf 'Held to the generic checks only, with no reference made from the rig as it is: %s\n%s' \
+                "$names" "$body")"
+            echo "::warning title=${stale} rig channel(s) STALE::$(printf '%s\n' "$body" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          fi
+          orphans="$(grep -c '^ORPHANED-REFERENCE: ' nulltest.log || true)"
+          if [ "$orphans" -gt 0 ]; then
+            echo "::warning title=${orphans} orphaned reference(s) of committed rigs::$(grep '^ORPHANED-REFERENCE: ' nulltest.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          fi
+          if [ "$status" != 0 ]; then
+            # Neutral on purpose: this fails on a changed sound, a missing
+            # reference, a config that cannot be rendered or checked, and one
+            # that stopped being renderable. The log line says which.
+            echo "::error title=nulltest --all --only committed failed::$(tail -n 40 nulltest.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
+
+      - name: Upload the stale rigs' candidate references
+        if: ${{ !cancelled() && hashFiles('stale-candidates/*.yaml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: stale-sound-references
+          path: stale-candidates/
+          if-no-files-found: ignore
+
+      # Only when the check above failed. Calibrates every config afresh and
+      # hands the result back, so the person fixing the failure has the numbers
+      # the render produces *now* -- as an artifact, and printed below, which is
+      # how a session without the GitHub UI reads them.
+      #
+      # These are candidates, never committed by this job. If the sound changed
+      # by accident, the fix is in the config and these are the evidence; only
+      # if it changed on purpose are they the new references. Committing them is
+      # the same deliberate act as running `nulltest --calibrate` by hand.
+      - name: Calibrate candidate references
+        if: failure() && steps.nulltest.outcome == 'failure'
+        run: |
+          set -o pipefail
+          mkdir -p sound-candidates
+          # Start from the committed references, so a recalibration keeps any
+          # tolerance set wider by hand (`nulltest.keep_wider`). An empty
+          # directory here used to throw those away: committing the candidates
+          # put the non-deterministic configs back to failing at random.
+          cp config/sound/*.yaml sound-candidates/ 2>/dev/null || true
+          echo "These are candidates for a change in sound that was MEANT. If"
+          echo "nulltest reported CANNOT CHECK or NO LONGER RENDERABLE, or if this"
+          echo "PR changed no config, they are not the fix: read nulltest's output."
+          # Status kept, not acted on, until every candidate is printed. With
+          # `bash -e` a single config that cannot calibrate used to end the
+          # step there, and the candidates for every other config went with it.
+          status=0
+          docker run --rm -w /rig -v "$PWD/sound-candidates:/rig/config/sound" \
+              sushi-rig-ci sushi-rig nulltest --all --only committed --calibrate --sushi ./sushi 2>&1 \
+              | tee calibrate.log || status=$?
+          for f in sound-candidates/*.yaml; do
+            [ -e "$f" ] || continue
+            echo "===== BEGIN ${f#sound-candidates/} ====="
+            cat "$f"
+            echo "===== END ${f#sound-candidates/} ====="
+          done
+          exit "$status"
+
+      - name: Upload candidate references
+        if: failure() && steps.nulltest.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: sound-reference-candidates
+          path: sound-candidates/
+          if-no-files-found: warn

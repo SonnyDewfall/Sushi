@@ -101,5 +101,5 @@ cost of a more complex *architecture*. Both are "simplicity" and they point
 different ways. Say which won and why.
 
 **8 against 9.** Resolved above, by making 9 about recovery. The shape to copy is
-`start_qpwgraph` in `qpwgraph.py`: retry a few times, then report loudly and leave the
+`keep_qpwgraph` in `qpwgraph.py`: retry a few times, then report loudly and leave the
 rig usable.

@@ -47,7 +47,13 @@ curl localhost:8029/live             # the running rig's parameters, bypass and 
 curl localhost:8029/tuner            # the guitar's tuner (#58): note, octave and cents, A4 = 440 Hz
 curl -X POST localhost:8029/live/parameter -d '{"processor": "reverb", "parameter": "Mix", "value": 0.4}'
 curl -X POST localhost:8029/live/parameters -d '{"processor": "hall", "parameters": {"dry": 0.7, "early": 0.57}}'   # all or none, one change (#154)
+curl -X POST localhost:8029/live/preset -d '{"processor": "tape", "preset": "Slapback"}'   # a saved preset put on the running plugin, one change (#370)
+curl localhost:8029/plugin-presets?uri=http://guitarix.sourceforge.net/plugins/gxtape%23tape   # one plugin's presets; no uri: every plugin's
+curl -X POST localhost:8029/plugin-presets/save -d '{"processor": "tape", "name": "Slapback"}'   # the running plugin's values as a preset, in config/presets/
 curl -X POST localhost:8029/live/bypass -d '{"processor": "drive", "bypassed": true}'
+curl -X POST localhost:8029/live/level -d '{"channel": "guitar", "level": -3.0}'   # a channel in the mix (#141), dB
+curl -X POST localhost:8029/live/pan -d '{"channel": "guitar", "pan": -25}'       # -100 left to 100 right, percent
+curl -X POST localhost:8029/live/mute -d '{"channel": "guitar", "muted": true}'   # out of the mix; its stem still plays
 curl -X POST localhost:8029/live/move -d '{"processor": "drive", "direction": "up"}'
 curl localhost:8029/live/plugins     # which plugin each running processor is, with its role and width
 curl localhost:8029/profiles         # the component profiles of tool/examples/profiles/
@@ -71,6 +77,7 @@ curl -X POST localhost:8029/record/start -d '{"name": "riff-idea"}'   # a take; 
 curl -X POST localhost:8029/record/stop                              # finish it: take check's verdict in the answer
 curl -X POST 'localhost:8029/record/cover?take=riff-idea' -H 'Content-Type: image/png' --data-binary @frame.png   # the cover of the take just stopped (#228)
 curl localhost:8029/record/levels    # the running take's levels: each stem's peak per channel in dBFS since the last read (#139)
+curl -X POST localhost:8029/record/keep -d '{}'   # Keep that: the last minute or so played, as a take (#225); off unless the machine file turns it on
 curl localhost:8029/takes            # the takes, newest first, each with take check's verdict
 curl -O localhost:8029/takes/riff-idea/master.wav   # one file of a take, read-only; ?download=1 to save it (#139)
 curl -X POST localhost:8029/takes/open   # open the takes folder in this machine's file manager; loopback only (#189)
@@ -226,6 +233,83 @@ notice a Start from the page leaves, "Started *rig* · 1 warning", with the
 warning in its text; no lamp, the Rig plate up, no Broken band and nothing
 more on the message line (none of the warning's words are ones
 `boxedWarnings` boxes). A lock lost after the start shows nothing on the page.
+**The laptop is held in the performance power profile while a rig is up**
+(Sonny's crackle of 22 Dec: power-saver, the CPU near 1.3 GHz, periods lost
+though the DSP had time to spare). Next after the sleep lock comes the power
+hold, `power-hold` in the state file: `powerprofilesctl launch --profile
+performance --reason "a rig is up" --appid sushi-rig -- sleep infinity`,
+in the rig's group, so `down` lets it go with the rest. power-profiles-daemon's
+D-Bus interface (org.freedesktop.UPower.PowerProfiles, `HoldProfile`) holds
+a profile "until either the caller quits, "ReleaseProfile" is called, or the
+"ActiveProfile" is changed by the user", and puts back the profile in place
+before
+([its documentation](https://freedesktop-team.pages.debian.net/power-profiles-daemon/gdbus-org.freedesktop.UPower.PowerProfiles.html)).
+So it is held until `down`, or until the rig's whole group goes (killed
+whole, with no `down`), as the sleep lock is. A crash of Sushi or Carla
+leaves the group up, and the hold with it, until `down`. Stopping the
+agent's service leaves the rig and its hold running (`KillMode=process`).
+A live switch and an amp restarted alone keep it. A restart is a `down` and
+an `up`, so the new group holds it again.
+
+It is optional, and its exit is never a crash, as the sleep lock's is. There
+are three ways it can exit:
+
+- polkit refuses the hold (its `hold-profile` action is allowed only to an
+  active local session);
+- no daemon answers;
+- `powerprofilesctl` is missing.
+
+The exit is then `agent.supervisor.power_hold_lost`, an exit record whose
+`means` gives `powerprofilesctl set performance`. It is cleared by a `down`
+that works and by the next start, and pushed to pages. `status` prints it as
+`NO HOLD`, and the play log has it as a `child_exit`. One that went during
+the start is `up`'s warning (`power-hold exited during startup … the
+performance power profile is not held …`, or `power-hold did not start …
+powerprofilesctl is not installed …`), so in `agent.warnings`.
+
+A change made by hand drops the hold but leaves its holder running, so no
+exit says it. That is `/health`'s `agent.power`: doctor's `power-profile`
+check (`{name, state, message, remedy}`) plus `warning`. The warning is a
+line while a rig is up, its `power-hold` runs, the daemon answers, and the
+profile is not performance. Otherwise it is null: a hold that never
+started, was refused or has gone was already said by `up` or as
+`power_hold_lost` (one cause, one warning). A machine with no daemon has
+doctor's `unchecked` and `up`'s note, not a warning for the whole run. It
+says:
+
+- the profile, and who holds it;
+- why the rig's hold is not doing its job: dropped by hand, or outranked (a
+  power-saver hold wins);
+- the command that fixes it;
+- that a profile set by hand outlasts the rig.
+
+That line is appended to `agent.warnings`, and `status` prints it as `POWER`.
+It is looked at as the lid is: never waited on, one look at a time on a
+thread of its own. A new look starts on the first `/health` 10 s
+(`POWER_REFRESH`) after the last, or at once when a rig comes up or goes, or
+its power hold starts or exits. A look is up to three `busctl --json=short
+get-property` calls: `ActiveProfile`, `ActiveProfileHolds` and
+`PerformanceDegraded`.
+
+**What the page shows for it.** `boxedWarnings` boxes the line (it starts
+"the laptop is in X, not performance"), as it boxes the amp's and the
+links'. So on the desk it lights the Engine lamp red, "not in Performance",
+and the message line says "Engine: not in Performance", the whole line in
+its title and in Messages. The old page has a "Not in Performance" problem
+box. A hold that exited during the start is `up`'s warning only: the
+Start notice's "1 warning", no lamp.
+
+**Read from power-profiles-daemon 0.30's source, not run on the rig**:
+`powerprofilesctl launch` prints an error and exits 1 without running its
+command when `HoldProfile` is refused; on SIGTERM it forwards the signal,
+releases the hold and exits; the daemon releases a hold when its holder's
+bus name goes. Tested with a stand-in `powerprofilesctl` whose daemon
+counts a hold only while its holder runs.
+**Not tried from the user service.** Polkit maps a process in no login
+session to the user's display session (`sd_uid_get_display`), so the hold
+should be granted while that session is active, but this is not verified
+([polkit#96](https://gitlab.freedesktop.org/polkit/polkit/-/issues/96)).
+
 `/health`'s `agent.lid` is doctor's `lid` check (`{name, state, message,
 remedy}`, as `/doctor` gives it). `/health` never waits for it: it answers
 the last look, or `unchecked` "looking at what closing the lid does" before
@@ -233,9 +317,21 @@ the first, and starts a new look on a thread of its own, one at a time, on
 the first `/health` 30 s or more after the last look, or the first after the
 sleep lock starts or goes. A look is up to four `busctl` calls, each allowed
 5 s; one that fails is `unchecked`, saying why. With the lock held the check
-says so; a desktop that holds the lid switch too is still named, on the
-reading that its own setting may still act, which is **unverified**: no
-desktop has been tried. **Not yet tried on the rig**: in particular whether
+says so first, and a desktop that holds the lid switch too is named after it
+(on the laptop GNOME's gsd-power held one beside the lock, and the check named
+only the desktop). Who wins when both hold it, from logind's documentation
+(logind.conf(5), `HandleLidSwitch=`; systemd.io's "Inhibitor Locks";
+org.freedesktop.login1(5), `Inhibit()`), not tried: while any
+`handle-lid-switch` block lock is held logind does nothing on the lid, so
+neither outranks the other, and the desktop holding one does what its own
+power settings say. A suspend it asks for then meets the lock's `sleep`
+block, which refuses it from systemd 257 unless the desktop asks to skip
+inhibitors; before 257 a block lock did not bind the user who holds it, so a
+desktop running as the rig's user gets through. The check says this and tells
+the player to set the desktop not to suspend on the lid. A holder logind
+lists by this login's name (gsd-power gives the user's) is said as "a program
+of this login's session", so the login name is not in `/health`, doctor or
+the play log. **Not yet tried on the rig**: in particular whether
 polkit grants the lock to the agent running as a user service, which is in
 no login session.
 
@@ -245,6 +341,33 @@ rig, clearing a stale qpwgraph, waiting for Sushi...), and what the step had
 started is stopped. The stuck part runs in a thread that cannot be interrupted;
 it is left to finish and nothing it does afterwards is kept. `agent.supervisor.doing`
 in `/health` says what a step is doing while it runs.
+
+**Silent or playing (#230).** `/health`'s `agent.busy` names the command
+running; `agent.busy_detail` says what it means for the sound, so a page can
+tell a rig that has gone quiet from one that plays on. It is `null` when
+nothing runs; `{"silent": true, "rig", "since"}` while a command has the
+sound stopped to bring a rig up (`up`, `restart`, a switch that restarts, a
+failed switch's `up` of the rig it was on included) or to restart its amp
+alone (`POST /amp/restart`, `/amp/model`); and `{"silent": false}` for
+anything else: a live switch, a save, a `down`, a command refused, and the
+mute checks and the rest a start still does after Sushi is up. `rig` is the
+one coming up (`null` where it is not known), and `since` is when the sound
+stopped, the same through every step. `busy` keeps its values and is never
+left out.
+
+The silence begins when the supervisor says the sound stops, past every
+refusal that leaves the rig playing: as a `down` begins its escalation (a
+switch's, or a restart's once `World.restart_refusal` has passed it), as a
+start begins the rig's children (once `up` has been prepared, so an `up`
+refused against a rig already running says nothing), and as an amp restart
+begins taking the dry links away and stopping Carla. It ends when the
+command's steps return, however they end. What remains: a `down` that fails
+partway may leave some of the rig playing while it is said silent, until
+the command returns; and an amp restart whose dry links cannot all be
+removed (`dry_stuck`) is said silent for the moment it took to put them
+back. Each change into or out of silence is pushed as `busy` on `/events`,
+unlike `busy`'s own start. In the agent's and the supervisor's tests
+against stand-ins; not yet seen on the rig.
 
 ## The CLI asks the agent when it is running
 
@@ -471,7 +594,9 @@ data: {"seq":44,"what":["/live/parameter","log"]}
 of a write answered (any `POST`, whatever its answer, but the visualiser's
 tap lease), `log` (an entry in the operation log: a pedal's change too),
 `busy` (a lifecycle command, a switch, a save ending; not starting, since
-while one runs a page draws no chain, and most take a fraction of a second), `midi` (a
+while one runs a page draws no chain, and most take a fraction of a second;
+but also as a rig goes silent to come up and as its sound is back,
+`agent.busy_detail`), `midi` (a
 message of a control the machine file names, a Program Change, or what
 `/health` says became of the last message or action: the page reads
 `/health` alone for it), `live` (with `midi`, for a message that moves a
@@ -483,6 +608,10 @@ changed and carries no state: the page polls `/health`, `/live` and the rest
 at once, as it does every second, because its poll is the one place its
 answers are put together, and a `/live` made for every change would be a full
 read of Sushi whether a page was open or not.
+
+One event is not a change: `pedal` (#229), where an expression pedal is, for
+the visualiser ([below](#the-visualiser-following-the-rig-229)). It has no
+`id`, moves no `seq`, and asks for no poll.
 
 Server-sent events, not a WebSocket: the push is one way (the page still
 sends each change over HTTP), it is aiohttp's own streamed answer behind the
@@ -532,6 +661,86 @@ Shown against the agent over aiohttp's runner (`test_agent_events.py`) and
 in Chromium, two pages, over the UI's fake rig (`test_ui_push.py`); **not
 tried on the rig, from a phone, through a proxy, or with a pedal.**
 
+## The visualiser following the rig (#229)
+
+The laptop's visualiser can take two things from the rig: the running rig's
+look, and where the wah pedal is.
+
+**The rig's look.** A rig file's `visualiser:` ([the rig
+file](rig-file.md#the-visualisers-look-229)), compiled into the config as
+`_visualiser`, is on `/health`'s `rig.visualiser` and on `/rig`'s
+`visualiser`, as written: `{"palette": [...], "looks": [...]}`, either list
+alone. Like `rig.setlist`, it is there only while a rig with one runs; a rig
+without one answers as before.
+
+```bash
+curl localhost:8029/health | jq .rig.visualiser
+# {"palette": ["deep red", "violet"], "looks": ["Tide", "Aurora"]}
+```
+
+It is read from the running config, not from the rig file, so it is the rig
+as it runs. After a live switch it is the new rig's look. If the file has been
+edited since, the edit does not show until it is loaded: a Reload loads it,
+live, even when the look is all that changed. The config is looked at and
+read off the loop, once for each file as written, not on every one of the
+desk's polls each second. "As written" is its path, inode, modification time
+and size: a config is written whole and renamed into place, so one rewritten
+within a tick of the clock is still a new file. A config that cannot be
+looked at that way is read at each poll. One that cannot be read gives no
+`visualiser`, and nothing is kept, so it is read again on the next poll; the
+rest of `/health` says what is wrong with it.
+
+**Where the pedal is.** An expression pedal's CC (a control of `kind:
+expression` in the machine file, so the FBV's pedal) is pushed on `/events`
+as it moves:
+
+```
+event: pedal
+data: {"pedals":[{"controller":"fbv","control":"pedal","position":0.638}]}
+```
+
+`position` runs from 0 at the heel to 1 at the toe, over the machine file's
+`range` for that pedal (0 to 127 when it gives none). It is clamped, so a
+pedal set to send less than its range still reads within 0 to 1, and it is
+rounded to three places. It is pushed only while the agent listens to that
+controller: when the running rig's `midi:` map names it, or when the machine
+file gives one of its switches a job (#224: C as Next and D as Mute all on
+the FBV), which holds on every rig. Then it goes whatever the pedal itself is bound to: a wah,
+a volume, a blend, or nothing. A controller that is neither is not listened
+to, and its pedal sends nothing here (`midi_listener.plan_for`).
+
+- **Throttled to ten a second.** At most one `pedal` event goes on a stream
+  every 0.1 s (`events.POSITION_GAP`). It carries the newest position of each
+  pedal that moved, and earlier positions are dropped. A pedal rocked heel to
+  toe sends a CC per step, a hundred and more a second. The visualiser draws
+  at 30 frames a second at most and eases its swirl between positions, so ten
+  a second keeps it smooth for a few hundred bytes a second. Ten is a guess,
+  not measured on the rig.
+- **Its own gap.** The `changed` events keep their 0.25 s gap, and neither
+  kind waits for the other. A pedal's CC is still a `midi` change, as it was
+  before (its count on `/health`), so a page that polls on `changed` keeps
+  doing so; `pedal` adds nothing to that.
+- **No change, no poll.** A position is not something `/health` or `/live`
+  would answer differently, so `pedal` has no `id` and moves no `seq`. A page
+  that reconnects has missed nothing it needs back, since the next move sends
+  the next one.
+- **No flashes from here.** A position changes the visualiser's colours,
+  never its brightness. Anything that flashes on the page is held to the
+  page's own limit (`rig.js` `VISUALISER.flashGap`: at most two flashes a
+  second, under the photosensitivity guidance of three a second, WCAG
+  2.3.1), whatever this sends. A page that ever drove a flash from `pedal`
+  events would have to hold to that limit itself, since ten events a second
+  is above it.
+
+The page does not read either yet: it listens for `changed` alone, so a
+`pedal` event is ignored by the page as it is today. Scenes are left out,
+pending #224.
+
+Shown with a `describe` and a stand-in config read, and over aiohttp's runner
+with stand-in feeds (`test_agent_visualiser_follow.py`; the rig file's side
+is in `test_rigfile_visualiser.py`). **Not tried on the rig, with the FBV's
+pedal, from a phone, or with a page that draws it.**
+
 ## Live operations
 
 Live operations (`/live`) read and change the rig that is running, by name,
@@ -542,7 +751,25 @@ rig does not have (or a read-only one, or a track where a pedal is meant); what
 the rig has is read for that one request, not by walking every parameter, so a
 fader can send many changes a second. `503` means no rig is up; `502` that Sushi
 went away, refused, or did not confirm the change, with the reason, and nothing
-is logged for it; `500` that elkpy is not installed; `504` that Sushi did not
+is logged for it. **`code: "not_held"`** on a `502` means the rig may not be
+as it was before this request: read `/live`. A `502` carries it whenever the
+change, or any undo or put-back of it, may have landed, or certainly left the
+rig partly changed: a change not held after it was sent twice and read back;
+one Sushi did not confirm in time that a reading could not show unapplied
+(`live.LiveUncertain`); Sushi going away once a change was under way; an add
+or remove Sushi confirmed whose read-back is not what was meant; a
+`/live/parameters` batch with a parameter it could not put back (a `503`, the
+pool full, is then a `502` too); an edit whose dip could not put the master
+back (the same); an undo's plugin, put back, that could be neither set as it
+was nor removed again; and a move, add or remove of a plugin and its copy to
+stereo left anything but as it was, the answer naming each state the pair may
+be in ("…: either nothing moved, or 'x' and its copy moved together: read
+/live"). A `502` has no code
+only when the rig is certainly as it was: a refusal, so a page can tell the
+two apart. Two are a known gap, uncoded though they may come after a command
+landed: a `TimeoutError` raised by the call itself, and a raw gRPC error elkpy
+passes on (CANCELLED, INTERNAL).
+`500` means elkpy is not installed; `504` that Sushi did not
 answer within 20 seconds (`LIVE_TIMEOUT`), where the agent stops waiting and
 frees the next request, but the stuck call itself cannot be cancelled (its
 connection is closed when it does return), and a change that timed out may or
@@ -578,9 +805,10 @@ after a quarter of a second (`live.READBACK_AFTER`) is read back from Sushi,
 and again every quarter second: the parameter's value (within
 `verify.TOLERANCE`), the bypass, the chain's order, the processor or track
 there or gone, the CC mapping held or not. One Sushi holds is done; one it
-does not hold when `live.CONFIRM_TIMEOUT` (5 s) is up is `502` "not applied";
-a parameter that reads back as some other value is `502` "may or may not have
-been applied", since a stepped parameter is held at its step. A notice that
+does not hold when `live.CONFIRM_TIMEOUT` (5 s) is up is `502` "not applied",
+with no code; a parameter that reads back as some other value, or a reading
+that cannot tell, is `502` "may or may not have been applied", with `code:
+"not_held"`, since a stepped parameter is held at its step. A notice that
 says the change failed is a failure whatever a reading says. Tested against
 the real elkpy and a gRPC stand-in that loses the notice each way
 (`tests/test_live_confirm.py`), not against a real Sushi.
@@ -640,6 +868,110 @@ a bypass took 3 to 4 ms (median), 14 ms at most, to be held. A move read
 straight after was never stale (0 of 39, five runs), so a move is read back
 only as before (#241).
 
+### A channel's level, pan and mute (#141)
+
+A channel's place in the mix is its sends': one, `<channel>_send`, at the
+centre, and two once panned, `<channel>_send` carrying the left side and
+`<channel>_send_r` the right, their gains on Sushi's own pan law ([the rig
+file](rig-file.md#pan-and-mute-141)). Three routes set them together, each
+read back until Sushi holds it as any parameter or bypass is, and each logged
+as one change:
+
+- `POST /live/level`, `{"channel", "level"}`: the level in dB (-120 to 24) at
+  the channel's pan as Sushi holds it.
+- `POST /live/pan`, `{"channel", "pan"}`: a whole percentage, -100 (left)
+  to 100 (right), as the rig file holds it, at the channel's level; a
+  fraction (`0.25`) is refused with the percentage to send instead. A channel at
+  the centre with one send gets its right send added, at the back of its
+  chain, inside the master's dip (the answer's `dip`, as a move's), muted if
+  the channel is. One panned back to the centre keeps both sends until the
+  rig is loaded again, both at the level; SAVE then writes no `pan:`. The
+  rig no longer matches its config after an add, so the next switch to any
+  rig is a restart (`drifted`), and a discard of unsaved work that holds
+  the add counts it as structural, as a plugin's add. If the add fails and
+  its right send cannot be taken off again, or Sushi did not confirm the
+  add and a reading cannot rule it out, the channel may be heard twice on
+  the right: the master is left down (`502`, `code: "not_held"`, said in
+  `/health` as `master_down`) until the rig is restarted.
+- On two sends, a level or pan whose second set fails puts both gains back
+  as they were read and says so; one that cannot be put back is `502` with
+  `code: "not_held"`, since the channel may be half panned.
+- `POST /live/mute`, `{"channel", "muted"}`: every send of the channel
+  bypassed, or none, their gain kept. If the second of two fails, the first
+  is put back and the error says so, with `code: "not_held"` where the
+  second was not held, since it may yet be bypassed, or where the first
+  could not be put back. Logged `op: "mute"`, `args: {channel,
+  muted, sends}`, `previous` the state before.
+
+A level or pan whose louder side would be over the send's top of +24 dB (a
+level over 21 dB hard over), or whose quieter side would be at its floor of
+-120 dB short of hard over, or near enough that a config would write its
+gain as 0 (where it reads back as panned all the way), is
+`400`, with the arithmetic; so is a channel
+the running rig does not have, the master or the tuner, a value out of range
+and any other key. A level or pan is logged `op: "level"` or `"pan"`, `args:
+{channel, level, pan}` (the mix it left), `previous: {level, pan, gains}`.
+`GET /live` carries `mix`: each channel's `{level, pan, muted}` read from its
+sends (the level to a thousandth of a dB, the pan as a whole percentage).
+
+**Refused, with a `code`:**
+
+- `409 pedal`: a level or pan of a channel a pedal drives, a volume pedal's
+  or either channel of a blend. The pedal's mapping is compiled from the rig
+  file's `level:` and `pan:`, so a value set here would last only until the
+  pedal's next message, and a right send added live has no mapping at all.
+  **To pan a channel a pedal drives, set `pan:` on it in the rig file and
+  bring the rig up again, or switch to it.** Its mute is allowed. Looked
+  for once the change holds the live lock, and on an undo of a level or
+  pan (or an older gain of its send) on a channel a pedal drives now,
+  which a skip can give up on.
+- `409 two_sends`: `POST /live/parameter` or `/live/parameters` on a send of
+  a channel that has two, or `/live/bypass` on one: one side's gain is half a
+  pan, and one side's bypass half a mute. The page's channel fader and its
+  mute use those routes today, so on a panned channel they are refused with
+  this until the page uses `/live/level` and `/live/mute`; the routes above,
+  a pedal and a switch are not affected, and an undo is as below. A channel with one send
+  takes them as before. (The page also knows one send a channel, and from
+  its code it would show the right send's gain as a panned channel's volume:
+  read, not seen.)
+- `409 restart`: a pan of a channel with one send where the agent has no
+  way to add a send live (a stand-in without it).
+
+A MIDI mute (#210) looks the sends up on the running rig as it acts: a
+channel with one send is the one bypass it always was, logged `op:
+"bypass"`; a channel with two bypasses both, logged `op: "mute"`. Whether
+it is muted is read from both: two that disagree (one bypassed, after a
+mute that failed part-way) are neither, so a switch that says its state
+sets both and a toggle mutes both.
+
+After `up` or a restart, the agent reads the bypass of each send the config
+loads bypassed (a channel's `mute: true`) and sets it where Sushi does not
+hold it, logging nothing, and says on stderr each one it set. Every send
+is checked, one that fails not stopping the next (a timeout stops the rest,
+said as not checked). One it cannot check or set is said on stderr and in
+`/health` (`last_error`, kind `"mute"`, or in its `also` beside a failure
+already there, such as a Mute all that did not apply), and a SAVE keeps the
+file's mute for its channel until the channel is next muted or unmuted
+live. On Sushi 1.3.0 in dummy mode the config's
+bypass was held at load on one send and on two, so this has not been seen
+to set anything. A live switch checks bypass with the rest of its state.
+
+Undo puts a level or pan back to the level and pan before, with both gains,
+`stale` if either was moved since (within a hundredth of a dB, and the
+same whole percent of pan), and a mute to the state before. An older entry
+on a channel's one send, from before it was panned live, is undone as the
+channel's: a `gain` (from `/live/parameter` or `/live/parameters`) as its
+level at today's pan, `stale` if the level moved since, and a bypass as its
+mute. Any other parameter of that send (its `channel_count`, say) is
+`stale`, alone or with the gain: put back on one side alone, it would undo
+half of the pan. Not run against a live
+Sushi: shown against the fake. The right send's add, on its own, was run
+against Sushi 1.3.0 in dummy mode (2026-12-11): it went on at the back of
+the chain, one channel wide from 1 to 1, to the master's return, bypassed
+when asked, and the left send became one channel wide at its side's gain,
+each read back. What it sounds like while it is added, inside the dip, has
+not been heard.
+
 ### Undo
 
 The page's one Undo button is [One Undo](#one-undo) (#209), which steps back
@@ -655,7 +987,9 @@ the agent started, not places in the list, because the list is trimmed at the
 front; `/live/log` says the index of the first it holds (`first`). It refuses
 rather than guess, with nothing applied or logged, and a `409` carries a `code`
 beside its `reason`: `busy`; `nothing_to_undo` (an empty log or one of undos
-only, said without a Sushi to ask); `stale`, when the rig is not as the entry
+only, said without a Sushi to ask, or a rig switch, `up`, `restart` or
+`down` since the newest entry: the rig was loaded again, so what came before
+was done to the run before); `stale`, when the rig is not as the entry
 assumes — a move's processor is not exactly where the move left it, a parameter
 or bypass was changed since (so an undo never overwrites a change made from
 outside the agent),
@@ -737,7 +1071,11 @@ A plugin cannot be added live under the compiler's names (`master`,
 `master_return`, `master_limiter`; `400`, `agent.add_request`, as `check_rig`
 refuses them in a file): on a rig started before the limiter, one added as
 `master_limiter` would be protected by its name, and then could be neither
-removed, bypassed nor saved.
+removed, bypassed nor saved. Nor under a channel's send's name,
+`<channel>_send` or `<channel>_send_r` (#141): `400` on its own track, and
+`409 name_taken` on another's, even one with no right send yet, since a pan
+adds it, and a plugin of that name would be taken for it by the mix, its
+mute and a save.
 
 **The master volume stops at 0 dB**, because Sushi applies the master's gain
 after its plugins, the limiter included. A set of the master's `gain` above
@@ -876,7 +1214,9 @@ down as the agent timed its two sets), `kept` (a level someone else set during
 it, left), or `made: false` with `why` (a rig with no master track, a master
 already at its floor, a gain Sushi will not read: the edit goes ahead). A gain
 Sushi will not turn down stops the edit (502), after an attempt to put the level
-back. A level that cannot be put back after an edit that worked leaves the edit
+back; one it did not confirm turning down is `not_held` like any change that
+may have landed, though the edit was never sent, which errs on the safe side.
+A level that cannot be put back after an edit that worked leaves the edit
 standing and logged, with `dip.restored: false` and a `warning` saying the rig
 may be silent, printed on stderr and in `/health`: in `last_error` (kind
 `master`), which a later change may replace, and in `agent.master_down` (`at`,
@@ -886,9 +1226,9 @@ live switch), a later dip puts a level back, or a
 lifecycle command succeeds. **A save while it stands** writes `level` as the
 master's, not the floor, and says so in the answer's `master`; once the player
 has set the master again, a save writes theirs. After an edit that failed, the
-answer's reason says both, as the edit's own error: a 504 stays a 504 with the
-call it left running, so its connection, a pedal's included, is closed only
-once that call returns. **Not run against a live Sushi**: the order of the
+answer's reason says both, as the edit's own error, with `code: "not_held"`:
+a 504 stays a 504 with the call it left running, so its connection, a pedal's
+included, is closed only once that call returns, and a 503 is a 502. **Not run against a live Sushi**: the order of the
 calls and every failure above are shown against the fakes only, and nothing of
 it has been heard.
 
@@ -934,7 +1274,8 @@ not put anywhere else. What follows the predecessor now is not checked: it
 goes straight after it. If Sushi refuses, fails or does not answer in time
 anything after the add (the bypass, the read-back, a value), the plugin is
 removed again and the answer is `502` saying nothing was put back and the
-track is as it was (and, if that fails too, what the track holds); a call
+track is as it was (and, if that fails too, what the track holds, with `code:
+"not_held"`); a call
 still running keeps the connection open until it returns. Only an LV2 plugin is put back: a stray copy to stereo
 removed as a repair is not recreated. Each undo is logged in the shape of
 what it applied, an add's undo as a remove and a remove's as an add, with
@@ -1380,7 +1721,10 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   `midi_live` saying what happened. **Unverified on a real Sushi**: if 1.3.0
   does not honour the calls, every such assignment is the restart, as before.
 - Any other (a target in the file but not on the running rig,
-  `not_running`; anything `rigfile.diff` must restart for) changes what
+  `not_running`; a volume pedal or blend whose mapping drives one send of
+  a channel the running rig has two of, panned live or in the file it
+  started from, `two_sends` (#141); anything `rigfile.diff` must restart
+  for) changes what
   Sushi maps or names what it does not run: `how: "restart"`,
   `offer: "restart"` and `why`, `rigfile.diff`'s reasons as a channel edit
   gives them (`midi`, and `host` when the rig had no MIDI input before), and
@@ -1959,6 +2303,10 @@ were made elsewhere (#245).
 - **`setlist`**: an edit of `config/setlists/` (#224): a setlist made, its
   songs saved, renamed or deleted, put back from its bytes before while the
   files are as it left them ([Setlists](#setlists-224)).
+- **`presets`**: a preset saved into `config/presets/` (#370), put back
+  from the file's bytes before (a file the save made is removed) while the
+  file is still as the save left it ([Plugin presets](#plugin-presets-370)).
+  A preset recalled is a `live` step ("preset Slapback on tape").
 - **`none`**: a Save as, recorded so Undo does not step past it as if it had
   not happened, which it cannot take back (the new rig is the running one).
 
@@ -1983,6 +2331,105 @@ reversing method is in `Agent._UNDOERS`. A channel load (`POST
 (#190) likewise, label "remove channel vocal", `act: "remove_channel"`
 (`apply="none"` for a channel that was not yet playing). Putting a removed
 channel back is always a restart: the live operations make no tracks. Not run against a live Sushi or on the rig.
+
+## Plugin presets (#370)
+
+A preset is one plugin's control values under a name the player chooses
+("Slapback", "Big wobble"), saved from the running rig and put back on it
+live. This is the first slice: the agent's routes, no page, no factory
+presets, no rename or delete (edit the file by hand for those).
+
+**Where they live.** All presets of one plugin are one file,
+`config/presets/<plugin>.yaml`, in the repo as the rigs are: the agent
+writes it and never commits it. A new file is named after the plugin's
+profile (`gxtape.yaml`); a plugin with no profile, after the last part of
+its URI (`mono.yaml`). Where another plugin's file has that name already
+(`darc#mono` and `fil4#mono` both end in `mono`), the new one is numbered:
+`mono-2.yaml`, `mono-3.yaml`. A file there that will not read is never
+stepped past or written over: it may be this plugin's own. The URI inside a
+file is what counts, so a file renamed by hand still serves its plugin; two
+files for one plugin use the first in name order, and every answer's
+`problems` says so (the listing of every plugin's too), as it says a file
+that will not read. A plugin's `name` is one line: a hand-edited name with
+a newline in it is a problem said, not a file read.
+
+```yaml
+# Presets for GxTape: saved from the agent (POST /plugin-presets/save), or edit by hand (docs/reference/agent.md).
+kind: presets
+schema_version: 1
+plugin:
+  uri: http://guitarix.sourceforge.net/plugins/gxtape#tape
+  name: GxTape
+presets:
+- name: Slapback
+  saved: '2026-12-22'
+  version: '43.0'
+  parameters:
+    BYPASS: 1.0
+    Drive: 0.42
+```
+
+**What a preset holds.** Every control the running plugin lets Sushi set
+(its automatable ones), not only those its profile shows, the plugin's own bypass switch among
+them (guitarix's `BYPASS`), by name, normalised from 0 to 1 as Sushi holds
+them, to six places; a value Sushi gives that is not a number is left out
+and said in the save's `problems`. Not Sushi's processor bypass (`/live/bypass`), and no
+properties (file paths). `version` is the plugin version the profile
+names, when there is a profile; it is recorded, not compared. A name is 1
+to 40 characters of one line, no space at either end, and one plugin's
+names differ by more than case.
+
+**`GET /plugin-presets?uri=<the plugin's URI>`** answers that plugin's `presets`
+(each its `name`, `saved`, `version`, `parameters` and how many `controls`)
+and its `file`, null while it has none. Without `uri`, `plugins`: every
+file's. A read: no rig is needed. Not `/presets`: that was the retired
+channel presets' listing (#208), and it stays a 404.
+
+**`POST /plugin-presets/save {"processor", "name", "replace"?}`** reads the
+running plugin's values and saves them as preset `name` in its file, made
+if it is not there. It changes nothing on the rig. A name the plugin has
+already (case aside) is **409 `taken`** until `"replace": true`, which
+saves over it in its place. **One Undo step** (kind `presets`); a save
+that would write the bytes already there (the same preset again, the same
+day) writes nothing and is no step, and says `unchanged: true`. `409
+nothing` for a plugin with no control Sushi can read; `409 unreadable` when
+the plugin's file, or the file a new one would be, will not read: it is
+never written over, and `problems` says why. `full` past 200 presets.
+
+**`POST /live/preset {"processor", "preset"}`** puts a preset of the
+running plugin's file on it, as `POST /live/parameters` sets several: all
+or none of what it sets, each read back, **one log entry** (`op:
+"parameters"`, with `preset` in its `args`) and **one Undo step**, labelled
+"preset Slapback on tape". Two recalls are two steps however quickly they
+come: a recall never merges with the change before it, as a knob's drag
+does. The preset's name is matched case aside. It is
+unsaved work like any knob, and a Save writes the values into the rig
+file; the rig file does not record which preset it was. Two kinds of
+control are **left as they are and named**, never a refusal of the whole
+preset: one a pedal drives on the running rig (`why: "pedal"`: the pedal
+keeps the control it drives), and one this plugin does not have (`why:
+"absent"`: a preset saved from another version of it). Which controls the
+pedals drive is read from Sushi's own list of its CC mappings, with the
+running config's `cc_mappings` beside it; with a connection that cannot
+read Sushi's list, from the running config alone, and where that will not
+read, or the agent marked its mappings not confirmed (a live mapping that
+failed), `problems` and `said` say that a control a pedal drives may be
+set. Sushi's list (`live.read_live_cc`) has not yet been read from a real
+Sushi: when Sushi refuses it (502), the recall goes on with the running
+config's list and says so, the config's own doubts after it; a read that
+times out (504) stops the recall, setting nothing. The answer has
+`applied`, `skipped` (`{"parameter", "why"}`) and `said`, a sentence of
+the skipped ones for the page to show. **409 `unknown`** for a name the
+plugin has no preset of (`presets` lists those it has), **409 `nothing`**
+when every control would be skipped (`skipped` says why). Its refusals
+otherwise are `/live/parameters'`.
+
+Both POSTs read which plugin the processor is from Sushi's session (as
+`/live/plugins` does), so both need the rig up, and both refuse **400**
+a processor that is not on the running rig, the rig's own (a send, a
+return, the limiter, the tuner, a copy to stereo), or one Sushi names no
+plugin for. Tested against a stand-in Sushi (`tests/test_presets.py`);
+**not run against a real Sushi or on the rig**.
 
 ## A channel from another rig
 
@@ -2374,6 +2821,112 @@ run on the rig: a stereo dry tap, the engine's own match by JACK alias, which
 is the second line when the first resolution cannot read the graph, and a
 stop, switch or model change made while a take is recording.
 
+### Keep that (#225)
+
+`POST /record/keep {"name"?}` saves what the recorder has just heard as a take
+of its own: the last `keep_seconds` (60 to 120, 90 by default) of the master
+(`keep: mix`) or of every stem (`keep: stems`), as the machine file's
+`recorder:` says ([the machine file](machine-file.md#the-recorder-225)). **Off
+unless the machine file turns it on**: with `keep: off`, the default, the
+agent sends the recorder nothing new and the recorder arms nothing, so no JACK
+client is opened and no memory held.
+
+- **The buffer.** While a rig of channels runs and its machine file says keep
+  is on, the agent sends the recorder `arm` with the run's files every 2 s
+  (`KEEP_ARM_S`) and at once after a lifecycle command, and once more when the
+  file turns it off. The recorder plans the buffer as it plans a take
+  (`plan_for_run`: the same ports, at its quantum) and captures through a JACK
+  client of its own, `sushi-rig-keep`, into a history of `keep_seconds` plus
+  5 s that nothing drains: the oldest frame is written over. It is kept while
+  the rig file, the stems, the rate, the quantum and the setting stay the
+  same, its config refreshed, and **starts again, empty, when any changes**: a
+  rig switch empties it. A take started while it is armed for the same ports
+  reads its client rather than opening a second, and that take's
+  `capture.engine.client` says `sushi-rig-keep`.
+- **A keep** is a take named as a start names one (no name is the next
+  `<rig>-<date>-take-<nn>`), with the amp as the agent last sent it. The amp's
+  lock is held only while the amp is read; the record lock for the whole keep,
+  so a start or a stop through the agent waits for its write (120 s of eight
+  columns took 0.3 s on a development machine; not timed on the rig). The
+  recorder holds its own lock only while it checks the keep and makes its
+  folder: its write runs beside an arm, a start or a stop, and a take of the
+  keep's name is refused meanwhile. Its config is the one Sushi
+  loaded, as last read at an arm; its rig.yaml the rig file now. It holds what
+  was played up to the keep, written oldest first from the live buffer (no
+  copy of it made first), and is finished and checked as a stop finishes a
+  take: the answer is `take check`'s verdict, with `name`, `seconds`,
+  `complete`, `problems`, `stems`, `mode`, `said`, `amp` and the log `entry`
+  (`op: "record"`, `action: "keep"`, `by`). Its take.yaml says `kept:
+  {seconds, mode}`, and its `recorded_at` is when the playing it holds began.
+- **During a take** a keep is a take of its own and the running take carries
+  on; it may not take the running take's name.
+- **The witnesses are the window's.** Its `capture` counts xruns, quantum
+  changes, blocks the engine skipped or could not push, engine errors and
+  columns that went silent only where they fell inside the kept window, not
+  over the evening the buffer ran (`keep.KeepBuffer.window_capture`); an
+  engine counter is marked when it is read, every 0.1 s, so one just before
+  the window's start may be counted in it. `slowest_callback_us` is the
+  slowest since the buffer was armed. If playing overtakes the write (it has
+  5 s in hand), the take is cut where it was and says so, `complete: false`.
+  A take sharing the buffer's client is accounted over its own window:
+  its errors and push errors (what its own push raised is counted for it,
+  never in a keep's window), and the slowest callback since it started.
+- **A take sharing the client is linked as any take is.** Before it reads the
+  buffer's client, each of the plan's sources is matched by name, the rate and
+  quantum checked, and each link read back and made again where it went (an
+  interface replugged takes its links with it); a take whose links cannot be
+  made is refused with why, as a take on its own client is. The buffer's own
+  links are looked at on every arm too, a take reading it or not: a read of
+  the links of each of its ports, and the sources matched and the links made
+  again only where one went. One that cannot be made, or a look that failed
+  as the graph changed under it, is said once, and in `keep.links` while it
+  lasts; the arm goes on.
+- **A buffer whose capture stopped** (the server shut its client down, or
+  nothing has reached it for 2 s) is `stalled`: a keep is refused `stale` and
+  saves nothing, since what it holds is old, and the next arm starts it again,
+  empty. While a take reads it, the keep is refused all the same; once
+  stopped, the take says "the capture engine failed: …" as a take on its own
+  client does; and the buffer is started again by the first arm after.
+- **The recorder stopping** (a `down`) finishes a running take, then waits
+  for a keep still being written, 2.5 s at most (`KEEP_CLOSE_S`), and says
+  one it left unfinished: inside the 3 s a `down` gives it before SIGTERM. A
+  longer keep is cut off there, its take `complete: false`. A `down` through
+  the agent waits for a keep the agent is making first, since the keep holds
+  the record lock its take's finish takes (30 s at most, `KEEP_TIMEOUT`).
+- **Refused**, each with a `code`: `busy`, `no_rig`, `v1`, `no_recorder`
+  (409); `not_armed` (409: keep is off, or the buffer could not be armed, with
+  why), `empty` (409: nothing held yet), `space` (409: less room than the keep
+  plus a minute of the take's stems, and a minute more of a take recording
+  meanwhile), `stale` (409: the buffer's capture had stopped); `name` (400,
+  also a name a keep is being written under); `failed` (502);
+  `recorder_timeout` (504, past 30 s, `KEEP_TIMEOUT`).
+- **Where it is.** Every `GET /record` answer from the recorder carries
+  `keep`: `state` (`off`, `filling`, `ready`, `stalled` or `error`), `mode`,
+  `length_s`, and while armed `held_s` and `stems`; `reason` when off, stalled
+  or in error, `note` for a change put off until a running take that reads the
+  buffer stops, `links` while one of its links cannot be made again, and
+  `saving`, the names of keeps being written. A take's own
+  `doing` is never a keep's. `/health`'s `agent.keep` is `{buffer, last}`: what
+  the last arm said, `null` when none was sent (always, with keep off) and once
+  an arm has turned it off, and the last keep this agent made.
+- **The arm.** Every 2 s, and at once when a rig comes up or changes. With
+  keep off and the machine file unchanged since it said so, that is one stat
+  of the file and nothing more. Turned off while a take reads the buffer, it
+  is sent until the recorder answers `off`, which it does once the take
+  stops. The recorder parses the machine file only when a stat of it
+  changes, never at every arm: the arm reaches the process whose callback
+  captures.
+- **A pedal**: a switch whose machine-file `job` is `keep` does the same
+  ([MIDI](midi.md#c-is-next-and-d-is-mute-all-224)), as a task of its own: a
+  press of another switch meanwhile is not held up by the keep's write. No machine file gives a
+  switch that job. The page's button is not built yet; it will call this
+  route and read `GET /record`'s `keep`.
+
+**Not run on the rig**: a buffer against a live PipeWire, its xruns over a long
+session at quantum 128 with it on and off, the memory it leaves, a keep's write
+time while playing, a keep passing `take check` there, a pedal press, and a
+switch re-arming it. Run here with stand-in engines: everything else.
+
 ## The play log
 
 The agent records what the rig did while it was played, by itself, with
@@ -2391,7 +2944,7 @@ It is `playlog.py`; its docstring has the detail.
 | `sample` | every 10 s while a rig is up | the rig, its run and the setlist's song; from pw-top, when the sample has a run (below): quantum and rate as granted, DSP load, the rig's xruns since the last run (`xruns`, the nodes the page's XRUNS tile counts) and the audio device's apart (`device_xruns`); CPU% and RSS from `/proc` for Sushi, Carla, the recorder, PipeWire and the agent; from `/sys` only cheap files: the CPU governor and clock, and the CPU's own temperature (coretemp, k10temp or zenpower hwmon) if there is one; pages connected, a count and total handler time per route (by its path pattern; anything else is `other`), MIDI messages heard, whether a take records; and `cost`, the sample's own CPU time and which pw-top run it had |
 | `sys` | at a run's start and end, at an xrun burst (at most once a minute), and every 5 min | what is read through ACPI or the embedded controller, which can stall a CPU: mains, the battery's percent and status, the ACPI thermal zones. At a run's start also each rig process's thread scheduling, read once: thread count, policies and the highest realtime priority (are Sushi's audio threads SCHED_FIFO?) |
 | `latency` | at each start, switch, amp restart and graph change (a node or the quantum changed between samples), once a pw-top run has shown the granted quantum; with the requested one, saying why, if pw-top does not list the rig's nodes or has not run a minute after the run began | the chain from the guitar's capture port to the monitors' playback port, read from one `pw-dump` (read-only): each device's ALSA period, period count and headroom, the latency PipeWire states on each port, the quantum, each plugin's declared latency (an LV2 latency port, which Sushi shows as a parameter named `latency`), and the predicted round trip in frames and ms. `quantum_from` says whether the quantum and rate are pw-top's (the graph's grant) or, with no pw-top run of that rig to go on, the requested ones and why. **Labelled "reported, not measured"**: the interface's converters and USB are in no report, and only a loopback cable measures them |
-| `event` | as it happens | starts, stops and restarts with their phases (prepare, qpwgraph, each child's spawn, Sushi's gRPC up, the links checked, the amp's knobs) and their time, and for a start or restart the quantum its run asked for (`quantum`); switches with how they went; amp model restarts; a child's exit, at the next sample; a problem the page's Broken band would show, raised and cleared; an xrun burst (more than 3 of the rig's in a sample); a take started and stopped; the agent's start and stop |
+| `event` | as it happens | starts, stops and restarts with their phases (prepare, qpwgraph, each child's spawn, Sushi's gRPC up, `qpwgraph_kept` for what is left of qpwgraph's watch, the links checked, the amp's knobs) and their time, and for a start or restart the quantum its run asked for (`quantum`) and how many qpwgraph starts it took (`qpwgraph_attempts`, #349: more than 1 when it died and was started again; none for a step refused before it starts anything; a failed restart that brought the rig back counts the bringing back's); switches with how they went; amp model restarts; a child's exit, at the next sample; a problem the page's Broken band would show, raised and cleared; an xrun burst (more than 3 of the rig's in a sample); a take started and stopped; the agent's start and stop |
 | `meta` | at the top of each file and at each rig start | the versions of Python, elkpy, Sushi, PipeWire and the kernel, the machine file's SHA-256 (not its name, nor its contents), the checkout's commit, the log's settings |
 
 **pw-top, and so PipeWire's profiler, is not run for the log alone more than
@@ -2407,13 +2960,21 @@ first seen (a restart while a page is open) is not used for it: the old
 Sushi's cumulative counts would read as the new one's xruns.
 
 **Private.** Machine files are named after the host, so no line holds one's
-name. The home folder (written `~`) and the host's names (`<host>`, in any
-case, as a whole token only) are taken out of every value as it is queued,
+name. The home folder (written `~`), the host's names (`<host>`) and the
+login's names (`<user>`: its user's, `USER` and `LOGNAME`, three letters or
+more, not `root`), each in any case and as a whole token only, are taken out
+of every value as it is queued,
 failure reasons, `pw-dump`'s errors and what is written as its `repr`
 included, from each file's first `meta`, and again from each file `--bundle`
 packs. A host named as a process or node the log writes about (`sushi`,
 `carla`, `pipewire`, a node pw-top lists) is left alone, so the log keeps its
-own words.
+own words. So is a login that is one of the log's words (`rig`, `why`, `max`:
+each word of `playlog.py`'s strings, `playlog.log_words`), all digits, or
+`user` or `host`, and a login is never taken out of a word it is joined to by
+`_` (`rig_seen`). A key keeps its login-sized words, since keys are the log's
+own, except in a map of names (`children`, `tracks`, `plugins_by_track`,
+`nodes`, `procs`, `scheduling`, `http`). Scrubbing a line twice, as a bundle
+does, leaves it as once.
 
 **What it costs.** No process is left running and no client joins the audio
 graph: a sample is reads of `/proc` for the rig's known processes (found once

@@ -92,6 +92,8 @@ def save_rig(
     state: dict[str, Any] | None = None,
     edits: dict[str, Any] | None = None,
     machine_file: Path | None = None,
+    unsure_mute: Any = (),
+    notes: list[str] | None = None,
 ) -> Path:
     """Capture the running Sushi's state and write it into a rig of channels,
     `<name>.yaml` beside `rig_path` (#30's last slice, the half SAVE is).
@@ -119,6 +121,11 @@ def save_rig(
     goes. Without it -- the CLI's `sushi-rig save`, which has no log -- a chain whose plugins are not the file's is
     refused, as a capture of a different rig or an edit nothing here saw: a
     plugin removed live used to be kept in the file with nothing said.
+
+    `unsure_mute` names the channels whose mute the agent could not check
+    after the start, whose file mute is kept (#141); `notes`, when given,
+    gets a line for each channel whose level, pan or mute the capture could
+    not say and the file's was kept (`rigfile.fold_state`).
 
     Under the source's own name the file is the one the rig runs from, so
     the name is not checked against `NAME_PATTERN` and the file's own `name:`
@@ -168,7 +175,10 @@ def save_rig(
 
         machine_file = machine_path(checkout_root())
     try:
-        folded = fold_state(raw, state, edits, ignore=map_jobs(raw, machine_file))
+        # A channel's level, pan or mute the capture cannot say is kept as
+        # the file has it, and said in `notes` (#141's review).
+        folded = fold_state(raw, state, edits, ignore=map_jobs(raw, machine_file), unsure_mute=unsure_mute,
+                            notes=notes)
     except RigFileError as exc:
         raise SaveError("; ".join(exc.problems)) from exc
 
