@@ -2756,6 +2756,10 @@ class Agent:
                 # Doctor's `power-profile` check, and what to say of it while
                 # a rig is up (Sonny's crackle of 22 Dec): the last look.
                 "power": power,
+                # Whether the elkpy installed is the one the tool's seam into
+                # it was read against (`live.elkpy_fit`, #403's review): None
+                # before this process's first connection, empty when it is.
+                "elkpy": live_module.elkpy_fit(),
                 # The takes folder, for the rack's line naming it (#189), and
                 # whether this request came from this machine, the one peer
                 # POST /takes/open serves: only then is Open folder offered.
