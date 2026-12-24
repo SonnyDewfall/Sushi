@@ -612,6 +612,7 @@ from . import setlist as setlist_module  # setlists (#224): the songs C steps th
 from . import presets as presets_module  # plugin presets (#370): config/presets/
 from . import tuner as tuner_module  # the guitar's tuner (#58): GET /tuner
 from . import playlog as playlog_module  # the play log: what the rig did while it was played
+from . import livechannel  # a channel added or removed live (#400): its links in the graph
 from .live import (AS_BEFORE, DEFAULT_GRPC_ADDRESS, ElkpyMissing, LiveDoubled, LiveError, LiveUncertain, Move, PairEnd,
                    SushiNotAnswering, failure_words, may_have_landed, pair_failure)
 from .live import is_send, is_tail, protected_processor
@@ -2252,9 +2253,13 @@ class Live:
     disconnect_cc: Callable[[Any, dict[str, Any]], None] | None = None
     cc_connections: Callable[[Any], list[dict[str, Any]]] | None = None
     # -- a channel removed from the running rig (#190): (track) -> None, the
-    # track and everything on it; None is "only at a restart". `at` gives
-    # None: see there, and live.py's `remove_live_track`.
+    # track and everything on it, its sends ramped out first; None is "only
+    # at a restart". See live.py's `remove_live_track`.
     remove_track: Callable[[Any, str], None] | None = None
+    # -- a channel added to the running rig (#400): (an `add_track` step's
+    # args) -> None, the track built whole and ramped in; None is "only at a
+    # restart". See live.py's `add_live_track`.
+    add_track: Callable[[Any, dict[str, Any]], None] | None = None
     # -- a blend's two sends set together (#267): [(processor, parameter,
     # value)], sent back to back, then each confirmed. None (or a stand-in
     # without it) is one `set_parameter` after another, in the same order.
@@ -2299,17 +2304,17 @@ class Live:
             connect_cc=lambda c, mapping: m.connect_live_cc(mapping, address, c),  # #210
             disconnect_cc=lambda c, mapping: m.disconnect_live_cc(mapping, address, c),
             cc_connections=lambda c: m.read_live_cc(address, c),
-            # A channel's removal is a restart, asked first (#190, PR #238's
-            # review). Live, through `m.remove_live_track`, it was run against
-            # Sushi 1.3.0 some nine hundred times (the probe in
-            # tool/spikes/live_remove_track/) and mostly works, but not always: 3 runs in
-            # 300 had Sushi stop at `delete_track`, neither applying nor
-            # confirming it, then ignore SIGTERM. (A command applied and never
-            # confirmed, elkpy's notice lost, was the other failure there; it
-            # is now confirmed by reading it back, #241, `live._wait`.)
-            # The path stays, for a stand-in Sushi in the tests and for a
-            # Sushi that can be shown to do it every time.
-            remove_track=None,
+            # A channel taken out or put in live (#190, #400), each whole and
+            # by its own sends' ramp, the channels playing left alone. The
+            # removal was a restart until it was made as `remove_live_track`
+            # makes it now: the sends ramped out, the track let go, and
+            # `delete_track` alone, its processors still on it. Taking each
+            # processor off first had Sushi stop at `delete_track` 3 runs in
+            # 300 (tool/spikes/live_remove_track/), and `delete_track` alone
+            # was clean 300 in 300; on JACK beside a playing channel:
+            # tests/test_live_channels_sushi.py.
+            remove_track=lambda c, track: m.remove_live_track(track, address, c),
+            add_track=lambda c, spec: m.add_live_track(spec, address, c),
             set_parameters=lambda c, changes: m.set_live_parameters(changes, address, c),  # #267
             tuner_find=m.find_tuner,  # #58
             tuner_read=m.read_tuner,
@@ -2464,8 +2469,14 @@ class Agent:
         allow_hosts: Sequence[str] = (),
         bound: str | None = None,
         playlog: "playlog_module.PlayLog | None" = None,
+        channel_links: "livechannel.Links | None" = None,
     ) -> None:
         self.root = root
+        # The graph's side of a channel added or removed live (#400,
+        # livechannel.py): `serve` gives the real one, `pw-link`; an Agent
+        # made without one links nothing, and a live add of a channel with
+        # an input fails its step and restarts.
+        self.channel_links = channel_links
         # Pushed changes (#139): the open /events streams. First, since
         # setting `busy` below already publishes.
         self.events = events_module.Hub()
@@ -2686,6 +2697,7 @@ class Agent:
         self._preset_routes(app)  # plugin presets (#370): see its block
         self._channel_load_routes(app)  # a channel from another rig (#208): see its block
         self._channel_remove_routes(app)  # a channel removed from the running rig (#190): see its block
+        self._channel_add_routes(app)  # a channel added to the running rig live (#400): see its block
         self._reload_routes(app)  # the running rig's file reloaded, and a channel moved (#142): see its block
         self._help_routes(app)  # the user guide at /help/ (#167): see its block
         return app
@@ -7413,7 +7425,7 @@ class Agent:
     @_changes_sushi
     async def _switch_held(self, origin, name, program, mark, discarded: list[dict[str, Any]] | None = None,
                            remove_tracks: tuple[str, ...] = (), amp_on: bool = False,
-                           setlist: Any = KEEP_SETLIST) -> dict[str, Any]:
+                           setlist: Any = KEEP_SETLIST, add_tracks: tuple[str, ...] = ()) -> dict[str, Any]:
         """The switch into rig `name`, under the lifecycle lock the caller
         holds. `amp_on` (#246): the switch brings the amp, as if the run had
         not been started with --no-amp, for a rig file just given one (an
@@ -7492,7 +7504,8 @@ class Agent:
             # next rig that should bring the amp back is `amp_blockers`'s.
             decided = rigfile.diff(running, upcoming, root=self._amp_root(),
                                    amp_off=state.get("amp_requested") is False,
-                                   remove_tracks=self._removable(remove_tracks))
+                                   remove_tracks=self._removable(remove_tracks),
+                                   add_tracks=self._addable(add_tracks))
         except Exception as exc:  # noqa: BLE001 -- unreadable is a reason to restart, said
             running = None
             decided = rigfile.NeedsRestart((rigfile.RestartReason(
@@ -7518,7 +7531,7 @@ class Agent:
             answer["take"] = take
         if isinstance(decided, rigfile.SwitchPlan):
             tried = await self._switch_live(origin, name, running, upcoming, state, discarded, remove_tracks,
-                                            setlist)
+                                            setlist, add_tracks)
             failure = tried.pop("failed", None)  # a RestartReason, said under `why` below
             answer.update(tried)
             if tried["ok"]:
@@ -7596,7 +7609,7 @@ class Agent:
     async def _switch_live(
         self, origin, name: str, running: dict[str, Any], upcoming: dict[str, Any], state: dict[str, Any],
         discarded: list[dict[str, Any]] | None = None, remove_tracks: tuple[str, ...] = (),
-        setlist: Any = KEEP_SETLIST,
+        setlist: Any = KEEP_SETLIST, add_tracks: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         """Apply the plan and verify it; `{"ok", "plan", "applied", "counts"}`,
         and `failed` (a `RestartReason`) when it did not go through. Never
@@ -7626,7 +7639,8 @@ class Agent:
                     before = await self._sushi(origin, self.live.snapshot, controller, reading=True)
                     plan = rigfile.diff(running, upcoming, {**before, "amp": {"parameters": amp.sent()}},
                                         root=self._amp_root(), amp_off=amp_off,
-                                        remove_tracks=self._removable(remove_tracks))
+                                        remove_tracks=self._removable(remove_tracks),
+                                        add_tracks=self._addable(add_tracks))
                     if isinstance(plan, rigfile.SwitchPlan) and discarded:
                         # Work dropped on purpose (a revert or a load with
                         # discard): what it touched goes back too, where
@@ -7650,7 +7664,8 @@ class Agent:
                             if span and index == span[0]:
                                 await dipped.enter_async_context(
                                     self._dip(origin, controller, (before or {}).get("tracks")))
-                            await self._switch_step(origin, controller, step)
+                            await self._switch_step(origin, controller, step,
+                                                    {"running": running, "upcoming": upcoming, "state": state})
                             progress["applied"] += 1
                             if span and index == span[1]:
                                 await dipped.aclose()
@@ -7695,7 +7710,48 @@ class Agent:
             return ()  # nothing to take out: the link is not asked
         return tuple(tracks) if getattr(self.live, "remove_track", None) is not None else ()
 
-    async def _switch_step(self, origin, controller, step: rigfile.SwitchStep) -> None:
+    def _addable(self, tracks: tuple[str, ...]) -> tuple[str, ...]:
+        """The tracks of `tracks` a live switch may put in (#400), as
+        `_removable` decides it: all of them where the Sushi link can add a
+        track (`Live.add_track`), none where it cannot."""
+        if not tracks:
+            return ()
+        return tuple(tracks) if getattr(self.live, "add_track", None) is not None else ()
+
+    async def _channel_wiring(self, origin, step: rigfile.SwitchStep, context: dict[str, Any] | None,
+                              *, adding: bool) -> list[str]:
+        """The patchbay's side of a channel's track put in or taken out live
+        (#400, livechannel.py): its input's links made before Sushi connects
+        the input (`adding`), or taken away after Sushi has let it go. The
+        track as the config it belongs to compiles it: the next rig's for an
+        add, the running rig's for a removal; against the run's machine
+        file. What could not be done, `[]` when all was: a link not made is
+        a failed step (the channel would be silent), one not taken away is
+        said and the removal stands (no track reads that input now)."""
+        context = context or {}
+        track_name = step.args["track"]
+        config = context.get("upcoming" if adding else "running") or {}
+        track = next((t for t in config.get("tracks") or [] if isinstance(t, dict) and t.get("name") == track_name),
+                     None)
+        wiring = (config.get(rigfile.WIRING) or {}).get(track_name) or {}
+        source = wiring.get("source") if isinstance(wiring, dict) else None
+        if track is None or not source or not track.get("inputs"):
+            return []  # a synth channel, or nothing the patchbay wires
+        machine = (context.get("state") or {}).get("machine")
+        if self.channel_links is None or not machine:
+            why = ("this agent has no way to link the graph" if self.channel_links is None
+                   else "the run's state file names no machine file")
+            return [f"{track_name}'s input ({source}) could not be wired: {why}"]
+        try:
+            if adding:
+                said = await asyncio.to_thread(self.channel_links.link, track, source, machine)
+                return list(said.get("problems") or [])
+            return list(await asyncio.to_thread(self.channel_links.unlink, track, source, machine))
+        except Exception as exc:  # noqa: BLE001 -- said as the step's failure, or beside the removal
+            return [f"{track_name}'s input ({source}): {type(exc).__name__}: {exc}"]
+
+    async def _switch_step(self, origin, controller, step: rigfile.SwitchStep,
+                           context: dict[str, Any] | None = None) -> None:
         """One step of a plan, through what the route for it uses: the same
         reads and checks (`check_remove`, `_apply_move`, ...) and each chain
         edit confirmed by reading the chain back. `AgentError` (or an HTTP
@@ -7734,6 +7790,36 @@ class Agent:
             after = await self._sushi(origin, self.live.walk, controller, reading=False)
             if track in ((after or {}).get("chains") or {}):
                 raise Unconfirmed(f"track {track!r} was removed and reads back still there")
+            # Sushi no longer reads its input: the links into it go too, so a
+            # channel added later on that input hears nothing of this one's.
+            for problem in await self._channel_wiring(origin, step, context, adding=False):
+                print(f"sushi-rig agent: removing {track}: a link was left: {problem}", file=sys.stderr, flush=True)
+        elif step.op == "add_track":
+            # A channel added to the running rig (#400): its input linked in
+            # the graph, then the track built whole and ramped in
+            # (`live.add_live_track`), then a read-back that its chain is
+            # the next rig's.
+            track = step.args["track"]
+            reading = await self._sushi(origin, self.live.walk, controller, reading=True)
+            if track in ((reading or {}).get("chains") or {}):
+                raise Unconfirmed(f"there is already a track {track!r}, so the rig is not the one the plan "
+                                  "was made from")
+            problems = await self._channel_wiring(origin, step, context, adding=True)
+            if problems:
+                raise Unconfirmed("; ".join(problems))
+            try:
+                await self._sushi(origin, self.live.add_track, controller, step.args, reading=False)
+            except BaseException:
+                # Sushi took the track out again, or may hold it: either way
+                # its links go, and the restart the failure leads to wires
+                # the rig afresh.
+                await self._channel_wiring(origin, step, context, adding=False)
+                raise
+            finally:
+                self._load_stale()
+            after = await self._sushi(origin, self.live.walk, controller, reading=False)
+            confirm_chain((after or {}).get("chains") or {}, track, [p["name"] for p in step.args["plugins"]],
+                          f"added track {track!r}")
         elif step.op == "amp":
             # The call POST /amp/parameter makes, with its checks: Carla must
             # answer, or the step fails and the switch restarts.
@@ -11084,7 +11170,8 @@ class Agent:
                              mark: Callable[[dict[str, Any]], None] | None = None,
                              done: str = "reverted", discarded: list[dict[str, Any]] | None = None,
                              command: list[str] | None = None,
-                             remove_tracks: tuple[str, ...] = (), amp_on: bool = False) -> dict[str, Any]:
+                             remove_tracks: tuple[str, ...] = (), amp_on: bool = False,
+                             add_tracks: tuple[str, ...] = ()) -> dict[str, Any]:
         """The running rig into its reverted file, by the live switch, held
         under the lifecycle lock the caller holds. What it says, as a
         switch's answer does, and `ok: false` with `code: "not_switched"`
@@ -11102,6 +11189,8 @@ class Agent:
         held: dict[str, Any] = {}
         if remove_tracks:
             held["remove_tracks"] = remove_tracks
+        if add_tracks:
+            held["add_tracks"] = add_tracks
         if amp_on:
             held["amp_on"] = True
         try:
@@ -11456,8 +11545,10 @@ class Agent:
                                            .replace("revert with discard", "undo with discard"), refusal[1])
                         discarded = (unsaved_entries(self.log, since=run["state"].get("started_at"))
                                      if asked["discard"] else [])
+                        tracks = _undo_tracks(entry)
                         if asked["restart"] is False:
-                            restarts = await asyncio.to_thread(self._would_restart, compiled, run, discarded)
+                            restarts = await asyncio.to_thread(self._would_restart, compiled, run, discarded,
+                                                               tracks["remove_tracks"], tracks["add_tracks"])
                             if restarts:
                                 raise UndoHeld(f"switching {name} back restarts Sushi: "
                                                + "; ".join(f"{r['code']}: {r['detail']}" for r in restarts),
@@ -11470,7 +11561,7 @@ class Agent:
                     switched_at_all = True
                     switched = await self._revert_switch(
                         request, name, {"id": "undo", "what": "as it was before"}, mark=mark, done="put back",
-                        discarded=discarded, command=["undo", name])
+                        discarded=discarded, command=["undo", name], **tracks)
                     if not switched.get("ok", True):
                         # The file is back whatever the switch did: a restart plays it.
                         return {"how": "restart", "offer": "restart", "rig": name, "reason": switched.get("reason")}
@@ -11500,7 +11591,8 @@ class Agent:
 
     def _would_restart(self, compiled: dict[str, Any], run: dict[str, Any],
                        discarded: list[dict[str, Any]] | None = None,
-                       remove_tracks: tuple[str, ...] = ()) -> list[dict[str, str]]:
+                       remove_tracks: tuple[str, ...] = (),
+                       add_tracks: tuple[str, ...] = ()) -> list[dict[str, str]]:
         """Why a switch of the running rig into `compiled` would restart
         Sushi rather than switch live, as `_switch_held` and `_switch_live`
         decide it, or [] for a live one: `rigfile.diff` of the two configs,
@@ -11529,7 +11621,8 @@ class Agent:
                     amp_off=state.get("amp_requested") is False)]
             decided = rigfile.diff(running, compiled, root=self._amp_root(),
                                    amp_off=state.get("amp_requested") is False,
-                                   remove_tracks=self._removable(remove_tracks))
+                                   remove_tracks=self._removable(remove_tracks),
+                                   add_tracks=self._addable(add_tracks))
         except Exception as exc:  # noqa: BLE001 -- unreadable is a restart, as the switch says it
             return reasons + [{"code": "unreadable", "detail": f"the running rig's compiled config could not be "
                                                                f"read: {type(exc).__name__}: {exc}"}]
@@ -11931,12 +12024,13 @@ class Agent:
         kept), compiled before it is (the compiler's refusal, nothing
         written), and the file as it was is kept as a revert point
         (`saves.keep`) unless a save keeps it already. The running rig is
-        then switched into it as a load's is (`_revert_switch`), which, with
-        the agent's own Sushi link, is a restart: `Live.at` removes no track
-        live (see there). Given a link that can (`Live.remove_track`, a
-        stand-in in the tests), the last channel of the file is taken out
-        live; a channel in front of another (whose engine input then moves)
-        and a MIDI map Sushi loads only at the start restart all the same.
+        then switched into it as a load's is (`_revert_switch`): the last
+        channel of the file, or a synth channel, is taken out live
+        (`Live.remove_track`, `live.remove_live_track`, #400): its sends
+        ramped out, the track let go, `delete_track`, and the links into its
+        input taken away; a channel in front of another (whose engine input
+        or stem then moves) and a MIDI map Sushi loads only at the start
+        restart all the same.
         The answer says which and why. Its `op: "rig"` entry is the new
         baseline. The pedals' listener, and its links to Sushi, follow the
         rig after (`_midi_sync`, #210). A channel the running rig has no
@@ -11960,10 +12054,11 @@ class Agent:
         and `send`), `dropped`, `how`, `why`, `kept_before`, `library`. 409
         `not_switched` (or 504) when the file was written and the rig could
         not be made to play it, `written: true`. One Undo (#209) step, `act:
-        "remove_channel"`: the file put back, and the rig switched into it.
+        "remove_channel"`: the file put back, and the rig switched into it,
+        the channel put back live where it can be (`add_tracks`).
 
-        Not run against a live Sushi but for `remove_live_track` itself (the
-        probe in tool/spikes/live_remove_track/): shown against the fakes of
+        Run against Sushi on JACK for `remove_live_track` itself
+        (tests/test_live_channels_sushi.py); the route against the fakes of
         the tests."""
         from . import rigedit
 
@@ -12034,7 +12129,8 @@ class Agent:
                     # One Undo (#209): the file put back and the rig switched
                     # into it, as a load's is, whatever the switch below does.
                     self._history_file(path, planned["before"], planned["after"], f"remove channel {channel}",
-                                       run=run, apply="switch", act="remove_channel")
+                                       run=run, apply="switch", act="remove_channel",
+                                       live_channel={"removed": channel})
 
                     def mark(entry: dict[str, Any]) -> None:
                         entry["args"]["remove_channel"] = channel
@@ -12119,6 +12215,158 @@ class Agent:
 
     # ======================================================================= #
     # (end of a channel removed from the running rig)
+    # ======================================================================= #
+
+    # ======================================================================= #
+    # A channel added to the running rig live (#400): POST /rig/channels/add
+    # ======================================================================= #
+    #
+    # Made as a removal is made (#190, above): the rig file written in place
+    # (comments kept), then the running rig switched into it
+    # (`_revert_switch`), live where `rigfile.diff` can put the channel's
+    # track in (`add_tracks`, `Live.add_track`, `live.add_live_track`), with
+    # its input linked in the graph first (`_channel_wiring`, livechannel.py).
+    # What a rig may be is the compiler's: an add over Sushi's eight inputs,
+    # a fourth channel of a rig without recording groups (its stems), and
+    # whatever else `compile_rig_draft` refuses, in its words. Outside it the
+    # agent calls in at `app` (`_channel_add_routes`). Locks as a removal's:
+    # lifecycle (`busy: "channel add"`), then live.
+
+    def _channel_add_routes(self, app) -> None:
+        app.router.add_post("/rig/channels/add", self.add_live_channel_route)
+
+    async def add_live_channel_route(self, request):
+        """`POST /rig/channels/add {"channel", "rig"?, "discard"?,
+        "restart"?}` (`rigedit.live_add_request`): add `channel`, a channel
+        as a rig file writes one (`name`, `input`, `width`, `chain`, `level`,
+        `pan`, `mute`, `group`; or a synth channel's `input: midi`, `device`,
+        `midi_channels`), to the running rig, live: the channels playing are
+        not stopped or touched, and the new one comes in by its sends' ramp.
+
+        The rig file is written first, the channel last in it, in place with
+        `write_rig` (comments kept), compiled before it is (the compiler's
+        refusal, nothing written), and the file as it was kept as a revert
+        point (`_write_planned`). Then the running rig is switched into it
+        (`_revert_switch`, with `add_tracks`): one `add_track` step, the
+        track built whole (`live.add_live_track`). In a rig with recording
+        groups its sends reach its group's return, or the master's for a
+        channel in no group, and it has no stem; in one without, its stem is
+        the next free outputs, as the compiler gives it. Until the next
+        start Sushi has the track after the master, so it reaches its return
+        a chunk (64 samples) late; the next start builds the file as
+        written (ADR-0002). The answer's `plan` is the switch's.
+
+        Refused before anything is written, each a 409: `channel_amp`, a
+        channel with an amp of its own (#128 part 4); `no_rig`, `v1`;
+        `changed`, when `rig` is not the running rig; `rig_problem`, the
+        compiler's own words (a name taken, an input or output Sushi has
+        not, a role the machine file lacks); `plugins_missing`; `unsaved`,
+        unless `"discard": true`; and `restarts`, with `why`, when the add
+        cannot be made live (a synth on an instrument the rig opened no MIDI
+        input for, a guitar channel that brings the tuner, a channel on the
+        amp's input while it runs, ...), unless `"restart": true`, which
+        adds it by a restart. A live add that fails part-way restarts into
+        the file, as every live switch does (`_switch_live`).
+
+        200 with `file`, `channel`, `how` (`live` or `restart`), `plan`,
+        `kept_before`, `library`; 409 `not_switched` (or 504) when the file
+        was written and the rig could not be made to play it, `written:
+        true`. One Undo (#209) step, `act: "add_channel"`: the file put back
+        and the channel taken out live (`remove_tracks`)."""
+        from . import rigedit
+
+        try:
+            asked = rigedit.live_add_request(await self._json_body(request))
+        except rigedit.EditRequestError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        channel = asked["channel"]["name"]
+        amp = rigedit.live_add_amp(asked["channel"])
+        if amp is not None:
+            raise _conflict(amp, "channel_amp")
+        self._refuse_while_busy()
+        answer: dict[str, Any]
+        path: Path | None = None
+        switched = False
+        async with self._lock:
+            self.busy = "channel add"
+            try:
+                run = await self._rigfile_run()
+                refusal = save_refusal(run["state"], run["described"])
+                if refusal is not None:
+                    raise _conflict(*refusal)
+                path = run["running"]
+                if asked["rig"] is not None and path.stem != asked["rig"]:
+                    raise _conflict(f"the running rig is {path.stem}, not {asked['rig']}, so nothing was added: "
+                                    "look at the rig and add it again", "changed")
+                discarded: list[dict[str, Any]] = []
+                try:
+                    planned = await self._rigfile_thread(
+                        request, path, lambda: self._plan_live_add(path, asked["channel"], run))
+                    async with self._live_lock:
+                        refusal = load_refusal(run["state"], self.log, f"adding {channel}", "add it")
+                        if refusal is not None and not asked["discard"]:
+                            raise RigFileRefused(*refusal)
+                        discarded = (unsaved_entries(self.log, since=run["state"].get("started_at"))
+                                     if refusal is not None else [])
+                        restarts = await asyncio.to_thread(self._would_restart, planned["compiled"], run,
+                                                           discarded, (), (channel,))
+                        if restarts and not asked["restart"]:
+                            raise RigFileRefused(
+                                f"nothing was written: {channel} cannot be added live, and adding it restarts "
+                                "Sushi: " + "; ".join(f"{r['code']}: {r['detail']}" for r in restarts)
+                                + '; add it with "restart": true to go ahead', "restarts", {"why": restarts})
+                        kept = await self._rigfile_thread(
+                            request, path, lambda: self._write_planned(
+                                path, planned, f"before adding {channel}", f"the add of {channel}"))
+                except RigFileRefused as exc:
+                    error = _conflict(" ".join(str(exc).split()), exc.code)
+                    if exc.extra:
+                        error.agent_extra = exc.extra
+                    raise error
+                answer = {"ok": True, "rig": path.stem, "file": self._save_shown(path), "channel": channel,
+                          "written": True, "discarded": bool(discarded), "kept_before": kept}
+                # One Undo (#209): the file put back, and the channel taken
+                # out again, live as it came in (`live_channel`).
+                self._history_file(path, planned["before"], planned["after"], f"add channel {channel}",
+                                   run=run, apply="switch", act="add_channel", live_channel={"added": channel})
+
+                def mark(entry: dict[str, Any]) -> None:
+                    entry["args"]["add_channel"] = channel
+
+                switched = True
+                answer.update(await self._revert_switch(
+                    request, path.stem, {"id": f"add:{channel}", "what": f"with {channel}"}, mark=mark,
+                    done="written", discarded=discarded, command=["add", f"{channel} to {path.stem}"],
+                    add_tracks=(channel,)))
+                if discarded:
+                    answer["discard"] = discard_said(discarded, answer)
+            finally:
+                self.busy = None
+                if switched:
+                    await self._midi_sync()  # the switch stopped the listener; it follows the rig now
+        await self._rigfile_git_after(answer, path)
+        if answer["ok"]:
+            return web.json_response(answer)
+        return web.json_response(answer, status=504 if answer.get("abandoned") else 409)
+
+    def _plan_live_add(self, path: Path, entry: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
+        """What adding channel `entry` to rig file `path` writes, compiled
+        before anything is (`_rigfile_compile`: the compiler's refusal, with
+        the machine file's missing lines), or the refusal. Off the loop."""
+        import yaml
+
+        from . import rigedit
+
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise RigFileRefused(f"{path.name} is not a rig file", "rig_problem")
+        edited = rigedit.with_channel(raw, entry)
+        compiled = self._rigfile_compile(edited, run)
+        self._rigfile_plugins(compiled, path.stem, run, "changed", "add it again")
+        return {"raw": edited, "compiled": compiled, "channel": entry["name"]}
+
+    # ======================================================================= #
+    # (end of a channel added to the running rig live)
     # ======================================================================= #
 
     # ======================================================================= #
@@ -13771,6 +14019,17 @@ def load_with_amp(body: Any) -> bool:
     return isinstance(body, dict) and body.get("with_amp") is True
 
 
+def _undo_tracks(entry: dict[str, Any]) -> dict[str, tuple[str, ...]]:
+    """What the Undo of a file step may take out or put in live (#400): a
+    channel added live is taken out again (`remove_tracks`), one removed is
+    put back (`add_tracks`), each as the switch can (`rigfile.diff`). Every
+    other step's Undo switches as a revert does. Pure."""
+    said = entry.get("live_channel") if isinstance(entry.get("live_channel"), dict) else {}
+    added, removed = said.get("added"), said.get("removed")
+    return {"remove_tracks": (added,) if isinstance(added, str) else (),
+            "add_tracks": (removed,) if isinstance(removed, str) else ()}
+
+
 def load_refusal(state: dict[str, Any], log: list[dict[str, Any]], doing: str = "loading a channel",
                  again: str = "load") -> tuple[str, str] | None:
     """`(reason, "unsaved")` when loading a channel onto the running rig must
@@ -14906,7 +15165,8 @@ def _serve_on(host: str, port: int, sockets: list, root: Path | None, allow_host
     if play_log["enabled"]:
         playlog = playlog_module.PlayLog(playlog_module.default_dir(), interval=play_log["interval"],
                                          why_settings=play_log.get("why"))
-    agent = Agent(root=root, allow_hosts=allow_hosts, bound=host, playlog=playlog)
+    agent = Agent(root=root, allow_hosts=allow_hosts, bound=host, playlog=playlog,
+                  channel_links=livechannel.Links.at())
     app = agent.app()
 
     # Where this agent listens, beside the state file, so the CLI finds it on

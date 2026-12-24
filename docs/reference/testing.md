@@ -163,6 +163,14 @@ workflows because no single runner has everything:
   into Sushi alone; it delivers no MIDI. Elsewhere it needs `./sushi`,
   mda's plugins in `plugins/`, `jackd`, and `/dev/snd/seq` or
   `SUSHI_RIG_SEQ_STANDIN` naming a build of the stand-in.
+  `tests/test_live_channels_sushi.py` (#400) is the same, with the agent's
+  own commands: twenty times over, in a rig without recording groups and
+  in one with them, it plans a channel's add as a rig file would
+  (`rigfile.diff`, `add_tracks`), makes it (`live.add_live_track`), and
+  takes it out again (`live.remove_live_track`, Sushi's `delete_track`).
+  It asserts what the probe asserts, the coming in and the going out both
+  on the send's ramp; in the grouped rig, of the group's stem, and that the
+  master is exactly its two groups. Each run's numbers are a warning.
 - The same job runs `nulltest --all --only frozen`, so **a change in the
   code or a plugin that alters the sound fails the build**. `--only frozen`
   is the frozen rigs and any v1 config; `--only committed`, the rigs of
