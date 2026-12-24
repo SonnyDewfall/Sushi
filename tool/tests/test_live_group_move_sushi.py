@@ -1,6 +1,7 @@
 """A playing channel moved between recording groups on a real Sushi (#400):
 what the master and each group hear while `live.move_live_sends` carries out
-the `move_group` step `rigfile.diff` plans.
+the `move_group` step `rigfile.diff` plans, pointing the channel's send at
+the other group's return as it plays.
 
 Sushi 1.3.0 runs on a dummy JACK server (jackd2), as the probe of #421 runs
 it (test_live_add_sushi.py on that branch, whose harness this follows), with
@@ -13,25 +14,22 @@ playing noise into inputs 0 and 1 (a fixed seed each) and recording outputs
 
 Then, on one gRPC connection, `moves` is moved ten times, `a` to `b` and
 back, each move the one step `rigfile.diff` plans between the two compiled
-rigs, made by `live.move_live_sends` (bypass, the ramp left to run out,
-point, un-bypass), and held for `HOLD_S` before the next.
+rigs, and held for `HOLD_S` before the next.
 
 What it measures, on the recording, against the channels as fitted before
 the first move:
 
-- **The group the channel leaves and the one it reaches:** the channel is
-  exactly in the one it leaves before the move and exactly absent after;
-  absent from the one it reaches before and exactly in it after, at the same
-  lag and gain (both groups sit between the channels and the master, so no
-  chunk is gained or lost). `stays` is exactly in group `b` throughout.
-- **No click:** across each move, the channel's level in either stem and in
-  the master (2 ms windows) never steps more than `MAX_STEP` from one window
-  to the next. Sushi's 10 ms bypass ramp moves about 0.2 a window.
-- **The master's gap:** the master hears every group, so the channel goes out
-  of it with the ramp out and comes back with the ramp in. How long it is
-  under half its level is said for every move, in a warning CI's log
-  carries; asserted only to be under `MAX_GAP_S`, since it is the gRPC calls'
-  time, not Sushi's audio.
+- **The master is exact throughout:** both channels, at the lag and gain
+  fitted before the first move, to within float rounding, at every frame of
+  the run. Nothing a move does is heard in it.
+- **Each group's stem is cut, cleanly:** the channel is exactly in the group
+  it leaves before the move and exactly absent after; absent from the one it
+  reaches before and exactly in it after, at the same lag and gain; and at
+  every frame the two stems' parts add up to the channel exactly, so each
+  block went wholly to one return or the other. How far the channel's gain
+  steps in 2 ms at the cut is said (a hard cut: this is why the agent makes
+  no move while a take records, `take_running`, which the agent's tests
+  show).
 - **No xrun**, and Sushi still running.
 
 Freewheel, paced, as #421's probe: each cycle waits for every client, and
@@ -80,12 +78,10 @@ BASELINE_S = 1.5      # before the first, to fit both channels
 RECORD_S = 40.0
 LEVEL = 0.05          # the noise's RMS, -26 dBFS: two channels stay well under the limiter
 WINDOW = 96           # 2 ms
-MAX_STEP = 0.35       # as #421's probe: a 10 ms ramp is about 0.2 a window, a cut 0.5 or more
 MARGIN = 3 * PERIOD   # output frames that may still carry a change made just before
 SETTLE = int(0.03 * SR)
 MAX_LAG = 4 * PERIOD
 EXACT = 1e-4          # float rounding, relative to the stem's peak
-MAX_GAP_S = 1.0       # the master's gap, said always, held only to this
 
 needs_rig_on_jack = pytest.mark.skipif(
     not (SUSHI.exists() and (PLUGINS / "mda.lv2").is_dir() and JACKD
@@ -164,12 +160,6 @@ def largest_step(gains) -> float:
     return float(np.max(np.abs(np.diff(g)))) if len(g) >= 2 else float("nan")
 
 
-def gap_s(gains, width: int = WINDOW) -> float:
-    """How long the gain is under one half, in seconds."""
-    g = np.asarray(gains, dtype=np.float64)
-    return float(np.sum(g < 0.5)) * width / SR
-
-
 def worst(residual, start: int, stop: int) -> float:
     part = np.abs(np.asarray(residual)[start:stop])
     return float(part.max()) if len(part) else 0.0
@@ -193,59 +183,50 @@ def analyse(columns: dict, moves: list[dict], baseline_end: int, xruns: list[int
     (g_m0, g_m1), *_ = np.linalg.lstsq(both, master[fitted], rcond=None)
     moving = g_g * shifted(in0, d_g)              # the channel as a group hears it
     parts = {"a": stems["a"], "b": stems["b"] - g_s * shifted(in1, d_s)}
-    in_master = g_m0 * shifted(in0, d_m0)
-    master_part = master - g_m1 * shifted(in1, d_m1)
+    master_off = master - g_m0 * shifted(in0, d_m0) - g_m1 * shifted(in1, d_m1)
     tol = EXACT * float(np.max(np.abs(moving[fitted])))
     tol_m = EXACT * float(np.max(np.abs(master[fitted])))
+    end = len(master)
 
     problems: list[str] = []
     if xruns:
         problems.append(f"{len(xruns)} xrun(s), at frames {xruns[:10]}")
+    off = worst(master_off, fitted.start, end)
+    if off > tol_m:
+        at = fitted.start + int(np.argmax(np.abs(master_off[fitted.start:end])))
+        problems.append(f"the master left both channels by {off:.2e} at frame {at} ({at / SR:.3f} s)")
+    split = worst(parts["a"] + parts["b"] - moving, fitted.start, end)
+    if split > tol:
+        problems.append(f"the two stems do not add up to the channel: {split:.2e} off at worst")
     rows = []
     quiet_from = baseline_end
     for index, move in enumerate(moves):
         where = f"move {index + 1} ({move['from']} to {move['to']})"
-        settled = move["end"] + SETTLE + MARGIN
+        settled = move["end"] + MARGIN
         until = moves[index + 1]["start"] if index + 1 < len(moves) else move["stop"]
         span = (move["start"] - 4 * WINDOW, settled + 4 * WINDOW)
-        # Before: in the group it leaves, exactly, and not in the other.
-        for group, want in ((move["from"], moving), (move["to"], 0.0)):
-            off = worst(parts[group] - want, quiet_from, move["start"])
-            if off > tol:
-                problems.append(f"{where}: group {group} before the move is {off:.2e} off "
-                                f"{'the channel' if want is moving else 'silence'}")
-        # After: the other way round, at the same lag and gain.
-        for group, want in ((move["from"], 0.0), (move["to"], moving)):
-            off = worst(parts[group] - want, settled, until)
-            if off > tol:
-                problems.append(f"{where}: group {group} after the move is {off:.2e} off "
-                                f"{'the channel' if want is moving else 'silence'}")
-        master_off = worst(master_part - in_master, settled, until)
-        if master_off > tol_m:
-            problems.append(f"{where}: the master after the move is {master_off:.2e} off the channel as before")
-        out = largest_step(envelope(parts[move["from"]], moving, *span))
-        into = largest_step(envelope(parts[move["to"]], moving, *span))
-        heard = envelope(master_part, in_master, *span)
-        step_m = largest_step(heard)
-        gap = gap_s(heard)
-        for what, step in ((f"out of group {move['from']}", out), (f"into group {move['to']}", into),
-                           ("in the master", step_m)):
-            if not step < MAX_STEP:
-                problems.append(f"{where}: a click {what}: the channel's gain stepped {step:.2f} in 2 ms")
-        if not gap < MAX_GAP_S:
-            problems.append(f"{where}: the master was without the channel for {gap * 1000:.0f} ms")
-        rows.append(f"{where}: took {move['took'] * 1000:.0f} ms; the master without it {gap * 1000:.0f} ms "
-                    f"(lowest {np.nanmin(heard):.2f}); steps out {out:.2f}, in {into:.2f}, master {step_m:.2f}")
+        for when, (lo, hi), inside in (("before", (quiet_from, move["start"]), move["from"]),
+                                       ("after", (settled, until), move["to"])):
+            for group in ("a", "b"):
+                want = moving if group == inside else 0.0
+                miss = worst(parts[group] - want, lo, hi)
+                if miss > tol:
+                    problems.append(f"{where}: group {group} {when} the move is {miss:.2e} off "
+                                    f"{'the channel' if group == inside else 'silence'}")
+        cut = largest_step(envelope(parts[move["from"]], moving, *span))
+        rows.append(f"{where}: took {move['took'] * 1000:.0f} ms; the stems cut by {cut:.2f} in 2 ms")
         quiet_from = settled
     summary = (f"live group move on JACK ({PERIOD}-frame period): input 0 to a group {d_g} frames at "
                f"{g_g:.4f}, to the master {d_m0} at {g_m0:.4f}; input 1 to group b {d_s} at {g_s:.4f}; "
-               f"xruns {len(xruns)}; {len(master) / SR:.1f} s recorded\n  " + "\n  ".join(rows))
+               f"the master {off:.1e} off at worst; xruns {len(xruns)}; {len(master) / SR:.1f} s recorded\n  "
+               + "\n  ".join(rows))
     return problems, summary
 
 
-def _simulated(*, cut: bool = False, late_after: int = 0, moves: int = 4):
-    """A recording as a clean run makes one: each move ramps the channel out
-    of one group over 10 ms and, 60 ms later, into the other (or cuts)."""
+def _simulated(*, ramped: bool = False, late_after: int = 0, moves: int = 4):
+    """A recording as a clean run makes one: each move a hard switch of the
+    channel from one group's stem to the other's, on one frame; `ramped`,
+    as a bypass would make it, out over 10 ms and in 60 ms later."""
     rng = np.random.default_rng(3)
     n = int((BASELINE_S + moves * 1.0 + 0.5) * SR)
     in0, in1 = LEVEL * rng.standard_normal(n), LEVEL * rng.standard_normal(n)
@@ -253,14 +234,17 @@ def _simulated(*, cut: bool = False, late_after: int = 0, moves: int = 4):
     plan, at, where = [], int(BASELINE_S * SR), "a"
     for _ in range(moves):
         to = "b" if where == "a" else "a"
-        ramp = 1 if cut else 480
-        down, up = at + PERIOD, at + PERIOD + int(0.06 * SR)
-        gains[where][down:down + ramp] = np.linspace(1.0, 0.0, ramp, endpoint=False) if ramp > 1 else 0.0
-        gains[where][down + ramp:] = 0.0
-        gains[to][up:up + ramp] = np.linspace(0.0, 1.0, ramp, endpoint=False) if ramp > 1 else 1.0
-        gains[to][up + ramp:] = 1.0
+        down = at + PERIOD + 17
+        if ramped:
+            up = down + int(0.06 * SR)
+            gains[where][down:down + 480] = np.linspace(1.0, 0.0, 480, endpoint=False)
+            gains[where][down + 480:] = 0.0
+            gains[to][up:up + 480] = np.linspace(0.0, 1.0, 480, endpoint=False)
+            gains[to][up + 480:] = 1.0
+        else:
+            gains[where][down:], gains[to][down:] = 0.0, 1.0
         end = at + int(0.07 * SR)
-        plan.append({"from": where, "to": to, "start": at, "end": end, "took": 0.07, "stop": n})
+        plan.append({"from": where, "to": to, "start": at, "end": end, "took": 0.003, "stop": n})
         at, where = end + int(0.9 * SR), to
     src = shifted(in0, PERIOD)
     a = src * gains["a"]
@@ -269,22 +253,30 @@ def _simulated(*, cut: bool = False, late_after: int = 0, moves: int = 4):
     return columns, plan, int(BASELINE_S * SR)
 
 
-def test_the_analysis_passes_a_clean_run_and_reads_the_masters_gap():
+def test_the_analysis_passes_a_clean_run_and_reads_the_cut():
     columns, plan, baseline_end = _simulated()
     problems, summary = analyse(columns, plan, baseline_end, [])
     assert problems == [], problems
-    assert "the master without it 60 ms" in summary or "the master without it 62 ms" in summary, summary
+    # A cut 17 frames into a 96-frame window reads as a step of 79/96 there.
+    assert "move 1 (a to b): took 3 ms; the stems cut by 0.89 in 2 ms" in summary, summary
+    assert "the master 8.3e-17 off at worst" in summary, summary
 
 
 @pytest.mark.parametrize("change, said", [
-    ({"cut": True}, "a click out of group a"),
-    ({"cut": True}, "a click into group b"),
+    ({"ramped": True}, "the master left both channels"),
+    ({"ramped": True}, "the two stems do not add up to the channel"),
     ({"late_after": CHUNK}, "group b after the move is"),
+    ({"late_after": CHUNK}, "the master left both channels"),
 ])
 def test_the_analysis_names_what_is_wrong(change, said):
     columns, plan, baseline_end = _simulated(**change)
     problems, _ = analyse(columns, plan, baseline_end, [])
     assert any(said in p for p in problems), problems
+
+
+def test_the_analysis_counts_an_xrun():
+    columns, plan, baseline_end = _simulated(moves=1)
+    assert analyse(columns, plan, baseline_end, [123])[0] == ["1 xrun(s), at frames [123]"]
 
 
 def test_the_rigs_are_one_move_apart():
@@ -483,7 +475,7 @@ def rig_on_jack(tmp_path):
 
 @needs_rig_on_jack
 @pytest.mark.slow
-def test_a_playing_channel_moves_between_groups_without_a_click_ten_times(rig_on_jack):
+def test_a_playing_channel_moves_between_groups_and_the_master_is_exact_ten_times(rig_on_jack):
     pytest.importorskip("elkpy")
     pytest.importorskip("jack")
     from sushi_rig import live, rigfile

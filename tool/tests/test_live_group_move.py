@@ -1,7 +1,7 @@
 """A channel moved between recording groups live (#400): `rigfile.diff`'s
 `move_group` step, `live.move_live_sends` against a stand-in elkpy
-controller, and the agent's live switch carrying the step out on its fake
-Sushi (`test_agent.RigLive`).
+controller, the agent's live switch carrying the step out on its fake
+Sushi (`test_agent.RigLive`), and refusing it while a take records.
 
 What a real Sushi 1.3.0 does with it, and what the master and the groups
 hear while a channel moves, is test_live_group_move_sushi.py's (slow)."""
@@ -9,7 +9,6 @@ hear while a channel moves, is test_live_group_move_sushi.py's (slow)."""
 from __future__ import annotations
 
 import copy
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -164,7 +163,7 @@ class _Done:
 
 class _Sushi:
     """A channel's sends, each pointed at a return, each bypassed or not;
-    every command recorded, in order, with the time it was sent. `fail`
+    every command recorded, in order. `fail`
     lists (command, send) pairs that raise, each once for each time it is
     listed."""
 
@@ -175,7 +174,6 @@ class _Sushi:
         self.bypassed = {pid: self.names[pid] in muted for pid in self.names}
         self.fail = list(fail)
         self.done: list[tuple[str, str, object]] = []
-        self.at: list[float] = []
 
     def get_processor_id(self, name):
         return {v: k for k, v in self.names.items()}[name]
@@ -191,7 +189,6 @@ class _Sushi:
 
     def _command(self, what, pid, value, change):
         self.done.append((what, self.names[pid], value))
-        self.at.append(time.monotonic())
         if (what, self.names[pid]) in self.fail:
             self.fail.remove((what, self.names[pid]))
             raise RuntimeError(f"Sushi refused {what} on {self.names[pid]}")
@@ -206,28 +203,22 @@ class _Sushi:
         return self._command("point", pid, value, lambda: self.props.__setitem__(pid, value))
 
 
-def test_a_playing_send_goes_out_then_is_pointed_then_comes_back_in():
+def test_a_playing_send_is_pointed_as_it_plays_and_nothing_else():
     sushi = _Sushi()
     live.move_live_sends(["ch_send"], "group_b_return", controller=sushi)
-    assert sushi.done == [("bypass", "ch_send", True), ("point", "ch_send", "group_b_return"),
-                          ("bypass", "ch_send", False)]
-    assert sushi.at[1] - sushi.at[0] >= live.SEND_RAMP_OUT_S, "the ramp out is left to run before the point"
+    assert sushi.done == [("point", "ch_send", "group_b_return")]
     assert sushi.props == {10: "group_b_return"} and sushi.bypassed == {10: False}
 
 
-def test_a_panned_channels_sides_go_out_together_and_come_back_together():
+def test_a_panned_channels_sides_are_pointed_left_first():
     sushi = _Sushi(sends=("ch_send", "ch_send_r"))
     live.move_live_sends(["ch_send", "ch_send_r"], rigfile.RETURN, controller=sushi)
-    assert sushi.done == [("bypass", "ch_send", True), ("bypass", "ch_send_r", True),
-                          ("point", "ch_send", rigfile.RETURN), ("point", "ch_send_r", rigfile.RETURN),
-                          ("bypass", "ch_send", False), ("bypass", "ch_send_r", False)]
+    assert sushi.done == [("point", "ch_send", rigfile.RETURN), ("point", "ch_send_r", rigfile.RETURN)]
 
 
-def test_a_muted_send_is_pointed_and_left_muted_without_a_wait():
+def test_a_muted_send_is_pointed_and_left_muted():
     sushi = _Sushi(sends=("ch_send", "ch_send_r"), muted=("ch_send", "ch_send_r"))
-    t0 = time.monotonic()
     live.move_live_sends(["ch_send", "ch_send_r"], "group_c_return", controller=sushi)
-    assert time.monotonic() - t0 < live.SEND_RAMP_OUT_S
     assert sushi.done == [("point", "ch_send", "group_c_return"), ("point", "ch_send_r", "group_c_return")]
     assert all(sushi.bypassed.values())
 
@@ -238,21 +229,15 @@ def test_a_send_already_there_is_not_touched():
     assert sushi.done == []
 
 
-@pytest.mark.parametrize("fail", [("point", "ch_send_r"), ("bypass", "ch_send_r")])
-def test_a_step_that_fails_puts_the_channel_back_in_its_group_and_says_why(fail, monkeypatch):
+def test_a_side_that_fails_puts_the_other_back_in_its_group_and_says_why(monkeypatch):
     monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.5)
-    sushi = _Sushi(sends=("ch_send", "ch_send_r"), fail=[fail])
-    with pytest.raises(RuntimeError, match=f"Sushi refused {fail[0]} on ch_send_r"):
+    sushi = _Sushi(sends=("ch_send", "ch_send_r"), fail=[("point", "ch_send_r")])
+    with pytest.raises(RuntimeError, match="Sushi refused point on ch_send_r"):
         live.move_live_sends(["ch_send", "ch_send_r"], "group_b_return", controller=sushi)
     assert sushi.props == {10: "group_a_return", 11: "group_a_return"}
-    assert sushi.bypassed == {10: False, 11: False}
-    # Nothing is pointed while it plays: each pointing comes with every send out.
-    out: set[str] = set()
-    for what, send, value in sushi.done:
-        if what == "bypass":
-            (out.add if value else out.discard)(send)
-        else:
-            assert out == {"ch_send", "ch_send_r"} or fail == ("bypass", "ch_send_r"), sushi.done
+    # Both put back: the one that failed may have landed (`live.may_have_landed`).
+    assert sushi.done[-2:] == [("point", "ch_send", "group_a_return"), ("point", "ch_send_r", "group_a_return")]
+    assert sushi.bypassed == {10: False, 11: False}, "nothing is bypassed"
 
 
 def test_a_failure_whose_putting_back_fails_too_says_both():
@@ -306,3 +291,42 @@ def test_a_link_that_cannot_point_a_send_restarts_rather_than_move(grouped_rigs)
     assert status == 200, body
     assert body["how"] == "restart" and runner.calls, body
     assert "cannot point a send at another return" in str(body)
+
+
+def test_a_switch_that_would_move_a_channel_while_a_take_records_is_refused_and_changes_nothing(
+        grouped_rigs, monkeypatch):
+    t = grouped_rigs
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+    finished = []
+
+    async def recording():
+        return "take 'riff' is recording"
+
+    async def finish(origin, why):
+        finished.append(why)
+
+    monkeypatch.setattr(agent, "_take_recording", recording)
+    monkeypatch.setattr(agent, "_finish_take", finish)
+    status, body = t.call(agent, "POST", "/rig/switch", json={"config_name": "grouped-moved"})
+    assert (status, body["code"]) == (409, "take_running"), body
+    assert body["reason"] == ("a take is recording; move the channel after it stops, or stop the take "
+                              "(take 'riff' is recording)")
+    assert fake.writes() == [] and runner.calls == [] and finished == []
+    assert world.written_states == [] and world.written_configs == []
+
+
+def test_a_switch_with_no_group_move_does_not_ask_about_a_take(grouped_rigs, monkeypatch):
+    t = grouped_rigs
+    monkeypatch.setitem(t._COMPILED, "grouped-louder", compiled({**RIG, "master": {**RIG["master"], "level": -3.0}}))
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+    asked = []
+
+    async def recording():
+        asked.append(1)
+        return "take 'riff' is recording"
+
+    monkeypatch.setattr(agent, "_take_recording", recording)
+    status, body = t.call(agent, "POST", "/rig/switch", json={"config_name": "grouped-louder"})
+    assert status == 200 and body["how"] == "live", body
+    assert asked == []
+

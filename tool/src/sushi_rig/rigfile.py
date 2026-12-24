@@ -3560,16 +3560,14 @@ def diff(
        changes, so it is never heard part-way between two settings.
     1a. **Group moves** (`move_group`, #400): a channel whose sends point
        at another recording group's return, or at the master's, in the next
-       rig, its sends moved together, one step a channel. The step makes the
-       live-add order (#421) of a send that plays: bypassed, the 10 ms ramp
-       left to run out on the return it leaves, pointed, then brought back
-       in on the one it reaches (`live.move_live_sends`). Here, after the
-       bypasses that go on, so a channel the next rig mutes moves silent;
-       not structural, so not in the master's dip (`ramp.STRUCTURAL`): the
-       master hears the channel go out and come back, which a dip of
-       everything would only add to. Adding, removing or renaming a group
-       adds or removes a track, and is a restart (`track_added`,
-       `track_removed`).
+       rig, its sends moved together, one step a channel, each send pointed
+       as it plays (`live.move_live_sends`, which says why that is safe on
+       Sushi 1.3.0): the master does not change, and each group's stem is
+       cut, so the agent refuses a switch with one while a take records
+       (`take_running`). Here, after the bypasses that go on; not
+       structural, so not in the master's dip (`ramp.STRUCTURAL`). Adding,
+       removing or renaming a group adds or removes a track, and is a
+       restart (`track_added`, `track_removed`).
     1b. **Tracks removed** (`remove_tracks`), each whole, before anything
        else changes shape.
     2. **Removes.** Sushi's processor names are one namespace, tracks

@@ -1982,12 +1982,6 @@ def add_live_right_send(
             raise
 
 
-# How long a send's bypass ramp is left to run out before the send is
-# pointed elsewhere: Sushi's ramp is 10 ms (send_plugin.cpp's bypass manager),
-# and this leaves a chunk and more to spare, as #421's probe waits.
-SEND_RAMP_OUT_S = 0.03
-
-
 def _destination_of(c, processor_id: int) -> tuple[int, Any]:
     """A send's `destination_name` property: its id, and what Sushi holds."""
     prop = next((p.id for p in c.parameters.get_processor_properties(processor_id)
@@ -1999,45 +1993,42 @@ def _destination_of(c, processor_id: int) -> tuple[int, Any]:
 
 def move_live_sends(
     sends: list[str], destination: str, address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
-    *, ramp_out: float = SEND_RAMP_OUT_S,
 ) -> None:
     """A channel moved to another recording group live (#400): its sends,
     `sends` (one, or a panned channel's two), pointed at `destination`, a
-    group's return or the master's, in the order #421's probe found a send
-    must be handled while it plays.
+    group's return or the master's, each read back as the property, on one
+    connection, as they play. A send already there is left; a muted one is
+    pointed and stays muted.
 
-    On one connection: each send that plays is bypassed, read back until
-    held, and Sushi's 10 ms ramp left `ramp_out` to run out on the return it
-    leaves (a send's ramp moves only while it has a destination,
-    send_plugin.cpp's `should_process() && _destination`, and it always has
-    one here); then each send is pointed at `destination`, read back as the
-    property; then each send that was playing is brought back in, its ramp
-    now on the return it reaches. A send already bypassed (a muted channel)
-    is pointed and left bypassed. The sends go out and come back in one
-    after the other, each a gRPC call apart (8 to 61 ms each in #421's
-    probe), so a panned channel's sides move a call apart.
+    What Sushi 1.3.0 does with it, from its source (elk-audio/sushi at the
+    1.3.0 tag): gRPC's `ParameterControlService::SetPropertyValue` calls
+    `ParameterController::set_property_value`, which posts a
+    `PropertyChangeEvent`, an `EngineEvent` run on the event dispatcher's
+    worker thread (`Worker::_worker`), not the audio thread. Its `execute`
+    calls `SendPlugin::set_property_value`, then `_change_return_destination`:
+    the return is looked up by name under `SendReturnFactory`'s mutex, and
+    `_set_destination` takes the send off the old return's `_senders` and
+    onto the new one's (a vector neither the audio thread nor anything but
+    a return's destructor reads) and sets `_destination`, a plain pointer,
+    not atomic and not behind a lock or an RT event. The audio thread reads
+    `_destination` in `SendPlugin::process_audio` and writes into that
+    return with `send_audio` under the return's own `SpinLock`. So the
+    change is a one-block hard switch: a block goes wholly to one return or
+    the other (both stay alive, and a pointer store is one write on x86-64
+    and AArch64), formally a data race in C++ but nothing the audio thread
+    can trip on. Both returns are on tracks after every channel's, so either
+    takes the block in the same chunk: the master, which hears every group,
+    does not change at all, and each group's stem is cut (measured in
+    test_live_group_move_sushi.py). So the agent makes no move while a take
+    records (`take_running`), and this is the whole move.
 
-    Bypassed first, too, because a send's destination is changed outside
-    the audio thread (Sushi's `_change_return_destination` swaps the pointer
-    on its event thread), so the send is not writing into a return while it
-    changes.
+    A panned channel's sides are pointed a call apart (a few ms), so for a
+    block or two one side is in each group: the master hears no difference.
 
-    What is heard: the channel ramped out of the group it leaves and in to
-    the one it reaches, which is clean in both stems; and in the master,
-    which hears every group, the channel gone for the time between, from
-    the ramp out to the ramp in: 32 to 42 ms a move on Sushi 1.3.0 on a
-    dummy JACK, 40 moves, with every 2 ms step 0.25 or less in the stems and
-    the master (test_live_group_move_sushi.py, 2026-12-24). Pointing a send
-    that plays, without the bypass, was measured once beside it: the master
-    did not move at all, and each stem was cut (steps of 0.6 to 0.8).
-
-    On a failure after a send was bypassed or pointed, the ones that were
-    playing are bypassed again and their ramp left to run out, each send is
-    pointed back where it was, and the ones that were playing brought back
-    in, in the same order as the move, so the
-    channel plays in its group as before, and the failure is raised. If that
-    fails too, `LiveError` says both, and that the channel may be silent or
-    in either group until the rig is restarted."""
+    On a failure after a send was pointed, the sends pointed are put back,
+    so the channel is in its group as before, and the failure is raised. If
+    that fails too, `LiveError` says both, and that the channel's sides may
+    be in either group until the rig is restarted."""
     if isinstance(sends, (str, bytes)) or not sends:
         raise TypeError(f"sends is a list of a channel's sends, not {sends!r}")
     with _connection(address, controller) as c:
@@ -2046,46 +2037,27 @@ def move_live_sends(
         before: dict[str, Any] = {}
         for send, proc_id in ids.items():
             props[send], before[send] = _destination_of(c, proc_id)
-        if all(before[send] == destination for send in sends):
-            return
-        playing = [send for send in sends if not bool(c.audio_graph.get_processor_bypass_state(ids[send]))]
-        out: list[str] = []
+
+        def point(send: str, where: Any) -> None:
+            proc_id, prop = ids[send], props[send]
+            _wait(c.parameters.set_property_value(proc_id, prop, where), strict=True,
+                  applied=lambda: c.parameters.get_property_value(proc_id, prop) == where)
+
         pointed: list[str] = []
         try:
-            for send in playing:
-                out.append(send)
-                set_live_bypass(send, True, address, c)
-            if playing:
-                time.sleep(ramp_out)
             for send in sends:
-                proc_id, prop = ids[send], props[send]
-                pointed.append(send)
-                _wait(c.parameters.set_property_value(proc_id, prop, destination), strict=True,
-                      applied=lambda proc_id=proc_id, prop=prop:
-                      c.parameters.get_property_value(proc_id, prop) == destination)
-            for send in playing:
-                set_live_bypass(send, False, address, c)
+                if before[send] != destination:
+                    pointed.append(send)
+                    point(send, destination)
         except Exception as exc:
             try:
-                # Out again first, any already brought back in on the new
-                # return, so nothing is pointed while it plays.
-                for send in out:
-                    set_live_bypass(send, True, address, c)
-                if out:
-                    time.sleep(ramp_out)
                 for send in pointed:
-                    proc_id, prop = ids[send], props[send]
-                    was = before[send]
-                    _wait(c.parameters.set_property_value(proc_id, prop, was), strict=True,
-                          applied=lambda proc_id=proc_id, prop=prop, was=was:
-                          c.parameters.get_property_value(proc_id, prop) == was)
-                for send in out:
-                    set_live_bypass(send, False, address, c)
+                    point(send, before[send])
             except Exception as again:  # noqa: BLE001 -- both said
                 raise LiveError(
                     f"moving {', '.join(sends)} to {destination}: {type(exc).__name__}: {exc}; and putting "
-                    f"them back failed too ({type(again).__name__}: {again}): the channel may be silent, or in "
-                    "either group, until the rig is restarted") from exc
+                    f"them back failed too ({type(again).__name__}: {again}): the channel's sides may be in "
+                    "either group until the rig is restarted") from exc
             raise
 
 

@@ -12871,9 +12871,12 @@ switch. The reviewer's channel is a channel throughout. *(2026-12-24)*
 none, was a restart (`properties`: its send's destination). *Now:*
 `rigfile.diff` plans it as one `move_group` step for the channel, its sends
 together, after the bypasses that go on and outside the master's dip; the
-agent carries it out with `live.move_live_sends`, in the order #421's probe
-found a playing send needs: bypassed, its 10 ms ramp left to run out,
-pointed, brought back in. A muted channel is pointed and stays muted.
-Adding, removing or renaming a group is still a restart. On Sushi 1.3.0
-on a dummy JACK (40 moves): both groups' stems clean, and the master
-without the channel for 32 to 42 ms a move. *(2026-12-24)*
+agent carries it out with `live.move_live_sends`, which points each send at
+the other return as it plays. From Sushi 1.3.0's source, that is a
+one-block hard switch (`SendPlugin::_set_destination`, on the event
+dispatcher's worker thread), so the master does not change and each group's
+stem is cut; a switch with a move is therefore refused while a take records
+(409 `take_running`), with nothing changed. Adding, removing or renaming a
+group is still a restart. On Sushi 1.3.0 on a dummy JACK (40 moves): the
+master exact to 1.5e-8 throughout, the stems cut cleanly, 1 to 5 ms a
+move. *(2026-12-24)*

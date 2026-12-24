@@ -648,6 +648,15 @@ def test_a_switch_finishes_the_take_first_and_a_refused_one_leaves_it_running(ro
     assert load_take(root / "takes" / "riff-idea").complete
 
 
+def test_the_agent_tells_a_take_recording_from_none(root):
+    """What a live move between recording groups is refused for (#400,
+    `take_running`): asked of the recorder, idle and then recording."""
+    agent, _, _, _ = record_agent(root)
+    assert asyncio.run(agent._take_recording()) is None
+    assert call(agent, *START[:2], **START[2])[0] == 200
+    assert asyncio.run(agent._take_recording()) == "take 'riff-idea' is recording"
+
+
 def test_a_model_change_finishes_the_take_first(root):
     agent, _, _, _ = record_agent(root)
     _, (status, answer) = calls(agent, START, ("POST", "/amp/model", {"json": {"model": "Second.nam"}}))

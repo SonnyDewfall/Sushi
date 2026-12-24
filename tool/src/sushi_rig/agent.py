@@ -2285,9 +2285,9 @@ class Live:
     # it) is "only by the rig file and a restart".
     add_send: Callable[[Any, str, float, float, bool], None] | None = None
     # -- a channel moved to another recording group by a live switch (#400):
-    # (c, its sends, the return they go to) -> None, each send bypassed,
-    # pointed and brought back in (`live.move_live_sends`). None (or a
-    # stand-in without it) is a switch step that fails, and so a restart.
+    # (c, its sends, the return they go to) -> None, each send pointed as
+    # it plays (`live.move_live_sends`). None (or a stand-in without it) is
+    # a switch step that fails, and so a restart.
     move_group: Callable[[Any, list[str], str], None] | None = None
 
     @classmethod
@@ -7461,7 +7461,8 @@ class Agent:
         be and by restart where not (`_switch`). 200 with `how` ("live" or
         "restart") and, for a restart, `why`; 409 for a refusal that left the
         running rig as it was (`code`: `busy`, `no_rig`, `rig_problem`,
-        `plugins_missing`), or a
+        `plugins_missing`, `take_running`: a channel would move between
+        recording groups while a take records, #400), or a
         restart that failed (with `reason`, and the previous rig brought back
         if it could be); 504 if the agent gave up waiting on a command."""
         try:
@@ -7625,6 +7626,17 @@ class Agent:
             decided = rigfile.NeedsRestart(tuple(blockers) + (
                 decided.reasons if isinstance(decided, rigfile.NeedsRestart) else ()))
 
+        # A channel moved between recording groups live cuts both groups'
+        # stems (`live.move_live_sends`), and finishing the take for it, or
+        # restarting, would end the take: refused while one records (#400),
+        # with nothing changed. Asked here, before the take is touched.
+        if isinstance(decided, rigfile.SwitchPlan) and any(s.op == "move_group" for s in decided.steps):
+            recording = await self._take_recording()
+            if recording is not None:
+                reason = ("a take is recording; move the channel after it stops, or stop the take "
+                          f"({recording})")
+                self._remember(["switch", name], reason, kind="lifecycle")
+                raise SwitchRefused(reason, "take_running")
         # Decided on, so a take recording from the web UI is finished before
         # the rig under it changes, live or by restart (`_finish_take`).
         take = await self._finish_take(origin, "switch")
@@ -13374,6 +13386,30 @@ class Agent:
             self._remember([origin.method, origin.path], " ".join(str(answer.get("reason")).split()), kind="live")
         return {**answer, "entry": entry}
 
+    async def _take_recording(self) -> str | None:
+        """Whether a take of the agent's may be recording, said for a
+        refusal (`take_running`), or None when none is: no take can be made
+        from here, no recorder answers, or the recorder says it is idle. A
+        recorder that does not answer in time, or refuses the question, may
+        be recording, and is said so: what is refused for a take is then
+        refused, rather than risked."""
+        async with self._record_lock:
+            state, _, refused = await self._record_state()
+            if refused is not None:
+                return None
+            run = recorder_run(state, self._midi_root(), self.takes_dir)
+            try:
+                answer = await self._ask_recorder({"op": "status", "run": run}, STATUS_TIMEOUT)
+            except RecorderDown:
+                return None
+            except RecorderTimeout as exc:
+                return f"the recorder did not say whether one is: {exc}"
+        if not answer.get("ok"):
+            return f"the recorder would not say whether one is: {answer.get('reason') or answer.get('code')}"
+        if answer.get("state") == "recording":
+            return f"take {answer.get('name')!r} is recording"
+        return None
+
     async def _finish_take(self, origin, why: str) -> dict[str, Any] | None:
         """Before `why` (a stop, restart, switch or model change) changes the
         rig under a take: finish the take cleanly, log it (`by: why`), and
@@ -13724,7 +13760,8 @@ def _absolute_machine(machine: Any) -> str | None:
 
 class SwitchRefused(AgentError):
     """A switch not made, with the running rig left as it was: answered 409
-    with `code` (`no_rig`, `rig_problem`, `plugins_missing`) by the route,
+    with `code` (`no_rig`, `rig_problem`, `plugins_missing`, `take_running`) by
+    the route,
     and said in /health by the Program Change path."""
 
     def __init__(self, reason: str, code: str):
