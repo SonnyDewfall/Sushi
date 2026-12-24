@@ -12503,3 +12503,38 @@ and stays waived there. The module takes about 16 s; the image build gains
 a NAM stage, about 2 minutes of compiling on four cores, and Carla's Qt
 and PyQt5 packages. Not yet run in CI: the image was not built where this
 was written, which has no Docker daemon. *(2026-12-24)*
+
+**CI probes adding a channel live, on JACK (#400, ADR-0002's option C1).**
+*Before:* that Sushi can add a track while it plays, and that one added
+after the master reaches it a 64-frame chunk late, had been read from
+Sushi's source and never tried; the live removal probe (#190) ran on the
+offline frontend, not on JACK. *Now:* `tests/test_live_add_sushi.py`
+(marked `slow`, so in the rig-container job) runs Sushi 1.3.0 on a dummy
+jackd with one channel playing noise on input 0 into the master, and this
+process recording the master and the stems frame for frame. Twenty times,
+on one gRPC connection and with `live.py`'s read-back helpers, it creates
+a track, gives it a source (input 1 and mda Overdrive, or mda JX10 with a
+keyboard connection and a note sent over gRPC, every other time), a send
+created bypassed and pointed at the master's return, and its stem on
+outputs 4 and 5; un-bypasses the send, holds it half a second, bypasses it
+again (the removal ADR-0002 proposes) and takes the stem off. It asserts
+that the playing channel's stem is its input, at the gain and lag fitted
+before the first add, at every frame of the run; that nothing of an added
+channel is in the master before its send is un-bypassed or after it is
+bypassed; that the send's gain, read window by window against the added
+channel's own stem, never steps more than 0.35 in 2 ms (Sushi's 10 ms
+ramp is about 0.2, a cut 0.5 or more); that each added channel is in the
+master at unity, exactly one chunk after the playing channel; and that no
+xrun is reported. Its numbers go into a warning. Sushi's JACK frontend
+will not start without `/dev/snd/seq`, so `ci/Dockerfile` builds the tuner
+spike's sequencer stand-in (`tool/spikes/tuner/alsa_seq_standin.c`) in a
+stage of its own into `/opt/alsa-seq-standin`, and the test preloads it
+into Sushi alone; it delivers no MIDI, so the keyboard connection is made
+and read back but carries nothing. The analysis is tested without Sushi on
+simulated recordings (a clean run passes; a cut, a channel early or a
+period late, a dropout, a channel heard early and an xrun each fail by
+name), and the recorder on this jackd with a stand-in client. Not yet run
+against Sushi: Sushi runs only in CI's image, which was not built where
+this was written. Not shown here: PipeWire, the iD14, the laptop's CPU and
+realtime scheduling, and a channel's track deleted while the sound plays.
+*(2026-12-24)*

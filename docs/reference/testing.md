@@ -142,6 +142,20 @@ workflows because no single runner has everything:
   do what they say, and that the same Carla with no model passes the sine
   dry. Elsewhere it needs `SUSHI_RIG_NAM=DIR`, `DIR` as the script was
   given, and `carla` and `jackd` on `PATH`; without them it skips.
+  The same jackd runs Sushi on JACK for `tests/test_live_add_sushi.py`
+  (#400), the probe of adding a channel to a running Sushi (ADR-0002's
+  option C1): twenty times it adds a channel over gRPC (a plain one on
+  input 1, or mda JX10 played by a note sent over gRPC), sends it to the
+  master's return, then mutes the send, and asserts that the channel
+  already playing never leaves its input by a sample, that each added
+  channel comes in and goes out on the send's ramp with no step, and that
+  it reaches the master one 64-frame chunk after the playing channel. Its
+  numbers are a warning at the end of the run. Sushi's JACK frontend will
+  not start without `/dev/snd/seq`, so the image builds the tuner spike's
+  sequencer stand-in into `/opt/alsa-seq-standin`, which the test preloads
+  into Sushi alone; it delivers no MIDI. Elsewhere it needs `./sushi`,
+  mda's plugins in `plugins/`, `jackd`, and `/dev/snd/seq` or
+  `SUSHI_RIG_SEQ_STANDIN` naming a build of the stand-in.
 - The same job runs `nulltest --all --only frozen`, so **a change in the
   code or a plugin that alters the sound fails the build**. `--only frozen`
   is the frozen rigs and any v1 config; `--only committed`, the rigs of
