@@ -628,7 +628,6 @@ associates each node with the driver it runs under.
 driver has no symptom other than latency, and nothing in the tool said so; with
 this line the webcam above would have been obvious at a glance.
 
-
 ### 🟢 `panel.py` defaulted every fader to 0.5 normalised — real clipping on real hardware
 
 Found by testing with an actual guitar and audio interface, not in review.
@@ -709,7 +708,6 @@ was fixed for real on 2026-09-13 (see below) and renamed to
 has the exact defect described below and needs the same treatment: author
 `config/src/acoustic_reverb.yaml`, tweak by ear through a generated panel,
 capture, emit.
-
 
 Both plugins carry a `properties` block *inside the plugin entry*, holding
 real-world values:
@@ -1213,7 +1211,6 @@ the rig as it stands, since killing `up` does not stop the supervisor it
 detached; every request argument is checked before anything runs (a config
 name and an amp model are file names, never paths); the real agent was run against this container
 (no rig, no PipeWire) and every route answered as the tests say. *(2026-10-31)*
-
 
 **A take carries the v2 rig it was compiled from and the library commit.**
 config.json is what ran; rig.yaml, copied in beside it when the config came
@@ -7416,7 +7413,6 @@ message's decision (`_midi_decided`) and an action's failure
 `midi` push while one reads asks for one more after it. Not run on the rig.
 *(2026-11-24)*
 
-
 **The amp goes missing after a no-amp rig, causes 2 to 4 (#246).** Traced in
 the code at 6fbcd51, not reproduced on the rig; cause 1 (giving an amp-less
 rig an amp) waits for the owner. (2) A switch by restart kept only `up`'s
@@ -12452,6 +12448,29 @@ the check before Sushi starts, and a test of a bundle only in the multiarch
 folder. A dated note at its top says so. Its text is otherwise as Sonny
 wrote it, file and line numbers of 19 Nov included. *(2026-12-22)*
 
+**A synth's MIDI input no longer makes it undrivable (#285).** *Before:*
+`probe.is_config_drivable` failed any plugin with an atom port it needs
+connected, and a synth's MIDI input is one, so mda JX10 and DX10 probed not
+drivable and `profile.py` refused controls for any synth. *Now:* an atom
+input that declares `atom:supports midi:MidiEvent` and no other type does
+not count; probe reports these as `midi_atom_inputs`, and `sushi-rig probe
+URI` says so under "config drivable". It is where notes and performance
+messages arrive, which Sushi sends from the track's MIDI connections, and it
+takes no `patch:` or `state:` message; MIDI can still change a synth's sound
+inside it (a Program Change loading one of its presets), which is the
+compiler's to keep off synth channels (#286). Everything
+else the check guards stays: a `patch:writable` or `state:interface` still
+fails a plugin, Calf Monosynth still fails on `state:interface`, and an atom
+input that supports anything beside MIDI, or declares nothing, still counts
+(x42's MIDI delay, which takes `time:Position` too, and x42's tuner). Over
+the manifest four plugins change, all mda: DX10, EPiano, JX10 and Piano.
+Tested against the TTL of Ubuntu 24.04's mda-lv2, calf-plugins and
+x42-plugins as installed (the CI image's), and a JX10 profile, from a frozen
+probe, is accepted, and a profile's `instrument.midi_in` is now a fact,
+checked against `midi_atom_inputs`. The plugin-profile skill says how to
+profile a synth.
+No rig and no profile changed. *(2026-12-24)*
+
 **Many channels: the spike, the architecture page and the first ADRs
 (#400).** *Before:* a rig had at most three channels, because the compiler
 gives the master and every channel's stem two of Sushi's eight outputs. A
@@ -12505,3 +12524,4 @@ has not yet run against Sushi. In `docs/design/channels.md`, the person in
 the diagrams is now the user, the live-mode diagram is the desk's switch,
 and the page points to the ADR as the later word. Every diagram was
 rendered again with mermaid-cli and parses. *(2026-12-24)*
+
