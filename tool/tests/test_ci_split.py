@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import warnings
 
 import pytest
 import yaml
@@ -453,6 +454,7 @@ _live = []  # the set-up's three folders, the checkout's own and the stand-in's
 _root = ""
 _current = [None]
 _read = set()
+_called = set()
 
 
 def _within(path, folder):
@@ -531,9 +533,19 @@ def _given(item):
 
     top, keys = names_of(fn.__code__) if getattr(fn, "__code__", None) is not None else (set(), set())
     keys |= {v for v in params.values() if isinstance(v, str)}
+    keys |= {d for d in (getattr(fn, "__defaults__", None) or ()) if isinstance(d, str)}
+
+    def helper(fn, value):
+        return (isinstance(value, types.FunctionType) and value.__module__ == fn.__module__
+                and value.__code__.co_filename.startswith(tests))
 
     def walk(fn, names, depth):
         scope = fn.__globals__
+        # A helper's string defaults are keys too, taken before any mapping
+        # is (`compiled(name, where="frozen")` picks `SETS["frozen"]`): a
+        # default is not in its code, and would leave the whole mapping in.
+        keys.update(d for name in names if helper(fn, scope.get(name))
+                    for d in (scope[name].__defaults__ or ()) if isinstance(d, str))
         for name in sorted(names):
             if name in _READERS and ("rig_fixtures" in names or getattr(scope.get(name), "__module__", "") == "rig_fixtures"):
                 reads[0] = True
@@ -546,8 +558,7 @@ def _given(item):
             named[f"{scope.get('__name__')}.{name}"] = value
             # A helper of the test's own module; not rig_fixtures' insides,
             # where every way to the set-up is named.
-            if (isinstance(value, types.FunctionType) and value not in seen and depth < 3
-                    and value.__module__ == fn.__module__ and value.__code__.co_filename.startswith(tests)):
+            if helper(fn, value) and value not in seen and depth < 3:
                 seen.add(value)
                 walk(value, names_of(value.__code__)[0], depth + 1)
 
@@ -598,10 +609,19 @@ def pytest_runtest_protocol(item, nextitem):
     _current[0] = None
 
 
+def pytest_runtest_logreport(report):
+    # A case whose set-up did not finish (a browser that would not start, a
+    # fixture that failed) never reached its own code: what it reads there
+    # was not seen, so it is not judged, rather than taken to read nothing.
+    if report.when == "setup" and report.passed:
+        _called.add(report.nodeid)
+
+
 def pytest_sessionfinish(session):
     cases = getattr(session.config, "stash_evidence", {})
     for nodeid, case in cases.items():
         case["read"] = nodeid in _read
+        case["called"] = nodeid in _called
     Path(os.environ["RIGS_EVIDENCE"]).write_text(json.dumps(cases))
 """
 
@@ -646,6 +666,11 @@ def _set_ups(tmp_path):
     return none, others
 
 
+def _evidenced(nodeid: str, case: dict, other: dict) -> bool:
+    return bool(case["over_nothing"] or case["path"] or case["read"]
+                or nodeid not in other or other[nodeid]["given"] != case["given"])
+
+
 def unevidenced(run: dict, other: dict) -> list[str]:
     """The cases of `run` (a run with the set-up emptied) that nothing says
     read the set-up. A case reads it if any of these holds:
@@ -658,21 +683,43 @@ def unevidenced(run: dict, other: dict) -> list[str]:
       its module;
     - what it is given (those parameters and globals, as data) differs with
       another set-up in its place (`other`), or it is not there at all then:
-      it was made from what the set-up holds;
+      it was made from what the set-up holds. A mapping is taken at the key
+      the case picks, where a parameter, a string in its code, or a string
+      default of a helper it calls names one (`SETS[where]`, `where="frozen"`);
     - it opened, scanned or listed something in the set-up while it ran.
 
-    What it does not see: a case given a global that holds frozen and live
-    data alike, and that picks its half in the test's body rather than by
-    a key (`COMMITTED_COMPILED if where == "committed" else {}`): the global
-    differs with the set-up, so each of its cases is taken to read it.
-    A read by a child process is not seen either; nor is anything of a case
-    that is not collected here.
+    A case whose set-up did not finish is not judged here (`not_judged`):
+    its own code never ran, so a read there could not be seen.
+
+    What it does not see: a case that takes its frozen half by a test of a
+    value in its own body, not by a key, of something that holds both, a
+    way to the set-up it names (`valid_committed() if which == "committed"
+    else []`) or a global (`COMMITTED_COMPILED if where == "committed" else
+    {}`): it names the way, or is given what differs with the set-up, so
+    each of its cases is taken to read it. Swept by hand for #404's review,
+    eleven modules marked `rig_setup` whole (test_rig_diff, test_patchbay,
+    test_ui_mix, test_doctor, test_probes, test_rigfile_master,
+    test_ui_pedals, test_stereo, test_stereo_compile, test_render_spread,
+    test_machine): of their 1,171 cases not marked already, 1,051 were
+    named, 106 not judged (their set-up skips here, with no Sushi, lilv or
+    plugins), and 14 passed. Thirteen of those have "frozen" in their ids,
+    so the quick check names them;
+    `test_rig_diff.py::test_steps_name_only_what_the_routes_take`, whose
+    helper computes what it takes, passes both. Nor does it see a read by a
+    child process, anything of a case not collected here, or a way to the
+    set-up that does not go by its folders: `rig_fixtures.controller_of`
+    globs the checkout's own machines/, not `LIVE_MACHINES`, and a case
+    naming it is excused all the same.
     """
-    return sorted(
-        nodeid for nodeid, case in run.items()
-        if not (case["over_nothing"] or case["path"] or case["read"]
-                or nodeid not in other or other[nodeid]["given"] != case["given"])
-    )
+    return sorted(nodeid for nodeid, case in run.items()
+                  if case.get("called", True) and not _evidenced(nodeid, case, other))
+
+
+def not_judged(run: dict, other: dict) -> list[str]:
+    """The cases of `run` with nothing to say they read the set-up whose own
+    set-up did not finish, so whose code never ran: not judged either way."""
+    return sorted(nodeid for nodeid, case in run.items()
+                  if not case.get("called", True) and not _evidenced(nodeid, case, other))
 
 
 @pytest.mark.slow
@@ -694,6 +741,11 @@ def test_every_case_left_to_the_non_blocking_job_reads_the_rig_set_up(tmp_path):
     assert run["tests/test_doctor.py::test_the_command_runs_end_to_end_and_names_every_check"]["read"]
     assert "tests/test_rig_fixtures.py::test_every_committed_rig_parses_compiles_and_wires[other-accustomed]" in other
     assert unevidenced(run, other) == []
+    # A case that could not start (no Chromium here, say) is said, as a
+    # warning in the run's summary, not failed: its code never ran.
+    if unjudged := not_judged(run, other):
+        warnings.warn(f"{len(unjudged)} rig_setup case(s) not judged, their set-up did not finish: "
+                      + ", ".join(unjudged), stacklevel=1)
 
 
 def _case(**evidence):
@@ -707,11 +759,20 @@ def _case(**evidence):
     (_case(read=True), _case(), True),
     (_case(), _case(given="b"), True),
     (_case(), None, True),
+    (_case(called=True), _case(), False),
+    (_case(called=False), _case(), True),
 ])
 def test_what_counts_as_a_case_reading_the_set_up(case, there, ok):
     run = {"t::x": case}
     other = {} if there is None else {"t::x": there}
     assert (unevidenced(run, other) == []) is ok
+
+
+def test_a_case_that_never_reached_its_code_is_not_judged_unless_its_evidence_says_already():
+    run = {"t::a": _case(called=False), "t::b": _case(called=False, path=True), "t::c": _case(called=True)}
+    other = {k: _case() for k in run}
+    assert not_judged(run, other) == ["t::a"]
+    assert unevidenced(run, other) == ["t::c"]
 
 
 _STANDIN_PLUGIN = """

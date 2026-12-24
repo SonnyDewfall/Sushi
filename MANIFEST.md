@@ -12466,14 +12466,21 @@ holding a path into it; a use of one of `rig_fixtures`' ways to it
 (`committed`, `valid_committed`, ...) by the test or a helper of its module;
 what it is given changing with the set-up (a mapping indexed by its
 parameter taken at that key alone); or a file of it opened, scanned or
-listed while it ran. What the cases find is not asked. Tried by marking
-the hand-made patchbay check, a mixed test whole (`test_patchbay.py`'s
-check of the committed patchbay against the capture, as #399's three
-were) and the frozen cases of `test_rig_diff.py`'s two tests over its sets.
-All but one were named, and everything passed again once the marks came off.
-The one not named shows what the check cannot tell: a case given a global that
-holds frozen and live data alike and picks its half in its body
-(`COMMITTED_COMPILED if where == "committed" else {}`, in
-`test_the_reasons_that_cannot_arise_between_two_rig_files_do_not`). Nor does
-it see a read by a child process. The quick check by id stays, on every leg.
-*(2026-12-24)*
+listed while it ran. A mapping is taken at the key a case picks: a
+parameter, a string in its code, or a string default of a helper it calls
+(`compiled(name, where="frozen")`). A case whose set-up did not finish (no
+browser, say) is not judged, and said as a warning, since its code never
+ran. What the cases find is not asked. Tried by marking eleven modules
+`rig_setup` whole (`test_rig_diff`, `test_patchbay`, `test_ui_mix`,
+`test_doctor`, `test_probes`, `test_rigfile_master`, `test_ui_pedals`,
+`test_stereo`, `test_stereo_compile`, `test_render_spread`, `test_machine`):
+of their 1,171 cases not marked already, 1,051 were named, 106 were not
+judged (their set-up skips without Sushi, lilv or the plugins), and 14
+passed. Thirteen of the 14 have "frozen" in their ids, which the quick check
+by id names; `test_rig_diff.py`'s `test_steps_name_only_what_the_routes_take`
+passes both. What the check cannot tell: a case that picks its frozen half
+in its body by a test of a value, of a reader it names or a global holding
+both (`valid_committed() if which == "committed" else []`), a helper that
+computes its key, a read by a child process, and `rig_fixtures.controller_of`,
+which globs the checkout's machines/ rather than the set-up's folder. The
+quick check by id stays, on every leg. *(2026-12-24)*
