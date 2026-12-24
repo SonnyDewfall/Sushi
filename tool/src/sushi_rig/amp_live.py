@@ -493,6 +493,11 @@ def undo_check(entry: dict[str, Any], amp: AmpState, root: Path) -> None:
 # and a `pw-link -l`; a link qpwgraph drops is said within this. A choice,
 # not a measurement.
 WIRING_EVERY = 10.0
+# How old a `pw-dump` the amp's look takes from the supervisor's looks may be
+# (`patchbay.SHARED`): half its pace. A "wired" a switch goes on is kept for
+# `WIRING_EVERY`, so it is now of the graph at most about 15 s before, where
+# a look of its own made it 10 and a dump up to `WIRING_EVERY` old made it 20.
+AMP_SHARED_AGE = WIRING_EVERY / 2
 
 # The patchbay `amp.prepare` writes for a run with an amp, in the runtime
 # directory, and the one qpwgraph loads for it.
@@ -725,9 +730,11 @@ class Carla:
             from .qpwgraph import PATCHBAY_TIMEOUT
 
             # The agent's look, every `WIRING_EVERY` while a page polls: on
-            # the dump the supervisor's looks share (`patchbay.SHARED`), and
-            # the `pw-link -l` the links' looks share (`SHARED_LINKS`).
-            return read_links(runtime_dir() / AMP_PATCHBAY, dump=lambda: shared_pw_dump("amp", WIRING_EVERY),
-                              listing=lambda: shared_pw_links("amp", WIRING_EVERY, PATCHBAY_TIMEOUT))
+            # the dump the supervisor's looks share (`patchbay.SHARED`), at
+            # most `AMP_SHARED_AGE` old (#419's review, L1), and the `pw-link
+            # -l` the links' looks share (`patchbay.SHARED_LINKS`) likewise.
+            return read_links(runtime_dir() / AMP_PATCHBAY,
+                              dump=lambda: shared_pw_dump("amp", AMP_SHARED_AGE),
+                              listing=lambda: shared_pw_links("amp", AMP_SHARED_AGE, PATCHBAY_TIMEOUT))
 
         return cls(answering=lambda: port_is_open(host, port), send=send, forget=forget, links=links)

@@ -97,12 +97,73 @@ def test_a_read_that_fails_is_the_askers_and_is_not_kept():
     assert shared.take("amp", 10.0) == "dump 2"
 
 
-def test_forget_has_the_next_look_read_afresh():
+def test_a_dump_is_handed_only_to_an_asker_whose_timeout_it_was_read_within():
+    """#419's review, M1: the graph's look gives `pw-dump` 2 s. A dump the
+    links' look waited 3 s for, with its 5 s, is not the graph's: from a
+    read of its own the graph would have found PipeWire not answering."""
+    clock = Clock()
+
+    def slow(timeout):
+        clock.now += 3
+        return "slow dump"
+
+    shared = SharedDump(read=slow, clock=clock)
+    assert shared.take("links", 10.0, timeout=5.0) == "slow dump"
+    assert shared.take("amp", 10.0, timeout=5.0) == "slow dump", "within the amp's 5 s: shared"
+    took = []
+    shared._read = lambda timeout: took.append(timeout) or "the graph's own"
+    assert shared.take("graph", 10.0, timeout=3.0) == "slow dump", "exactly its timeout: within it"
+    assert shared.take("id14", 10.0, timeout=2.0) == "the graph's own"
+    assert took == [2.0]
+
+
+def test_a_look_made_again_soon_is_never_handed_a_dump_begun_just_after_its_own():
+    """#419's review, L2: the links' look made again 2 s on, to be sure of
+    a drop, is not handed a dump another look began 0.1 s after its own
+    (the graph then, not now): only one begun `gap` or more after."""
     reads, clock = Reads(), Clock()
     shared = SharedDump(read=reads, clock=clock)
-    shared.take("graph", 10.0)
-    shared.forget()
-    assert shared.take("amp", 10.0) == "dump 2"
+    assert shared.take("links", 10.0, gap=2.0) == "dump 1"
+    clock.now += 0.1
+    assert shared.take("graph", 0.05) == "dump 2", "a look that will have none older than 0.05 s reads"
+    clock.now += 1.9
+    assert shared.take("links", 10.0, gap=2.0) == "dump 3", "dump 2 began 0.1 s after its own"
+    clock.now += 2.1
+    assert shared.take("graph", 0.05) == "dump 4"
+    clock.now += 0.4
+    assert shared.take("links", 10.0, gap=2.0) == "dump 4", "begun 2.1 s after its own: a new reading"
+    assert reads.n == 4
+
+
+def test_a_dump_that_finishes_after_a_newer_one_began_does_not_replace_it():
+    """Two looks read at once, the first slower: the one kept is the one
+    begun last, whichever finished last."""
+    clock = Clock()
+    shared = SharedDump(clock=clock)
+
+    def first(timeout):
+        clock.now += 1
+        # While the first is still reading, another look begins and ends.
+        shared._read = lambda timeout: "newer"
+        assert shared.take("links", 10.0) == "newer"
+        clock.now += 1
+        return "older"
+
+    shared._read = first
+    assert shared.take("graph", 10.0) == "older"
+    shared._read = lambda timeout: "read again"
+    assert shared.take("amp", 10.0) == "newer", "the one begun last"
+
+
+def test_a_look_within_read_afresh_reads_its_own_and_leaves_the_shared_alone(monkeypatch):
+    reads = Reads()
+    monkeypatch.setattr(patchbay, "read_pw_dump", reads)
+    assert patchbay.shared_pw_dump("graph", 10.0) == "dump 1"
+    with patchbay.read_afresh():
+        assert patchbay.shared_pw_dump("amp", 10.0, timeout=2.5) == "dump 2"
+    assert reads.timeouts[-1] == 2.5
+    assert patchbay.shared_pw_dump("links", 10.0) == "dump 1", "the fresh one was not kept for the others"
+    assert patchbay.shared_pw_dump("amp", 10.0) == "dump 1", "and outside it, shared again"
 
 
 def test_a_look_that_comes_round_once_a_minute_takes_the_others_dump():
@@ -268,6 +329,124 @@ def test_the_captured_graph_has_sushi_in_it():
                for o in json.loads(DUMP) if isinstance(o, dict))
 
 
+def test_a_slow_pipewire_is_said_by_the_graph_look_through_the_shared_dump(looks, monkeypatch):
+    """#419's review, M1: PipeWire answering every `pw-dump` in 3 s, for ten
+    minutes of the three looks at their own phases. The links' and the
+    amp's reads, with 5 s, get it; the graph's, with 2 s, never does, and
+    is never handed theirs: every graph look finds PipeWire not answering,
+    so the supervisor says it at its second look, as with a dump of its own."""
+    _, clock, look = looks
+
+    def slow(timeout=patchbay.PW_DUMP_TIMEOUT):
+        if timeout < 3:
+            clock.now += timeout
+            raise PatchbayError([f"pw-dump did not answer within {timeout:g}s"])
+        clock.now += 3
+        return DUMP
+
+    monkeypatch.setattr(patchbay, "read_pw_dump", slow)
+    for seed in range(5):
+        phase = random.Random(seed)
+        due = {name: clock.now + phase.uniform(0, 10) for name in look}
+        end = clock.now + 600
+        graph = []
+        while True:
+            name = min(due, key=due.get)
+            if due[name] >= end:
+                break
+            clock.now = max(clock.now, due[name])
+            said = look[name]()
+            if name == "graph":
+                graph.append(said)
+            due[name] = clock.now + 10.0 + phase.uniform(0, 0.2)
+        assert len(graph) >= 40, len(graph)  # the reads' 3 s each slow the looks' round
+        assert all(said and "not answering" in said for said in graph), (seed, graph)
+
+
+def test_the_graph_look_asks_with_its_own_timeout(monkeypatch):
+    asked = []
+    monkeypatch.setattr(patchbay, "shared_pw_dump",
+                        lambda looker, max_age, timeout=None, gap=0.0: asked.append((looker, max_age, timeout))
+                        or DUMP)
+    assert REAL_GRAPH_NOW() is None
+    assert asked == [("graph", supervisor.GRAPH_EVERY, supervisor.GRAPH_TIMEOUT)]
+
+
+def test_the_links_look_is_never_handed_a_dump_within_a_settle_of_its_own(monkeypatch):
+    asked, listed = [], []
+    monkeypatch.setattr(patchbay, "shared_pw_dump",
+                        lambda looker, max_age, timeout=None, gap=0.0: asked.append((looker, max_age, gap)) or DUMP)
+    monkeypatch.setattr(patchbay, "shared_pw_links", lambda looker, max_age, timeout, gap=0.0: listed.append(
+        (looker, max_age, timeout, gap)) or subprocess.CompletedProcess([], 0, stdout="", stderr=""))
+    from sushi_rig import qpwgraph
+
+    monkeypatch.setattr(rig, "_wanted_links", lambda patchbay_file, running: [])
+    monkeypatch.setattr(qpwgraph, "wait_for_links", one_look)
+    REAL_LINKS_NOW(Path("rig.qpwgraph"), set())
+    assert asked == [("links", supervisor.LINKS_EVERY, supervisor.LINKS_SETTLE)]
+    assert listed == [("links", supervisor.LINKS_EVERY, qpwgraph.PATCHBAY_TIMEOUT, supervisor.LINKS_SETTLE)]
+
+
+def test_the_amps_look_takes_a_dump_at_most_half_its_pace_old(monkeypatch, tmp_path):
+    """#419's review, L1: a "wired" a switch goes on is kept for a look's
+    interval, so the dump under it is at most half that old."""
+    asked, listed = [], []
+    monkeypatch.setattr(patchbay, "shared_pw_dump", lambda looker, max_age, timeout=None, gap=0.0:
+                        asked.append((looker, max_age)) or DUMP)
+    monkeypatch.setattr(patchbay, "shared_pw_links", lambda looker, max_age, timeout, gap=0.0:
+                        listed.append((looker, max_age)) or subprocess.CompletedProcess([], 0, stdout="", stderr=""))
+    monkeypatch.setattr(amp_live, "read_links", lambda path, dump=None, listing=None:
+                        dump() and listing() and {"wired": True})
+    amp_live.Carla.at().links()
+    assert asked == [("amp", amp_live.WIRING_EVERY / 2)] == [("amp", amp_live.AMP_SHARED_AGE)]
+    assert listed == asked, "and the listing likewise"
+
+
+def test_a_fresh_amp_look_never_rests_on_a_dump_begun_before_it_was_asked(monkeypatch):
+    """#419's review, M2: a graph look's read under way when the fresh look
+    is asked for, and done before the look reads the graph. That dump is of
+    the graph before the look was asked: the fresh look reads its own."""
+    import threading
+
+    from sushi_rig.agent import Agent
+
+    began, release = threading.Event(), threading.Event()
+    order = []
+
+    def read(timeout=patchbay.PW_DUMP_TIMEOUT):
+        if threading.current_thread().name == "graph":
+            order.append("graph began")
+            began.set()
+            assert release.wait(10)
+            order.append("graph done")
+            return "begun before"
+        order.append("fresh read")
+        return "after it was asked"
+
+    monkeypatch.setattr(patchbay, "read_pw_dump", read)
+    seen = []
+    agent = Agent(live=None, describe=lambda: {"running": False})
+    graph = threading.Thread(target=lambda: patchbay.shared_pw_dump("graph", 10.0), name="graph")
+
+    def links():
+        release.set()  # the graph's read, under way when the look was asked, ends first
+        graph.join(10)
+        seen.append(patchbay.shared_pw_dump("amp", 10.0))
+        return {"wired": True, "problems": []}
+
+    agent.carla = amp_live.Carla(answering=lambda: True, send=lambda a, p: None, links=links)
+    try:
+        graph.start()
+        assert began.wait(10)
+        asyncio.run(agent._amp_wiring_once(("run",), fresh=True))
+        assert seen == ["after it was asked"]
+        assert order == ["graph began", "graph done", "fresh read"]
+    finally:
+        release.set()
+        graph.join(10)
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+
+
 def test_a_listing_that_failed_is_the_askers_and_is_not_kept(monkeypatch):
     """`pw-link -l` exiting non-zero is answered, for the asker to say in
     its own words, and the next look lists again."""
@@ -300,9 +479,11 @@ def test_a_fresh_amp_look_lists_afresh_too(monkeypatch):
     monkeypatch.setattr(patchbay, "read_pw_links", lambda timeout: runs.append(timeout)
                         or subprocess.CompletedProcess([], 0, stdout="", stderr=""))
     patchbay.shared_pw_links("links", 10.0, 2.0)
-    patchbay.forget_shared()
+    with patchbay.read_afresh():
+        patchbay.shared_pw_links("amp", 10.0, 2.5)
+    assert runs == [2.0, 2.5], "its own, with its timeout"
     patchbay.shared_pw_links("amp", 10.0, 2.0)
-    assert len(runs) == 2
+    assert len(runs) == 2, "the fresh one was not kept; outside it, shared again"
 
 
 def test_one_look_at_links_reads_the_listing_it_is_given(monkeypatch):

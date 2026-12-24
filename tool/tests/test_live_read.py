@@ -360,3 +360,17 @@ def test_a_whole_read_asks_sushi_each_answer_once_and_reads_as_the_two_reads_did
         "each value once, the read-only one too (the info reports it)"
     apart = _WholeController()
     assert rig == {**live.capture(controller=apart), "parameter_info": live.get_live_parameter_info(controller=apart)}
+
+
+def test_each_whole_read_asks_sushi_again():
+    """What one read kept is for that read only: the next GET /live, on the
+    same connection, asks every answer again and sees what changed since."""
+    whole = _WholeController()
+    first = live.read_rig(controller=whole)
+    asked = len(whole.calls)
+    whole.get_parameter_value = lambda pid, param_id: whole.calls.append(
+        ("get_parameter_value", pid, param_id)) or 0.75
+    second = live.read_rig(controller=whole)
+    assert len(whole.calls) == 2 * asked, "every answer asked again"
+    assert first != second and 0.75 in [v for p in second["processors"].values()
+                                         for v in (p.get("parameters") or {}).values()]

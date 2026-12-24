@@ -22,6 +22,7 @@ be tested without PipeWire (quality principle 1).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import threading
@@ -519,6 +520,7 @@ def parse_patchbay(xml: str) -> list[Link]:
 
 _NODE = "PipeWire:Interface:Node"
 _PORT = "PipeWire:Interface:Port"
+_DEVICE = "PipeWire:Interface:Device"
 
 
 def _props(obj: dict) -> dict:
@@ -536,10 +538,11 @@ def _objects(dump: str) -> list[dict]:
 
 
 def _display_name(props: dict) -> str | None:
-    # description, then nick, then name: what qpwgraph's node labels look like
-    # for the one device whose labels we have ("Audient iD14 Multichannel" reads
-    # as a description). The order is inferred from that, not read from
-    # qpwgraph's source.
+    # description, then nick, then name: qpwgraph's own order, read from
+    # `qpwgraph_registry_event_global` in its `src/qpwgraph_pipewire.cpp`
+    # (main branch, 24 Dec 2026), and matching every label the hand-made
+    # patchbay saved for a node in the capture (#62). qpwgraph's last resort,
+    # the word "node", is left out: a node with none of the three has no name.
     for key in ("node.description", "node.nick", "node.name"):
         if props.get(key):
             return props[key]
@@ -578,6 +581,28 @@ def nodes_by_id(dump: str) -> dict[int, dict]:
         if obj.get("type") == _NODE and isinstance(obj.get("id"), int):
             found[obj["id"]] = _props(obj)
     return found
+
+
+def devices_by_id(dump: str) -> dict[int, dict]:
+    """Every device's properties, keyed by its PipeWire object id: an ALSA
+    card as WirePlumber made it, with what its rules set on it (the iD14's
+    `api.alsa.soft-mixer`, #136). `nodes_by_id`'s twin, here for the reason
+    it gives."""
+    return nodes_and_devices(dump)[1]
+
+
+def nodes_and_devices(dump: str) -> tuple[dict[int, dict], dict[int, dict]]:
+    """`nodes_by_id` and `devices_by_id` from one reading of `dump`, for a
+    caller that wants both (doctor's iD14 check, looked at once a minute)."""
+    nodes: dict[int, dict] = {}
+    devices: dict[int, dict] = {}
+    for obj in _objects(dump):
+        if isinstance(obj.get("id"), int):
+            if obj.get("type") == _NODE:
+                nodes[obj["id"]] = _props(obj)
+            elif obj.get("type") == _DEVICE:
+                devices[obj["id"]] = _props(obj)
+    return nodes, devices
 
 
 def live_node_names(dump: str) -> set[str]:
@@ -990,21 +1015,34 @@ def read_pw_dump(timeout: float = PW_DUMP_TIMEOUT) -> str:
 
 class SharedDump:
     """The last `pw-dump` one of the looks took, handed to the next look
-    that asks within `max_age` seconds of it, and never to the same looker
-    twice: a look always sees the graph as it is since its own last one, so
-    a look made again to be sure (the links' settle) is a new reading. A
-    failed read is the asker's to say and is not kept, so each looker meets
-    a PipeWire that does not answer itself, with its own timeout. Thread-safe;
-    two that ask at the same moment may both read, which costs a dump and
-    nothing else. Its own clock, not any caller's: a test's stand-in clock
-    counts its ticks.
+    that asks within `max_age` seconds of when it began, and only to one
+    that would have had it from a read of its own:
+
+    - **in its time:** a dump is handed only to an asker whose timeout it
+      was read within (#419's review, M1). The graph's look gives a `pw-dump`
+      2 s; one the links' look waited 3 s for, with its 5 s, is not the
+      graph's to have, or a PipeWire slow to answer but answering would
+      never be said slow;
+    - **newer than its last:** never the dump a looker had before, nor one
+      begun before it, nor within `gap` seconds after it began (#419's
+      review, L2): a look made again to be sure (the links' settle, 2 s
+      on) sees the graph as it is then, not as it was a moment after its
+      own last.
+
+    A failed read is the asker's to say and is not kept, so each looker
+    meets a PipeWire that does not answer itself, with its own timeout. A
+    dump that finishes after a newer one began does not replace it.
+    Thread-safe; two that ask at the same moment may both read, which costs
+    a dump and nothing else. Its own clock, not any caller's: a test's
+    stand-in clock counts its ticks.
 
     A look that comes round less often names a longer `max_age`: the iD14's,
     once a minute, can take the dump of the 10 s looks while a rig plays and
-    reads its own when none does (`take("id14", 60.0)`).
+    reads its own when none does (`take("id14", 60.0)`). What a decision
+    rests on reads afresh, past this altogether (`read_afresh`).
 
-    The same for `pw-link -l` (`SHARED_LINKS`, `read` and `keep` given):
-    "dump" below is then a listing."""
+    The same for `pw-link -l` (`SHARED_LINKS`, with `read` and `keep`
+    given): "dump" here is then a listing."""
 
     def __init__(self, read: Any = None, clock: Any = None, keep: Any = None) -> None:
         self._read = read
@@ -1014,59 +1052,69 @@ class SharedDump:
         # (`SHARED_LINKS`). One that is not is still the asker's to say.
         self._keep = keep or (lambda answer: True)
         self._lock = threading.Lock()
-        self._kept: tuple[int, float, str] | None = None  # (serial, taken at, dump)
-        self._serial = 0
-        self._seen: dict[str, int] = {}  # looker -> the serial it last had
+        self._kept: tuple[float, float, str] | None = None  # (began, how long it took, dump)
+        self._seen: dict[str, float] = {}  # looker -> when the dump it last had began
         self.reads = 0  # how many pw-dumps were run, for the tests and the curious
 
-    def take(self, looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT) -> str:
+    def take(self, looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT, gap: float = 0.0) -> str:
         """The graph as `read_pw_dump` prints it, shared (see the class).
         Raises `PatchbayError` as `read_pw_dump` does. Blocking."""
         with self._lock:
-            kept = self._kept
-            if (kept is not None and self._clock() - kept[1] < max_age
-                    and kept[0] > self._seen.get(looker, 0)):
+            kept, last, began = self._kept, self._seen.get(looker), self._clock()
+            if (kept is not None and began - kept[0] < max_age and kept[1] <= timeout
+                    and (last is None or (kept[0] > last and kept[0] - last >= gap))):
                 self._seen[looker] = kept[0]
                 return kept[2]
-            began = self._clock()
         # Looked up now, so a test that stands in for `read_pw_dump` has it here too.
         dump = (self._read or read_pw_dump)(timeout)
         with self._lock:
             self.reads += 1
             if not self._keep(dump):
                 return dump
-            self._serial += 1
-            kept = (self._serial, began, dump)
-            if self._kept is None or self._kept[1] <= began:
-                self._kept = kept
-            self._seen[looker] = kept[0]
+            if self._kept is None or self._kept[0] <= began:
+                self._kept = (began, self._clock() - began, dump)
+            self._seen[looker] = max(began, self._seen.get(looker, began))
         return dump
-
-    def forget(self) -> None:
-        """The next `take` of every looker reads afresh: for a decision that
-        must not rest on a dump taken before it was asked (the amp's
-        restart, `Agent._amp_wiring_decided`)."""
-        with self._lock:
-            self._kept = None
 
 
 SHARED = SharedDump()
 
 
-def shared_pw_dump(looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT) -> str:
+_AFRESH = threading.local()
+
+
+@contextlib.contextmanager
+def read_afresh():
+    """Within it, on this thread, `shared_pw_dump` runs `read_pw_dump`
+    itself and leaves `SHARED` alone: for a look a decision rests on (the
+    amp's switch or restart, `Agent._amp_wiring_decided`), which must be of
+    the graph since it was asked (#419's review, M2: a read already under
+    way when it was asked could otherwise hand it one begun before). The
+    same for `pw-link -l` (`shared_pw_links`)."""
+    before = getattr(_AFRESH, "on", False)
+    _AFRESH.on = True
+    try:
+        yield
+    finally:
+        _AFRESH.on = before
+
+
+def shared_pw_dump(looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT, gap: float = 0.0) -> str:
     """`SHARED.take`: the one `pw-dump` of the looks that run while a rig
-    plays, at most `max_age` seconds old and never the same one twice to
-    `looker`. Through the module's name, so a test's fresh `SHARED` is
-    the one used."""
-    return SHARED.take(looker, max_age, timeout)
+    plays (see `SharedDump`), or a read of its own within `read_afresh`.
+    Through the module's names, so a test's fresh `SHARED` and its stand-in
+    `read_pw_dump` are the ones used."""
+    if getattr(_AFRESH, "on", False):
+        return read_pw_dump(timeout)
+    return SHARED.take(looker, max_age, timeout, gap)
 
 
 # --- and one `pw-link -l` for the two looks at links ----------------------------
 #
 # The supervisor's look at the patchbay's links and the agent's at the amp's
 # each ran a `pw-link -l` of their own too, every 10 s: about 0.2 a second
-# between them, 0.1 now, by the same rules as the dump's (`SharedDump`).
-# What waits for links to be made, and the dry links' recheck, list afresh.
+# between them, 0.1 now, by the dump's rules (`SharedDump`). What waits for
+# links to be made, and the dry links' recheck, list afresh.
 
 
 def read_pw_links(timeout: float) -> subprocess.CompletedProcess:
@@ -1088,14 +1136,9 @@ def shared_links(clock: Any = None) -> SharedDump:
 SHARED_LINKS = shared_links()
 
 
-def shared_pw_links(looker: str, max_age: float, timeout: float) -> subprocess.CompletedProcess:
-    """`SHARED_LINKS.take`: the one `pw-link -l` of the looks at links, at
-    most `max_age` seconds old and never the same one twice to `looker`."""
-    return SHARED_LINKS.take(looker, max_age, timeout)
-
-
-def forget_shared() -> None:
-    """The next look of every looker reads the graph afresh, the dump and
-    the listing both: for a decision (`Agent._amp_wiring_decided`)."""
-    SHARED.forget()
-    SHARED_LINKS.forget()
+def shared_pw_links(looker: str, max_age: float, timeout: float, gap: float = 0.0) -> subprocess.CompletedProcess:
+    """`SHARED_LINKS.take`, as `shared_pw_dump` is `SHARED`'s: within
+    `read_afresh`, a listing of its own."""
+    if getattr(_AFRESH, "on", False):
+        return read_pw_links(timeout)
+    return SHARED_LINKS.take(looker, max_age, timeout, gap)
