@@ -51,6 +51,13 @@ held at c494625 (2026-11-07):
   others, each with its own machine file and patchbay (Sonny's decision,
   22 Dec 2026).
 
+- `amps/` (#128, 2026-12-24): written as test data for an amp per channel
+  (ADR-0003), not copied from anywhere. `two-amps.yaml` (`FROZEN_TWO_AMPS`)
+  is iD14 input 1 through its own NAM and dry, and input 2 through its own;
+  `four-inputs.yaml` (`FROZEN_FOUR_INPUTS`) is Sonny's four-channel layout,
+  refused until #400 for its outputs alone. Not in `rigs/`, so the tests
+  over every frozen rig don't take them.
+
 `frozen_checkout` lays them out as a checkout. Two things a frozen rig still
 takes from the real one, and why: `plugin-ports.txt`, which is the compiler's
 table and changes with the compiler; and nothing of amp/models/, where a
@@ -154,6 +161,11 @@ FROZEN_PATCHBAY = FROZEN_SETUP / "rig.qpwgraph"
 # machines/loopback-test.yaml, the loopback test's (review of #399).
 FROZEN_EXAMPLE = FROZEN_SETUP / "example.yaml"
 FROZEN_LOOPBACK = FROZEN_SETUP / "loopback-test.yaml"
+# Two rigs with an amp per channel (#128, 2026-12-24): test data written for
+# ADR-0003, not copied from anywhere, wired against FROZEN_MACHINE.
+FROZEN_AMPS = FIXTURES / "amps"
+FROZEN_TWO_AMPS = FROZEN_AMPS / "two-amps.yaml"
+FROZEN_FOUR_INPUTS = FROZEN_AMPS / "four-inputs.yaml"
 COMMITTED = checkout_root() / "config" / "rigs"
 # The machine file the committed rigs are wired against: the rig machine's.
 COMMITTED_MACHINE = checkout_root() / "machines" / "sonny-dewfall-XPS-9320.yaml"
@@ -195,7 +207,7 @@ def frozen_v1(name: str) -> Path:
 def frozen_files() -> list[Path]:
     """Every file of the frozen set, for the checksums."""
     return sorted([*FROZEN.glob("*.yaml"), *FROZEN_V1.glob("*.json"), *FROZEN_SRC.glob("*.yaml"), FROZEN_MACHINE,
-                   *FROZEN_SOUND.glob("*.yaml"), *FROZEN_SETUP.iterdir()])
+                   *FROZEN_SOUND.glob("*.yaml"), *FROZEN_SETUP.iterdir(), *FROZEN_AMPS.iterdir()])
 
 
 def frozen_checkout(folder: Path) -> Path:

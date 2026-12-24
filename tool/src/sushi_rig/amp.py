@@ -78,6 +78,47 @@ PANEL_PARAMETERS = ("Input Lvl", "Output Lvl")
 
 CONFIG_KEY = "_amp"
 
+# --- an amp per channel (#128, docs/adr/0003-amp-per-channel.md) -------------
+#
+# A channel may carry an `amp:` of its own, and then plays through a NAM in a
+# Carla of its own. The rig-level `amp:` above (`_amp`) is unchanged: one
+# NAM, named `NAM`, in a Carla named `Carla`, on CARLA_OSC_PORT, in front of
+# every channel on the guitar's role. A rig has one form or the other.
+#
+# Each channel amp's Carla is told its names and ports, because Carla picks
+# others without a word when they clash (measured, tool/spikes/amp_hosting):
+# a second Carla's plugin became `Carla.01/NAM`, and its OSC moved one port
+# up from the one it asked for. So each engine is `Carla-<channel>`, its
+# plugin `NAM-<channel>` (the JACK client and ports `NAM-<channel>:Input`
+# and `:Output`), and its OSC port CHANNEL_OSC_PORT + CHANNEL_OSC_STEP times
+# its place among the rig's amped channels. Carla tries at most four ports
+# past the one asked for (CarlaEngineOsc.cpp:94, :127), so a step of ten
+# never lets one amp slide onto another's port.
+AMPS_KEY = "_amps"
+# A channel's `amp: none` (Sonny, 24 Dec): no amp on this channel, in either
+# form. Behind the one shared amp, the channel takes the guitar's socket dry
+# while the rest stay behind the NAM; the compiled config lists those
+# channels under DRY_KEY, absent when there are none, and the amp patchbay
+# leaves their links straight from the socket (`dry_inputs_of`).
+NO_AMP = "none"
+# The role the one shared amp sits on: the rig-level `amp:`'s `input:`
+# (Sonny, 24 Dec), left out for the guitar's role as every rig had it, so
+# that each of those compiles as it did. Every channel on that role hears the
+# shared amp unless it says `amp: none`.
+SHARED_INPUT_KEY = "input"
+DRY_KEY = "_amp_dry"
+CHANNEL_OSC_PORT = 22760
+CHANNEL_OSC_STEP = 10
+ENGINE_PREFIX = "Carla-"
+CLIENT_PREFIX = "NAM-"
+# JACK's client names hold 63 characters (jack_client_name_size() is 64 with
+# its NUL, the usual build), and Carla truncates a longer engine name, which
+# would then not be the name asked for. `Carla-` is the longer prefix.
+JACK_CLIENT_NAME_MAX = 63
+AMP_CHANNEL_NAME_MAX = JACK_CLIENT_NAME_MAX - len(ENGINE_PREFIX)
+# What a channel's `amp:` may say: today's `amp:` keys.
+AMP_KEYS = ("plugin", "model", "parameters")
+
 # The amp's LV2 URI by the short name a config records it under.
 #
 # `_amp` names the plugin as `"plugin": "nam"` and carries no URI, because
@@ -127,6 +168,116 @@ def carla_project(model_path: Path | str) -> str:
     )
 
 
+def engine_name(channel: str) -> str:
+    """The Carla engine (JACK client) a channel's amp runs in: `Carla-<channel>`."""
+    return ENGINE_PREFIX + channel
+
+
+def client_name(channel: str) -> str:
+    """The NAM plugin of a channel's amp, which Carla makes a JACK client of
+    its own: `NAM-<channel>`, its ports `NAM-<channel>:Input` and `:Output`."""
+    return CLIENT_PREFIX + channel
+
+
+def osc_prefix(engine: str) -> str:
+    """The start of every OSC path the Carla engine `engine` answers.
+
+    Carla takes a message only when its path begins with the engine's name,
+    each character but a letter, a digit or `_` made `_`
+    (`CarlaEngineOscHandlers.cpp:86-94`, `CarlaString::toBasic`): `Carla`
+    answers `/Carla/...`, `Carla-pad` answers `/Carla_pad/...`, and nothing
+    else reaches either."""
+    return "/" + "".join(c if (c.isascii() and c.isalnum()) or c == "_" else "_" for c in engine)
+
+
+def channel_osc_port(index: int) -> int:
+    """The OSC port of the `index`th amped channel (0 the first, in the
+    rig's channel order)."""
+    return CHANNEL_OSC_PORT + CHANNEL_OSC_STEP * index
+
+
+def shared_role(amp: Any) -> str:
+    """The role the shared amp (a rig's `amp:`, a config's `_amp`) sits on:
+    its `input:`, or the guitar's role when it says none."""
+    from .patchbay import GUITAR_ROLE
+
+    role = amp.get(SHARED_INPUT_KEY) if isinstance(amp, dict) else None
+    return role if isinstance(role, str) and role else GUITAR_ROLE
+
+
+def amp_problems(where: str, raw: Any) -> list[str]:
+    """What is wrong with a channel's `amp:` as written, each problem named.
+
+    The same shape as a rig-level `amp:`, which `write_amp` writes: `plugin`
+    (only `nam`; left out, `nam`), `model` (a path, required) and
+    `parameters` (any of `DEFAULTS`' names, each a number inside its range;
+    the rest take their defaults). Whether the model is there is the run's
+    to say (`resolve_model`), as it is for a rig-level amp: a file naming a
+    model this machine lacks still compiles."""
+    if raw == NO_AMP:
+        return []
+    if not isinstance(raw, dict):
+        return [f"{where}: amp must be a mapping with a model, or {NO_AMP} for no amp on this "
+                f"channel (got {raw!r})"]
+    problems = [f"{where}: amp: unknown key {key!r} (expected one of {', '.join(AMP_KEYS)})"
+                for key in raw if key not in AMP_KEYS]
+    plugin = raw.get("plugin", "nam")
+    if plugin not in PLUGIN_URIS:
+        problems.append(f"{where}: amp: plugin must be one of {', '.join(PLUGIN_URIS)} (got {plugin!r})")
+    model = raw.get("model")
+    if not isinstance(model, str) or not model.strip():
+        problems.append(f"{where}: amp: model must name a .nam file (got {model!r})")
+    parameters = raw.get("parameters", {})
+    if not isinstance(parameters, dict):
+        problems.append(f"{where}: amp: parameters must be a mapping (got {parameters!r})")
+        return problems
+    for name, value in parameters.items():
+        if name not in DEFAULTS:
+            problems.append(f"{where}: amp: unknown parameter {name!r} (expected one of {', '.join(DEFAULTS)})")
+        elif isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            problems.append(f"{where}: amp: {name} must be a number (got {value!r})")
+        else:
+            low, high = PARAMETER_RANGE[name]
+            if not low <= value <= high:
+                problems.append(f"{where}: amp: {name} must be from {low:g} to {high:g} (got {value!r})")
+    return problems
+
+
+def channel_amp(channel: str, index: int, raw: dict[str, Any]) -> dict[str, Any]:
+    """One entry of a compiled config's `_amps`: the channel's amp as its
+    file says it (every parameter stated, as `write_amp` states them), and
+    the names and port its Carla is started with. `raw` passed
+    `amp_problems`."""
+    parameters = raw.get("parameters") or {}
+    return {
+        "channel": channel,
+        "plugin": raw.get("plugin", "nam"),
+        "model": raw["model"],
+        "parameters": {name: round(float(parameters.get(name, DEFAULTS[name])), 4) for name in DEFAULTS},
+        "engine": engine_name(channel),
+        "client": client_name(channel),
+        "osc_port": channel_osc_port(index),
+    }
+
+
+def read_amps(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every amp a compiled config runs, in one shape, whichever form it is in.
+
+    A rig-level amp (`_amp`) is the list's only member, with today's names:
+    engine `Carla`, client `NAM`, CARLA_OSC_PORT, and `channel` None, since
+    it stands in front of every channel on the guitar's role. Channel amps
+    (`_amps`) are as compiled. A config holding both is not one the compiler
+    makes; it is read as its channel amps alone, so no Carla is planned on a
+    port another holds. Pure."""
+    found = config.get(AMPS_KEY) if isinstance(config, dict) else None
+    if isinstance(found, list) and found:
+        return [dict(entry) for entry in found if isinstance(entry, dict)]
+    legacy = read_amp(config) if isinstance(config, dict) else None
+    if not legacy:
+        return []
+    return [{**legacy, "channel": None, "engine": "Carla", "client": AMP_NODE, "osc_port": CARLA_OSC_PORT}]
+
+
 def read_amp(config: dict[str, Any]) -> dict[str, Any] | None:
     """The `_amp` section of a Sushi config, if it has one.
 
@@ -146,6 +297,7 @@ def write_amp(
     if model is None:
         config.pop(CONFIG_KEY, None)
         return config
+    was = config.get(CONFIG_KEY)
     config[CONFIG_KEY] = {
         "plugin": "nam",
         "model": model,
@@ -154,6 +306,9 @@ def write_amp(
             for name in DEFAULTS
         },
     }
+    # Where the shared amp sits (#128) is the rig's, not the listener's: kept.
+    if isinstance(was, dict) and SHARED_INPUT_KEY in was:
+        config[CONFIG_KEY][SHARED_INPUT_KEY] = was[SHARED_INPUT_KEY]
     return config
 
 
@@ -388,15 +543,20 @@ def amp_patchbay(
 
 def dry_inputs_of(config: dict[str, Any], sushi_node: str = "sushi") -> list[str]:
     """The Sushi inputs of a compiled config that hear the guitar dry, not
-    through the amp: the guitar's tuner's (#58), none in a rig without one.
-    Pure; an unreadable config has none."""
+    through the amp: the guitar's tuner's (#58), none in a rig without one,
+    and those of each channel with `amp: none` behind the shared amp
+    (`DRY_KEY`, Sonny's, 24 Dec). Pure; an unreadable config has none."""
     from .rigfile import is_tuner_track
 
-    tracks = config.get("tracks") if isinstance(config, dict) else None
+    if not isinstance(config, dict):
+        return []
+    tracks = config.get("tracks")
+    named = config.get(DRY_KEY)
+    named = set(named) if isinstance(named, list) and all(isinstance(n, str) for n in named) else set()
     return [
         f"{sushi_node}:audio_input_{entry['engine_channel']}"
         for track in (tracks if isinstance(tracks, list) else [])
-        if isinstance(track, dict) and is_tuner_track(track)
+        if isinstance(track, dict) and (is_tuner_track(track) or track.get("name") in named)
         for entry in track.get("inputs") or []
         if isinstance(entry, dict) and type(entry.get("engine_channel")) is int
     ]
@@ -580,7 +740,7 @@ def summarise_model(described: dict[str, Any], rig_rate: int = RIG_SAMPLE_RATE) 
     return "\n".join(lines)
 
 
-def guitar_port(root: Path, machine_file: Path | None = None) -> str | None:
+def guitar_port(root: Path, machine_file: Path | None = None, role: str | None = None) -> str | None:
     """The physical port the machine file gives the guitar, if it says.
 
     `machine_file` is the one the run was compiled and wired against
@@ -625,10 +785,12 @@ def guitar_port(root: Path, machine_file: Path | None = None) -> str | None:
             file=sys.stderr,
         )
         return None
-    ports = machine.role_ports().get(GUITAR_ROLE) or []
+    # `role`: the shared amp's (`shared_role`), when it is not the guitar's.
+    role = role or GUITAR_ROLE
+    ports = machine.role_ports().get(role) or []
     if len(ports) != 1:
         print(
-            f"warning: {path.name} gives {GUITAR_ROLE!r} {len(ports)} ports and "
+            f"warning: {path.name} gives {role!r} {len(ports)} ports and "
             "NAM has one input; wiring the amp by input position instead",
             file=sys.stderr,
         )
@@ -658,6 +820,20 @@ def prepare(
     start's other warnings (`rig.prepare_launch`'s `warn`): `up` prints them,
     and the agent sends them back with the start's answer.
     """
+    try:
+        channel_amps = json.loads(Path(config).read_text()).get(AMPS_KEY)
+    except (OSError, ValueError, AttributeError):
+        channel_amps = None
+    if channel_amps:
+        # Compiled (#128), but nothing starts a channel's own Carla yet: the
+        # channels would play dry, saying nothing. Refused by name instead,
+        # until the patchbay and the process group run each amp.
+        raise AmpError(
+            "this rig gives channels amps of their own ("
+            + ", ".join(str(a.get("channel")) for a in channel_amps if isinstance(a, dict))
+            + "), and a channel's own amp does not run yet (#128): start it with --no-amp to "
+            "hear those channels dry, or give the rig one shared amp: instead"
+        )
     described = amp_from_config_file(config)
     if override_model and not described:
         # --amp-model against a config with no amp section still gets an amp:
@@ -696,7 +872,7 @@ def prepare(
     if base.is_file():
         patchbay = runtime / "rig-amp.qpwgraph"
         # `machine_file` is the run's, the one `base` was generated from.
-        port = guitar_port(Path(root), machine_file)
+        port = guitar_port(Path(root), machine_file, shared_role(described))
         # The guitar's tuner hears the string dry (#58): its link is not the amp's.
         try:
             dry = dry_inputs_of(json.loads(Path(config).read_text()))

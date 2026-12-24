@@ -540,7 +540,9 @@ RIG_HASH_RULE = 2
 # - Not rendered: `kind` (always "rig"); `name`, which names the references and
 #   the config's `_meta`, and no sound (a renamed rig has references of other
 #   names); `description` and `meta` (`_meta`); `amp` (`_amp`: the amp runs in
-#   Carla, outside Sushi and outside any render); `midi`, which a render
+#   Carla, outside Sushi and outside any render), and so a channel's `amp`
+#   (#128: `_amps`, or `amp: none`, `_amp_dry`: which links reach Sushi
+#   through a NAM, the patchbay's); `midi`, which a render
 #   compiles without (no controller); a channel's `input` and the master's
 #   `output`, which are machine roles, written to `_wiring` for the patchbay
 #   and never to Sushi; `visualiser` (#229: `_visualiser`), the laptop
@@ -553,7 +555,7 @@ RENDERED = {
 }
 NOT_RENDERED = {
     "rig": ("kind", "name", "description", "meta", "amp", "midi", "visualiser"),
-    "channel": ("input",),
+    "channel": ("input", "amp"),
     "master": ("output",),
 }
 

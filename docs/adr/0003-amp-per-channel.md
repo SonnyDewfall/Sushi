@@ -1,8 +1,8 @@
 # ADR-0003: An amp per channel, each in a Carla of its own
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-24
-- **Decided by:**
+- **Decided by:** Sonny, 24 Dec 2026
 - **Issue:** #128
 
 ## Context
@@ -152,8 +152,9 @@ Not considered further here. It is a much larger thing, and Carla works.
 
 ## Decision
 
-Proposed: **the rig will run each amp in a Carla of its own, option (a).**
-What is left for Sonny is under "Open" below.
+**The rig will run each amp in a Carla of its own, option (a).** Accepted
+by Sonny on 24 Dec, with his answers to the three questions it put to him,
+below.
 
 **The rig file.** A channel may carry its own `amp:`, of the same shape as
 today's rig-level one (`plugin`, `model`, `parameters`).
@@ -164,9 +165,64 @@ today's rig-level one (`plugin`, `model`, `parameters`).
   channel on the guitar role. So the six rigs that give it two channels
   still share one amp, and every committed rig compiles to the same JSON,
   `_amp` included.
+- **The shared amp's input is the rig's choice** (decided by Sonny,
+  24 Dec): the rig-level `amp:` may name the role it sits on with
+  `input:`, as a channel names its own, so a channel on iD14 input 2 can
+  use the shared amp. Left out, it is the guitar's role, so every
+  committed rig compiles as before. Every channel on that role hears the
+  shared amp unless it says `amp: none`. The tuner stays on iD14 input 1
+  whichever input the amp is on. A save keeps the `input:`, and a change
+  of it reloads the rig, as a change of model does.
+  - **Two inputs never share one amp** (decided by Sonny, 24 Dec). The
+    shared amp sits on one role, and only channels on that role use it.
+    Nothing mixes two inputs into one NAM. Converting amps on two inputs to
+    one shared amp is refused, saying which input the shared amp would be
+    on and to keep an amp per channel for a second amped input.
 - A rig uses one form or the other, never both.
-- No committed rig is rewritten. If Sonny later wants them in the channel
-  form, that is a separate change, asked first.
+- **Any channel can be set to have no amp, in either form** (decided by
+  Sonny, 24 Dec), with `amp: none` on the channel.
+  - Behind the one shared amp, a channel on the guitar's role with
+    `amp: none` takes the socket dry while the others stay behind the NAM.
+    The compiled config lists those channels under `_amp_dry`, which is
+    absent when no channel says it, so every rig without it compiles as
+    before. The amp patchbay leaves their links straight from the socket,
+    as it leaves the tuner's (`amp.dry_inputs_of`).
+  - With an amp per channel, `amp: none` is what a channel without `amp:`
+    already is: dry.
+  - Where it can change nothing (a rig with no amp at all, or a channel off
+    the shared amp's input), it is accepted and compiles to nothing, so a
+    set-up screen can write it whatever the rig's form, and it still means
+    "no amp" if the rig gains a shared amp later.
+  - A shared amp that every channel on its input opts out of is refused:
+    it would run with nothing to feed.
+  - Why `none`: a channel's `amp:` is already a mapping, and one word in
+    its place reads as "no amp" on the page. YAML's `null`, `false` and
+    `off` read as "not set" or a switch, and an empty `amp:` reads as a
+    mistake, so each is refused with the error naming `amp: none`.
+- **Every existing rig keeps one shared amp** (decided by Sonny, 24 Dec).
+  He expects one amp to be the norm most of the time, because of the
+  processor load, so a channel `amp:` is opt-in. The six rigs with two
+  channels on `guitar-in` keep their one shared NAM.
+- **A rig can be switched between the two forms from the UI** (Sonny,
+  24 Dec), in the set-up screen (#408, the interface ADR-0002 describes),
+  not only by editing the file. The compiler converts between them
+  (`rigfile.amp_per_channel` and `rigfile.shared_amp`):
+  - **Shared to per channel:** every channel on the shared amp's role gets its
+    own `amp:`, a copy of the shared one: the same model and every knob at
+    the value it had. A channel with `amp: none` stays dry and gets no
+    copy. Nothing else changes. Two such channels become two NAMs, about
+    twice the CPU, and the conversion says so.
+  - **Per channel to shared:** the shared amp sits on the amped channels'
+    input, written as its `input:` when it is not the guitar's, and takes
+    the first amped channel's model and knob values. Where another channel's differ, they
+    are not kept, and the conversion names that channel. A dry channel on
+    the guitar's role is written `amp: none`, so it stays dry behind the
+    shared amp, and the conversion says so. It is refused, with the
+    reason, when amped channels are on two inputs, since two inputs never
+    share one amp.
+  - A conversion and back gives the file it started from, when no knob was
+    changed in between.
+- No committed rig is rewritten.
 
 **Names and ports.** Each channel amp is named after its channel, as the rig
 names it:
@@ -202,9 +258,34 @@ layout:
 When an amp's Carla exits, the supervisor links that channel's socket
 straight to its inputs, as it does today for the one amp.
 
-**The tuner.** Today's behaviour stays: one tuner. It listens to the socket
-of the first channel with an amp; with no channel amps, to the guitar role,
-as now. In Sonny's layout that is iD14 input 1, at in 7.
+**The vocal mic** (decided by Sonny, 24 Dec). None is needed when an
+instrument is on iD14 input 2. Sonny's example layout puts the RØDE USB mic
+on a free Sushi input (in 4) and records it into group C (#400, #408), as a
+workaround still to be tried, not a rule for every rig. A dry channel on the
+mic's role is all it takes; this ADR adds nothing for it.
+- The mic is a second audio device beside the iD14. The patchbay links a
+  second card's ports as it links any role's, but the two clocks aren't
+  locked: PipeWire resamples one to the other, and that is PipeWire's to
+  handle. Untested.
+- The delay and the drift between the mic and the iD14's inputs are to be
+  measured on the rig. Not measured.
+- Recording groups are #400's. Until they land, a rig has at most three
+  channels, since each channel's stem takes two of Sushi's eight outputs
+  (`rigfile.check_rig`). So Sonny's four-channel layout compiles only once
+  #400's groups are built (`tool/tests/fixtures/amps/four-inputs.yaml` is
+  refused for its outputs alone). This ADR's part of it, amped and dry
+  channels on two sockets, doesn't depend on that, and is tested on a
+  three-channel rig (`two-amps.yaml`).
+
+**The tuner is always on iD14 input 1** (decided by Sonny, 24 Dec), before
+any amp, at Sushi in 7: a fixed rule, not a choice per rig. In every machine
+file the guitar's role, `guitar-in`, is iD14 input 1 (`capture_AUX0`), so
+this is the compiler's rule as it was (`rigfile.tuner_channel`): the tuner
+listens to the first channel on that role, and an amp on that channel or on
+input 2 doesn't move it. A rig with nothing on input 1 has no tuner, as
+today. Should a machine file ever put input 1 under another role, the
+tuner follows the role, not the socket; that is the fallback, and it is
+said here because no machine file does it yet.
 
 **The agent, the live switch and save.**
 - The amp routes take the channel: `/channels/<name>/amp`. The plain `/amp`
@@ -228,6 +309,12 @@ as now. In Sonny's layout that is iD14 input 1, at in 7.
     a clash;
   - two compiled forms of an amp to read (`_amp` and `_amps`), kept so that
     today's rigs don't change by a byte.
+  - until part 3, a rig with channel amps is refused at the start
+    (`amp.prepare`), naming the channels, rather than played dry in
+    silence; `--no-amp` starts it dry;
+  - until part 4, the live switch reloads the rig for any change to `_amps`
+    or `_amp_dry` (its rule for a config section it doesn't know), since
+    which links go through a NAM is the patchbay's, loaded with the rig.
 - **To do, in this order (#128):**
   1. the rig file and compiler, with a fixture rig of Sonny's layout under
      `tool/tests/fixtures/`, and the before-and-after compare of every
@@ -244,36 +331,41 @@ as now. In Sonny's layout that is iD14 input 1, at in 7.
 
   Nothing above has a CPU figure, on purpose.
 
-## Open, for Sonny
+## Answered by Sonny (24 Dec)
 
-1. **Which input the tuner listens to,** or one tuner per instrument input.
-   - **One tuner, on a chosen input:** a rig key such as `tuner: <channel>`,
-     defaulting to today's rule. Nothing else changes. It stays at in 7.
-   - **One tuner per instrument socket:** each tuner takes an input from the
-     top down (in 7, then in 6), so two sockets use two of the three free
-     inputs. The page's tuner shows one at a time, or one per channel, and
-     `GET /tuner` names its socket. The compiler's one `tuner` track becomes
-     one per socket, and every check that treats it as reserved has to
-     learn more than one name.
-2. **Where a vocal mic goes when both iD14 inputs are instruments.** The iD14
-   has two inputs.
-   - **On another interface's input:** a third role in the machine file,
-     dry, on a free Sushi input (in 4). Nothing in this ADR changes.
-   - **One of the two iD14 inputs switched to the mic for that rig:** it is a
-     rig with a dry channel on that socket and no amp, which this ADR
-     already allows.
-   - **A USB mic beside the iD14:** a second audio device, so the patchbay
-     links a second card's ports. The rig already does that for any role,
-     but the two clocks aren't locked, which is PipeWire's to handle.
-     Untested.
-3. **The six rigs with two channels behind one amp.** They keep one shared
-   NAM. Writing them in the channel form would give each channel its own
-   NAM, with knobs of its own and twice the CPU. Proposed: leave them as
-   they are.
+1. **The tuner:** always on iD14 input 1. See "The tuner" above.
+2. **The vocal mic:** none is needed with an instrument on input 2. The USB
+   mic on a free input may be a workaround, to be tried later. See "The
+   vocal mic" above.
+3. **The six rigs with two channels behind one amp:** they keep one shared
+   amp, and switching a rig between the two forms is the set-up screen's to
+   offer. See "The rig file" above.
+4. **No amp on a channel** (a further requirement, the same day): any
+   channel can be set to have no amp, in either form, with `amp: none`.
+   See "The rig file" above.
+5. **The shared amp on another input** (the same day): yes, the shared
+   amp's input is the rig's choice (`amp: input:`). Two channels on
+   different inputs may not use the same shared amp: refused, not mixed.
+   See "The rig file" above.
 
 ## What the desk needs (#318, later)
 
 Not built here; the desk is on the #318 stack.
+- **A per-rig choice of one shared amp or an amp per channel,** in the
+  set-up screen (#408, the interface ADR-0002 describes). It is made with
+  `rigfile.amp_per_channel` and `rigfile.shared_amp`, says what the
+  conversion does to the knob values (above), and shows the conversion's
+  refusal when the shared form can't say what the rig does. Going to an amp
+  per channel warns about the CPU: one more NAM for each channel on the
+  input, with the measured figure once Sonny has measured one.
+- **The shared amp's input** (Sonny, 24 Dec): a choice of the machine's
+  input roles, a dropdown, defaulting to the guitar's.
+- **"No amp" on each channel, in both forms** (Sonny, 24 Dec): it writes
+  `amp: none` on the channel. Behind a shared amp, that channel takes the
+  socket dry; with an amp per channel, it removes that channel's amp.
+  When every channel on the shared amp's input is set to "no amp", the
+  screen offers to take the shared amp out instead, since the compiler
+  refuses a shared amp no channel hears.
 - **An amp card per amped channel,** on the rack and the stage screen. Each
   has its own model picker and its Input Lvl and Output Lvl faders, read from
   that channel's `/channels/<name>/amp`.

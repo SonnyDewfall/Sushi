@@ -349,6 +349,10 @@ CHECKSUMS = {
     "sound/guitar_vocal.guitar.yaml": "722da50c8de79c51eee0853bc0063a610912fc6bba415843f7995f3f0215abfc",
     "sound/guitar_vocal.vocal.yaml": "2a0d60051d4b4ae4438d2f785224b20b963663c3d9ec05347596f77a34226f61",
     "sound/hard-feelings.yaml": "45b54cecf78e87b7a7253b8e6347fa08c3a0c1d2a08b3ba99fbee1c97ed61a30",
+    # Written for an amp per channel (#128, 2026-12-24), not frozen from
+    # anywhere: see rig_fixtures.py.
+    "amps/four-inputs.yaml": "14e5997d71a5fa4d4b558a47637d62da344d5cb8b80ea5170ae491f26f27efbb",
+    "amps/two-amps.yaml": "e126f30c74b5fb0e65134823f9271f5cb4d59a9db9ebab028eab12ceffe4e5b2",
 }
 
 
