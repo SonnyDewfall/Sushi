@@ -1798,6 +1798,18 @@ def test_a_get_waits_fifteen_seconds_for_health_forty_five_for_live_thirty_for_t
     assert out[1] > 40000, "longer than the agent's own limits on reaching Sushi and its snapshot, so a slow Sushi is said in its words"
 
 
+def test_an_undo_press_waits_past_the_longest_the_agent_holds_one_and_no_longer(blank):
+    """#393's review: the keys that wait for this page's Undo (`undoBusyHealth`)
+    would wait with a hung POST /undo for ever. It is given up past the
+    longest an Undo holds the agent, a restart's (`LIFECYCLE_TIMEOUT`), past
+    which the agent answers 504 itself."""
+    from sushi_rig.supervisor import LIFECYCLE_TIMEOUT
+
+    out = rigjs(blank, "return [R.requestTimeout('POST', '/undo'), R.requestTimeout('GET', '/undo')];")
+    assert out == [150000, 30000]
+    assert out[0] > LIFECYCLE_TIMEOUT * 1000
+
+
 def test_the_agent_last_heard_is_said_while_it_is_not_answering_and_only_then(blank):
     out = rigjs(blank, """
       const down = {ok: false, status: 0, body: null, reason: 'the agent did not answer (no answer in 15 s)'};
