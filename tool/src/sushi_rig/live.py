@@ -310,9 +310,31 @@ def close_controller(controller) -> None:
         task.cancel()
     if pending:
         loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+    _let_go_of_cancellations(pending)
     loop.run_until_complete(loop.shutdown_asyncgens())
     loop.close()
     elkpy_seam.disarm(controller)
+
+
+def _let_go_of_cancellations(tasks) -> None:
+    """Take each cancelled task's CancelledError off it, and drop it.
+
+    On Python 3.12 (the rig container's, #403) a cancelled task keeps the
+    CancelledError raised in it, whose traceback holds the frames it ran
+    under, `close_controller`'s among them, and so the controller; grpc's
+    call, in those frames, holds the task back: a cycle only the collector
+    breaks. A cancelled task's `exception()` raises that error, and asyncio
+    hands it over as it does; caught and let go here, the cycle is gone.
+    3.13 does not keep the error (seen: the seam's test passes there
+    without this)."""
+    import asyncio
+
+    for task in tasks:
+        if task.cancelled():
+            try:
+                task.exception()
+            except asyncio.CancelledError:
+                pass
 
 
 # How long `close_controller` waits for elkpy's notification thread to stop.

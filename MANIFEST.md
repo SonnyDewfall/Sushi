@@ -12471,7 +12471,13 @@ be freed with the cyclic collector off; the modules that call `print` must
 be exactly the ones given one; and elkpy must use `command_responses` by
 storing, `.get` and `.pop` alone, the three `Confirmations` overrides. With
 the seam made to leave a back-reference and to miss a printing module, the
-tests fail on both. Run against elkpy 1.4.0 (Python 3.12), they fail three
+tests fail on both. Run against elkpy 1.4.0 (Python 3.12), they fail two
 ways, recorded in the dependencies page: what a move of the pin would have
-to fit first. Like every elkpy test they skip without elkpy, and CI's 3.14
+to fit first. The rig container (Python 3.12) found a cycle the seam's test
+names and `disarm` does not reach: a cancelled task of elkpy's keeps its
+`CancelledError`, whose traceback holds `close_controller`'s frame, and so
+the controller, while grpc's call holds the task. `close_controller` now
+takes each cancelled task's error off it once they are done; the test
+fails on 3.12 without that and passes with it, with grpcio 1.85.4 and
+1.86.1 alike, and 3.13 never kept it. Like every elkpy test they skip without elkpy, and CI's 3.14
 leg and the rig container fail on such a skip. *(2026-12-24)*
