@@ -7,9 +7,8 @@ real agent over `ui_fake` (`Served(save=True, pedals=True)`), whose POST
 compiler.
 
 What stands in for what: as test_ui_midi_assign.py. The fake rig has two
-playing channels, board and vocal, and the FBV one expression control,
-`pedal`; `with_wah` gives the machine file the second one
-machines/example.yaml has. A rig of three or more playing channels (the
+playing channels, board and vocal, and the FBV, the board's own entry
+(#205), its two expression controls, the pedal and the wah. A rig of three or more playing channels (the
 "choose" in With, a draft kept until both are picked) is shown here only in
 rig.js, not in Chromium. Nothing here is a board, a real Sushi or a phone.
 """
@@ -22,18 +21,19 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_agent_midi_assign import with_wah  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served, until  # noqa: E402,F401
 from test_ui_midi_assign import FBV, badge, midi_of, open_panel, rack, summary, unlock  # noqa: E402
 from test_ui_undo import press_undo  # noqa: E402
 from ui_fake import Served  # noqa: E402
 
-WAH = {**FBV["controls"][4], "name": "wah", "sends": {"cc": 11}}
+WAH = next(c for c in FBV["controls"] if c["name"] == "wah")
 
 
 def board_of(controls, extra=()):
     """GET /midi's answer with these assignments, the FBV's controls and `extra`."""
-    return {"ok": True, "status": 200, "body": {"ok": True, "controllers": [{**FBV, "controls": FBV["controls"] + list(extra)}],
+    named = {c["name"] for c in FBV["controls"]}
+    board = FBV["controls"] + [c for c in extra if c["name"] not in named]
+    return {"ok": True, "status": 200, "body": {"ok": True, "controllers": [{**FBV, "controls": board}],
             "rig": "electric_board", "assignments": {"controller": "fbv", "port": 0, "programs": None, "controls": controls},
             "ignored": []}}
 
@@ -61,7 +61,7 @@ def test_a_blend_is_seen_from_either_side_and_the_row_says_heel_and_toe(blank):
         row = out[side]
         assert row["other"] == other and row["control"] == "pedal"
         assert row["with"] == [other], "no master, no \"choose\" once a blend is on"
-        assert row["controls"] == [["", "none"], ["pedal", "pedal"]]
+        assert row["controls"] == [["", "none"], ["pedal", "pedal"], ["wah", "wah"]]
         assert row["title"] == ("pedal blends board and vocal: board alone at the heel, vocal alone at the toe. "
                                 "Swap turns it round.")
         assert row["swap"] == {"label": "Swap", "title": "Swap heel and toe: vocal alone at the heel, board alone at the toe"}
@@ -244,7 +244,7 @@ def test_a_blend_assigned_from_one_strip_shows_on_both(browser, pedals_served):
     row = blend_row(panel)
     expect(row).to_have_attribute("title", re.compile("^Blend board with another channel.*board alone at the heel"))
     expect(panel.get_by_label("board blend with", exact=True)).to_have_value("vocal")
-    expect(panel.get_by_label("board blend", exact=True).locator("option")).to_have_text(["none", "pedal"])
+    expect(panel.get_by_label("board blend", exact=True).locator("option")).to_have_text(["none", "pedal", "wah"])
     expect(row.get_by_role("button", name="Swap")).to_have_count(0)
     panel.get_by_label("board blend", exact=True).select_option("pedal")
     result = p.locator(".activity .pedal-result")
@@ -328,7 +328,6 @@ def test_a_second_driver_is_refused_by_the_agent_and_said_in_a_few_words(browser
     from sushi_rig import agent_client
 
     s = pedals_served
-    with_wah(s)
     assert agent_client.ask(s.url, "POST", "/rig/midi/assign", {"control": "pedal", "volume": "vocal"})[0] == 200
     before = midi_of(s)
     page = rack(browser, s)
@@ -415,7 +414,6 @@ def test_from_the_toe_strip_the_control_is_changed_and_taken_off(browser, pedals
     """vocal is the toe: its row changes the control on the same pair, in
     the same order (the pedal comes off it), and none takes it off."""
     s = pedals_served
-    with_wah(s)
     page = rack(browser, s)
     p = page.page
     unlock(p)
