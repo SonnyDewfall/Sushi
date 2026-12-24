@@ -4608,3 +4608,44 @@ def test_a_channel_amp_gone_and_not_linked_dry_is_not_sounding(channel_amp_world
     quiet, crashed = run(go())
     assert len(quiet) == 1 and quiet[0].startswith("amp-in2-amp (pid ")
     assert crashed[0]["means"].startswith("channel in2-amp is SILENT: linking it dry failed (no port)")
+
+
+def test_a_down_that_lands_while_a_channel_is_being_linked_dry_leaves_no_dry_record(channel_amp_world):
+    """#128 part 3's review, L3 (mutant V2): a channel amp exits, and while
+    its dry links are being made the rig is taken down. The linking that
+    returns after is the gone rig's: nothing is recorded as dry and nothing
+    said, as `_go_dry` does for the shared amp."""
+    import threading
+
+    world = channel_amp_world
+    entered, go = threading.Event(), threading.Event()
+
+    def link_dry(patchbay, client=None):
+        entered.set()
+        go.wait(10)
+        return {"links": [("guitar:out", "sushi:audio_input_0")], "problems": []}
+
+    world.world = dataclasses.replace(world.world, link_dry=link_dry)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go_down():
+        assert (await supervisor.up("t")).ok
+        held = supervisor.held
+        os.kill(held.children["amp-in1-amp"].proc.pid, signal.SIGKILL)
+        await settle_until(entered.is_set)
+        down = asyncio.ensure_future(supervisor.down())
+        await settle_until(lambda: held.stopping)
+        go.set()
+        await down
+        tasks = [t for t in held.channel_dry_tasks.values() if t is not None]
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return dict(supervisor.dry_channels), [dict(r) for r in supervisor.crashed]
+
+    try:
+        dry, crashed = run(go_down())
+    finally:
+        go.set()
+    assert dry == {}, "the gone rig's channel is not recorded as dry"
+    assert not any("AMP IS GONE" in line for line in lines), lines
+    assert crashed and all("dry" not in record for record in crashed), crashed
