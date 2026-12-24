@@ -1539,9 +1539,18 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"  audio   {d['audio_in']} in / {d['audio_out']} out")
             if d["config_drivable"]:
                 print("  config  drivable — all state lives in control ports")
+                midi_inputs = d.get("midi_atom_inputs", 0)
+                if midi_inputs:
+                    which = "its atom input carries" if midi_inputs == 1 else f"its {midi_inputs} atom inputs carry"
+                    print(
+                        f"          {which} MIDI events and nothing else (atom:supports "
+                        "midi:MidiEvent): notes and performance messages from the track's "
+                        "MIDI connections, and no patch: or state: message"
+                    )
             else:
                 reasons = []
-                required = d["atom_ports"] - d.get("optional_atom_ports", 0) - d.get("output_atom_ports", 0)
+                required = (d["atom_ports"] - d.get("optional_atom_ports", 0) - d.get("output_atom_ports", 0)
+                            - d.get("midi_atom_inputs", 0))
                 if required:
                     reasons.append(f"{required} atom port(s) it needs connected")
                 if d["patch_writables"]:
