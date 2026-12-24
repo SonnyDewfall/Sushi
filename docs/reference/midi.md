@@ -88,7 +88,7 @@ controller without one (the MPD218's entry) is read as it always was.
 | `kind` | every control | `switch` (a footswitch) or `expression` (a pedal that sweeps) |
 | `behaviour` | a switch | `momentary`: 64 or more when pressed and less when let go. `single`: one message a press, whatever its value. `latching`: its value alternates on each press |
 | `range` | an expression pedal | `[heel, toe]`, what it sends at either end, whole numbers 0 to 127; `[0, 127]` if left out. Informational, but for the heel: see [the volume](#a-pedal-on-a-channels-volume) |
-| `job` | a switch | `next` (`next-rig` is the same, by its old name) or `mute-all`, and `previous-rig` from an older file: the device's own job, on every rig, whatever the rig's map says ([below](#c-is-next-and-d-is-mute-all-224)) |
+| `job` | a switch | `next` (`next-rig` is the same, by its old name), `mute-all` or `keep` (#225), and `previous-rig` from an older file: the device's own job, on every rig, whatever the rig's map says ([below](#c-is-next-and-d-is-mute-all-224)) |
 
 What a control may be given in a rig's `midi:`:
 
@@ -194,6 +194,13 @@ AppImage CI uses, run by hand here first, 2026-11-23):
 So an offline render of a config with a send bypassed in it hears that
 channel; a running rig does not.
 
+**A panned channel has two sends** (#141, [the rig
+file](rig-file.md#pan-and-mute-141)), `<channel>_send` and `<channel>_send_r`,
+and its mute bypasses both, or neither. The agent looks the sends up on the
+running rig as it acts, so a channel panned live is muted whole: one with one
+send is the one bypass it always was, logged `op: "bypass"`, and one with two
+is logged `op: "mute"`.
+
 The page has no mute of its own to fix: a channel's volume at **-∞** is the
 send's gain at its floor, which is heard, and the volume of a channel a pedal
 drives is not movable from the page.
@@ -256,9 +263,10 @@ It is the page's Mute all too (`POST /rig/mute`, [the agent](agent.md#mute-all-2
   monitors, is silent while muted, as the monitors are). Measured on a running
   Sushi 1.3.0: the master to digital silence, both stems at their level
   (`tool/spikes/master_mute/`).
-- **A channel muted on its own stays muted after Unmute.** A channel's mute is
-  its send bypassed ([above](#a-mute-is-the-channels-send-bypassed-210)), a
-  switch of its own, which Mute all never touches.
+- **A channel muted on its own stays muted when Mute all is released.** A
+  channel's mute is its send bypassed
+  ([above](#a-mute-is-the-channels-send-bypassed-210)), a switch of its own,
+  which Mute all never touches.
 - **It holds across a rig switch and a restart**, kept in the state file
   (`muted`). A live switch never sets the master's mute; a switch by restart,
   and a restart, start the next Sushi with it already set (`up --muted`), so a
@@ -267,6 +275,20 @@ It is the page's Mute all too (`POST /rig/mute`, [the agent](agent.md#mute-all-2
   Nor is it held in Play: being stuck silent is worse than a stray tap.
 - A press while a lifecycle command or a switch runs is refused and said, as
   a step is.
+
+**Keep that** (`job: keep`, #225) saves what the recorder holds of the last
+minute or so as a take, as the page's `POST /record/keep` does ([the
+agent](agent.md#keep-that-225)): named like any take, `<rig>-<date>-take-<nn>`,
+and a take recording meanwhile carries on. No machine file gives a switch this
+job; its owner chooses which, and the buffer is off until the machine file's
+`recorder: keep` turns it on ([the machine file](machine-file.md#the-recorder-225)).
+While it is off a press is refused and said, in `/health`'s
+`agent.midi.last_error`, as any refused press is. A keep is logged as `op:
+"record"`, `action: "keep"`, with the switch as `by`. The keep is written as a
+task of its own, so a press of another switch meanwhile is not held up by it;
+what it did is said in `agent.midi.last` once it is written (about a third of a
+second for eight columns of 120 s on a development machine; **not timed on the
+rig**). **Not pressed on a real FBV.**
 
 **A rig's map cannot take C or D** (#266). From the owner's test on the real
 FBV (29 Nov): C and D worked, apart from on a rig whose own map had already
@@ -379,6 +401,16 @@ the pedal puts it back on the pedal's scale, whose top is still the compiled
 level. SAVE does not write the pedal's position into the file. To change the top,
 change `level:` in the rig file and bring the rig up again, or switch to it.
 
+**On a panned channel (#141)** the pedal drives both sends, each side from
+40 dB below its own level to that level, so the pan holds through the sweep:
+two mappings, one a side, and the agent's heel silences both. A channel panned
+hard over has a side that is silent at any position, and only the side it is
+on is mapped. The pan, like the top, is the rig file's: the agent refuses a
+pan or a level set live on a channel a pedal drives (`409`, code `pedal`), so
+**set `pan:` on the channel in the rig file** and bring the rig up again, or
+switch to it. The compiled snap carries the right side's ends as `"right":
+{"low", "high"}`; a channel at the centre compiles as before.
+
 ## A pedal blending two channels (#267)
 
 `blend: [heel channel, toe channel]` fades one channel out as the other comes
@@ -424,6 +456,13 @@ with each channel's level as its send's normalised gain, and the curve's ends
 (the pedal's travel), and, where either channel's cuffs are not the whole
 travel, `"fades": [[0, 60], [30, 100]]`, the heel channel's first
 ([below](#where-each-channel-fades-the-cuffs-222)).
+A panned channel (#141) is blended a side at a time: its `levels` entry is
+its left side's gain, and `"right_sends"` and `"right_levels"` give its right
+send and that side's gain, `null` in both for a channel of the pair at the
+centre, written only when one of the two is panned. Each CC sets the left
+sends and then the right, on the same curve, so the pan holds through the
+blend. A live pan or level on a blended channel is refused, as a volume's is
+(above): its pan is the rig file's.
 The curve, its ends and its cuffs are set in one place (`midi_listener.BLEND_CURVE`,
 `BLEND_HEEL`, `BLEND_TOE`, `BLEND_FADES`, `blend_db`, `blend_gains`).
 
@@ -888,7 +927,20 @@ the rig map's when it has one; `link_wanted` says whether the plan links it. `ri
 could not be read to say which pedal its map of sweeps needs: C and D still
 work, but a missing pedal that map needs is then only "not connected". A port that will not open is said once, naming the port, the
 controller and what ALSA does list, and not retried until the next `up` or
-`restart`; a pedal that is only unplugged is waited for instead (above).
+`restart`; a pedal that is only unplugged is waited for instead (above). A
+port that fails to read once open (the sequencer's input overflowing, say) is
+closed and opened again after 1 s, then 2 s, then every 5 s, the pedals off
+meanwhile: `failed`, with the wait (`reopen_in`) and the count
+(`read_failures`, which stays once it reads again); a try that finds the
+pedal unplugged waits for it, `reopen_in` null. Each fault is said once on
+stderr, and once when it reads again, however many tries it takes; a port
+that reads for 30 s starts again at 1 s, and a failure before then keeps the
+count, but is said again, since its reading again was said. Reading again is
+a read that did not fail with the pedal plugged in, never the port opening,
+so a port that opens and fails its first read each time is said once. The port opened again subscribes to
+the pedal again and asks for the same link to Sushi, so a link taken down by
+hand is made again. Shown with stand-in ports, not yet with a real
+sequencer.
 `heard` and `last` (the last message and what it did) are what to
 read when a pedal seems to do nothing. Channels are counted from 0 there, as
 `aseqdump` prints them. Heard from the FBV on the laptop (2026-11-23); what is

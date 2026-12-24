@@ -1,10 +1,8 @@
-# Converted from config/electric-chorus-hall.json by `sushi-rig convert`, and checked to compile
-# back to every plugin and setting it held. Edit this file, not that one.
-
 kind: rig
 schema_version: 1
-name: electric-chorus-hall
-description: Electric guitar — compressor, overdrive, EQ, chorus, delay, a clean room and a big hall
+name: words
+description: Electric guitar — compressor, overdrive, octave, EQ, chorus, delay, and two reverbs — a
+  clean room and a big hall
 meta:
   status: stable
   source: config/src/electric_board.yaml
@@ -15,18 +13,18 @@ amp:
   model: amp/models/Neve 2.nam
   parameters:
     Input Lvl: 0.0
-    Output Lvl: 6.0
+    Output Lvl: 0.0
     Quality: 1.0
 channels:
 - name: board
   input: guitar-in
-  width: mono
+  width: stereo
   strip:
     gain: 0.833333
     pan: 0.5
     mute: 0.0
   chain:
-  - name: compressor
+  - name: board_compressor
     uri: http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor
     bypassed: false
     parameters:
@@ -36,7 +34,7 @@ channels:
       RELEASE: 0.02
       ATTACK: 0.002
       BYPASS: 1.0
-  - name: overdrive
+  - name: board_overdrive
     uri: http://guitarix.sourceforge.net/plugins/gxts9#ts9sim
     bypassed: true
     parameters:
@@ -44,17 +42,17 @@ channels:
       Tone: 0.13
       Drive: 0.0
       BYPASS: 1.0
-  - name: eq
+  - name: board_eq
     uri: http://distrho.sf.net/plugins/3BandEQ
     bypassed: false
     parameters:
-      Low: 0.5
-      Mid: 0.56
+      Low: 0.49
+      Mid: 0.46
       High: 0.62
-      Master: 0.56
+      Master: 0.5
       Low-Mid Freq: 0.48
       Mid-High Freq: 0.06
-  - name: chorus
+  - name: board_chorus
     uri: http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo
     bypassed: false
     parameters:
@@ -63,7 +61,7 @@ channels:
       Depth: 0.03
       Freq: 0.08
       BYPASS: 1.0
-  - name: delay
+  - name: board_delay
     uri: http://plugin.org.uk/swh-plugins/lcrDelay
     bypassed: true
     parameters:
@@ -78,14 +76,14 @@ channels:
       Low damp (%): 0.5
       Spread: 0.5
       Dry/Wet level: 0.0
-  - name: room
+  - name: board_room
     uri: urn:ardour:a-reverb
     bypassed: false
     parameters:
       Blend: 0.15
       Room Size: 0.41
       Enable: 1.0
-  - name: hall
+  - name: board_hall
     uri: http://distrho.sf.net/plugins/MaGigaverb
     bypassed: true
     parameters:
@@ -97,6 +95,22 @@ channels:
       tail: 0.08
       dry: 0.92
       early: 0.16
+- name: vocal
+  input: vocal-in
+  width: stereo
+  chain:
+  - name: x42_comp_dynamic_compressor_stereo
+    uri: http://gareus.org/oss/lv2/darc#stereo
+    parameters:
+      Threshold: 0.675
+      Ratio: 0.22
+      Attack Time: 0
+  - name: gxzita_rev1_stereo
+    uri: http://guitarix.sourceforge.net/plugins/gx_zita_rev1_stereo#_zita_rev1_stereo
+  level: 6.0
 master:
   output: monitor-out
   chain: []
+midi:
+  controller: fbv
+  controls: []

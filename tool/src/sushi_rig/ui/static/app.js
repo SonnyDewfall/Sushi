@@ -101,23 +101,10 @@ function noteLastRig(health) {
   lastRig = next;
   try { localStorage.setItem(R.DESK_LAST_RIG_KEY, next); } catch { /* kept for this page only */ }
 }
-// The setlist the rig up was playing (`R.deskSetlistKept`), kept as the
-// last rig is, so Start after a Stop plays on in it.
-function readKeptSetlist() {
-  try { return R.deskSetlistKeptRead(localStorage.getItem(R.DESK_LAST_SETLIST_KEY)); } catch { return null; }
-}
-let keptSetlist = readKeptSetlist();
-function noteKeptSetlist(health) {
-  keepSetlist(R.deskSetlistKept(keptSetlist, health));
-}
-function keepSetlist(next) {
-  if (JSON.stringify(next) === JSON.stringify(keptSetlist)) return;
-  keptSetlist = next;
-  try {
-    if (next) localStorage.setItem(R.DESK_LAST_SETLIST_KEY, JSON.stringify(next));
-    else localStorage.removeItem(R.DESK_LAST_SETLIST_KEY);
-  } catch { /* kept for this page only */ }
-}
+// A copy of the playing setlist this page kept for a while, before the agent
+// kept it itself (/health's `rig.kept_setlist`): dropped, so nothing reads a
+// stale one.
+try { localStorage.removeItem("sushi-rig.last-setlist"); } catch { /* none to drop */ }
 
 // The problems dismissed in this browser (#261), as R.readDismissed reads
 // them: hidden until they happen again, kept across reloads, as the lock
@@ -153,6 +140,7 @@ const state = {
   load: null, loadView: null, xruns: null, xrunsFor: null, loadTimer: null,  // GET /rig/load, every LOAD_MS
   rigs: null, rigsAt: 0,     // GET /rigs: kept once it answers, read again after a lifecycle command
   amp: null,                 // GET /amp, with /live: what the agent last sent Carla
+  command: null,             // the agent's command, for the visualiser (R.visualiserCommand, #230)
   ampModels: null, ampModelsAt: 0,  // GET /amp/models: kept once it answers, read again after a model change
   ampChoice: null,           // the model picked in the amp card, awaiting its confirm
   // The amp card's Add amp (#246), for a rig whose file has no amp: open
@@ -275,7 +263,7 @@ const state = {
     stale: false, writes: 0, timer: null, reading: false, waiting: [] },
   // Mute all (#224): a tap in flight, and what the last tap said (with its
   // time, gone after R.NOTICE_MS when it worked).
-  muteUi: { pending: false, said: null },
+  muteUi: { pending: false, asked: null, said: null },
   // Setlists (#224, part 3): the rig column's side ("rigs" or "setlists"),
   // GET /setlists (when, and for what it was read: `setlistsDue`), and the
   // panel: the setlist open and its GET /setlists/<name>, the song chosen
@@ -289,7 +277,12 @@ const state = {
   pollSeq: 0, seq: 0, timer: null, polling: false,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
-  heardAt: null,  // when /health last had an answer of any kind (B2a, `R.deskHeard`)
+  // When /health last had an answer of any kind, and when the poll still
+  // running began (null for none), by `performance.now()` (B2a,
+  // `R.deskHeard`). `heard`: the last answered poll's {health, live}, what
+  // Mute all and the Sender keep to while the agent is not heard (review of
+  // #345).
+  heardAt: null, pollAt: null, heard: { health: null, live: null },
   // This page's own writes in flight and when the last ended; a push waiting,
   // its timer, and when a push last read the rig: see `pushed`.
   writing: 0, lastWriteEnd: -Infinity, pushWaiting: false, pushTimer: null, pushedAt: -Infinity,
@@ -318,19 +311,25 @@ const PAGE_ID = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toS
 async function request(method, path, body) {
   const writes = method !== "GET";
   if (writes) state.writing += 1;
-  // Never waits for ever (B2a, `R.requestTimeout`): /health 4 s, any other
-  // GET 30 s; a write as long as the agent takes.
+  // Never waits for ever (B2a, `R.requestTimeout`): /health 15 s (said
+  // slow from 4 s), /live 45 s, any other GET 30 s; Mute all's press 15 s;
+  // any other write as long as the agent takes. An AbortController and a timer, not `AbortSignal.timeout`,
+  // which Safari before iOS 16 does not have. The limit covers the body:
+  // one cut off by it is the agent not answering, not the status before it.
   const limit = R.requestTimeout(method, path);
+  const control = limit ? new AbortController() : null;
+  let timedOut = false;
+  const timer = control ? setTimeout(() => { timedOut = true; control.abort(); }, limit) : null;
   try {
     const response = await fetch(path, {
       method, cache: "no-store",
       headers: { "x-sushi-rig-page": PAGE_ID, ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
-      signal: limit && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(limit) : undefined,
+      signal: control ? control.signal : undefined,
     });
-    if (path === "/health") state.heardAt = Date.now();
     let data = null;
-    try { data = await response.json(); } catch { /* not JSON: said below */ }
+    try { data = await response.json(); } catch (error) { if (timedOut) throw error; /* not JSON: said below */ }
+    if (path === "/health") state.heardAt = performance.now();
     // A write of this page's that the agent logged: kept, so the log's entry
     // for it is not said as made elsewhere (R.elsewhereSeen). Kept before the
     // write counts as ended, so no poll judges the log between the two.
@@ -345,9 +344,10 @@ async function request(method, path, body) {
     };
   } catch (error) {
     if (writes) state.elsewhereBlindUntil = Date.now() + ELSEWHERE_BLIND_MS;
-    const said = error && error.name === "TimeoutError" ? `no answer in ${limit / 1000} s` : error.message;
-    return { ok: false, status: 0, body: null, reason: `the agent did not answer (${said})` };
+    const said = timedOut ? `no answer in ${limit / 1000} s` : error.message;
+    return { ok: false, status: 0, body: null, timedOut, reason: `the agent did not answer (${said})` };
   } finally {
+    clearTimeout(timer);
     if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); undoPressesGo(); }
   }
 }
@@ -359,7 +359,9 @@ async function request(method, path, body) {
 // the rig changes cannot be stopped here.
 const sender = new R.Sender((call) => request("POST", call.path, call.json), {
   pollSeq: () => state.pollSeq,
-  run: () => JSON.stringify(rigIdentity(state.health)),
+  // The rig last heard (`state.heard`): a /health not answered is not
+  // another rig, and drops no queued move (review of #345).
+  run: () => JSON.stringify(rigIdentity(state.heard.health)),
   onFailure: (key, result) => {
     state.failed.set(key, result.reason);
     fail(`Not changed: ${key.split("\u0000").slice(1).join(" · ")}`, result);
@@ -685,6 +687,9 @@ function freshWiring() {
 async function poll() {
   if (state.polling) return;
   state.polling = true;
+  // Slow is the poll's, every question of it (`R.deskHeard`): only it sets
+  // and clears this, so a push's own /health ending meanwhile hides nothing.
+  state.pollAt = performance.now();
   clearTimeout(state.timer);
   const seq = ++state.pollSeq;
   try {
@@ -720,8 +725,8 @@ async function poll() {
     const due = live && live.ok ? pluginsDue(live.body, rigIdentity(health, switches)) : null;
     const another = !!due && due.rig !== state.pluginsRig;
     state.health = health;
+    if (health.ok) state.heard = { health, live };
     noteLastRig(health);
-    noteKeptSetlist(health);
     noteRefusalsOver(health);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
@@ -739,8 +744,9 @@ async function poll() {
     state.seq = seq;
     // The visualiser (screensaver.js, #176) runs only while a rig is up, and
     // shows while one is brought up (#230).
+    state.command = R.visualiserCommand(state.command, health);
     document.dispatchEvent(new CustomEvent("sushi-rig:health", { detail: {
-      running: R.visualiserRigRunning(health), restarting: R.visualiserRestarting(health) } }));
+      running: R.visualiserRigRunning(health), restarting: state.command.restarting } }));
     if (another) {
       Object.assign(state, { plugins: null, pluginsError: null, pluginsFor: null, pluginsRig: due.rig });
       state.reading = { rig: due.rig, since: Date.now() };
@@ -779,6 +785,7 @@ async function poll() {
     }
   } finally {
     state.polling = false;
+    state.pollAt = null;
     state.timer = setTimeout(poll, POLL_MS);
     // A change pushed or kicked while this poll was reading may be newer than
     // what it read: read again now, not in a second. A microtask, not a
@@ -1473,6 +1480,7 @@ async function setMuted(muted) {
   const ui = state.muteUi;
   if (ui.pending) return;
   ui.pending = true;
+  ui.asked = muted;
   render();
   let answer;
   try {
@@ -1483,7 +1491,8 @@ async function setMuted(muted) {
   }
   const said = R.muteOutcome(muted, answer);
   if (!said.ok) {
-    fail(said.title, answer);
+    // Past its limit (`R.MUTE_TIMEOUT_MS`) the press may have landed: said so.
+    fail(said.title, { ...answer, reason: said.reason });
     ui.said = null;
   } else {
     // A mute is said by the band while it holds; an Unmute, or a mute
@@ -1850,9 +1859,7 @@ async function lifecycle(op, name, opts = {}) {
   state.confirming = false;
   state.pending = { op, name };
   render();
-  // A Start of the rig a setlist was playing on plays on in it (`R.deskStartResume`).
-  const resume = op === "start" ? R.deskStartResume(keptSetlist, name) : null;
-  const call = R.lifecycleCall(op, name, { ...opts, resume });
+  const call = R.lifecycleCall(op, name, opts);
   let answer;
   try {
     answer = await request("POST", call.path, call.json);
@@ -1860,9 +1867,6 @@ async function lifecycle(op, name, opts = {}) {
     state.pending = null;
   }
   const said = R.lifecycleOutcome(op, name, answer);
-  // The setlist kept is gone from config/setlists/ (409 `gone`): forgotten,
-  // so the next Start starts the rig following none.
-  if (resume && !answer.ok && answer.code === "gone") keepSetlist(null);
   if (said.ok) {
     state.notice = { text: said.title, title: said.text };
     // Follow the rig that is up now; after a stop, keep the one stopped, so
@@ -2066,7 +2070,8 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
   }, `volume-${processor}-value`);
   const note = h("span", { class: "driven" });
   // The master's (#224): "Muted" beside its name while Mute all holds, the
-  // fader greyed; it still moves the master's level, which Unmute keeps.
+  // fader greyed; it still moves the master's level, kept for when Mute all
+  // is released.
   const mutedSaid = processor === R.MASTER ? h("span", { class: "vol-muted", hidden: true }, "Muted") : null;
   const el = h("div", { class: `volume volume-${where}`, role: "group", "aria-label": aria, "data-control": key },
     h("span", { class: "k" }, label), mutedSaid, input, field.input, note);
@@ -2080,7 +2085,7 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     const failed = state.failed.get(key);
     el.classList.toggle("failed", !!failed);
     el.classList.toggle("is-driven", !!driven);
-    const muted = !!mutedSaid && R.muteView(state.health, state.live).muted;
+    const muted = !!mutedSaid && R.muteView(state.health, state.live, state.heard).muted;
     if (mutedSaid) {
       mutedSaid.hidden = !muted;
       el.classList.toggle("is-muted", muted);
@@ -2088,7 +2093,7 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     const over = live && !driven ? R.overTopNote(db, maxDb) : null;
     note.textContent = driven ? `driven by ${driven}` : over ? "over the top" : "";
     el.title = failed ? `refused: ${failed}`
-      : muted ? `Muted: Mute all holds the master silent. Its level is kept for Unmute.`
+      : muted ? `Muted: Mute all holds the master silent. Its level comes back when Mute all is released.`
       : over ? `${over[0].toUpperCase()}${over.slice(1)}.`
       : driven ? `Driven by ${driven}, a MIDI blend: it follows the pedal, so it is not set from here (and a save does not write it).`
         : live ? `-∞, then -60 to ${maxDb > 0 ? "+" + maxDb : maxDb} dB: drag, scroll or type. Saved as its level.${maxDb < R.VOLUME_MAX_DB ? " The master stops at 0 dB: its gain comes after the limiter." : ""}` : "No rig is up.";
@@ -2658,6 +2663,13 @@ async function setlistApply(edit, base = openSetlist()) {
 
 // Play (from song 1, or the song chosen), Go (to the song chosen, while it
 // plays) and Leave: the agent's song routes, not Undo steps.
+// The setlist the agent kept for the rig that stopped, while none is up
+// (/health's `rig.kept_setlist`), or null.
+function deskKeptSetlist() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  return !rig.running && rig.kept_setlist && typeof rig.kept_setlist === "object" ? rig.kept_setlist : null;
+}
+
 async function setlistSong(kind, song = null) {
   const ui = state.setlistUi;
   const open = openSetlist();
@@ -2685,10 +2697,8 @@ async function songRequest(kind, [path, json]) {
     ui.chosen = null;
     if (kind === "leave") {
       const was = answer.body.was;
-      const rig = state.health && state.health.ok ? (state.health.body.rig || {}).config_name : null;
       ui.said = { ok: true, title: "Left", said: was ? was.name : null, rig: null, at: noticeClock(),
-        detail: was ? `${was.name} is no longer followed: ${rig || "the rig that is up"} stays up, and C steps through every rig again.`
-          : "No setlist was playing." };
+        detail: R.setlistLeftSays(was, state.health) };
     } else {
       // The desk's Next and Back: the song it went to, on its line. In its
       // own words, kept apart: the rack's zone says the old page's.
@@ -3925,7 +3935,7 @@ function deskFrame() {
   regions.visKey = deskKey("desk-vis-key", "Visualiser", { onclick: deskVisKeyPress });
   // Mute all (#224), the rack's call: not behind the lock, one press either way.
   regions.mute = deskKey("desk-mute", "Mute", { "aria-pressed": "false",
-    onclick: () => setMuted(!R.muteView(state.health, state.live).muted) });
+    onclick: () => setMuted(!R.muteView(state.health, state.live, state.heard).muted) });
   // Play and Edit: the lock, on and off (R.modePress). Two presses of Edit
   // to edit, one of Play to play; each key at its final size whatever the mode.
   regions.play = deskKey("desk-play", "Play", { "aria-pressed": "false",
@@ -4189,7 +4199,7 @@ function deskLeftPlates(regions) {
 
 function deskSongView() {
   return R.deskSong(state.health, { control: R.nextControl(pedalBoard()), locked: state.locked,
-    pending: !!state.setlistUi.pending || !!state.pending });
+    pending: !!state.setlistUi.pending || !!state.pending, start: R.deskStartRig(state.health, lastRig, state.rigs).name });
 }
 
 function deskRecordView() {
@@ -7500,6 +7510,14 @@ document.addEventListener("sushi-rig:visualiser", (event) => {
   }
 });
 
+// Show now refused (by the desk's key or Help's): the reason on the line,
+// as a faded key's press says it, so the first press is never silent.
+document.addEventListener("sushi-rig:visualiser-refused", (event) => {
+  const why = event.detail && event.detail.why;
+  const view = why ? R.deskVisualiserKey({ why }, false) : null;
+  if (state.screen === "desk" && view && view.off) deskRefuse(view.off);
+});
+
 // The Load plate's Visualiser key, drawn (`view`, R.deskVisualiserKey's;
 // null on a phone, where there is none) and pressed: it shows the
 // visualiser now, through Help's Show now, or says on the line why not.
@@ -7604,7 +7622,7 @@ function deskRigsDraw(lib, views) {
   const key = lib.key;
   const dl = state.deskLib;
   const list = R.deskRigRows(state.health, state.rigs, { byRig: state.rigChannels, locked: state.locked, pending: state.pending,
-    arm: state.deskArm, deleting: state.bin.pending, setlist: keptSetlist });
+    arm: state.deskArm, deleting: state.bin.pending });
   // Rebuilt only when the rigs listed change; their words drawn in place, so
   // no key is rebuilt under a finger as each rig's channels are read.
   deskLibPatch(r.list, JSON.stringify([list.rows.map((x) => [x.name, x.up]), list.problem, list.none, !!state.rigs]), () => {
@@ -7754,7 +7772,7 @@ function deskSetlistsDraw(lib, views) {
 
   const taken = list && list.ok ? list.body.setlists.map((x) => x.name) : [];
   const keys = R.deskSetlistKeys({ open: open ? open.name : null, locked: state.locked, playing, pending, editing,
-    rig: dl.addRig || null, name: ui.newName, taken });
+    rig: dl.addRig || null, name: ui.newName, taken, kept: deskKeptSetlist() });
   if (document.activeElement !== s.name && s.name.value !== ui.newName) s.name.value = ui.newName;
   views.set("s:leave", { view: keys.leave, run: () => setlistSong("leave") });
   views.set("s:delete", { view: keys.del, run: async () => { await deleteSetlist(open.name); ui.focus = null; } });
@@ -8004,19 +8022,29 @@ function deskMessagesDraw(regions, items) {
       h("span", { class: "desk-msg-words" }, h("strong", {}, r.title), r.text ? h("span", { class: "desk-msg-whole" }, r.text) : null),
       lib.key(`m:dis:${r.key}`, "desk-lib-mid")))));
   for (const r of pv.rows) views.set(`m:dis:${r.key}`, { view: r.dismiss, run: () => dismissKeys([r.key], r.from) });
-  const rows = R.deskMessageRows(items, state.activity.history);
+  const agentBusy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
+  const busy = state.pending ? R.busyWord({ start: "up", stop: "down" }[state.pending.op] || state.pending.op)
+    : agentBusy ? R.busyWord(agentBusy) : null;
+  const rows = R.deskMessageRows(items, state.activity.history, { locked: state.locked, arm: state.deskArm, busy });
   const byId = new Map(items.map((i) => [i.id, i]));
-  deskLibPatch(m.list, JSON.stringify(rows.map((r) => [r.id, r.title, r.text, r.tone, when(r.at), !!r.clear, r.standing])), () => (!rows.length
+  deskLibPatch(m.list, JSON.stringify(rows.map((r) => [r.id, r.title, r.text, r.tone, when(r.at), !!r.clear, !!r.restart,
+    r.standing])), () => (!rows.length
     ? h("li", { class: "desk-lib-says desk-msg-none", title: "Nothing has been said on the message line since this page opened." }, "Nothing yet")
     : rows.map((r) => h("li", { class: `desk-msg-row ${r.tone}${r.standing ? " standing" : ""}`, "data-msg": r.id },
       h("span", { class: "desk-msg-at" }, when(r.at)),
       h("span", { class: "desk-msg-words" }, h("strong", {}, r.title), r.text ? h("span", { class: "desk-msg-whole" }, r.text) : null,
         r.elsewhere ? h("span", { class: "desk-msg-from", title: "Not from this page: another page, the CLI or a pedal did it." }, "Elsewhere") : null),
-      r.clear ? lib.key(`m:clr:${r.id}`, "desk-lib-mid") : h("span", { class: "desk-msg-gap", "aria-hidden": "true" })))));
+      r.clear ? lib.key(`m:clr:${r.id}`, "desk-lib-mid") : r.restart ? lib.key(`m:rst:${r.id}`, "desk-lib-mid")
+        : h("span", { class: "desk-msg-gap", "aria-hidden": "true" })))));
   for (const r of rows) {
     const item = byId.get(r.id);
     if (r.clear && item && item.dismiss) views.set(`m:clr:${r.id}`, { view: r.clear, run: () => item.dismiss() });
+    if (r.restart && item) views.set(`m:rst:${r.id}`, { view: r.restart, run: (armed) => deskRestartNow(item.restart, armed) });
   }
+  // An arm for a key here that is no longer drawn armed (its row gone: the
+  // rig restarted elsewhere) is let go.
+  const arm = state.deskArm;
+  if (arm && arm.panel === "library" && arm.tab === "messages" && !rows.some((r) => r.restart && r.restart.armed)) deskArmClear();
   for (const el of m.el.querySelectorAll("[data-key]")) {
     const got = views.get(el.dataset.key);
     if (got) deskLibKeyDraw(el, got.view);
@@ -8054,6 +8082,20 @@ async function deskLibPress(id) {
   }
   deskArmClear();
   await got.run(armed);
+}
+
+// Restart (`R.deskMessageRows`), its second press: the agent's
+// restart of `rig`, said on the line as every restart is (`lifecycle`).
+// Refused over unsaved work, the key asks again ("Drop?"), and a press then
+// drops it, as the amp card's Amp on does.
+async function deskRestartNow(rig, armed) {
+  const discard = !!armed && armed.what === "discard";
+  const before = state.failures[0];
+  await lifecycle("restart", rig, discard ? { discard: true } : {});
+  const said = state.failures[0];
+  if (said && said !== before && said.code === "unsaved" && !discard && deskLibTab() === "messages") {
+    deskArmSet({ key: R.deskArmKey("restart", rig), what: "discard", panel: "library", tab: "messages" });
+  }
 }
 
 // Delete: the rack's (`deleteRig`), said on the line, Undo putting it back.
@@ -8133,7 +8175,7 @@ async function deskAddPlugin(entry, track, slot) {
 
 function deskPowerView() {
   return R.deskPowerKey(state.health, { last: lastRig, rigs: state.rigs, pending: state.pending, arm: state.deskArm,
-    locked: state.locked, setlist: keptSetlist });
+    locked: state.locked });
 }
 
 function deskSaveView(unsaved = null) {
@@ -8246,11 +8288,12 @@ function deskPastItems(past) {
 // When the agent was last heard (B2a), drawn again as each second passes
 // while it is not answering (looked at twice a second, so none is skipped):
 // the polls that fail come only every five.
+// And while a /health answer is slow (from 4 s), which no poll ends to draw.
 let deskHeardDrawn = null;
 setInterval(() => {
-  if (state.screen !== "desk" || !deskHeardDrawn) return;
-  const heard = R.deskHeard(state.health, state.heardAt, Date.now());
-  if ((heard && heard.label) !== deskHeardDrawn) render();
+  if (state.screen !== "desk" || !state.health) return;
+  const heard = R.deskHeard(state.health, state.heardAt, performance.now(), state.pollAt);
+  if ((heard ? heard.label : null) !== deskHeardDrawn) render();
 }, 500);
 
 function renderDesk(regions, model = null, unsaved = null) {
@@ -8282,7 +8325,10 @@ function renderDesk(regions, model = null, unsaved = null) {
   const arm = state.deskArm;
   if (arm && !(arm.panel === "plate" ? deskPowerView().armed
     : arm.panel === "amp" ? R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP) && !!regions.ampView && regions.ampView.load.armed
-    : arm.panel === "library" ? R.deskPanelShows(state.deskPanel.open, "library", arm.tab) && regions.libArmed
+    // Messages' keys are drawn at the end of the draw (`deskMessagesDraw`),
+    // which lets go of an arm none of them is drawn armed for.
+    : arm.panel === "library" ? R.deskPanelShows(state.deskPanel.open, "library", arm.tab)
+      && (regions.libArmed || arm.tab === "messages")
       : chan && arm.key.endsWith(`\u0000${chan.name}`))) deskArmClear();
   renderDeskLeft(regions);
   // The keys that open the library: lit while their tab shows; Add held in Play.
@@ -8301,13 +8347,15 @@ function renderDesk(regions, model = null, unsaved = null) {
 
   const record = R.readsLive(health) ? state.record : null;
   // With no rig up, the name the plate shows is the one Start starts.
-  const rig = R.deskRig(health, live, { last: deskLastName || lastRig, pending: state.pending, record });
+  const start = R.deskStartRig(health, null, state.rigs);
+  const rig = R.deskRig(health, live, { last: (start.kept ? start.name : null) || deskLastName || lastRig,
+    pending: state.pending, record });
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);
   // While the agent is not answering, when it was last heard, in
   // "Unmeasured"'s place (B2a): a stale page says how stale it is.
-  const heard = R.deskHeard(health, state.heardAt, Date.now());
+  const heard = R.deskHeard(health, state.heardAt, performance.now(), state.pollAt);
   deskHeardDrawn = heard ? heard.label : null;
   const measured = heard || R.deskMeasured(health, live);
   deskText(regions.rigMeasured, measured.label);
@@ -8332,7 +8380,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   regions.loadWell.title = load.title;
   deskVisKeyDraw(regions.visKey, R.deskVisualiserKey(state.visualiser, stacked));
 
-  const mute = R.muteView(health, live);
+  const mute = R.muteView(health, live, state.heard);
   const ui = state.muteUi;
   regions.mute.disabled = ui.pending || !mute.can;
   regions.mute.setAttribute("aria-pressed", String(mute.muted));
@@ -8345,6 +8393,11 @@ function renderDesk(regions, model = null, unsaved = null) {
       title: mute.by ? `Muted by ${mute.by}` : "Muted", detail: mute.title });
   }
   if (ui.said) actResult({ id: actId(ui.said, "m"), ok: ui.said.ok, title: ui.said.title, detail: ui.said.detail });
+  // A press still waiting for the agent (up to `R.MUTE_TIMEOUT_MS`), said.
+  if (ui.pending) {
+    actResult({ id: actId(`mute sending ${ui.asked}`, "m"), ok: true, title: "Sending…",
+      detail: `${ui.asked ? "Mute all" : "Unmute"}: waiting for the agent's answer.` });
+  }
 
   const mode = R.deskMode(state.locked, state.armed);
   for (const [el, m] of [[regions.play, mode.play], [regions.edit, mode.edit]]) {

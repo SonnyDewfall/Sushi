@@ -49,8 +49,8 @@ The volumes never ask you to confirm. **MASTER** works in Play and in Edit,
 so it is always there to reach for. The channels' faders are held in Play,
 so a hand that knocks one mid-song changes nothing: go into Edit to move them
 ([Play and Edit](playing-live.md#play-and-edit)). While **Mute** holds,
-**MASTER** is greyed, and moving it sets the level that comes back on
-Unmute.
+**MASTER** is greyed, and moving it sets the level that comes back when
+Mute all is released.
 
 ## What each one changes
 
