@@ -1,0 +1,181 @@
+# Pickup day: the prompt for the laptop
+
+The day the Fishman TriplePlay Express arrives, Sonny opens Claude Code in a
+terminal on the laptop, in his home folder, and pastes the prompt below. It
+runs the whole first day:
+
+- the checks #284 asks for on the day it arrives;
+- the steps of "When the pickup arrives" in [the machine file](../reference/machine-file.md);
+- everything "Open until the pickup is here" lists in [MIDI](../reference/midi.md);
+- a first listen to the #289 shortlist ("Which synth: the #289 findings" in
+  [A MIDI rig](midi-rig.md)), in its order: string-machine, the plucked string
+  of our own, then mda JX10.
+
+The session writes `~/pickup-day-writeup.md` as it goes, for Sonny to upload
+to the session that builds the MIDI rig. It is in the same shape as #207's
+prompt: what to read, the rules, the steps, and what to send back.
+
+**What it needs in `~/Sushi` first:** synth channels (#286) and the #289 spike
+(`tool/spikes/synth_pick/`). Its first step checks for both and stops if
+either is missing; Sonny updates `~/Sushi` himself.
+
+**It uses no render figure from #289.** Those results are held back. Where the
+day needs a bend range or a CPU figure, the session measures it on the rig.
+
+**What it asks of Sonny:** to play, and to say what he hears. Before anything
+gets built or copied into the rig's plugins folder, the session asks. The same
+goes for the one file it would add to `~/Sushi` and for taking his rig down.
+It also leaves two things for him to do himself: adding the `pickup:` lines to
+his machine file, and the Fishman setup on Windows. Each part ends with the
+writeup saved, so a part can be left for another day. A new session, given the
+same prompt, reads the writeup and carries on from where it stops.
+
+~~~~text
+Help me set up and check my new Fishman TriplePlay Express on my Sushi guitar rig (~/Sushi, the sushi-rig tool, Elk Sushi 1.3.0), and play my first synth rig from it. The pickup is on the guitar and its receiver is beside the laptop. My Line 6 FBV Express is the pedal; the pickup is a note source.
+
+I'm at the laptop with headphones or monitors. You run things and tell me what to play and what to listen for; I play and tell you what I hear. You write it up as you go.
+
+If ~/pickup-day-writeup.md already exists, an earlier session got part of the way. Read it, tell me where it stopped, and carry on from there.
+
+## Read first
+- docs/reference/machine-file.md, "An instrument: a MIDI pickup (#286)" and "When the pickup arrives": what goes in the machine file, and the steps.
+- docs/reference/midi.md, "Synth channels: a MIDI pickup (#286)" and "Open until the pickup is here": how the rig routes the pickup, what Sushi's source says about it, and the open list this session closes.
+- docs/reference/rig-file.md, "Synth channels (#286)": how a rig file describes a synth channel. tool/tests/fixtures/synth/pad-and-bass.yaml is a worked example.
+- docs/design/midi-rig.md, "The pickup: Fishman TriplePlay Express" and "Which synth: the #289 findings": its modes, its Hardware Mode presets, and why the synths below are in this order.
+- tool/spikes/synth_pick/README.md: the plucked string of our own (ksvoice), its controls, and build.sh, which builds it.
+- tool/spikes/synth_research/build_extras.sh: how string-machine is built.
+- docs/guide/recording.md: how a take is started, and which stem is which.
+
+## Rules
+- Don't change, commit, push, stash or reset anything in ~/Sushi. Spike files go in ~/midi-spike/: rig files, configs, scripts, logs, recordings. Record `git -C ~/Sushi status -sb` at the start and at the end.
+  - One exception, only if I say yes: `sushi-rig up` and the agent start rigs only from ~/Sushi/config/rigs/, so the spike's rigs go there, named pickup-day-*.yaml. Show me each file before you write it. At the end, ask whether to keep them or move them to ~/midi-spike/.
+  - My machine file is mine. You show me the pickup: lines to add, and I add them.
+- Start by checking the rig. Run `sushi-rig status`. If a rig is up, tell me which one, and ask before you run `sushi-rig down`. Only one Sushi runs at a time. At the end, ask whether to bring my rig back up.
+- Processes. Start everything yourself, in the background. Record each pid and stop each by its pid. Never pkill, pkill -f or killall.
+- Installing. Install, build or download nothing without asking me first, and that includes copying a plugin into ~/Sushi/plugins/. Check first whether it is already there (`lv2ls | grep -i -E 'string-machine|ksvoice'`, `ls ~/Sushi/plugins`). If it isn't, tell me exactly what you'd run, what it fetches and from where, and wait. Building string-machine needs network, git, g++ and lv2-dev; ksvoice needs gcc and lv2-dev.
+- Ears first.
+  - Synths can be loud. A rig's master already ends in a limiter. Any config you write by hand must also end every track or bus that reaches the outputs with an mda Limiter, as the rig's master does.
+  - Start each synth channel at level -18 and bring it up only when I ask.
+  - Tell me before each first note, and before any note you send yourself, so I can turn down.
+- Listen-only to the FBV. Never send anything to it. Anything you send goes to Sushi's own MIDI inputs and nowhere else.
+- Measure; don't look up. Where you need a bend range, a CPU figure or a latency, measure it here, on this laptop. No figure comes from a render made elsewhere.
+- Privacy. My machine file's name contains my login name. In the writeup, call it "the machine file".
+- Save as you go. Update ~/pickup-day-writeup.md at the end of every part, so I can stop at any point.
+
+## Part 1: before anything is set up
+1. Check that ~/Sushi has what this needs: `grep -n "type: instrument" ~/Sushi/docs/reference/machine-file.md`, and `ls ~/Sushi/tool/spikes/synth_pick/`. If either is missing, stop and tell me; I update ~/Sushi myself.
+2. Record the git status, `sushi-rig status`, and `sushi-rig doctor` as they stand.
+3. Plug-in check, with the pickup as it came from the box (the factory default should be Poly mode, MIDI channel 1, bend range ±2, Trigger):
+   - Run `lsusb` before and after I plug it in, and record its line.
+   - Run `aseqdump -l` and record its client and port names exactly.
+   - Is it class compliant, as the laptop sees it? Run `lsusb -v -d <its id>` and record its interfaces: an Audio/MIDI Streaming interface, or a vendor-specific one. Check the kernel log (`journalctl -k`, or `dmesg` if I allow it) for which driver took it.
+4. With `aseqdump -p "<client>:<port>"`, log what it sends while I play. Save each log in ~/midi-spike/:
+   - each open string, low E to high E, one at a time;
+   - a chord;
+   - a bend of a whole tone on the G string, which I check by ear;
+   - a muted, scratched string;
+   - the receiver's buttons and volume knob, if they send anything in this mode.
+   Record each message's MIDI channel (aseqdump counts from 0, as the machine file does), the notes, the velocities, what a bend sends and its largest value, and anything else it sends: CCs, aftertouch, Program Changes.
+
+## Part 2: Hardware Mode
+To start Hardware Mode, I hold the Up button while plugging in the USB cable. It starts on preset 001, and Up and Down step through the presets:
+- 001: ±2, Trigger, Poly;
+- 002: ±12, Auto, Poly;
+- 003: ±2, Trigger, Mono;
+- 004: ±12, Auto, Mono.
+5. On preset 004, repeat step 4's log. Record which MIDI channel each string sends on, from high E to low E.
+6. Bend range, from the pickup's side. On 004 and on 002, I bend the G string a whole tone (two semitones), checked by ear. A pitch-bend value b (−8192 to 8191, as aseqdump shows it) for a bend of s semitones means the pickup's range is s × 8192 / b. Work it out for each preset. Record what it sends when I bend past its range.
+7. In this mode the buttons send Program Changes and the knob sends CC 7. Log both, with their channel.
+
+## Part 3: the setup on Windows (I do this; it may be another day)
+8. Fishman's TriplePlay Utility runs on Windows only. Before I reboot into Windows, save the writeup and tell me what to set:
+   - Channel Mode: multi-channel, one channel per string;
+   - Bend Mode: Smooth;
+   - Bend Range: tell me the choice. The shortlist's first and third synths (string-machine, mda JX10) bend ±2, and Sushi can't change that today, so ±2 matches them. ±12 lets a bend go further, but on those two synths it would bend only a sixth as far. The plucked string of our own can be set to either. Let me choose.
+9. When I'm back on Linux, unplug and replug the pickup. Repeat step 5's log, with no Fishman software running. Did the settings survive? Record each string's channel, and the bend range by step 6's method.
+
+If I don't go into Windows today, carry on with Hardware Mode, preset 004 (or 003 if I'd rather have no bends). Record which preset each later step used.
+
+## Part 4: the machine file
+10. Write out the pickup: lines for me (machine-file.md, "When the pickup arrives", step 2): the port as "<client>:<port>", mode mono, and strings in the order high E first, as step 5 or 9 found them. I add them to my machine file.
+11. Run `sushi-rig machine check` and `sushi-rig doctor`. Record both in full.
+
+## Part 5: the synth rigs
+Each rig is a rig file of channels: a guitar channel and one or two synth channels (rig-file.md, "Synth channels (#286)"). For the guitar channel, copy the board channel of config/rigs/clean.yaml. Each rig also gets a midi: map with the FBV's pedal on the first synth channel's volume, so the CC 7 check can be run. Start each rig with `sushi-rig up pickup-day-<name>`, then `sushi-rig agent` in the background, so that the agent links the pickup.
+
+Check the plugins first. string-machine and ksvoice have to be built and copied into ~/Sushi/plugins/; ask me (Rules). mda JX10 is already in the manifest. Run `sushi-rig probe <uri>` on each and record what it says. A "not drivable" from probe isn't a reason to stop: start the rig, and record whether it plays.
+
+12. **string-machine:** one synth channel, all six strings (leave midi_channels out). Its URI is whatever `lv2ls` gives for the synth, not its chorus. Then, in this order:
+    - **The link.** Is the pickup linked to Sushi's second MIDI input? Record `aconnect -l`'s lines for the Sushi client (two inputs, listen:in_1 and listen:in_2, are expected) and what `sushi-rig status` says about the pickup.
+    - **First sound.** Warn me, then I play single notes, chords and a strum. What do I hear? Ask me how it sounds, as a pad and against the dry guitar, and write down what I say.
+    - **Per-string bend.** I hold a chord and bend one string. Does only that string's note move? Then exactly: write ~/midi-spike/send.py, using the alsa-midi package the agent uses (see how ~/Sushi/tool opens a port). Have it hold a note on channel 0 and another on channel 1 into Sushi's second input, then send a full-scale bend on channel 1 only. Does only the second note bend?
+    - **Bend range, from the synth's side.** With send.py, hold A3 (note 57), then send a full-scale bend (8191). Record Sushi's output, either with a take (I press Record on the rack) or with `pw-record` from the synth channel's output port (find it with `pw-link -o`). Measure the pitch before and during the bend with a small numpy script (autocorrelation is enough; the rig's tuner.py may help). Range = 12 × log2(f_bent / f_plain).
+    - **CPU.** While I hold a six-string chord and let it ring, and again while I strum, run `sushi-rig top --once` a few times. Record Sushi's load and the xruns. Record the quantum and sample rate from `sushi-rig status`.
+    - **What reaches the synth.** In Hardware Mode, or on whichever setting has them, I turn the receiver's knob (CC 7) and press its buttons (Program Changes) while a chord rings. Nothing should change: not the synth's sound, and not the volume the FBV's pedal is mapped to. Then I move the FBV's pedal: that volume should follow.
+    - **Sustain.** With send.py, hold a note, send CC 64 = 127, then release the note. Expected: it doesn't sustain, because keyboard connections drop CC 64. Ask me whether I'd want a sustain pedal for pads.
+    - **Unplugged.** I unplug the pickup while the rig is up. What does `sushi-rig status`, or the page, say? Do the guitar and the rest play on? I plug it back in. Is it linked again with no restart, and does it play?
+13. **The plucked string of our own (ksvoice, urn:sushi-rig:spike:ksvoice):** one synth channel, all six strings, with bend_range set to the pickup's range as measured in step 6 or 9.
+    - What do I hear? Ask me what I think.
+    - Is the per-string bend right by ear? Measure its bend range as in step 12.
+    - CPU, as in step 12.
+    - **Latency.** I pluck each open string four times, a second apart, while a take records. Run `sushi-rig take check` on it. Write ~/midi-spike/latency.py: for each pluck, find the onset in the guitar's dry stem and the onset that follows in the synth's stem. Give the difference for each pluck, and the median for each string, the low E above all. ksvoice has no attack, so this is pluck to synth sound. Pluck to note is that less one Sushi buffer (the quantum over the sample rate); say that it's derived. Ask me how it feels to play.
+14. **mda JX10, in Poly mode:** one synth channel, all six strings.
+    - What do I hear? Ask me what I think.
+    - Per-string bend, as in step 12. Expected: a bend on one channel moves every note, because JX10 ignores the channel.
+    - Bend range and CPU, as in step 12.
+15. **A split by string.** Two synth channels: string-machine on the top four strings, JX10 on the bottom two (midi_channels from step 5 or 9). Does each string play only its own synth? Can I set each level on its own?
+
+## Part 6: Sushi by hand (only if there is time, and the rig is down)
+These need configs the rig can't make yet, so you write them and start Sushi yourself. Copy how the rig starts Sushi (tool/src/sushi_rig/rig.py: the pw-jack command line and LV2_PATH). Make each config with `sushi-rig emit ~/midi-spike/<rig>.yaml -o ~/midi-spike/<name>.json`, edit the copy, and link the ports with pw-link and aconnect. Put an mda Limiter on every output (Rules). Stop Sushi by its pid after each step.
+16. **One track taking audio and MIDI at once.** Put ksvoice in the guitar channel's chain, with input set to 1. In the JSON, add track_connections from Sushi's second input to the guitar's track, on the six strings' channels. Does Sushi load it? Does a pluck set the strings ringing from the guitar's sound and the pickup's notes together? What do I hear?
+17. **A raw connection** (raw_midi: true) to one synth track:
+    - CC 64 into string-machine: does it sustain now?
+    - The bend-range RPN into string-machine on each of the six channels (CC 101 = 0, CC 100 = 0, CC 6 = 12, CC 38 = 0), sent by send.py: does its bend range become 12? Measure it as in step 12.
+    - A Program Change into JX10: does its sound change? Read its parameters before and after with `sushi-rig capture`. Do they still show the old values?
+
+## At the end
+- Ask whether to bring my rig back up, and whether to keep the pickup-day rigs and the plugins you added.
+- Stop everything you started, by pid, and say so.
+
+## What to send back
+Write ~/pickup-day-writeup.md with:
+- The facts at the top, as a short list:
+  - the lsusb line, and the ALSA client and port names;
+  - whether it's class compliant, and which driver took it;
+  - what Poly mode sends: the channel, the notes, the velocities, bends;
+  - which MIDI channel each string sends on in Mono mode, high E first;
+  - the pickup's bend range in each preset or setting used, and what a bend past it sends;
+  - what a muted string sends;
+  - what else it sends: CCs, aftertouch, Program Changes, and from what;
+  - whether the Windows settings survived an unplug;
+  - the machine file's pickup: lines as I added them, and what machine check and doctor said;
+  - whether the agent linked it to listen:in_2, and the aconnect line;
+  - whether a split by channel sent each string to its own synth;
+  - whether the pickup's CC 7 and Program Changes reached anything;
+  - for each synth: per-string bend (yes or no), the measured bend range, CPU and xruns;
+  - pluck-to-synth-sound latency per string, how it was measured, and the quantum and sample rate;
+  - what happened when the pickup was unplugged and plugged back in;
+  - whether one track took audio and MIDI at once;
+  - what a raw connection did with CC 64, the RPN and a Program Change;
+  - what I said about each synth, in my words.
+- Each step: the rig file or config (in full, or the part that matters), the port names, the commands run, what happened, what I heard, and whether it worked.
+- Every error, quoted exactly.
+- What wasn't tried, and why.
+- What I chose at the end: my rig back up or left down; the pickup-day rigs and plugins kept or removed.
+- What's in ~/midi-spike/, and `git -C ~/Sushi status -s` from before and after.
+
+Keep it factual. I'll upload it to my other Claude session, which will build the MIDI rig from it.
+~~~~
+
+## Where the answers go
+
+The writeup's facts replace the "not known" lists in
+[A MIDI rig](midi-rig.md) and the open list in
+[MIDI](../reference/midi.md). They also close
+#284's "What done looks like", and they give #288 (bends), #290 (audio and MIDI
+into one track) and #291 (the first synth rig) the measurements those issues
+are waiting on.
+
+**Not tried:** this prompt has not been run. Its steps are written against
+the docs and the code as they stand. The commands have been checked against
+`sushi-rig`'s own help, but nothing has been tried with a pickup.
