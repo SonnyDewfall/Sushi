@@ -12451,3 +12451,24 @@ in PR #198 on 2026-11-20: the multiarch folder among `add`'s and
 the check before Sushi starts, and a test of a bundle only in the multiarch
 folder. A dated note at its top says so. Its text is otherwise as Sonny
 wrote it, file and line numbers of 19 Nov included. *(2026-12-22)*
+
+**qpwgraph's node label is checked against the capture, and against
+qpwgraph's source (#62).** *Before:* the one assumption #62 named, that
+qpwgraph labels a node by `node.description`, falling back to the nick and
+then `node.name`, was in the code as an inference from one device's labels.
+The test of it against the real `pw-dump` (`fixtures/pw-dump-rig.json`)
+asked only whether the saved names were among any of a node's names, so it
+would have passed with the nick first. *Now:* a test takes every `node=`
+label in the patchbay qpwgraph's GUI saved (`fixtures/patchbay-handmade.qpwgraph`)
+whose node is in the capture, four of them, and requires each to be that
+node's description, behind the application name for the tuner's ALSA
+stream. Three of the four have a nick or `node.name` that differs, so the
+test tells the three apart; with the nick put first in `_display_name`, it
+fails on `Audient iD14`. The fallback below the description cannot be seen
+in the capture, since no node qpwgraph saved a label for lacks one. It was
+read instead from qpwgraph's source, `qpwgraph_registry_event_global` in
+`src/qpwgraph_pipewire.cpp` on its main branch, read on 24 Dec 2026: the
+description, else the nick, else `node.name`, else the word "node", with
+`<application.name>/` in front when the application name is set and is not
+the label itself. That is the order the code already used. Which qpwgraph
+version Sonny's laptop runs was not checked. *(2026-12-24)*
