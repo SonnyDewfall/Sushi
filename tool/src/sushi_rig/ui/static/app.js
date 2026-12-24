@@ -1807,6 +1807,10 @@ async function undo(opts = {}, step = null, { held = null } = {}) {
   u.ask = said.ask ? { what: said.ask, opts, seq: next && Number.isInteger(next.seq) ? next.seq : null } : null;
   u.said = said.ask ? null : { ...said, at: noticeClock() };
   if (answer.body && "next" in answer.body) u.answer = { ok: true, status: 200, body: { next: answer.body.next ?? null } };
+  // The setlist shown may be what the Undo put back (#393's review): its
+  // keys read "Reading…" (SONGGUARD), not live on the list from before, until
+  // it is read again below, as when the tab opens (`deskLibraryOpened`).
+  if (answer.ok && setlistsShown()) state.setlistUi.stale = true;
   armNotices();
   render();
   kick();
@@ -7760,9 +7764,10 @@ function deskSetlistsDraw(lib, views) {
 
   const pending = ui.pending === "song" || !!state.pending;
   const editing = ui.pending === "edit";
-  // This page's Undo in flight (#393): the agent is busy with it until it
-  // answers, so every setlist key waits for that, as for an edit.
-  const undoing = !!state.undo.pending;
+  // An Undo in flight (#393): the agent is busy with it until it answers, so
+  // every setlist key waits for that, as for an edit. This page's, or
+  // another's, as /health says (`busy: "undo"`, the review of #410).
+  const undoing = !!state.undo.pending || R.agentBusy(state.health) === "undo";
   // Rebuilt only when the songs change, not as one becomes the current one.
   deskLibPatch(s.songs, JSON.stringify([open ? open.name : null, rows.map((x) => [x.rig, x.title, x.missing])]), () => rows.map((row) => h("li", {
     class: `desk-lib-song${row.missing ? " missing" : ""}`, "data-index": row.index, "data-rig": row.rig },

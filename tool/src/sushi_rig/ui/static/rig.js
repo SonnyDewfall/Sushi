@@ -1327,8 +1327,14 @@ export const GET_TIMEOUT_MS = 30000;
 // it (the re-review of #345). Its body names the state asked for, so a late
 // one cannot invert what a later press set.
 export const MUTE_TIMEOUT_MS = 15000;
+// An Undo's press (#393's review): the keys that wait for it wait no
+// longer than this. Past the longest an Undo holds the agent, a restart's
+// (`supervisor.LIFECYCLE_TIMEOUT`, 120 s, past which the agent answers 504
+// itself), so it is only an agent that never answers.
+export const UNDO_TIMEOUT_MS = 150000;
 export function requestTimeout(method, path) {
   if (method === "POST" && path === "/rig/mute") return MUTE_TIMEOUT_MS;
+  if (method === "POST" && path === "/undo") return UNDO_TIMEOUT_MS;
   if (method !== "GET") return null;
   if (path === "/health") return HEALTH_TIMEOUT_MS;
   return path === "/live" || path.startsWith("/live/plugins") ? LIVE_TIMEOUT_MS : GET_TIMEOUT_MS;

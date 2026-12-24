@@ -13377,4 +13377,15 @@ Switch, are held with why in their titles, a press sends nothing, and the
 agent refuses the same command meanwhile; both fail without the change.
 Left: knobs, faders and bypasses, which the agent also refuses while a
 setlist or file Undo holds it, are not held, as they are not for another
-page's command. **Not run** on the rig. *(2026-12-24)*
+page's command. *After the second review.* Once the Undo has answered, the
+setlist shown is read again before its keys are live (`stale`, as when the
+tab opens): they said live on the list from before the Undo, and an edit
+sent on it was refused "Changed elsewhere". Until the read lands they say
+"Reading…" and send nothing. Another page's Undo holds the setlist keys
+too (/health's `busy: "undo"`). POST /undo is given up after 150 s
+(`UNDO_TIMEOUT_MS`), past the longest the agent holds one (a restart's
+120 s), so a hung one does not hold the keys for ever. The first test now
+holds the read after the Undo and presses Down on it, and presses Add and
+Go during the Undo; a new test has a second page's setlist keys wait for
+the first page's Undo. Each fails without its change. **Not run** on the
+rig. *(2026-12-24)*

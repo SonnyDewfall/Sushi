@@ -1131,13 +1131,17 @@ def test_create_pressed_straight_after_undo_waits_for_its_answer_and_is_never_re
     """#393: the agent puts an Undo's file back before it answers, and is
     busy until it does, so a setlist edit sent in that gap was refused
     ("Not created"). Here the agent is held, the Undo's file written, until
-    the test lets it answer: meanwhile Create and the other setlist keys
-    wait, saying why, and a press sends nothing and is never refused; once
-    the Undo has answered, one press of Create makes the setlist."""
-    from sushi_rig import setlist as setlist_module
+    the test lets it answer, and the page's /health is held as it was before
+    the Undo (a page between two polls): meanwhile Create and the other
+    setlist keys wait, saying why, and a press sends nothing and is never
+    refused. Once the Undo has answered, the list it put back is read again
+    before any key is live on it (the review of #410): held, Down says
+    "Reading…" and sends nothing; read, one press of Down, then of Create,
+    each goes."""
+    from test_ui_desk_back import undo_held
+    from test_ui_song_band import freeze_health
 
     s = lib_served()
-    release = threading.Event()
     try:
         page = lib_page(browser, s, edit=True)
         p = page.page
@@ -1145,47 +1149,104 @@ def test_create_pressed_straight_after_undo_waits_for_its_answer_and_is_never_re
         key(p, "s:down:0").click()
         until(lambda: songs_of(s) == ["clean", "electric_board", "electric-delay"])
         p.locator('#desk-panel input[name="desk-setlist-name"]').fill("saturday")
+        p.locator('#desk-panel select[name="desk-song-rig"]').select_option("fuzz-lead")
         create = key(p, "s:create")
-        expect(create).not_to_have_attribute("aria-disabled", "true")
+        waiting = ("s:create", "s:add", "s:delete", "s:go:0", "s:down:0", "s:up:1", "s:rm:0")
+        for k in waiting:
+            expect(key(p, k)).not_to_have_attribute("aria-disabled", "true")
         expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo songs of friday")
         sent = posts(p, "/setlists")
-        # From here a setlist file written stays held in the agent, under
-        # its lock, until released: an Undo slow to answer, as on the rig.
-        written = threading.Event()
-        write = setlist_module.write
-
-        def held_write(*args, **kwargs):
-            out = write(*args, **kwargs)
-            written.set()
-            release.wait(20)
-            return out
-
-        monkeypatch.setattr(setlist_module, "write", held_write)
-        p.locator(".desk-undo").click()
-        assert written.wait(10), "the Undo never wrote the setlist back"
-        assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
-        # The file is back and the agent is still busy with the Undo.
-        status, answer = agent_client.ask(s.url, "POST", "/setlists/new", {"name": "probe"})
-        assert status == 409 and answer.get("code") == "busy", (status, answer)
-        wait = "Wait: the Undo is still under way."
-        for k in ("s:create", "s:delete", "s:down:0", "s:up:1", "s:rm:0"):
-            expect(key(p, k)).to_have_attribute("aria-disabled", "true")
-            expect(key(p, k)).to_have_attribute("title", re.compile(re.escape(wait)))
-        create.click(force=True)
-        p.wait_for_timeout(300)
+        songs_sent = posts(p, "/rig/setlist/")
+        frozen = freeze_health(p)
+        with undo_held(monkeypatch) as (written, release):
+            p.locator(".desk-undo").click()
+            assert written.wait(10), "the Undo never wrote the setlist back"
+            assert songs_of(s) == ["electric_board", "clean", "electric-delay"]
+            # The file is back and the agent is still busy with the Undo.
+            status, answer = agent_client.ask(s.url, "POST", "/setlists/new", {"name": "probe"})
+            assert status == 409 and answer.get("code") == "busy", (status, answer)
+            wait = "Wait: the Undo is still under way."
+            for k in waiting:
+                expect(key(p, k)).to_have_attribute("aria-disabled", "true")
+                expect(key(p, k)).to_have_attribute("title", re.compile(re.escape(wait)))
+            create.click(force=True)
+            key(p, "s:add").click(force=True)
+            key(p, "s:go:0").click(force=True)
+            settled(p)
+            assert sent == [] and songs_sent == [], (sent, songs_sent)
+            expect(line(p)).not_to_have_text(re.compile("Not created"))
+            # The setlist read again once the Undo answers, held.
+            held, let_go = held_reads(p)
+            release.set()
+            expect(p.locator(".desk-undo")).not_to_have_attribute("title", "Undoing…")
+        p.unroute(frozen)
+        down = key(p, "s:down:0")
+        expect(down).to_have_attribute("aria-disabled", "true")
+        expect(down).to_have_attribute("title", re.compile(re.escape("Reading the setlist again: it may have changed since it was shown.")))
+        down.click(force=True)
+        expect(line(p)).to_have_text("Reading…")
+        settled(p)
         assert sent == [], sent
-        expect(line(p)).not_to_have_text(re.compile("Not created"))
-        release.set()
-        expect(p.locator(".desk-undo")).not_to_have_attribute("title", "Undoing…")
+        let_go()
+        expect(down).not_to_have_attribute("aria-disabled", "true")
+        expect(p.locator("#desk-panel .desk-lib-song .desk-lib-name")).to_have_text(["Opener", "clean", "electric-delay"])
+        down.click()
+        until(lambda: songs_of(s) == ["clean", "electric_board", "electric-delay"])
+        assert [x[0] for x in sent] == ["setlists/friday/songs"], sent
+        expect(line(p)).not_to_have_text(re.compile("Changed elsewhere"))
         expect(create).not_to_have_attribute("aria-disabled", "true")
-        expect(create).not_to_have_attribute("title", re.compile(re.escape(wait)))
         create.click()
         until(lambda: songs_of(s, "saturday") == [])
-        assert [x[0] for x in sent] == ["setlists/new"], sent
+        settled(p)
+        assert [x[0] for x in sent] == ["setlists/friday/songs", "setlists/new"], sent
         expect(line(p)).not_to_have_text(re.compile("Not created"))
         page.close()
     finally:
-        release.set()
+        s.__exit__(None, None, None)
+
+
+def test_a_setlist_key_waits_while_another_pages_undo_runs(browser, monkeypatch):
+    """The review of #410: an Undo pressed on another page (tab A) holds the
+    agent as this page's own does, and /health says so (`busy: "undo"`).
+    Tab B's setlist keys wait for it, saying why, and a press sends
+    nothing; once A's Undo has answered, B's Create goes."""
+    from test_ui_desk_back import undo_held
+
+    s = lib_served()
+    try:
+        a = lib_page(browser, s, edit=True)
+        b = lib_page(browser, s, edit=True)
+        pa, pb = a.page, b.page
+        open_tab(pa, "song", "setlists")
+        key(pa, "s:down:0").click()
+        until(lambda: songs_of(s) == ["clean", "electric_board", "electric-delay"])
+        open_tab(pb, "song", "setlists")
+        pb.locator('#desk-panel input[name="desk-setlist-name"]').fill("saturday")
+        create = key(pb, "s:create")
+        expect(create).not_to_have_attribute("aria-disabled", "true")
+        expect(pa.locator(".desk-undo")).to_have_attribute("title", "Undo songs of friday")
+        sent = posts(pb, "/setlists")
+        with undo_held(monkeypatch) as (written, release):
+            pa.locator(".desk-undo").click()
+            assert written.wait(10), "the Undo never wrote the setlist back"
+            wait = "Wait: the Undo is still under way."
+            for k in ("s:create", "s:delete", "s:down:0", "s:rm:0"):
+                expect(key(pb, k)).to_have_attribute("aria-disabled", "true", timeout=10000)
+                expect(key(pb, k)).to_have_attribute("title", re.compile(re.escape(wait)))
+            create.click(force=True)
+            settled(pb)
+            assert sent == [], sent
+            release.set()
+            expect(pa.locator(".desk-undo")).not_to_have_attribute("title", "Undoing…")
+        expect(create).not_to_have_attribute("aria-disabled", "true", timeout=10000)
+        create.click()
+        until(lambda: songs_of(s, "saturday") == [])
+        settled(pb)
+        assert [x[0] for x in sent] == ["setlists/new"], sent
+        expect(line(pb)).not_to_have_text(re.compile("Not created"))
+        a.close()
+        b.close()
+    finally:
         s.__exit__(None, None, None)
 
 
