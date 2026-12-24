@@ -12757,3 +12757,45 @@ characters; config/rigs/ is read only when a role is taken away or
 rewired. The busy refusal and two saves at once are tested. Not tried on
 the rig.
 *(2026-12-24)*
+
+**CI plays the amp end to end (#212).** *Before:* CI's image had no Carla
+and no NAM, so nothing in CI had loaded the amp: its tests were pure, and
+the amp half of the rig was checked only on the rig machine. *Now:* the
+image has Ubuntu 24.04's Carla (2.5.8-0ubuntu5) and jackd2
+(1.9.21~dfsg-3ubuntu3), both pinned, and neural-amp-modeler-lv2 v0.2.5
+(commit `e9a4e4a`, its submodules pinned by that commit) built by the new
+`scripts/build-nam.sh` into `/opt/nam`, with NAM Core's 4 KB example WaveNet
+model (MIT, checked by sha256). `tests/test_amp_e2e.py` (marked `slow`, so
+in the rig-container job, which fails on a skip) starts a dummy jackd and
+Carla from the supervisor's own plan (`rig.plan_children`, less `pw-jack`),
+on the project and patchbay `amp.prepare` writes, links the patchbay's
+links, and plays a 220 Hz sine. Measured where it was written: dry −15.1
+dBFS RMS with no harmonics to speak of; amped −34.7 dBFS, THD 2.7 %, over
+selftest's 1 % and the bands above 220 Hz up by more than 20 dB against the
+fundamental's; `Output Lvl` −20 sent by `rig._replay_amp` is −20.00 dB;
+`Input Lvl` +12 raises the distortion several-fold. Those are the
+assertions, with `selftest.level_findings` and `nonlinearity_findings` as
+the verdicts. A control starts the same Carla on a model that is not there:
+it registers the same ports, answers OSC and passes the sine through
+untouched, which selftest calls linear. So, for NAM v0.2.5 at least, an
+amp with no model plays the guitar dry, not silent as `amp.resolve_model`'s
+docstring says; that text is left as it was. The amp's links are retried
+until they hold: jackd refuses (-1) a link to a port whose client has
+registered it but not yet activated, and the test waits only for Carla's
+ports to be registered. That is the harness's own race; on the rig the
+amp's links are qpwgraph's. The dummy jackd runs without realtime
+scheduling, and under load a client misses its cycle (jackd logs "XRun:
+client = NAM was not finished"); in review that failed 2 runs in 26. So a
+take is played in JACK's freewheel mode, where each cycle waits for every
+client and there is no clock to miss, and the stand-in counts the xruns the
+server reports while it freewheels: a take with one is taken again, up to
+three times, failing with "an xrun in every take" otherwise. No tolerance
+changed. Retaking alone was not enough: under four busy loops on a machine
+already at a load of about 10, every take had an xrun and 4 of the 5 tests
+failed in each of 5 runs. With freewheel, 30 runs in 30 passed under the
+same, with 2 takes taken again in all; the xruns left are the dummy
+driver's as it leaves freewheel, outside the take. NAM stays out of CI's `plugins/`,
+and stays waived there. The module takes about 6 to 15 s; the image build gains
+a NAM stage, about 2 minutes of compiling on four cores, and Carla's Qt
+and PyQt5 packages. Not yet run in CI: the image was not built where this
+was written, which has no Docker daemon. *(2026-12-24)*
