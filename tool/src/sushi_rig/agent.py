@@ -7690,7 +7690,9 @@ class Agent:
             async with self._connected(origin) as controller:
                 async with self._live_lock:
                     before = await self._sushi(origin, self.live.snapshot, controller, reading=True)
-                    plan = rigfile.diff(running, upcoming, {**before, "amp": {"parameters": amp.sent()}},
+                    plan = rigfile.diff(running, upcoming,
+                                        {**before, "amp": {"parameters": amp.sent()},
+                                         "channel_amps": self._channel_amps_sent(state, running)},
                                         root=self._amp_root(), amp_off=amp_off,
                                         remove_tracks=self._removable(remove_tracks))
                     if isinstance(plan, rigfile.SwitchPlan) and discarded:
@@ -7750,6 +7752,7 @@ class Agent:
         # taken from its config as if `up` had replayed it.
         if self._amp is amp:
             amp.run = amp_live.run_of(after_state)
+        self._channel_amps_carry(state, after_state)
         return {**progress, "ok": True}
 
     def _removable(self, tracks: tuple[str, ...]) -> tuple[str, ...]:
@@ -7807,6 +7810,13 @@ class Agent:
                 await self._amp_set(origin, args["name"], args["value"])
             except amp_live.AmpRefused as exc:
                 raise Unconfirmed(f"the amp's {args['name']} was not set: {exc}") from exc
+        elif step.op == amp_live.CHANNEL_OP:
+            # A channel's own amp (#128 part 4): POST
+            # /channels/<name>/amp/parameter's call, with its checks.
+            try:
+                await self._channel_amp_set(origin, args["channel"], args["name"], args["value"])
+            except amp_live.AmpRefused as exc:
+                raise Unconfirmed(f"channel {args['channel']}'s amp's {args['name']} was not set: {exc}") from exc
         elif step.op == "add":
             reading = await self._sushi(origin, self.live.walk, controller, True, reading=True)
             addition = place_switch_add(reading, args["track"], args["name"], args["uri"], args["before"],
@@ -8686,6 +8696,16 @@ class Agent:
                 out[channel] = {"parameters": amp.sent()}
         return out
 
+    def _channel_amps_carry(self, before: dict[str, Any], after: dict[str, Any]) -> None:
+        """The same Carlas in a run renamed or switched live: what the agent
+        sent each channel amp of the run `before` carries over to `after`,
+        as the shared amp's does, rather than being seeded again from the
+        next config as if `up` had replayed it."""
+        was, now = amp_live.run_of(before), amp_live.run_of(after)
+        for amp in self._channel_amps.values():
+            if amp.run == was:
+                amp.run = now
+
     async def _channel_amp_now(
         self, channel: str, *, writing: bool,
     ) -> tuple["amp_live.AmpState", dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -9192,6 +9212,7 @@ class Agent:
             return f"{type(exc).__name__}: {exc}", []
         if self._amp is not None and self._amp.run == amp_live.run_of(state):
             self._amp.run = amp_live.run_of(after)
+        self._channel_amps_carry(state, after)
         return None, pending
 
     def _save_shown(self, path: Path) -> str:

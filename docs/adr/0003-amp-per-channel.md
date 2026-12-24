@@ -365,9 +365,11 @@ first's name and port came up as `Carla-in1-amp.01/NAM-in1-amp` on port
     today's rigs don't change by a byte.
   - `--amp-model` sets the one shared amp, so a rig with channel amps
     refuses it; a channel's model is changed in its rig file;
-  - until part 4, the live switch reloads the rig for any change to `_amps`
-    or `_amp_dry` (its rule for a config section it doesn't know), since
-    which links go through a NAM is the patchbay's, loaded with the rig.
+  - the live switch reloads the rig when which channels have amps of their
+    own, or which take the shared amp's socket dry, changes, since which
+    links go through a NAM is the patchbay's, loaded with the rig; and when
+    a channel amp's model changes. A channel amp's levels are live steps to
+    its own Carla (part 4).
 - **To do, in this order (#128):**
   1. the rig file and compiler, with a fixture rig of Sonny's layout under
      `tool/tests/fixtures/`, and the before-and-after compare of every

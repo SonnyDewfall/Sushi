@@ -406,9 +406,9 @@ def test_conversions_keep_amp_none_dry_both_ways():
 @pytest.mark.parametrize("change", ["opt out", "an amp per channel"])
 def test_the_live_switch_does_not_change_what_an_amp_feeds_and_says_why(change):
     """Which links go through which NAM is the patchbay's, loaded with the
-    rig, so a change to `_amp_dry` or `_amps` is a reload until part 4 of
-    #128 makes the switch handle it: never a live switch that leaves the
-    links as they were."""
+    rig, so a change to `_amp_dry` or to which channels have amps of their
+    own is a reload, each said (#128 part 4, `_channel_amps_plan`): never a
+    live switch that leaves the links as they were."""
     from sushi_rig.rigfile import NeedsRestart, diff
 
     shared = _shared_with_one_dry()
@@ -422,7 +422,11 @@ def test_the_live_switch_does_not_change_what_an_amp_feeds_and_says_why(change):
     plan = diff(running, nxt)
     assert isinstance(plan, NeedsRestart)
     said = " / ".join(f"{r.code}: {r.detail}" for r in plan.reasons)
-    assert ("'_amp_dry' differs" if change == "opt out" else "'_amps' differs") in said, said
+    if change == "opt out":
+        assert "amp: the channels that take the shared amp's socket dry are" in said, said
+    else:
+        assert "amp: channel in1-amp has an amp of its own in the next rig" in said, said
+        assert "amp: the running rig has an amp and the next has none" in said, said
 
 
 # --- the shared amp's input (Sonny, 24 Dec) ---------------------------------------
@@ -817,3 +821,59 @@ def test_the_guitars_positional_fallback_is_one_of_the_starts_warnings(tmp_path,
     out = amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run2", base=tmp_path / "rig.qpwgraph",
                       machine_file=tmp_path / "absent.yaml")
     assert not any(w.startswith("THE AMP IS WIRED BY POSITION") for w in out["warnings"])
+
+
+# --- the live switch and channel amps (#128 part 4) ------------------------------
+
+def _amps_config(**entries):
+    return {"tracks": [], "_amps": [{"channel": c, "plugin": "nam", "model": f"amp/models/{c}.nam",
+                                     "parameters": p, "engine": f"Carla-{c}", "client": f"NAM-{c}",
+                                     "osc_port": 22760 + 10 * i}
+                                    for i, (c, p) in enumerate(entries.items())]}
+
+
+def _channel_plan(running, nxt, sent=None, **kwargs):
+    from sushi_rig.rigfile import _channel_amps_plan
+
+    steps, reasons = _channel_amps_plan(running, nxt, sent, **kwargs)
+    return [s.as_dict() for s in steps], [f"{r.code}: {r.detail}" for r in reasons]
+
+
+def test_a_channel_amps_changed_level_is_a_step_on_that_channel_alone():
+    running = _amps_config(a={"Input Lvl": 0.0, "Output Lvl": 0.0}, b={"Output Lvl": 1.0})
+    nxt = _amps_config(a={"Input Lvl": 0.0, "Output Lvl": 30.0}, b={"Output Lvl": 1.0})
+    assert _channel_plan(running, nxt) == (
+        [{"op": "channel_amp", "channel": "a", "name": "Output Lvl", "value": 20.0}], [])
+
+
+def test_what_was_last_sent_a_channel_amp_is_what_its_next_levels_are_compared_with():
+    running = _amps_config(a={"Output Lvl": 0.0})
+    nxt = _amps_config(a={"Output Lvl": 0.0})
+    sent = {"a": {"parameters": {"Input Lvl": None, "Output Lvl": 5.0, "Quality": None}}}
+    assert _channel_plan(running, nxt, sent) == (
+        [{"op": "channel_amp", "channel": "a", "name": "Output Lvl", "value": 0.0}], [])
+
+
+@pytest.mark.parametrize("nxt, said", [
+    (_amps_config(a={"Output Lvl": 0.0}, b={}), "channel b has an amp of its own in the next rig"),
+    (_amps_config(), "channel a has no amp of its own in the next rig"),
+    ({**_amps_config(a={"Output Lvl": 0.0}), "_amp_dry": ["c"]}, "take the shared amp's socket dry"),
+    (_amps_config(a={}), "channel a's own amp: the next rig leaves amp parameter Output Lvl unstated"),
+])
+def test_what_a_channel_amp_switch_cannot_do_live_is_a_restart_that_says_which(nxt, said):
+    steps, reasons = _channel_plan(_amps_config(a={"Output Lvl": 0.0}), nxt)
+    assert steps == [] and any(said in r for r in reasons), reasons
+    assert all(r.startswith("amp: ") for r in reasons)
+
+
+def test_a_channel_amps_model_change_is_a_restart_naming_the_channel():
+    running = _amps_config(a={"Output Lvl": 0.0})
+    nxt = copy.deepcopy(running)
+    nxt["_amps"][0]["model"] = "amp/models/other.nam"
+    steps, reasons = _channel_plan(running, nxt)
+    assert steps == [] and reasons == [
+        "amp: channel a's own amp: the amp's model 'amp/models/a.nam' becomes 'amp/models/other.nam'"]
+
+
+def test_a_run_with_no_amp_has_no_channel_amp_steps_or_reasons():
+    assert _channel_plan(_amps_config(a={"Output Lvl": 0.0}), _amps_config(), off=True) == ([], [])
