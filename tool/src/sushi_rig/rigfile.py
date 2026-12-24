@@ -163,6 +163,11 @@ MIDI_CONTROLLER = "midi_controller"
 # config's `_meta` as the warnings `up` says (`ignored_warnings`): a job
 # always wins, so those lines are not compiled. Only where there are some.
 MIDI_IGNORED = "midi_ignored"
+# The MIDI instruments a rig's synth channels play from (#286), kept in the
+# compiled config's `_meta` as `{device: Sushi's MIDI input}`: what the
+# listener links each one's port to (`midi_listener.plan_for`), and says
+# missing, as it does a pedal.
+MIDI_INSTRUMENTS = "midi_instruments"
 # Set in a running config by the agent (#210's review) when a live change to
 # Sushi's CC mappings failed and Sushi's list could not be shown to be the
 # config's again: why, as text. Never compiled; `diff` restarts on it.
@@ -282,7 +287,23 @@ TARGET_SHAPES = {
     "bypass": "channel/plugin",
     "volume": "a channel name, not the master",
 }
-_CHANNEL_KEYS = ("name", "input", "width", "strip", "chain", "level", "pan", "mute", "group")
+_CHANNEL_KEYS = ("name", "input", "width", "strip", "chain", "level", "pan", "mute", "device", "midi_channels",
+                 "group")
+# A synth channel (#286): `input: midi` and the `device`, an instrument of
+# the machine file (`machine.INSTRUMENT`), it plays from; optionally the MIDI
+# channels it hears (`midi_channels`, 0 to 15 as the machine file counts
+# them), which is how a pickup in mono mode is split by string. It has no
+# audio input, so no `width` of its own: its chain is stereo, as every
+# channel's is. Its chain starts with a synth, with only MIDI effects before
+# it (`synth_problems`).
+MIDI_INPUT = "midi"
+# Sushi 1.3.0's internal MIDI effects and synths, by uid
+# (src/plugins/transposer_plugin.cpp:29, arpeggiator_plugin.cpp:27,
+# brickworks/simple_synth_plugin.cpp:33, sample_player_plugin.cpp:32). An LV2
+# plugin's part is read off plugin-ports.txt: a synth has no audio input and
+# an output, a MIDI effect neither.
+INTERNAL_MIDI_EFFECTS = ("sushi.testing.transposer", "sushi.testing.arpeggiator")
+INTERNAL_SYNTHS = ("sushi.brickworks.simple_synth", "sushi.testing.sampleplayer")
 # How a rig records (#400): its recording groups, by name, in output order.
 _RECORDING_KEYS = ("groups",)
 # A rig's look on the laptop's visualiser (#229): `palette`, colours by name,
@@ -327,14 +348,24 @@ class Channel:
     # Out of the mix, its stem still recorded (#141, as #210's pedal mutes
     # it): its sends bypassed, their gain kept.
     mute: bool = False
+    # A synth channel's (#286, `input: midi`): the machine file's instrument it
+    # plays from, and the MIDI channels it hears, () for all of them.
+    device: str | None = None
+    midi_channels: tuple[int, ...] = ()
     # The recording group it is recorded in (#400), one of the rig's
     # `recording.groups`, or None: heard through the master only. Only in a
     # rig with `recording:`.
     group: str | None = None
 
     @property
+    def is_midi(self) -> bool:
+        """A synth channel (#286): it plays from a MIDI instrument, not a role."""
+        return self.input == MIDI_INPUT
+
+    @property
     def inputs_used(self) -> int:
-        return WIDTHS[self.width]
+        """Sushi's audio inputs it takes: none for a synth channel."""
+        return 0 if self.is_midi else WIDTHS[self.width]
 
 
 @dataclass(frozen=True)
@@ -1269,6 +1300,34 @@ def _chain(where: str, raw: Any, problems: list[str],
     return tuple(plugins)
 
 
+def _midi_channel(where: str, entry: dict[str, Any],
+                  problems: list[str]) -> tuple[str | None, tuple[int, ...], str]:
+    """A synth channel's (#286) `device`, `midi_channels` and width, read
+    from its entry, every problem added to `problems`. Its width is stereo:
+    it has no audio input for a width to describe, and a file that says
+    `width: stereo` says nothing wrong."""
+    device = entry.get("device")
+    if not isinstance(device, str) or not device.strip():
+        problems.append(f"{where}: a synth channel (input: midi) names the instrument it plays from, "
+                        "device: <name>, an instrument of the machine file (type: instrument)")
+        device = None
+    raw = entry.get("midi_channels")
+    channels: tuple[int, ...] = ()
+    if raw is not None:
+        if (not isinstance(raw, list) or not raw
+                or not all(type(c) is int and 0 <= c <= 15 for c in raw) or len(set(raw)) != len(raw)):
+            problems.append(f"{where}: midi_channels must be a list of different MIDI channels, 0 to 15 "
+                            f"as the machine file counts them; leave it out to hear them all (got {raw!r})")
+        else:
+            channels = tuple(raw)
+    width = entry.get("width", "stereo")
+    if width != "stereo":
+        problems.append(f"{where}: a synth channel has no audio input for a width to describe, and its "
+                        f"chain is stereo: leave width out (got {width!r})")
+        width = "stereo"
+    return device, channels, width
+
+
 def _parse_midi(raw: Any, problems: list[str]) -> MidiMap | None:
     """The `midi:` section: a controller named in the machine file, and the
     controls it binds. Shapes only; what the targets name is checked by
@@ -1512,12 +1571,23 @@ def parse_rig(raw: Any) -> Rig:
         if not isinstance(entry.get("name"), str):
             problems.append(f"{where} has no name")
         if not isinstance(entry.get("input"), str) or not entry["input"].strip():
-            problems.append(f"{where}: input must name a role in the machine file")
-        if not _is_width(entry.get("width")):
-            problems.append(
-                f"{where}: width must be one of {', '.join(WIDTHS)} (got {entry.get('width')!r})"
-            )
+            problems.append(f"{where}: input must name a role in the machine file, or be midi")
+        is_midi = entry.get("input") == MIDI_INPUT
+        if is_midi:
+            device, midi_channels, width = _midi_channel(where, entry, problems)
+        else:
+            device, midi_channels, width = None, (), entry.get("width")
+            for key in ("device", "midi_channels"):
+                if key in entry:
+                    problems.append(f"{where}: {key} is a synth channel's (input: midi); this one plays "
+                                    f"from {entry.get('input')!r}")
+            if not _is_width(width):
+                problems.append(
+                    f"{where}: width must be one of {', '.join(WIDTHS)} (got {width!r})"
+                )
         chain = _chain(where, entry.get("chain"), problems, settings)
+        if is_midi and not entry.get("chain"):
+            problems.append(f"{where}: a synth channel's chain starts with its synth, and it has none")
         level = _level(where, entry, problems, "the send's")
         pan = _pan(where, entry, problems)
         if pan != 0.0 and pan_problem(level, pan):
@@ -1547,9 +1617,9 @@ def parse_rig(raw: Any) -> Rig:
             elif strip:
                 problems += _strip_problems(where, strip["parameters"])
                 settings[entry["name"]] = strip
-        if isinstance(entry.get("name"), str) and _is_width(entry.get("width")):
-            channels.append(Channel(entry["name"], str(entry.get("input")), entry["width"], chain, level,
-                                    pan, mute, group))
+        if isinstance(entry.get("name"), str) and _is_width(width):
+            channels.append(Channel(entry["name"], str(entry.get("input")), width, chain, level,
+                                    pan, mute, device, midi_channels, group=group))
 
     midi = _parse_midi(raw.get("midi"), problems) if "midi" in raw else None
     visualiser = _parse_visualiser(raw.get("visualiser"), problems) if "visualiser" in raw else None
@@ -1797,7 +1867,7 @@ def map_jobs(rig: Any, machine_file: Path | None) -> frozenset[str]:
         return frozenset()
     try:
         machine = MachineSpec.load(Path(machine_file))
-        if machine.validate() or name not in (machine.controllers or {}):
+        if machine.validate() or name not in (machine.controllers or {}) or machine.is_instrument(name):
             return frozenset()
         return job_controls(machine.controller(name))
     except (MachineError, OSError, ValueError, KeyError, TypeError):
@@ -2072,19 +2142,105 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     return section, agent
 
 
+def instrument_ports(rig: Rig) -> dict[str, int]:
+    """Sushi's MIDI input for each instrument the rig's synth channels play
+    from (#286), by device, in the order the channels first name them. Each
+    has one of its own, after the pedal's (the map's `port`, 0 without a map,
+    where a pedal assigned live would go), so a CC or Program Change the
+    instrument sends can never reach a pedal's mapping: Sushi 1.3.0 looks a
+    CC up by the input it came in on (`MidiDispatcher::send_midi`,
+    src/engine/midi_dispatcher.cpp:628, `_cc_routes.find(port)`). Pure: from
+    the rig alone, so the listener links the port the config was compiled
+    with."""
+    first = (rig.midi.port if rig.midi is not None else 0) + 1
+    ports: dict[str, int] = {}
+    for channel in rig.channels:
+        if channel.is_midi and channel.device is not None and channel.device not in ports:
+            ports[channel.device] = first + len(ports)
+    return ports
+
+
+def track_connections(rig: Rig, ports: dict[str, int] | None = None) -> list[dict[str, Any]]:
+    """Sushi's `midi.track_connections` for the rig's synth channels (#286):
+    each one's instrument's input to its track, once for each MIDI channel it
+    hears, or once on "all".
+
+    `raw_midi: false`, so Sushi hands each track what its keyboard events
+    carry and no more (src/engine/midi_dispatcher.cpp:594-771,
+    `send_midi`): notes, pitch bend, channel and polyphonic aftertouch, and
+    the mod wheel (CC 1), each keeping the channel it came in on
+    (`make_note_on_event` and its fellows, lines 35-87), which the LV2
+    wrapper writes into the MIDI it gives the synth
+    (src/library/lv2/lv2_wrapper.cpp:832-893). Every other CC (the pickup's
+    CC 7) and every Program Change (its buttons in Hardware Mode) reach no
+    track, so they cannot change a synth's sound behind the rig's back; a
+    raw connection would pass them on."""
+    ports = instrument_ports(rig) if ports is None else ports
+    out = []
+    for channel in rig.channels:
+        if not channel.is_midi or channel.device not in ports:
+            continue
+        for heard in channel.midi_channels or ("all",):
+            out.append({"port": ports[channel.device], "channel": heard, "track": channel.name,
+                        "raw_midi": False})
+    return out
+
+
+def _plugin_part(plugin: PluginSpec, ports: dict[str, Any]) -> str | None:
+    """"synth", "midi-effect" or None (anything else, or an LV2 plugin the
+    table does not list), for a synth channel's chain (#286)."""
+    if (plugin.type or "lv2") != "lv2":
+        return ("synth" if plugin.uid in INTERNAL_SYNTHS
+                else "midi-effect" if plugin.uid in INTERNAL_MIDI_EFFECTS else None)
+    found = ports.get(plugin.uri)
+    if found is None:
+        return None
+    if found.inputs == 0 and found.outputs > 0:
+        return "synth"
+    if found.inputs == 0 and found.outputs == 0:
+        return "midi-effect"
+    return None
+
+
+def synth_problems(where: str, chain: tuple[PluginSpec, ...], ports: dict[str, Any]) -> tuple[list[str], int]:
+    """Why a synth channel's (#286) chain does not start with a synth, with
+    only MIDI effects before it, and how many MIDI effects lead it. A plugin
+    the table does not list is `_stereo_chain`'s to refuse, and said there.
+    A synth channel has no audio input, so anything else before its synth
+    would play silence, and a MIDI effect anywhere but straight before it is
+    lost: Sushi hands a plugin's MIDI to the next plugin alone (#166's spike,
+    tool/spikes/synth_research/README.md)."""
+    for index, plugin in enumerate(chain):
+        part = _plugin_part(plugin, ports)
+        if part == "midi-effect":
+            continue
+        if part == "synth":
+            return [], index
+        if (plugin.type or "lv2") == "lv2" and plugin.uri not in ports:
+            return [], index
+        return [f"{where}: a synth channel's chain starts with its synth, with only MIDI effects before "
+                f"it, and {plugin.name!r} ({plugin.uri or plugin.uid}) is neither: a synth has no audio "
+                "input and an output in plugin-ports.txt, a MIDI effect neither"], index
+    return [f"{where}: a synth channel's chain starts with its synth, and it has only MIDI effects"], len(chain)
+
+
 def _stereo_chain(where: str, chain: tuple[PluginSpec, ...], ports: dict[str, Any],
-                  problems: list[str]) -> list[PluginSpec]:
+                  problems: list[str], midi_effects: int = 0) -> list[PluginSpec]:
     """`chain` with the compiler's copy to stereo after every LV2 plugin that
     has one output (`stereo.py`), and a problem for every LV2 plugin whose
     ports the table does not give. A plugin of another type (an internal one
     named by `uid`) is left as written: Sushi's internal plugins take a
-    track's channels as they come."""
+    track's channels as they come. The first `midi_effects` of a synth
+    channel's chain (#286) are MIDI effects in front of its synth, where no
+    audio output is lost: their silence is all the track has before it."""
     from .amp import PLUGIN_URIS as AMP_URIS
 
     out: list[PluginSpec] = []
-    for plugin in chain:
+    for index, plugin in enumerate(chain):
         out.append(plugin)
         if (plugin.type or "lv2") != "lv2":
+            continue
+        if index < midi_effects:
             continue
         problem = stereo.plugin_problem(plugin.name, plugin.uri, ports, frozenset(AMP_URIS.values()))
         if problem:
@@ -2142,7 +2298,13 @@ def compile_rig(
         chains = {c.name: list(c.chain) for c in rig.channels}
         master_chain = list(rig.master.chain)
     else:
-        chains = {c.name: _stereo_chain(f"channel {c.name!r}", c.chain, ports, problems) for c in rig.channels}
+        chains = {}
+        for c in rig.channels:
+            leading = 0
+            if c.is_midi:
+                found, leading = synth_problems(f"channel {c.name!r}", c.chain, ports)
+                problems += found
+            chains[c.name] = _stereo_chain(f"channel {c.name!r}", c.chain, ports, problems, leading)
         master_chain = _stereo_chain("master", rig.master.chain, ports, problems)
     if problems:
         raise RigFileError(problems)
@@ -2160,6 +2322,12 @@ def compile_rig(
         # not open, so the host asks for enough to hold the map's port.
         # `check_rig` has already refused a value that is not a count.
         host["midi_inputs"] = max(host.get("midi_inputs") or 0, rig.midi.port + 1)
+    # The synth channels' instruments (#286), each on a Sushi MIDI input of
+    # its own after the pedal's, connected to each channel that plays from it.
+    instruments = instrument_ports(rig)
+    if instruments:
+        midi_section = {**midi_section, "track_connections": track_connections(rig, instruments)}
+        host["midi_inputs"] = max(host.get("midi_inputs") or 0, max(instruments.values()) + 1)
     tracks = []
     processors: dict[str, Any] = copy.deepcopy(rig.settings)
     # Each send's channel, by the compiler's own names (#141's review): a
@@ -2178,10 +2346,12 @@ def compile_rig(
         tracks.append(TrackSpec(
             name=channel.name,
             channels=2,
-            inputs=_inputs(next_input, channel.width),
+            # A synth channel (#286) has no audio input: its notes come by
+            # its track's MIDI connections, and no role wires it.
+            inputs=[] if channel.is_midi else _inputs(next_input, channel.width),
             outputs=[] if grouped else [{"engine_bus": MASTER_BUS + 1 + index, "track_bus": 0}],
             plugins=chains[channel.name] + [PluginSpec(name=s, uid=SEND_UID, type="internal") for s in sends],
-            source=channel.input,
+            source=None if channel.is_midi else channel.input,
         ))
         processors[send] = {"properties": {"destination_name": destination}}
         if channel.pan != 0.0:
@@ -2270,6 +2440,9 @@ def compile_rig(
         # `emit_compiled` keeps the warnings in `_meta`, and leaves the lines
         # out of the channels a pedal drives (#266).
         fixed["ignored"] = ignored
+    if instruments:
+        # `emit_compiled` keeps them in `_meta` for the listener (#286).
+        fixed["instruments"] = instruments
     return spec, fixed
 
 
@@ -2905,6 +3078,11 @@ def emit_compiled(
         config["_meta"] = {**meta, MIDI_CONTROLLER: rig.midi.controller,
                            **({MIDI_IGNORED: [i["warning"] for i in fixed["ignored"]]}
                               if fixed.get("ignored") else {})}
+    if fixed.get("instruments"):
+        # Which of Sushi's MIDI inputs each synth channel's instrument is on
+        # (#286), for the listener to link it and say it missing.
+        meta = config.get("_meta") if isinstance(config.get("_meta"), dict) else {}
+        config["_meta"] = {**meta, MIDI_INSTRUMENTS: dict(fixed["instruments"])}
     # Which machine roles each track is wired to (#93). Sushi never sees them
     # (`TrackSpec.to_sushi` leaves them out) and only the patchbay does, so
     # without this a live switch between two rigs that differ only in a
