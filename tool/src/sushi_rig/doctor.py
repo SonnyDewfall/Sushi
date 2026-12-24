@@ -1609,23 +1609,24 @@ def _describe(path: Path, used_by: tuple[str, ...]) -> ModelInfo:
 
 def _models(root: Path) -> tuple[ModelInfo, ...]:
     """Every model the rig can play: the library, and what each rig points at."""
-    from .amp import CONFIG_KEY, AmpError, model_library, resolve_model
+    from .amp import AmpError, model_library, read_amps, resolve_model
     from .verify import config_to_check, configs_to_check
 
     users: dict[Path, list[str]] = {}
     missing: list[ModelInfo] = []
     for config in configs_to_check(root):
         try:
-            amp = config_to_check(config).get(CONFIG_KEY)
+            # The shared amp's, and each channel amp's (#128's review, L4).
+            amps = read_amps(config_to_check(config))
         except Exception:  # noqa: BLE001 -- a rig that does not compile is test_rig_fixtures.py's to name
             continue
-        model = amp.get("model") if isinstance(amp, dict) else None
-        if not isinstance(model, str):
-            continue
-        try:
-            users.setdefault(resolve_model(model, root).resolve(), []).append(config.stem)
-        except AmpError:
-            missing.append(ModelInfo(Path(model).name, None, "the file is not there", (config.stem,)))
+        for model in dict.fromkeys(a.get("model") for a in amps):
+            if not isinstance(model, str):
+                continue
+            try:
+                users.setdefault(resolve_model(model, root).resolve(), []).append(config.stem)
+            except AmpError:
+                missing.append(ModelInfo(Path(model).name, None, "the file is not there", (config.stem,)))
 
     library = model_library(root)
     for path in sorted(library.glob("*.nam")) if library.is_dir() else []:

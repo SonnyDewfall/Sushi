@@ -1564,13 +1564,19 @@ def amp_per_channel(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     rig = copy.deepcopy(raw)
     shared = rig.get("amp")
     channels = [c for c in rig.get("channels") or [] if isinstance(c, dict)]
-    problems = []
+    problems: list[str] = []
     if not isinstance(shared, dict) or not shared:
         problems.append("the rig has no shared amp (no amp: of its own) to give its channels")
     own = [c for c in channels if "amp" in c and c["amp"] != NO_AMP]
     if own:
         problems.append("a channel already has an amp: of its own ("
                         + ", ".join(str(c.get("name")) for c in own) + ")")
+    if isinstance(shared, dict) and shared:
+        # Refused up front rather than written into each channel's amp:,
+        # which the compiler would then refuse (#128's review, M4).
+        from .amp import amp_problems
+
+        problems += amp_problems("the shared amp", {k: v for k, v in shared.items() if k != SHARED_INPUT_KEY})
     role = shared_role(shared)
     # A channel with `amp: none` took the socket dry, and keeps it: it gets no copy.
     hearing = [c for c in channels if c.get("input") == role and c.get("amp") != NO_AMP]
@@ -1592,7 +1598,8 @@ def amp_per_channel(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     return rig, notes
 
 
-def shared_amp(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def shared_amp(raw: dict[str, Any], keep: str | None = None, *,
+               state_input: bool = False) -> tuple[dict[str, Any], list[str]]:
     """A rig file's channel amps made one shared amp again (#128, ADR-0003):
     `(the new file's mapping, what to tell the user)`. The way back from
     `amp_per_channel`, and only where the shared form says the same thing.
@@ -1603,9 +1610,15 @@ def shared_amp(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     on two roles: two channels on different inputs may not use the same
     shared amp (Sonny's decision, 24 Dec). A dry channel on that role is written `amp: none`, so it stays
     dry behind the shared amp, and the notes say so. The shared amp takes
-    the first amped channel's model and settings. Where another channel's
-    differ, they are not kept, and the notes say which. Pure: `raw` is
-    untouched."""
+    the first amped channel's model and settings, or those of `keep`, the
+    amped channel the caller names. Where the amped channels' models differ
+    it is refused unless `keep` names one: a model is the sound, not a
+    setting to drop in silence (#128's review, M5). Where only their knobs
+    differ, the others' are not kept, and the notes say which, for the
+    screen to show before it writes. `state_input` writes `input:` on the
+    guitar's role too, as a file that stated it had (#128's review, L2):
+    the channel amps hold no record of it, so the caller that converted
+    from it says. Pure: `raw` is untouched."""
     from .amp import NO_AMP, SHARED_INPUT_KEY
     from .patchbay import GUITAR_ROLE
 
@@ -1623,14 +1636,27 @@ def shared_amp(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
             "the amped channels are on " + " and ".join(repr(r) for r in roles) + ", and the shared "
             f"amp would be on {roles[0]!r}: two channels on different inputs may not use the same "
             "shared amp (Sonny, 24 Dec). Keep an amp per channel for a second amped input")
+    names = [str(c.get("name")) for c in amped]
+    if keep is not None and keep not in names:
+        problems.append(f"keep: {keep!r} is not an amped channel (they are {', '.join(names) or 'none'})")
+    models = list(dict.fromkeys(c["amp"].get("model") if isinstance(c["amp"], dict) else None for c in amped))
+    if len(models) > 1 and keep is None:
+        problems.append(
+            "the amped channels play different models ("
+            + "; ".join(f"{c.get('name')}: {c['amp'].get('model') if isinstance(c['amp'], dict) else None}"
+                        for c in amped)
+            + "), and a shared amp has one: name the channel whose amp to keep (keep), and the "
+            "others' models are not kept")
     if problems:
         raise RigFileError(problems)
     role = roles[0]
-    first = amped[0]
+    first = next(c for c in amped if keep is None or str(c.get("name")) == keep)
     rig["amp"] = copy.deepcopy(first["amp"])
-    if role != GUITAR_ROLE:
+    if role != GUITAR_ROLE or state_input:
         rig["amp"][SHARED_INPUT_KEY] = role
-    differing = [str(c.get("name")) for c in amped[1:] if c["amp"] != first["amp"]]
+    differing = [str(c.get("name")) for c in amped if c is not first and c["amp"] != first["amp"]]
+    lost = [f"{c.get('name')}'s ({c['amp'].get('model')})" for c in amped
+            if c is not first and isinstance(c["amp"], dict) and c["amp"].get("model") != first["amp"].get("model")]
     dry = [c for c in channels if c.get("input") == role and "amp" not in c]
     for channel in amped:
         del channel["amp"]
@@ -1644,6 +1670,9 @@ def shared_amp(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
                      "behind the shared amp")
     if differing:
         notes.append(f"{', '.join(differing)}'s own amp settings differed and are not kept")
+    if lost:
+        notes.append(f"the model{'s' if len(lost) > 1 else ''} {', '.join(lost)} {'are' if len(lost) > 1 else 'is'} "
+                     f"not kept: the shared amp plays {first.get('name')}'s, as asked")
     return rig, notes
 
 
@@ -1682,6 +1711,13 @@ def check_rig(rig: Rig) -> list[str]:
             problems.append(f"channel {channel.name!r} appears twice")
         seen.add(channel.name)
         problems += [p for p in [stereo.reserved_problem("channel", channel.name)] if p]
+        if channel.amp is not None and channel.width != "mono":
+            # NAM is mono (#128's review, L6): one input, one output.
+            problems.append(
+                f"channel {channel.name!r}: an amp: of its own only on a mono channel: a NAM has "
+                f"one input and one output, and this channel is {channel.width}. Make it width: "
+                "mono, or take its amp: out"
+            )
         if channel.amp is not None and len(channel.name) > AMP_CHANNEL_NAME_MAX:
             problems.append(
                 f"channel {channel.name!r}: a channel with its own amp has a name of at most "
@@ -1689,10 +1725,20 @@ def check_rig(rig: Rig) -> list[str]:
                 f"({AMP_ENGINE_PREFIX}<channel>), and JACK holds no longer name"
             )
 
-    from .amp import shared_role
+    from .amp import SHARED_INPUT_KEY, shared_role
 
     role = shared_role(rig.amp)
     behind = [c for c in rig.channels if c.input == role]
+    if rig.amp and SHARED_INPUT_KEY in rig.amp and not behind:
+        # A typo here once amped input 1 instead, in silence (#128's review,
+        # H1): an explicit role must be one a channel plays from.
+        played = sorted({c.input for c in rig.channels if not c.is_midi})
+        problems.append(
+            f"the shared amp (the rig's amp:) has input: {role!r}, and no channel plays from "
+            f"{role!r}: it would be in front of nothing. The channels play from "
+            + ", ".join(repr(r) for r in played) + "; name one of those, or leave input: out "
+            "for the guitar's"
+        )
     if rig.amp and behind and all(c.no_amp for c in behind):
         problems.append(
             "the shared amp (the rig's amp:) is heard by no channel: every channel on "
@@ -1704,7 +1750,8 @@ def check_rig(rig: Rig) -> list[str]:
             "the rig has an amp: of its own and a channel with one ("
             + ", ".join(c.name for c in rig.channels if c.amp is not None)
             + "): a rig's amp is either the one shared amp, the rig's amp:, in front of every "
-            "channel on the guitar's input, or each channel's own amp:, never both. Move the "
+            "channel on its input (its input:, the guitar's when it names none), or each "
+            "channel's own amp:, never both. Move the "
             "rig's amp: into the channels that should hear it (amp_per_channel does), or take "
             "the channels' amp: out"
         )

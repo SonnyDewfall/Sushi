@@ -299,9 +299,12 @@ def read_amp(config: dict[str, Any]) -> dict[str, Any] | None:
 def write_amp(
     config: dict[str, Any], model: str | None, parameters: dict[str, float]
 ) -> dict[str, Any]:
-    """Put the amp into a config, or take it out when there is no amp."""
+    """Put the amp into a config, or take it out when there is no amp: no
+    amp in either form (#128's review, L3), and no channel kept dry behind
+    an amp that is gone."""
     if model is None:
-        config.pop(CONFIG_KEY, None)
+        for key in (CONFIG_KEY, AMPS_KEY, DRY_KEY):
+            config.pop(key, None)
         return config
     was = config.get(CONFIG_KEY)
     config[CONFIG_KEY] = {
@@ -897,6 +900,38 @@ def summarise_model(described: dict[str, Any], rig_rate: int = RIG_SAMPLE_RATE) 
     return "\n".join(lines)
 
 
+def role_port(root: Path, machine_file: Path | None = None, role: str | None = None) -> tuple[str | None, str | None]:
+    """`(port, None)`: the one physical port the machine file gives `role`
+    (the guitar's when None), which an amp is wired from; or `(None, why)`.
+
+    One port or none: NAM has one input, so a role of two ports (a stereo
+    pair) or none is no place for an amp, and is refused rather than one of
+    its ports guessed at (#128's review, H1 and L6). `machine_file` is the
+    run's, the one the base patchbay was generated from; None means this
+    host's. Prints nothing: the caller says what it does instead."""
+    from .machine import MachineError, MachineSpec, machine_path
+    from .patchbay import GUITAR_ROLE
+
+    role = role or GUITAR_ROLE
+    path = Path(machine_file) if machine_file else machine_path(Path(root))
+    if not path.is_file():
+        return None, f"there is no machine file at {path.name} to say which port {role!r} is"
+    try:
+        machine = MachineSpec.load(path)
+    except MachineError as exc:
+        return None, str(exc)
+    problems = machine.validate()
+    if problems:
+        # The same refusal `machine check` and `patchbay generate` make. Without
+        # it `up --amp-model` was the one path that wired NAM from a machine file
+        # every other command rejects.
+        return None, f"{path.name} has {len(problems)} problem(s), the first being: {problems[0]}"
+    ports = machine.role_ports().get(role) or []
+    if len(ports) != 1:
+        return None, f"{path.name} gives {role!r} {len(ports)} ports, and NAM has one input"
+    return ports[0], None
+
+
 def guitar_port(root: Path, machine_file: Path | None = None, role: str | None = None) -> str | None:
     """The physical port the machine file gives the guitar, if it says.
 
@@ -913,46 +948,19 @@ def guitar_port(root: Path, machine_file: Path | None = None, role: str | None =
     fallback is said out loud rather than taken quietly: it is right for a
     single-channel rig and wrong the moment a second channel moves the guitar
     off input 0, and a silently misrouted amp sounds like a broken amp.
-    """
-    from .machine import MachineError, MachineSpec, machine_path
-    from .patchbay import GUITAR_ROLE
 
-    path = Path(machine_file) if machine_file else machine_path(Path(root))
-    if not path.is_file():
-        print(
-            f"warning: no machine file at {path.name}, so the amp is wired to "
-            "whatever feeds Sushi's first input rather than to the guitar role",
-            file=sys.stderr,
-        )
-        return None
-    try:
-        machine = MachineSpec.load(path)
-    except MachineError as exc:
-        print(f"warning: {exc}; wiring the amp by input position instead",
-              file=sys.stderr)
-        return None
-    problems = machine.validate()
-    if problems:
-        # The same refusal `machine check` and `patchbay generate` make. Without
-        # it `up --amp-model` was the one path that wired NAM from a machine file
-        # every other command rejects.
-        print(
-            f"warning: {path.name} has {len(problems)} problem(s), the first "
-            f"being: {problems[0]}; wiring the amp by input position instead",
-            file=sys.stderr,
-        )
-        return None
-    # `role`: the shared amp's (`shared_role`), when it is not the guitar's.
-    role = role or GUITAR_ROLE
-    ports = machine.role_ports().get(role) or []
-    if len(ports) != 1:
-        print(
-            f"warning: {path.name} gives {role!r} {len(ports)} ports and "
-            "NAM has one input; wiring the amp by input position instead",
-            file=sys.stderr,
-        )
-        return None
-    return ports[0]
+    The fallback is the guitar's alone. A shared amp on another role
+    (`shared_role`) is never wired by position: `prepare` leaves it unwired
+    and says so (#128's review, H1), as `role_port` says why.
+    """
+    port, why = role_port(root, machine_file, role)
+    if port is None:
+        if why.startswith("there is no machine file"):
+            print(f"warning: no machine file at {why.split(' at ', 1)[1].split(' to say')[0]}, so the amp is "
+                  "wired to whatever feeds Sushi's first input rather than to the guitar role", file=sys.stderr)
+        else:
+            print(f"warning: {why}; wiring the amp by input position instead", file=sys.stderr)
+    return port
 
 
 def prepare(
@@ -1026,22 +1034,34 @@ def prepare(
     warnings: list[str] = []
     base = Path(base) if base is not None else Path(root) / "Patchbay" / "rig.qpwgraph"
     if base.is_file():
+        from .patchbay import GUITAR_ROLE
+
         patchbay = runtime / "rig-amp.qpwgraph"
+        role = shared_role(described)
         # `machine_file` is the run's, the one `base` was generated from.
-        port = guitar_port(Path(root), machine_file, shared_role(described))
+        if role == GUITAR_ROLE:
+            port, refused = guitar_port(Path(root), machine_file), None
+        else:
+            # Never by position (#128's review, H1): Sushi's first input is
+            # the guitar's, and an amp meant for another role guessed onto
+            # it amps the wrong channel and leaves its own dry.
+            port, refused = role_port(Path(root), machine_file, role)
         # The guitar's tuner hears the string dry (#58): its link is not the amp's.
         try:
             dry = dry_inputs_of(json.loads(Path(config).read_text()))
         except (OSError, ValueError):
             dry = []
-        wired = amp_patchbay(base.read_text(), port, dry_inputs=dry)
+        wired = base.read_text() if refused else amp_patchbay(base.read_text(), port, dry_inputs=dry)
         patchbay.write_text(wired)
         missing = unwired_amp(wired)
         if missing:
-            why = (
-                f"the guitar's port, {port}, feeds no Sushi input in {base.name}"
-                if port is not None else f"nothing feeds Sushi's first input in {base.name}"
-            )
+            whose = "the guitar's port" if role == GUITAR_ROLE else f"the port of {role!r}"
+            if refused:
+                why = f"the shared amp sits on {role!r} and {refused}"
+            elif port is not None:
+                why = f"{whose}, {port}, feeds no Sushi input in {base.name}"
+            else:
+                why = f"nothing feeds Sushi's first input in {base.name}"
             warnings.append(
                 f"THE AMP IS NOT WIRED: {patchbay.name} has no link "
                 + " and none ".join(missing)
