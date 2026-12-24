@@ -8704,6 +8704,7 @@ async function setupSave() {
       return;
     }
     lines.push(answer.body.changed ? `Saved ${answer.body.machine}.` : "The machine file was already so.");
+    if (Array.isArray(answer.body.warnings)) lines.push(...answer.body.warnings.map((w) => `${w}.`));
     if (answer.body.note) lines.push(`${answer.body.note}.`);
   }
   if (S.draft && R.setupDirty(S.raw, S.draft)) {
@@ -8807,6 +8808,9 @@ function setupSaid(S) {
     const words = R.setupSaveWords(S.check, { rig: S.rig, rigDirty: !!(S.draft && R.setupDirty(S.raw, S.draft)),
       machineDirty: !!R.setupMachineBody(S.edit, S.machine && S.machine.roles), running: S.running });
     lines = [words ? words.words : k.dirty ? "" : "Nothing changed. Each change is checked as it is made, and written only on Save."];
+    // What the check could not check, refusing nothing: a kind with no
+    // graph to check it against, a rig that does not come up either way.
+    if (S.check && Array.isArray(S.check.warnings)) lines.push(...S.check.warnings.map((w) => `${w}.`));
   }
   const keys = S.said && S.said.stale
     ? [deskKey("setup-reread", "Read again", { "data-setup": "reread", title: "Read the machine file as it is now; what you changed here is let go.",

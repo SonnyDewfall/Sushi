@@ -517,3 +517,24 @@ def test_a_label_edit_checks_and_saves_the_label_alone(browser, setup_served):
     saves = [b for url, b in sent if url.endswith("/machine")]
     assert len(saves) == 1 and saves[0]["roles"] == {"guitar-in": {"label": "In 1"}}, saves
     page.close()
+
+
+def test_a_kind_the_agent_could_not_check_is_said_and_saved(browser, setup_served, monkeypatch):
+    """#418 review, L2: a kind changed with no graph to read is saved, and
+    the line says it was not checked, before Save and after."""
+    page, p = opened(browser, setup_served)
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    expect(p.locator(f'{SETUP} select[data-setup="kind:Audient iD14:capture_AUX0"]')).to_have_count(1)
+    # The devices were read on open; the graph goes away after.
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda timeout=None: (_ for _ in ()).throw(
+        patchbay.PatchbayError(["pw-dump: not found"])))
+    pick(p, "kind:Audient iD14:capture_AUX0", "mic")
+    checked(p)
+    said = p.locator(SAID)
+    expect(said).to_have_attribute("data-setup-said", "ok")
+    expect(said).to_contain_text("guitar-in's kind was not checked: there is no graph to read.")
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(said).to_contain_text("Saved", timeout=10000)
+    expect(said).to_contain_text("guitar-in's kind was not checked: there is no graph to read.")
+    assert yaml.safe_load(setup_served.save.machine.read_text())["roles"]["guitar-in"]["kind"] == "mic"
+    page.close()
