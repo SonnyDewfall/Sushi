@@ -119,7 +119,13 @@ WATCH_INTERVAL = 0.2
 # rig's graph is a process and a full listing, on the machine running the
 # audio. Two looks, so one slow answer under load is not an alarm. Guesses
 # with room in them, not measured on the rig.
-GRAPH_EVERY = 5.0
+#
+# Every 10 s since 24 Dec, the links' and the amp's pace, and with their
+# `pw-dump` shared (`patchbay.SHARED`): the three looks took about 0.4 dumps
+# a second between them while a page was open, and take about 0.1 now. A
+# PipeWire stopped or stalled is said within about 20 to 30 s, where it was
+# about 10 s.
+GRAPH_EVERY = 10.0
 GRAPH_TIMEOUT = 2.0
 GRAPH_MISSES = 2
 
@@ -162,15 +168,18 @@ _RESTART_PIPEWIRE = ("restart PipeWire (systemctl --user restart pipewire), then
                      "start is refused as cannot be wired, wait a moment and try again")
 
 
-def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT) -> str | None:
+def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT,
+                        read: Callable[[float], str] | None = None) -> str | None:
     """What is wrong with Sushi's place in the audio graph, or None when
     PipeWire answers and lists a node called `sushi`. A PipeWire that does
     not answer in time (stalled) or that `pw-dump` cannot reach (down) is a
-    finding; a look that cannot be made raises `GraphUnseen`. Blocking."""
+    finding; a look that cannot be made raises `GraphUnseen`. `read` is
+    what reads the graph (`read_pw_dump` when None; the shared dump,
+    `_graph_now`). Blocking."""
     from .patchbay import PatchbayError, live_node_names, read_pw_dump
 
     try:
-        dump = read_pw_dump(timeout)
+        dump = (read or read_pw_dump)(timeout)
     except PatchbayError as exc:
         said = "; ".join(exc.problems)
         if "did not answer" in said:
@@ -206,15 +215,22 @@ _LINKS_NOT_MADE = re.compile(r"\d+ link\(s\) in .* were not made")
 def _links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
     """`World.links_look`'s default: `rig.patchbay_links_now`, through this
     module's name so that the tests' conftest can stand in for this
-    machine's PipeWire in every supervisor at once."""
-    return rig_module.patchbay_links_now(patchbay, running)
+    machine's PipeWire in every supervisor at once. On the dump the looks
+    share (`patchbay.SHARED`), at most a look's interval old."""
+    from .patchbay import shared_pw_dump
+
+    return rig_module.patchbay_links_now(patchbay, running,
+                                         dump=lambda: shared_pw_dump("links", LINKS_EVERY))
 
 
 def _graph_now() -> str | None:
     """`World.graph_look`'s default: `sushi_graph_problem`, called through
     this module's name so that the tests' conftest can stand in for this
-    machine's PipeWire in every supervisor at once."""
-    return sushi_graph_problem()
+    machine's PipeWire in every supervisor at once. On the dump the looks
+    share (`patchbay.SHARED`), with the look's own timeout."""
+    from .patchbay import shared_pw_dump
+
+    return sushi_graph_problem(read=lambda timeout: shared_pw_dump("graph", GRAPH_EVERY, timeout))
 
 # The group holder: a Python that waits for a signal and dies of it. `-I -S`
 # so it imports nothing from the environment or the site. SIGINT and SIGTERM

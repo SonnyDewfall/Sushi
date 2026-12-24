@@ -145,8 +145,10 @@ child that exits during a start that fails is part of that failure's answer,
 not a crash, since there is no rig to restart.
 
 **Sushi's place in the audio graph** (the rig review's B2d). While a rig this
-agent holds plays and its Sushi runs, the supervisor runs `pw-dump` every 5 s
-(`supervisor.GRAPH_EVERY`, allowed 2 s) off its watch, and two looks in a row
+agent holds plays and its Sushi runs, the supervisor looks at a `pw-dump` every
+10 s (`supervisor.GRAPH_EVERY`, allowed 2 s) off its watch, the one its look at
+the patchbay's links and the agent's at the amp's wiring share
+(`patchbay.SHARED`: one dump about every 10 s for the three), and two looks in a row
 that find Sushi missing from the graph, or PipeWire not answering, are a
 problem of `kind: graph`, said on stderr and pushed to the pages: "Sushi is
 not in the audio graph, though it is running … restart the rig (Save first if

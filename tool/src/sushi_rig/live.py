@@ -1070,11 +1070,58 @@ def read_live_bypass(
         return {"chains": chains, "bypassed": bypassed}
 
 
+class _ReadOnce:
+    """A controller's sub-controller whose reads named in `once` are asked
+    of Sushi once each, by their arguments, and answered again from what
+    came back: `read_rig`'s, for the length of one read. Everything else
+    goes straight through."""
+
+    def __init__(self, inner: Any, once: tuple[str, ...]) -> None:
+        self._inner = inner
+        self._once = once
+        self._kept: dict[tuple, Any] = {}
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(self._inner, name)
+        if name not in self._once:
+            return found
+
+        def read(*args: Any) -> Any:
+            key = (name, *args)
+            if key not in self._kept:
+                self._kept[key] = found(*args)
+            return self._kept[key]
+
+        return read
+
+
+class _ReadingOnce:
+    """The controller `read_rig` hands `capture` and `get_live_parameter_info`
+    (the agent's GET /live, which every open page polls once a second): the
+    tracks, each track's chain, each processor's parameter list and each
+    parameter's value are asked of Sushi once for the two of them, not once
+    each. Both walk the whole rig, so the second walk asked every question
+    the first had just asked: about half of a /live's Sushi calls, and most
+    of the agent's CPU under a page's poll (measured with a stand-in Sushi
+    on gRPC, 24 Dec). A value both report is now the same reading, where
+    before the two could differ by the length of a walk."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.audio_graph = _ReadOnce(inner.audio_graph, ("get_all_tracks", "get_track_processors"))
+        self.parameters = _ReadOnce(inner.parameters, ("get_processor_parameters", "get_parameter_value"))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 def read_rig(address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None) -> dict[str, Any]:
-    """`capture`'s answer plus `"parameter_info"`, on one connection."""
+    """`capture`'s answer plus `"parameter_info"`, on one connection, each
+    of Sushi's answers asked for once (`_ReadingOnce`)."""
     with _connection(address, controller) as c:
-        state = capture(address, c)
-        state["parameter_info"] = get_live_parameter_info(address, c)
+        once = _ReadingOnce(c)
+        state = capture(address, once)
+        state["parameter_info"] = get_live_parameter_info(address, once)
         return state
 
 

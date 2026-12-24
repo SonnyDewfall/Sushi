@@ -323,3 +323,40 @@ def test_the_probe_is_a_short_deadline_beside_the_agents_long_one():
     from sushi_rig.agent import LIVE_TIMEOUT
 
     assert live.ANSWER_DEADLINE == 2.0 and live.ANSWER_DEADLINE < LIVE_TIMEOUT
+
+
+class _WholeController(_Controller):
+    """`_Controller` with what a whole read of the rig asks besides:
+    properties, a processor's info and its program."""
+
+    def __init__(self):
+        super().__init__()
+        self.programs = self
+
+    def get_track_properties(self, pid):
+        self.calls.append(("get_track_properties", pid))
+        return []
+
+    def get_processor_properties(self, pid):
+        self.calls.append(("get_processor_properties", pid))
+        return []
+
+    def get_processor_info(self, pid):
+        return SimpleNamespace(program_count=0)
+
+
+def test_a_whole_read_asks_sushi_each_answer_once_and_reads_as_the_two_reads_did():
+    """GET /live, once a second for every open page: `capture` and the
+    parameter info walk the same rig, and the second walk asked every
+    question again (about half the agent's CPU under a page's poll)."""
+    whole = _WholeController()
+    rig = live.read_rig(controller=whole)
+    assert whole.calls.count("get_all_tracks") == 1
+    assert whole.calls.count("get_track_processors") == 2, "one per track"
+    lists = [c for c in whole.calls if c[0] == "get_processor_parameters"]
+    assert len(lists) == len(set(lists)) == 8, "each track and processor's list, once"
+    values = [c for c in whole.calls if c[0] == "get_parameter_value"]
+    assert len(values) == len(set(values)) == 8 * PARAMS_PER_PROCESSOR, \
+        "each value once, the read-only one too (the info reports it)"
+    apart = _WholeController()
+    assert rig == {**live.capture(controller=apart), "parameter_info": live.get_live_parameter_info(controller=apart)}

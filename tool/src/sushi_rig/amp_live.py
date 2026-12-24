@@ -535,12 +535,14 @@ def wiring_said(problems: list[str] | None, *, checked: bool = True, why: str | 
     return {"wired": not problems, "problems": list(problems or [])}
 
 
-def read_links(patchbay: Path) -> dict[str, Any] | None:
+def read_links(patchbay: Path, dump: Any = None) -> dict[str, Any] | None:
     """The amp's wiring as the live graph has it now: `wiring_said`'s answer,
     or None when the run has no amp patchbay to read (a run with no amp, or
     a checkout where there was none to wire it into, which `up` warned of).
     One look, no waiting: qpwgraph has made what it will by the time a rig
-    is up (`up` waits for it). Blocking."""
+    is up (`up` waits for it). `dump` reads the graph (`read_pw_dump` when
+    None; the agent's look passes the shared one, `patchbay.SHARED`).
+    Blocking."""
     import subprocess
 
     from .patchbay import PatchbayError, live_port_names, read_pw_dump
@@ -551,7 +553,7 @@ def read_links(patchbay: Path) -> dict[str, Any] | None:
     except OSError:
         return None
     try:
-        names = live_port_names(read_pw_dump())
+        names = live_port_names((dump or read_pw_dump)())
         result = subprocess.run(["pw-link", "-l"], capture_output=True, text=True, check=False,
                                 timeout=PATCHBAY_TIMEOUT)
         if result.returncode != 0:
@@ -717,8 +719,11 @@ class Carla:
                     pass
 
         def links() -> dict[str, Any] | None:
+            from .patchbay import shared_pw_dump
             from .paths import runtime_dir
 
-            return read_links(runtime_dir() / AMP_PATCHBAY)
+            # The agent's look, every `WIRING_EVERY` while a page polls: on
+            # the dump the supervisor's looks share (`patchbay.SHARED`).
+            return read_links(runtime_dir() / AMP_PATCHBAY, dump=lambda: shared_pw_dump("amp", WIRING_EVERY))
 
         return cls(answering=lambda: port_is_open(host, port), send=send, forget=forget, links=links)
