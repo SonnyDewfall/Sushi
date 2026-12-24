@@ -142,6 +142,16 @@ def test_the_right_send_goes_on_at_the_back_one_channel_wide_and_then_the_left_i
         "the right side is whole before the left stops carrying it"
 
 
+def test_a_grouped_channels_right_send_goes_to_its_groups_return():
+    """In a rig with recording groups (#400) a channel's left send reaches
+    its group's return, not the master's: the right side goes where the left
+    does, or the right half of the channel would skip its group's stem."""
+    rig = _Rig()
+    rig.props[3] = rigfile.group_return("a")
+    live.add_live_right_send(TRACK, 0.7, 0.6, False, controller=rig)
+    assert rig.props[4] == "group_a_return"
+
+
 def test_a_muted_channels_right_send_is_bypassed_before_it_is_heard():
     rig = _Rig(muted=True)
     live.add_live_right_send(TRACK, 0.7, 0.6, True, controller=rig)

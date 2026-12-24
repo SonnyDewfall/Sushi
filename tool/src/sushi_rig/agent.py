@@ -1982,6 +1982,11 @@ def check_add(reading: dict[str, Any], request: AddRequest) -> Addition:
         # it would be heard by nobody, and it is the compiler's.
         raise Conflict(f"{track!r} is the guitar's tuner's own track, the compiler's, which reaches no "
                        "output: add the plugin to a channel")
+    if rigfile.is_group_chain(track, chains[track]):
+        # A recording group's track (#400) is its channels summed, the
+        # compiler's: a plugin on it would change the group's stem and what
+        # the master hears of every channel in it, and no file could say so.
+        raise Conflict(f"{track!r} is a recording group's track, the compiler's: add the plugin to a channel")
     if name in chains:
         raise Conflict(f"{name!r} is a track of the running rig; give the processor another name", "name_taken")
     for asked in (name, request.copy):
@@ -4217,8 +4222,12 @@ class Agent:
     def _channel_of(reading: dict[str, Any], channel: str) -> list[str]:
         """The chain of `channel` on the running rig, or `AgentError`."""
         chains = reading.get("chains") or {}
-        if channel in (rigfile.MASTER, rigfile.TUNER_TRACK) or channel not in chains:
-            names = sorted(t for t in chains if t not in (rigfile.MASTER, rigfile.TUNER_TRACK))
+        def compilers(track: str) -> bool:
+            # The master, the tuner (#58) and a recording group (#400).
+            return track in (rigfile.MASTER, rigfile.TUNER_TRACK) or rigfile.is_group_chain(track, chains[track])
+
+        if channel not in chains or compilers(channel):
+            names = sorted(t for t in chains if not compilers(t))
             raise AgentError(f"the running rig has no channel {channel!r}: it has {names}")
         if channel + rigfile.SEND_SUFFIX not in chains[channel]:
             raise AgentError(f"{channel!r} has no send ({channel}{rigfile.SEND_SUFFIX}): it is not in the mix")
@@ -12490,7 +12499,8 @@ class Agent:
         # which asks (re-review of PR #238).
         try:
             running = self.switching.read_config(run["described"].get("config"))
-            tracks = ({t.get("name") for t in running.get("tracks") or [] if isinstance(t, dict)}
+            tracks = ({t.get("name") for t in running.get("tracks") or []
+                       if isinstance(t, dict) and not rigfile.is_group_track(t)}
                       - {rigfile.MASTER, rigfile.TUNER_TRACK})
             filed = {c.get("name") for c in raw.get("channels") or [] if isinstance(c, dict)}
             playing = channel in tracks or not tracks <= filed
