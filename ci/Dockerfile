@@ -161,7 +161,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         # Sushi is built with JACK and ALSA support and links those libraries
         # dynamically, and AppImages usually leave them out. With them, the
         # real Sushi starts here (CI); without them it would likely not.
-        libjack-jackd2-0 libasound2t64 \
+        # libjack pinned to jackd2's version below (which depends on exactly
+        # that version), so the server and the library the tests load agree.
+        libjack-jackd2-0=1.9.21~dfsg-3ubuntu3 libasound2t64 \
         python3 python3-venv python3-pip python3-lilv \
         lilv-utils liblilv-dev lv2-dev \
         # git: a save reports the rig file's own git state (save.file_git_state)

@@ -140,7 +140,9 @@ workflows because no single runner has everything:
   not silent, a different level and harmonics the dry sine lacks (selftest's
   own verdicts), that `Output Lvl` and `Input Lvl` sent as `up` sends them
   do what they say, and that the same Carla with no model passes the sine
-  dry. Elsewhere it needs `SUSHI_RIG_NAM=DIR`, `DIR` as the script was
+  dry. Its jackd runs without realtime scheduling, so each take is played in
+  JACK's freewheel mode, where no cycle can be missed, and one with an xrun
+  reported while freewheeling is taken again, up to three times. Elsewhere it needs `SUSHI_RIG_NAM=DIR`, `DIR` as the script was
   given, and `carla` and `jackd` on `PATH`; without them it skips.
   The same jackd runs Sushi on JACK for `tests/test_live_add_sushi.py`
   (#400), the probe of adding a channel to a running Sushi (ADR-0002's

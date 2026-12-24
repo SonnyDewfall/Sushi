@@ -31,8 +31,12 @@ way the interface's capture port feeds Sushi's first input; `amp_patchbay`
 redirects that link through the amp. A second link from `guitar` to the
 client's `dry` port is not one the amp takes (it does not lead into a Sushi
 input), so it records the dry signal in the same cycles as the wet one.
+Each take is played in JACK's freewheel mode, so that a loaded machine
+cannot make a cycle miss its clock (`TAKES`).
 
-What it does not cover: Sushi. The amp's output here goes into the stand-in,
+What it does not cover: real time. A take runs as fast as the clients
+allow, not on the clock, so this says what the amp does to the sound, not
+whether the rig keeps up. Nor Sushi. The amp's output here goes into the stand-in,
 not into Sushi; Sushi's half is every other slow test. Nor PipeWire, `pw-jack`
 or qpwgraph, which the rig machine has and CI does not: the links are made
 by this test from the patchbay file, not by qpwgraph loading it.
@@ -92,6 +96,16 @@ STEADY_FROM_S = 0.5
 STEADY_S = 1.0
 
 STARTUP_TIMEOUT_S = 30.0
+# The dummy jackd runs without realtime scheduling, and under load a client
+# misses its cycle ("XRun: client = NAM was not finished" in its log): that
+# cycle's audio is then not what was played, and what is measured is the
+# machine, not the amp. So a take is played in JACK's freewheel mode, where
+# the server runs each cycle when every client has finished the last one,
+# with no clock to miss. An xrun reported while freewheeling still makes the
+# take be taken again, up to this many times in all.
+TAKES = 3
+# How long to wait for the server to say it has entered or left freewheel.
+FREEWHEEL_TIMEOUT_S = 10.0
 SERVER = f"amp-e2e-{os.getpid()}"
 
 # The stand-in client and its ports. `sushi`, so that `amp_patchbay` (which
@@ -158,7 +172,8 @@ def _osc_port_open() -> bool:
 
 class Player:
     """The stand-in: plays the sine out of `guitar`, records `audio_input_0`
-    (through the amp) and `dry` in the same process cycles."""
+    (through the amp) and `dry` in the same process cycles, in freewheel,
+    and counts the xruns the server reports while it freewheels."""
 
     def __init__(self) -> None:
         self.client = jack.Client(CLIENT, servername=SERVER, no_start_server=True)
@@ -172,7 +187,27 @@ class Player:
         self.playing = False
         self.done = threading.Event()
         self.links: list[tuple[str, str]] = []
+        self.xruns = 0            # all the server reported
+        self.freewheel_xruns = 0  # those reported while it freewheeled
+        self.retakes = 0
+        self.freewheeling = False
+        self.started = threading.Event()
+        self.stopped = threading.Event()
         self.client.set_process_callback(self._process)
+        self.client.set_xrun_callback(self._xrun)
+        self.client.set_freewheel_callback(self._freewheel)
+
+    # Both are called on the client's one notification thread, in the order
+    # the server sent them: an xrun in the last freewheeling cycle is told
+    # before the server says it has left freewheel.
+    def _xrun(self, delayed_usecs: float) -> None:
+        self.xruns += 1
+        if self.freewheeling:
+            self.freewheel_xruns += 1
+
+    def _freewheel(self, starting: bool) -> None:
+        self.freewheeling = starting
+        (self.started if starting else self.stopped).set()
 
     def _process(self, frames: int) -> None:
         out = self.out.get_array()
@@ -196,10 +231,11 @@ class Player:
     def link(self, links: list[tuple[str, str]]) -> None:
         """Each link made, and still there half a second later.
 
-        Retried because a link made just after Carla's ports appear has
-        failed: `connect` returned -1 on `NAM:Output` in 2 runs of about 20,
-        both the first run after a source file changed. Why was not found;
-        a link that keeps failing still fails the test, after the timeout."""
+        Retried because jackd refuses (-1) a link to a port whose client has
+        registered it but not yet activated, and `_wait_for_amp` waits only
+        for Carla's ports to be registered. That is this harness's own
+        race: on the rig the amp's links are qpwgraph's. A link that keeps
+        failing still fails the test, after the timeout."""
         self.links = list(links)
         deadline = time.monotonic() + STARTUP_TIMEOUT_S
         while True:
@@ -215,14 +251,46 @@ class Player:
             assert time.monotonic() < deadline, f"could not link {missing}"
 
     def take(self) -> tuple["np.ndarray", "np.ndarray"]:
-        """`(dry, wet)`, the steady part of one take."""
-        self.at = 0
-        self.done.clear()
-        self.playing = True
-        assert self.done.wait(TAKE_S * 5), "the JACK server stopped running the take's cycles"
-        assert not self.missing(), f"links went during the take: {self.missing()}"
-        steady = slice(int(STEADY_FROM_S * SR), int((STEADY_FROM_S + STEADY_S) * SR))
-        return self.dry[steady].astype(np.float64), self.wet[steady].astype(np.float64)
+        """`(dry, wet)`, the steady part of one take, played in freewheel
+        with no xrun reported while it freewheeled.
+
+        A take with one is taken again, up to `TAKES` in all; the test fails
+        if every one had one. The xruns the dummy driver reports as it
+        leaves freewheel and catches up with its clock are outside the take
+        and do not count. Nothing is loosened: a take is measured as before."""
+        for _ in range(TAKES):
+            self.at = 0
+            self.done.clear()
+            self.started.clear()
+            self.client.set_freewheel(True)
+            try:
+                assert self.started.wait(FREEWHEEL_TIMEOUT_S), "the JACK server never entered freewheel"
+                before = self.freewheel_xruns
+                self.playing = True
+                finished = self.done.wait(TAKE_S * 5)
+            finally:
+                self.playing = False
+                self.stopped.clear()
+                self.client.set_freewheel(False)
+            assert self.stopped.wait(FREEWHEEL_TIMEOUT_S), "the JACK server never left freewheel"
+            assert finished, "the JACK server stopped running the take's cycles"
+            assert not self.missing(), f"links went during the take: {self.missing()}"
+            if self.freewheel_xruns == before:
+                steady = slice(int(STEADY_FROM_S * SR), int((STEADY_FROM_S + STEADY_S) * SR))
+                return self.dry[steady].astype(np.float64), self.wet[steady].astype(np.float64)
+            self.retakes += 1
+            print(f"amp-e2e: {self.freewheel_xruns - before} xrun(s) in a take; taking it again", flush=True)
+        raise AssertionError(f"an xrun in every take ({TAKES} taken), in freewheel: the JACK server "
+                             f"is missing its cycles; {self.freewheel_xruns} so far")
+
+def _close(player: "Player | None") -> None:
+    """The stand-in's JACK client closed, whether or not it was activated."""
+    if player is None:
+        return
+    try:
+        player.client.deactivate()
+    finally:
+        player.client.close()
 
 
 @pytest.fixture(scope="module")
@@ -303,17 +371,18 @@ def amped(jack_server, prepared, tmp_path_factory):
     """A running Carla with the model, wired by the amp's patchbay, and the
     stand-in that plays through it."""
     workdir = tmp_path_factory.mktemp("carla")
-    player = Player()
-    carla = _start_carla(prepared["project"], workdir)
+    player = carla = None
     try:
+        player = Player()
+        carla = _start_carla(prepared["project"], workdir)
         player.client.activate()
         _wait_for_amp(carla, player, workdir / "carla.log")
         player.link([(l.out_port, l.in_port) for l in parse_patchbay(prepared["patchbay"].read_text())])
         yield player
     finally:
-        player.client.deactivate()
-        player.client.close()
-        _stop_carla(carla)
+        _close(player)
+        if carla is not None:
+            _stop_carla(carla)
 
 
 def _knobs(**values: float) -> None:
@@ -403,17 +472,18 @@ def test_without_its_model_the_amp_passes_the_guitar_dry(jack_server, tmp_path):
     ever measured amped, the checks above could not tell a model from none."""
     project = tmp_path / "amp.carxp"
     project.write_text(amp.carla_project(tmp_path / "no-such-model.nam"))
-    player = Player()
-    carla = _start_carla(project, tmp_path)
+    player = carla = None
     try:
+        player = Player()
+        carla = _start_carla(project, tmp_path)
         player.client.activate()
         _wait_for_amp(carla, player, tmp_path / "carla.log")
         player.link([(GUITAR, amp.AMP_INPUT), (amp.AMP_OUTPUT, WET), (GUITAR, DRY)])
         dry, wet = player.take()
     finally:
-        player.client.deactivate()
-        player.client.close()
-        _stop_carla(carla)
+        _close(player)
+        if carla is not None:
+            _stop_carla(carla)
     nonlinear = selftest.measure_nonlinearity(_probe(dry, wet), fundamental_hz=F0)
     assert [f.check for f in selftest.nonlinearity_findings(nonlinear)] == ["linear"]
     assert rms_dbfs(wet) == pytest.approx(rms_dbfs(dry), abs=0.1)

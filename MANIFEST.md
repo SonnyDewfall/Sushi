@@ -12497,9 +12497,22 @@ it registers the same ports, answers OSC and passes the sine through
 untouched, which selftest calls linear. So, for NAM v0.2.5 at least, an
 amp with no model plays the guitar dry, not silent as `amp.resolve_model`'s
 docstring says; that text is left as it was. The amp's links are retried
-until they hold, because `connect` once failed on `NAM:Output` just after
-Carla's ports appeared, cause not found. NAM stays out of CI's `plugins/`,
-and stays waived there. The module takes about 16 s; the image build gains
+until they hold: jackd refuses (-1) a link to a port whose client has
+registered it but not yet activated, and the test waits only for Carla's
+ports to be registered. That is the harness's own race; on the rig the
+amp's links are qpwgraph's. The dummy jackd runs without realtime
+scheduling, and under load a client misses its cycle (jackd logs "XRun:
+client = NAM was not finished"); in review that failed 2 runs in 26. So a
+take is played in JACK's freewheel mode, where each cycle waits for every
+client and there is no clock to miss, and the stand-in counts the xruns the
+server reports while it freewheels: a take with one is taken again, up to
+three times, failing with "an xrun in every take" otherwise. No tolerance
+changed. Retaking alone was not enough: under four busy loops on a machine
+already at a load of about 10, every take had an xrun and 4 of the 5 tests
+failed in each of 5 runs. With freewheel, 30 runs in 30 passed under the
+same, with 2 takes taken again in all; the xruns left are the dummy
+driver's as it leaves freewheel, outside the take. NAM stays out of CI's `plugins/`,
+and stays waived there. The module takes about 6 to 15 s; the image build gains
 a NAM stage, about 2 minutes of compiling on four cores, and Carla's Qt
 and PyQt5 packages. Not yet run in CI: the image was not built where this
 was written, which has no Docker daemon. *(2026-12-24)*
