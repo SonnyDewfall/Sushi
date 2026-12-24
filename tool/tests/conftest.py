@@ -124,6 +124,19 @@ def _no_supervisor_asks_this_machines_pipewire(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_switch_asks_this_machines_pipewire(monkeypatch):
+    """A switch decided as a restart checks the next rig against the live
+    graph first (`Switching.check_restart`, `rig.check_rig`, #426's review).
+    No test's switch reads this machine's PipeWire, where what is plugged
+    in would decide the test: the check passes. A test of it puts
+    `agent._restart_switch_check` back and gives `patchbay.read_pw_dump` a
+    graph of its own (test_agent_switch_wiring.py)."""
+    from sushi_rig import agent
+
+    monkeypatch.setattr(agent, "_restart_switch_check", lambda name, root, machine: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_agent_asks_logind_what_the_lid_does(monkeypatch):
     """/health carries doctor's `lid` check, looked at on a thread of the
     agent's own (`Agent.lid_status`, B6): up to four `busctl` calls to the

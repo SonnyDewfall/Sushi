@@ -7502,6 +7502,22 @@ class Agent:
             decided = rigfile.NeedsRestart(tuple(blockers) + (
                 decided.reasons if isinstance(decided, rigfile.NeedsRestart) else ()))
 
+        if isinstance(decided, rigfile.NeedsRestart):
+            # A restart takes the running rig down for an `up` of the next:
+            # asked first whether that `up` would refuse it, before anything
+            # is touched, against the graph as it is now (a device unplugged
+            # is `up`'s refusal too). Not for a live switch, which wires
+            # nothing: a hand edit of the machine file since the rig started
+            # does not hold up a pedal's Next (#426's review, M1).
+            try:
+                await asyncio.to_thread(world.check_restart, name, root, state.get("machine"))
+            except Exception as exc:  # noqa: BLE001 -- every failure to check is a refusal, said
+                why = str(exc) if isinstance(exc, RigError) else f"{type(exc).__name__}: {exc}"
+                reason = " ".join(f"not switched to {name}, which would not come up: {_unrepeated(why)}. "
+                                  f"Nothing was stopped: {previous or 'the rig'} plays on".split())
+                self._remember(["switch", name], reason, kind="lifecycle")
+                raise SwitchRefused(reason, "rig_problem") from exc
+
         # Decided on, so a take recording from the web UI is finished before
         # the rig under it changes, live or by restart (`_finish_take`).
         take = await self._finish_take(origin, "switch")
@@ -13523,6 +13539,38 @@ def place_switch_add(
     )
 
 
+def _restart_switch_check(name: str, root: Path, machine: "str | None") -> None:
+    """`Switching.check_restart`: rig `name` as `up` would check it before
+    it starts, compiled and wired against the live graph, or `RigError` in
+    `up`'s words: a rig the patchbay refuses (a stereo channel on a
+    one-port role, after the machine file changed), or one whose device is
+    unplugged (no live port with the alias the machine file gives)."""
+    from .rig import check_rig
+
+    check_rig(name, root, Path(machine) if machine else None)
+
+
+_ENGINE_CHANNELS = re.compile(r"engine channel\(s\) \([0-9, ]+\)")
+
+
+def _unrepeated(why: str) -> str:
+    """`why`, a check's words a problem a line, with each problem said once:
+    one that differs from a line before it only in the engine channels it
+    names is left out. The hidden tuner track listens to the guitar's role
+    as the guitar's channel does, so the patchbay refuses a stereo channel
+    on a one-port role twice, "(0, 1)" and again "(6, 7)", and the second
+    is a track the user never made (#426's review, L1)."""
+    seen: set[str] = set()
+    kept = []
+    for line in why.split("\n"):
+        key = _ENGINE_CHANNELS.sub("engine channel(s)", line)
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def _read_compiled(path: Any) -> dict[str, Any]:
     import json
 
@@ -13552,13 +13600,18 @@ class Switching:
     its own (found by review: a test's `World(read_state=...)` had stopped
     steering the switch while looking as if it did)."""
 
-    # Wired as well as compiled (offline, no graph), so a rig the patchbay
-    # refuses is refused before anything is touched, the running rig
-    # playing, and not by the `up` of a restart that has already taken it
-    # down: every switch (the route, a pedal's Next/Back or Program Change,
-    # a setlist's song, a revert, a reload) compiles through here.
     compile: Callable[[str, Path, "str | None"], dict[str, Any]] = (
-        lambda name, root, machine: compile_named_rig(name, root, Path(machine) if machine else None, wired=True))
+        lambda name, root, machine: compile_named_rig(name, root, Path(machine) if machine else None))
+    # A switch decided as a restart asks this of the next rig before it
+    # stops anything: `up`'s own check, compiled and wired against the live
+    # graph (`rig.check_rig`, as `restart_plugins_refusal` asks of a plain
+    # restart), or `RigError`. Every switch (the route, a pedal's Next/Back
+    # or Program Change, a setlist's song, a revert, a reload) goes through
+    # `_switch_held`, which asks it. A live switch does not: it touches no
+    # wiring. Looked up when called, so the tests' conftest can keep it off
+    # the machine's PipeWire.
+    check_restart: Callable[[str, Path, "str | None"], Any] = (
+        lambda name, root, machine: _restart_switch_check(name, root, machine))
     read_config: Callable[[Any], dict[str, Any]] = _read_compiled
     write_config: Callable[[str, dict[str, Any]], Any] = _write_compiled
     read_state: Callable[[], "dict[str, Any] | None"] = read_state

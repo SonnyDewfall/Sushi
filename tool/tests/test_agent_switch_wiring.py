@@ -1,25 +1,30 @@
-"""A switch to a rig that compiles but cannot be wired on this machine is
-refused before anything is touched (the live switch's check, 24 Dec).
+"""A switch by restart to a rig that `up` would refuse is refused before
+anything is touched (the live switch's check, 24 Dec, and #426's review).
 
 Before: the switch's check compiled the next rig (`compile_named_rig`) and
-wired nothing. A rig the patchbay refuses passed it; the switch, deciding a
-restart, took the running rig down, the restart's `up` failed at the wiring
-and the previous rig was brought back: two restarts of silence mid-gig.
-Now `Switching.compile` wires the next rig offline too (`patchbay_for` with
-no graph, as `compile_rig_draft` wires a rig file's edit), and the switch is
-refused with `rig_problem`, the running rig still playing.
+neither wired it nor asked the graph. A rig the patchbay refuses, or one
+whose device is unplugged, passed it; the switch, deciding a restart, took
+the running rig down, the restart's `up` failed at the wiring and the
+previous rig was brought back: two restarts of silence mid-gig. Now a
+switch decided as a restart asks `Switching.check_restart` first:
+`rig.check_rig`, `up`'s own check against the live graph, as a plain
+restart asks it (`restart_plugins_refusal`). Refused with `rig_problem`,
+the running rig still playing. A live switch asks nothing of the wiring:
+it touches none, and a machine file edited since the rig started does not
+hold up a pedal's Next (M1), nor a save as the running rig (M2).
 
-Every way a switch is asked for goes through that one compile: the route,
-a pedal's Next/Back (`StepTo`), a Program Change or a footswitch assigned to
-a rig (`SelectRig`), a revert, a reload (which compiles the file wired
-before it switches as well). Each is covered here against the real compile
-and the real patchbay over a temporary checkout, with `test_agent.RigLive`
-as Sushi and a `FakeRunner` that records any command run: "nothing is
-stopped" is that no command ran, Sushi saw no change, and the state file is
-as it was.
+Every way a switch is asked for goes through `_switch_held`: the route, a
+pedal's Next/Back (`StepTo`), a Program Change or a footswitch assigned to
+a rig (`SelectRig`), a setlist's song, a revert, a reload (which compiles
+the file wired before it switches as well). Each but the setlist's song is
+covered here against the real compile and the real patchbay over a
+temporary checkout, with a graph of the test's own as pw-dump, with
+`test_agent.RigLive` as Sushi and a `FakeRunner` that records any command
+run: "nothing is stopped" is that no command ran, Sushi saw no change, and
+the state file is as it was.
 
-NOT shown: on the rig. The cost of the extra wiring is measured by
-`test_the_wiring_adds_little_to_a_switchs_check`, on this container.
+NOT shown: on the rig. The check's cost is measured by
+`test_the_check_adds_little_to_a_restart_switch`, on this container.
 """
 
 from __future__ import annotations
@@ -33,9 +38,11 @@ import pytest
 pytest.importorskip("aiohttp")
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
-from sushi_rig import midi_listener  # noqa: E402
-from sushi_rig.agent import Agent, Switching, SwitchRefused  # noqa: E402
-from sushi_rig.rig import RigError, compile_named_rig  # noqa: E402
+import json  # noqa: E402
+
+from sushi_rig import agent as agent_module, midi_listener, patchbay  # noqa: E402
+from sushi_rig.agent import Agent, Switching, SwitchRefused, _restart_switch_check  # noqa: E402
+from sushi_rig.rig import RigError, check_rig, compile_named_rig  # noqa: E402
 
 from rig_fixtures import whole_plugins  # noqa: E402
 
@@ -46,6 +53,32 @@ from ui_fake import MACHINE_FILE, RIG_FILE  # noqa: E402
 # no `mono_to_stereo` in MACHINE_FILE. The patchbay's refusal, not the compiler's.
 WIDE = (RIG_FILE.replace("name: electric_board", "name: wide")
         .replace("  input: guitar-in\n  width: mono", "  input: guitar-in\n  width: stereo"))
+# Wires on MACHINE_FILE (keys-in is one port with `mono_to_stereo`), and its
+# board on another role is a restart: refused only when keys-in is unplugged.
+KEYS = (RIG_FILE.replace("name: electric_board", "name: keys")
+        .replace("  input: guitar-in\n  width: mono", "  input: keys-in\n  width: stereo"))
+ALL_PORTS = ["capture_AUX0", "capture_AUX1", "capture_AUX2", "capture_AUX4", "capture_AUX5"]
+
+
+def graph(captures=tuple(ALL_PORTS)):
+    """A pw-dump of the interface MACHINE_FILE names, with `captures` plugged in."""
+    objects = [{"id": 1, "type": "PipeWire:Interface:Node",
+                "info": {"props": {"node.name": "iface", "node.description": "iface"}}}]
+    ports = [(p, "out") for p in captures] + [("playback_FL", "in"), ("playback_FR", "in")]
+    for n, (port, direction) in enumerate(ports, start=2):
+        objects.append({"id": n, "type": "PipeWire:Interface:Port", "info": {"props": {
+            "node.id": 1, "port.name": port, "port.alias": f"iface:{port}", "port.direction": direction}}})
+    return json.dumps(objects)
+
+
+@pytest.fixture(autouse=True)
+def live_graph(monkeypatch):
+    """The real check, against the test's own graph (every port plugged in
+    unless a test unplugs one), rather than conftest's that passes."""
+    seen = {"dump": graph()}
+    monkeypatch.setattr(agent_module, "_restart_switch_check", _restart_switch_check)
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda timeout=None: seen["dump"])
+    return seen
 
 
 @pytest.fixture(autouse=True)
@@ -70,6 +103,7 @@ def root(tmp_path):
     (rigs / "electric_board.yaml").write_text(RIG_FILE)
     (rigs / "vocal_only.yaml").write_text(RIG_FILE.replace("name: electric_board", "name: vocal_only"))
     (rigs / "wide.yaml").write_text(WIDE)
+    (rigs / "keys.yaml").write_text(KEYS)
     (tmp_path / "machines").mkdir()
     (tmp_path / "machines" / "box.yaml").write_text(MACHINE_FILE)
     return tmp_path
@@ -137,11 +171,18 @@ def untouched(world, fake, runner, state, reading):
 
 def test_the_rig_compiles_and_only_its_wiring_refuses_it(root):
     machine = root / "machines" / "box.yaml"
-    compile_named_rig("wide", root, machine)  # the check as it was: passes
+    compile_named_rig("wide", root, machine)  # a switch's compile: passes
     with pytest.raises(RigError, match=r"wide\.yaml cannot be wired on this machine:") as caught:
-        compile_named_rig("wide", root, machine, wired=True)
+        check_rig("wide", root, machine, dump=graph())
     assert "guitar-in" in str(caught.value)
-    compile_named_rig("vocal_only", root, machine, wired=True)  # a rig that wires is not refused
+    check_rig("keys", root, machine, dump=graph())  # a rig that wires is not refused
+
+
+def refused_once(reason):
+    """The stereo problem said once, not again for the hidden tuner track
+    on the same role (#426's review, L1)."""
+    assert reason.count("engine channel(s)") == 1, reason
+    assert "(0, 1)" in reason and "(6, 7)" not in reason
 
 
 def test_a_switch_from_the_page_to_a_rig_that_cannot_be_wired_is_refused_and_nothing_stops(root):
@@ -150,10 +191,71 @@ def test_a_switch_from_the_page_to_a_rig_that_cannot_be_wired_is_refused_and_not
     status, body = call(agent, "POST", "/rig/switch", json={"config_name": "wide"})
     assert status == 409 and body["code"] == "rig_problem", body
     assert "not switched to wide, which would not come up: wide.yaml cannot be wired on this machine" in body["reason"]
+    assert body["reason"].endswith("Nothing was stopped: electric_board plays on"), body["reason"]
+    refused_once(body["reason"])
     untouched(world, fake, runner, state, reading)
-    # A rig that wires still switches: the check refuses only what will not come up.
+
+
+def test_a_restart_switch_to_a_rig_whose_device_is_unplugged_is_refused_and_nothing_stops(root, live_graph):
+    """#426's review, M3: wired offline the rig passes; its keys-in is not
+    in the graph, which `up` would find once the running rig was down."""
+    live_graph["dump"] = graph([p for p in ALL_PORTS if p != "capture_AUX2"])
+    agent, world, fake, runner = make_agent(root)
+    state, reading = copy.deepcopy(world.state), fake.reading()
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "keys"})
+    assert status == 409 and body["code"] == "rig_problem", body
+    assert "not switched to keys, which would not come up" in body["reason"]
+    assert "no live port with alias 'iface:capture_AUX2'" in body["reason"], body["reason"]
+    untouched(world, fake, runner, state, reading)
+    # Plugged in, the same switch goes ahead, by restart.
+    live_graph["dump"] = graph()
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "keys"})
+    assert body.get("code") != "rig_problem" and runner.calls and runner.calls[0][0] == "down", (body, runner.calls)
+
+
+def test_a_check_that_fails_another_way_is_a_refusal_too(root, monkeypatch):
+    """Whatever the check raises refuses the switch, said, the running rig
+    playing: not a 500 with the rig half-switched."""
+    def broken(name, root, machine):
+        raise ValueError("a graph that will not parse")
+
+    monkeypatch.setattr(agent_module, "_restart_switch_check", broken)
+    agent, world, fake, runner = make_agent(root)
+    state, reading = copy.deepcopy(world.state), fake.reading()
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "keys"})
+    assert status == 409 and body["code"] == "rig_problem", body
+    assert "ValueError: a graph that will not parse" in body["reason"]
+    untouched(world, fake, runner, state, reading)
+
+
+def without_vocal_in(root):
+    """The machine file edited by hand since the rig started: a role the
+    running rig is wired with taken out."""
+    path = root / "machines" / "box.yaml"
+    path.write_text(path.read_text().replace('  vocal-in: ["iface:capture_AUX1"]\n', ""))
+    assert "vocal-in" not in path.read_text()
+
+
+def test_a_live_switch_is_not_held_up_by_a_machine_file_edited_since_the_rig_started(root, live_graph):
+    """#426's review, M1: a live switch wires nothing, so the check is not
+    asked of it. Same channels, so live; refused, every pedal Next was."""
+    agent, world, fake, runner = make_agent(root)
+    without_vocal_in(root)
+    live_graph["dump"] = "not a graph: a live switch must not read it"
     status, body = call(agent, "POST", "/rig/switch", json={"config_name": "vocal_only"})
-    assert status == 200 and body["ok"], body
+    assert status == 200 and body["ok"] and body["how"] == "live", body
+    assert runner.calls == []
+
+
+def test_a_save_as_the_running_rig_is_not_held_up_by_a_machine_file_edited_since(root):
+    """#426's review, M2: nothing restarts, so it compiles as it did."""
+    agent, world, fake, runner = make_agent(root)
+    without_vocal_in(root)
+    status, body = call(agent, "POST", "/rig/save", json={"name": "copy_of_board"})
+    assert status == 200 and body.get("recorded") is not False, body
+    assert (root / "config" / "rigs" / "copy_of_board.yaml").exists()
+    assert world.state["config_name"] == "copy_of_board"
+    assert runner.calls == []
 
 
 @pytest.mark.parametrize("action", [
@@ -187,7 +289,7 @@ def test_a_reload_of_a_file_that_cannot_be_wired_is_refused_and_nothing_stops(ro
 
 
 def test_a_revert_to_a_file_that_cannot_be_wired_writes_nothing_and_nothing_stops(root):
-    """A revert's switch compiles through the same seam."""
+    """A revert's switch goes through `_switch_held` too."""
     agent, world, fake, runner = make_agent(root)
     state, reading = copy.deepcopy(world.state), fake.reading()
 
@@ -205,22 +307,26 @@ class _Origin:
     method, path = "POST", "/rigs/wide/revert"
 
 
-def test_the_wiring_adds_little_to_a_switchs_check(root, capsys):
-    """Measured, not asserted tight: the offline wiring is a few
-    milliseconds beside a compile. Printed for the report; held under a
-    bound so a wiring that read the live graph or slept would show."""
+def test_the_check_adds_little_to_a_restart_switch(root, capsys):
+    """Measured, not asserted tight: the check is a second compile and the
+    wiring against a parsed graph. Printed for the report; held under a
+    bound so a check that slept or spawned would show. The pw-dump itself,
+    a subprocess on the rig, is not in it."""
     machine = root / "machines" / "box.yaml"
+    dump = graph()
 
-    def best(wired):
+    def best(run):
         times = []
         for _ in range(30):
             began = time.perf_counter()
-            compile_named_rig("vocal_only", root, machine, wired=wired)
+            run()
             times.append(time.perf_counter() - began)
         return min(times), sorted(times)[len(times) // 2]
 
-    bare, wired = best(False), best(True)
+    bare = best(lambda: compile_named_rig("keys", root, machine))
+    checked = best(lambda: check_rig("keys", root, machine, dump=dump))
     with capsys.disabled():
         print(f"\ncompile alone: best {bare[0] * 1000:.2f} ms, median {bare[1] * 1000:.2f} ms; "
-              f"compiled and wired: best {wired[0] * 1000:.2f} ms, median {wired[1] * 1000:.2f} ms")
-    assert wired[0] - bare[0] < 0.05
+              f"the check (compiled and wired against the graph): best {checked[0] * 1000:.2f} ms, "
+              f"median {checked[1] * 1000:.2f} ms")
+    assert checked[0] - bare[0] < 0.05
