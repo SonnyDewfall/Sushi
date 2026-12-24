@@ -142,7 +142,12 @@ workflows because no single runner has everything:
   do what they say, and that the same Carla with no model passes the sine
   dry. Its jackd runs without realtime scheduling, so each take is played in
   JACK's freewheel mode, where no cycle can be missed, and one with an xrun
-  reported while freewheeling is taken again, up to three times. Elsewhere it needs `SUSHI_RIG_NAM=DIR`, `DIR` as the script was
+  reported while freewheeling is taken again, up to three times.
+  `tests/test_amp_channels_e2e.py` starts two Carlas, an amp per channel
+  (#128), as the rig plans them, in one process group, and checks each has
+  its exact JACK ports and holds its own OSC port, that killing one leaves
+  the other, and that a Carla given another's name and port is caught.
+  Elsewhere each needs `SUSHI_RIG_NAM=DIR`, `DIR` as the script was
   given, and `carla` and `jackd` on `PATH`; without them it skips.
 - The same job runs `nulltest --all --only frozen`, so **a change in the
   code or a plugin that alters the sound fails the build**. `--only frozen`
