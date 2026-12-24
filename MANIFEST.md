@@ -12475,6 +12475,92 @@ checked against `midi_atom_inputs`. The plugin-profile skill says how to
 profile a synth.
 No rig and no profile changed. *(2026-12-24)*
 
+**Synth channels: a MIDI pickup in the machine file, `input: midi` in the
+rig file (#286).** *Before:* a channel played from an audio role and nothing
+else, and the machine file's MIDI devices were controllers, so a pickup had
+nowhere to go. *Now:* a machine file's `type: instrument` entry describes a
+MIDI pickup by its port and mode (`mono`, a MIDI channel per string, the
+six listed in `strings`; or `poly`, one `channel`). A rig's channel with
+`input: midi` and `device:` plays from one, optionally hearing only some of
+its MIDI channels (`midi_channels`, the string split), and its chain starts
+with a synth, with only MIDI effects before it; anything else is refused by
+name. The compiler gives each instrument its own Sushi MIDI input after the
+pedal's and keyboard (`raw_midi: false`) track connections, one per MIDI
+channel heard, and writes which input in `_meta.midi_instruments`. Read from
+Sushi 1.3.0's source, cited in docs/reference/midi.md: a CC is looked up by
+the input it came in on, so the pickup's CC 7 cannot move the FBV's volume
+mapping; a keyboard connection passes notes, bend, aftertouch and the mod
+wheel and never a Program Change, so the pickup's Hardware Mode buttons
+cannot load a synth's own preset (#285's review); and each note keeps its
+MIDI channel into the LV2 plugin. The agent links the pickup to its input,
+as it does the pedal, not the patchbay, which links audio alone; a missing
+pickup is a fault and the rig plays on, and so is one the machine file stops
+describing after `up`, the pedal kept as it was. A take records a synth channel's
+sound with no dry tap. A sound reference's hash takes in `device` and
+`midi_channels`, which Sushi's part of a render reads; no existing hash
+changes. Run offline with Sushi 1.3.0's release AppImage: the
+frozen example rig (`tool/tests/fixtures/synth/`, a guitar, a pad and a
+transposed bass split by string) loads with its connections, and JX10 sounds
+a note on a track with no audio input; Sushi's MIDI routing itself cannot
+run offline and is unheard. The pickup's port is a placeholder until it
+arrives: docs/reference/machine-file.md, "When the pickup arrives", has the
+lines Sonny adds. No machine file, rig or patchbay changed. *(2026-12-24)*
+
+**qpwgraph's node label is checked against the capture, and against
+qpwgraph's source (#62).** *Before:* the one assumption #62 named, that
+qpwgraph labels a node by `node.description`, falling back to the nick and
+then `node.name`, was in the code as an inference from one device's labels.
+The test of it against the real `pw-dump` (`fixtures/pw-dump-rig.json`)
+asked only whether the saved names were among any of a node's names, so it
+would have passed with the nick first. *Now:* a test takes every `node=`
+label in the patchbay qpwgraph's GUI saved (`fixtures/patchbay-handmade.qpwgraph`)
+whose node is in the capture, four of them, and requires each to be that
+node's description, behind the application name for the tuner's ALSA
+stream. Three of the four have a nick or `node.name` that differs, so the
+test tells the three apart; with the nick put first in `_display_name`, it
+fails on `Audient iD14`. The fallback below the description cannot be seen
+in the capture, since no node qpwgraph saved a label for lacks one. It was
+read instead from qpwgraph's source, `qpwgraph_registry_event_global` in
+`src/qpwgraph_pipewire.cpp` on its main branch, read on 24 Dec 2026: the
+description, else the nick, else `node.name`, else the word "node", with
+`<application.name>/` in front when the application name is set and is not
+the label itself. That is the order the code already used. Which qpwgraph
+version Sonny's laptop runs was not checked. *(2026-12-24)*
+
+**What the tool needs of elkpy's insides is in one place, checked against
+the elkpy installed (#214).** *Before:* closing a connection
+(`live.close_controller`) read and wrote elkpy's notification thread, loop,
+`_async`, `tasks` and `_parent` and each sub-controller's `_parent`; the
+print filter (`live.quiet_elkpy`) gave a list of elkpy's modules a `print`
+of their own; and `live._controller` put `Confirmations` in place of
+`command_responses`. elkpy 1.3.0 offers no public way to do any of the
+three. Their tests use fakes built to 1.3.0's shape, so an elkpy that
+changed would have left them green. *Now:* those reads and writes are
+`elkpy_seam`'s alone, and `live` calls it; nothing else in `tool/src`
+touches a private name of elkpy's or its stubs (searched). At run time the
+seam does less, and never raises, on an elkpy it does not fit.
+`tests/test_elkpy_seam.py` reads the installed elkpy, its objects and its
+source: the version must be one the seam was read against (1.3.0); a real
+connection must have every attribute the seam reads, and once closed must
+be freed with the cyclic collector off; the modules that call `print` must
+be exactly the ones given one; and elkpy must use `command_responses` by
+storing, `.get` and `.pop` alone, the three `Confirmations` overrides. With
+the seam made to leave a back-reference and to miss a printing module, the
+tests fail on both. Run against elkpy 1.4.0 (Python 3.12), they fail two
+ways, recorded in the dependencies page: what a move of the pin would have
+to fit first. The rig container (Python 3.12) found a cycle the seam's test
+names and `disarm` does not reach: a cancelled task of elkpy's keeps its
+`CancelledError`, whose traceback holds `close_controller`'s frame, and so
+the controller, while grpc's call holds the task. `close_controller` now
+takes each cancelled task's error off it once they are done; the test
+fails on 3.12 without that and passes with it, with grpcio 1.85.4 and
+1.86.1 alike, and 3.13 never kept it. And an elkpy the seam does not fit is no
+longer quiet: the first connection of a process says, once, on stderr, an
+elkpy not in the versions it was read against and what of it is missing,
+and /health carries it (`agent.elkpy`), since a close the seam cannot finish
+leaves a connection's descriptors behind. Like every elkpy test they skip without elkpy, and CI's 3.14
+leg and the rig container fail on such a skip. *(2026-12-24)*
+
 **No test of frozen data can sit in the non-blocking job unseen, whatever
 it is called.** *Before:* the check that no frozen case was left to the
 rig set-up's job (`test_ci_split.py`, the review of #399) asked only whether
