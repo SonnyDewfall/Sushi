@@ -805,6 +805,7 @@ def play_closes(name):
 
 
 @pytest.mark.parametrize("rig", ["harder", "plain"])
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_outside_the_panel_moves_as_it_opens_switches_and_closes(browser, rig):
     """REAL-RIG.md section 3 round the panel: `assert_holds`, strict
     defaults, on what the panel never covers, through the panel open on the
@@ -847,6 +848,7 @@ def test_nothing_outside_the_panel_moves_as_it_opens_switches_and_closes(browser
         page.close()
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_the_panels_head_and_whats_outside_hold_while_it_is_used(browser):
     """With the panel open on the harder stand-in's hall: its box, name,
     light and Close, and everything outside it, hold through another

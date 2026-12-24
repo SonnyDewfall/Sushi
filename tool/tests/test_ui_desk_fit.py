@@ -255,6 +255,7 @@ def rig_down_and_up(s):
     return {"the rig down": (enter, leave)}
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_with_six_channels_through_play_and_edit_a_message_and_the_rig_down_and_up(browser):
     """Six channels, seven narrowed tabs. Play and Edit (Edit's first press,
     and both) and a message coming: every tab and the desk's parts where

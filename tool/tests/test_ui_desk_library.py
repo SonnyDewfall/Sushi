@@ -1358,6 +1358,7 @@ SONG_PARTS = {f"name {i}": f'#desk-panel .desk-lib-song[data-index="{i}"] .desk-
 SONG_PARTS.update({f"tag {i}": f'#desk-panel .desk-lib-song[data-index="{i}"] .desk-lib-tag' for i in (0, 1, 2)})
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_through_play_an_armed_key_and_a_song_playing(browser):
     """REAL-RIG.md section 3 in the library: its tabs, openers and keys,
     where they were and the size they were, through Play, Switch armed and

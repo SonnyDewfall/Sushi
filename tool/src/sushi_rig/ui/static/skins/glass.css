@@ -1,0 +1,276 @@
+/* The Glass skin (the UI plan's pull request 17): the desk as the mock-up
+   "Glass on the sea" (Option 3) drew it, laid over Rack. skin.js links it
+   after rack.css where a browser chose it, for a laptop's width only (its
+   link's media, the complement of rig.js's `deskPhoneQuery`): a phone, or a
+   window as narrow, is Rack stacked whatever was chosen (the owner: "a
+   phone always gets Option 1, stacked").
+
+   Laid over, not instead: Rack stays linked, and what this sheet does not
+   paint is Rack's, so a part added to the desk later is drawn, in Rack's
+   paint, until Glass gives it its own. Its rules are under the same
+   selectors as Rack's and style.css's, and each repaints a surface in its
+   states: its ground, its shading, the colour of its edge, of the words
+   on it and of its focus ring. Never where anything is or how big: no width, height,
+   margin, padding, border width, position, display, font or transform
+   (tests/test_ui_tokens.py holds the properties to that list), so the
+   desk's layout tests hold the same in both skins. Its type is the page's
+   own: the mock-up's faces (Michroma, Share Tech Mono) would have to be
+   bundled, and are not.
+
+   Its palette, in :root, is its own names only, beside Rack's, never
+   Rack's renamed: as in Rack, a rule here names a colour, never writes one.
+
+   The sea is a photograph, bundled (sea/sea.jpg; sea/SOURCE.txt says
+   whose it is, its licence and how it was made), so the rig needs no
+   internet, and asked for only where Glass is chosen on a laptop's width.
+   The mock-up's own photo could not be traced to a licence and is not
+   used; this one is the nearest found that can be bundled, lighter than
+   the mock-up's, so a dark wash is laid over it. Until it has come, and
+   if it never does, the sea is its deep colour, `--sea`. */
+
+:root {
+  /* The sea: its deep colour, under the photo and while it loads, and the
+     wash over the photo, darker at the foot, where the rack and the mix
+     are, than at the horizon. */
+  --sea: #04263F;
+  --sea-wash-top: rgba(2, 21, 38, .5);
+  --sea-wash-foot: rgba(2, 21, 38, .75);
+  /* A plate: glass, its rim and the light along its edges. */
+  --glass-rim: rgba(255, 255, 255, .6);
+  --glass-sheen-top: rgba(255, 255, 255, .3);
+  --glass-sheen-mid: rgba(255, 255, 255, .07);
+  --glass-sheen-low: rgba(255, 255, 255, .01);
+  --glass-sheen-end: rgba(255, 255, 255, .13);
+  --glass-tint: rgba(4, 40, 60, .14);
+  --glass-light: rgba(255, 255, 255, .9);
+  --glass-light-side: rgba(255, 255, 255, .4);
+  --glass-light-foot: rgba(255, 255, 255, .28);
+  --glass-light-far: rgba(255, 255, 255, .18);
+  --glass-drop: rgba(0, 10, 25, .5);
+  /* The panel and the pedal's pop-up, over the rack: glass nearly opaque,
+     so what is under them does not show through their words. */
+  --glass-deep: rgba(4, 38, 63, .94);
+  /* A lens: a well set into the glass, its words lit. Red where a lamp or
+     the line is bad; the accent's where a song is playing. A field, a
+     picker and a menu's ground are lenses solid, since a menu drawn by the
+     browser takes its ground from the field. */
+  --lens: rgba(2, 21, 38, .4);
+  --lens-bad: rgba(58, 0, 12, .55);
+  --lens-sun: rgba(58, 42, 0, .55);
+  --lens-solid: #062238;
+  --lens-text: #DFF8FF;
+  /* A lens's words where nothing is lit: a lamp that is off. */
+  --lens-text-dim: #7FA3B5;
+  --lens-glow: rgba(95, 224, 255, .7);
+  /* A gel key: pale, its ink dark, a rim and a drop under it. */
+  --gel-top: rgba(255, 255, 255, .92);
+  --gel-upper: rgba(213, 225, 236, .8);
+  --gel-lower: rgba(175, 192, 208, .76);
+  --gel-foot: rgba(232, 240, 247, .86);
+  --gel-ink: #06304F;
+  --gel-rim: #2B4A66;
+  --gel-drop: #1D3A55;
+  --gel-shadow: rgba(0, 30, 70, .45);
+  --gel-shine: rgba(255, 255, 255, .95);
+  /* A gel lit, in four colours, each with its ink and its shades: lime for
+     going and on (Start, a lamp, a light), coral for what stops or is
+     armed (Stop, Mute, Record, a second press), sun for what is lit or
+     chosen (the accent's), aqua for what is open or shown (a tab, More). */
+  --lime-top: #E4FFB0;
+  --lime: #9BEA2C;
+  --lime-low: #6CC400;
+  --lime-foot: #B4F24A;
+  --lime-ink: #1F3A00;
+  --lime-deep: #3F7A00;
+  --coral-top: #FFD0D8;
+  --coral-soft: #FF7B8E;
+  --coral: #FF4D6D;
+  --coral-foot: #FF94A4;
+  --coral-ink: #3A000C;
+  --coral-deep: #8A0A2A;
+  --sun-top: #FFF6C2;
+  --sun: #FFD23F;
+  --sun-low: #F5B400;
+  --sun-foot: #FFE680;
+  --sun-ink: #3A2A00;
+  --aqua-top: #E0FBFF;
+  --aqua: #5FE0FF;
+  --aqua-low: #1FB6F0;
+  --aqua-foot: #8FEBFF;
+  --aqua-ink: #04304F;
+  /* A lamp that is dark: a glass bead, unlit. */
+  --orb-off-light: rgba(200, 220, 235, .9);
+  --orb-off-mid: rgba(58, 80, 104, .75);
+  --orb-off-deep: rgba(27, 44, 64, .8);
+  /* A dial's knob, ringed in aqua. */
+  --knob-mid: #D5E1EC;
+  --knob-low: #8FA3B8;
+  --knob-deep: #6F859B;
+  --knob-ring: rgba(95, 224, 255, .55);
+  /* The focus ring: three bands, white, orchid and near-black, from the
+     control outward, where the page's amber was lost in a lit key's sun
+     and a ring of orchid alone in a coral key's glow. At every point round
+     a focused control, one band or another, as drawn, is 3:1 or more
+     against what it covers there (3.41 at the worst, on Play lit, Edit's
+     neighbour), and the orchid between is 3:1 or more against the white
+     and the near-black (tests/test_ui_skins.py, measured band by band on
+     the page as drawn). A focused key is raised above its neighbours by
+     style.css, so a key 4 px away does not cover the outer band. */
+  --orchid: #B82BD9;
+  --orchid-ink: #12051A;
+}
+
+html {
+  background: linear-gradient(180deg, var(--sea-wash-top) 0%, var(--sea-wash-foot) 100%),
+    url("sea/sea.jpg") center 70% / cover no-repeat, var(--sea);
+  background-attachment: fixed;
+}
+body { background: transparent; }
+
+.desk-plate {
+  border-color: var(--glass-rim);
+  background: linear-gradient(125deg, var(--glass-sheen-top) 0%, var(--glass-sheen-mid) 26%, var(--glass-sheen-low) 58%,
+    var(--glass-sheen-end) 100%), var(--glass-tint);
+  backdrop-filter: blur(2.5px) saturate(1.25) brightness(1.08);
+  box-shadow: inset 0 1px 0 var(--glass-light), inset 1px 0 0 var(--glass-light-side), inset 0 -1px 0 var(--glass-light-foot),
+    inset -1px 0 0 var(--glass-light-far), 0 16px 32px var(--glass-drop);
+}
+.desk-legend { color: var(--lens-text); }
+.desk-well {
+  border-color: var(--glass-light-side); background: var(--lens); backdrop-filter: blur(7px);
+  box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); color: var(--lens-text); text-shadow: 0 0 8px var(--lens-glow);
+}
+.desk-socket { border-color: var(--glass-light-side); background: var(--lens); box-shadow: inset 0 3px 8px var(--shadow-deep); }
+.desk-key, .desk-tab, .desk-unit-key, .desk-panel .switch, .desk-light, .desk-panel-tab {
+  border-color: var(--gel-rim); color: var(--gel-ink); text-shadow: 0 1px 0 var(--gel-shine);
+  background: linear-gradient(180deg, var(--gel-top) 0%, var(--gel-upper) 48%, var(--gel-lower) 52%, var(--gel-foot) 100%);
+  box-shadow: var(--glass-ring, 0 0 transparent), inset 0 1px 0 var(--white), 0 3px 0 var(--gel-drop), 0 7px 12px var(--gel-shadow);
+}
+.desk-key:active:not(:disabled):not([aria-disabled="true"]), .desk-unit-key:active:not([aria-disabled="true"]),
+.desk-panel .switch:active:not(:disabled), .desk-light:active:not(:disabled) {
+  box-shadow: var(--glass-ring, 0 0 transparent), inset 0 1px 0 var(--white), 0 0 0 var(--gel-drop), 0 2px 5px var(--gel-shadow);
+}
+.desk-key.lit {
+  border-color: var(--sun-ink); color: var(--sun-ink); text-shadow: none;
+  background: linear-gradient(180deg, var(--sun-top) 0%, var(--sun) 48%, var(--sun-low) 52%, var(--sun-foot) 100%);
+  box-shadow: var(--glass-ring, 0 0 transparent), inset 0 1px 0 var(--white), 0 3px 0 var(--sun-ink), 0 0 18px var(--sun);
+}
+.desk-power.go {
+  border-color: var(--lime-ink); color: var(--lime-ink); text-shadow: none;
+  background: linear-gradient(180deg, var(--lime-top) 0%, var(--lime) 48%, var(--lime-low) 52%, var(--lime-foot) 100%);
+  box-shadow: var(--glass-ring, 0 0 transparent), inset 0 1px 0 var(--white), 0 3px 0 var(--lime-ink), 0 0 18px var(--lime);
+}
+.desk-power.armed, .desk-mute.lit, .desk-undo.armed, .desk-rec.lit, .desk-chan-key.armed, .desk-amp-key.armed,
+.desk-lib-key.armed {
+  border-color: var(--coral-ink); color: var(--coral-ink); text-shadow: none;
+  background: linear-gradient(180deg, var(--coral-top) 0%, var(--coral-soft) 48%, var(--coral) 52%, var(--coral-foot) 100%);
+  box-shadow: var(--glass-ring, 0 0 transparent), inset 0 1px 0 var(--white), 0 3px 0 var(--coral-ink), 0 0 18px var(--coral);
+}
+.desk-lamp { border-color: var(--glass-light-side); background: var(--lens); }
+.desk-lamp-label { color: var(--lens-text-dim); }
+.desk-lamp[data-state="ok"] .desk-lamp-label { color: var(--lens-text); }
+.desk-led { border-color: var(--aqua-ink);
+  background: radial-gradient(circle at 34% 28%, var(--orb-off-light) 0%, var(--orb-off-mid) 55%, var(--orb-off-deep) 100%); }
+.desk-lamp[data-state="ok"] .desk-led, .desk-vis-on[aria-checked="true"] .desk-led, .desk-light.on .desk-light-led,
+.desk-pedal-row.lit .desk-pedal-heard {
+  background: radial-gradient(circle at 34% 28%, var(--white) 0%, var(--lime) 42%, var(--lime-deep) 100%);
+  box-shadow: 0 0 12px var(--lime);
+}
+.desk-lamp[data-state="bad"] { border-color: var(--coral); background: var(--lens-bad); }
+.desk-lamp[data-state="bad"] .desk-lamp-label { color: var(--coral-top); }
+.desk-lamp[data-state="bad"] .desk-led {
+  background: radial-gradient(circle at 34% 28%, var(--white) 0%, var(--coral) 42%, var(--coral-deep) 100%);
+  box-shadow: 0 0 16px var(--coral);
+}
+.desk-edit.armed { border-color: var(--sun-ink); color: var(--sun-ink); text-shadow: none;
+  background: linear-gradient(180deg, var(--sun-top) 0%, var(--sun-foot) 100%); }
+.desk-msg[data-tone="bad"] { background: var(--lens-bad); }
+.desk-song-well[data-playing="true"] { background: var(--lens-sun); box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep), 0 0 12px var(--sun); }
+.desk-tab[aria-selected="true"], .desk-panel-tab[aria-selected="true"], .desk-more.open, .desk-amp-more.open,
+.desk-strip-more.open, .desk-rack-add.open, .desk-lib-key.open {
+  border-color: var(--aqua-ink); color: var(--aqua-ink); text-shadow: none;
+  background: linear-gradient(180deg, var(--aqua-top) 0%, var(--aqua) 48%, var(--aqua-low) 52%, var(--aqua-foot) 100%);
+  box-shadow: var(--glass-ring, 0 0 transparent), inset 0 1px 0 var(--white), 0 3px 0 var(--aqua-ink), 0 0 14px var(--aqua);
+}
+.desk-unit, .desk-pinned {
+  border-color: var(--glass-rim);
+  background: linear-gradient(180deg, var(--glass-sheen-top) 0%, var(--glass-sheen-low) 58%, var(--glass-sheen-end) 100%), var(--glass-tint);
+  box-shadow: inset 0 1px 0 var(--glass-light), 0 2px 6px var(--glass-drop);
+}
+.desk-unit.desk-blank { background: var(--lens); }
+.desk-dial-face {
+  border-color: var(--gel-rim);
+  background: radial-gradient(circle at 34% 28%, var(--white) 0%, var(--knob-mid) 38%, var(--knob-low) 78%, var(--knob-deep) 100%);
+  box-shadow: 0 0 0 3px var(--knob-ring), 0 4px 8px var(--gel-shadow);
+}
+.desk-dial-pointer { background: var(--gel-ink); }
+.desk-pedal { color: var(--knob-deep); }
+.desk-pedal.lit { color: var(--aqua-low); }
+.desk-pedal.lit .desk-key-icon { filter: drop-shadow(0 0 4px var(--aqua)); }
+.desk-pedal-pop, .desk-panel {
+  border-color: var(--glass-rim); background: var(--glass-deep); backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 var(--glass-light), 0 16px 32px var(--glass-drop);
+}
+.desk-panel .switch[aria-pressed="true"] {
+  border-color: var(--aqua-ink);
+  background: linear-gradient(180deg, var(--aqua-top) 0%, var(--aqua) 48%, var(--aqua-low) 52%, var(--aqua-foot) 100%);
+}
+.desk-panel .switch[aria-pressed="true"] .value { color: var(--aqua-ink); }
+.desk-panel .switch .label { color: var(--gel-rim); }
+.desk-panel .selector select { background: var(--lens-solid); box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); }
+.desk-light-led { background: radial-gradient(circle at 34% 28%, var(--orb-off-light) 0%, var(--orb-off-mid) 55%, var(--orb-off-deep) 100%); }
+.desk-light-shown, .desk-light-shown:active { background: var(--lens); box-shadow: inset 0 3px 8px var(--shadow-deep); }
+.desk-fader-cuffs.cuffed { background: var(--lens); }
+.desk-fader-track { background: var(--lens); box-shadow: inset 0 2px 4px var(--shadow-deep); }
+.desk-fader-fill { background: var(--aqua); }
+.desk-fader-cap {
+  border-color: var(--gel-rim);
+  background: linear-gradient(180deg, var(--gel-top) 0%, var(--gel-upper) 48%, var(--gel-lower) 52%, var(--gel-foot) 100%);
+  box-shadow: inset 0 1px 0 var(--white), 0 3px 0 var(--gel-drop);
+}
+.desk-amp-bar { background: var(--lens-solid); box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); }
+.desk-amp-bar option { background: var(--lens-solid); }
+.desk-lib-select, .desk-lib-field { background: var(--lens-solid); box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); }
+.desk-newrig input, .desk-newrig select { background: var(--lens-solid); }
+.desk-pedal-row { background: var(--lens); }
+.desk-msg-row { background: var(--lens); }
+.desk-msg-row.bad { background: var(--lens-bad); }
+.desk-vis-pick, .desk-vis-idle { background: var(--lens-solid); box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); }
+
+/* The focus ring, wherever style.css draws it in the accent: three bands
+   of shadow, 6 px, outside the control (`--orchid`), its outline made
+   transparent (still drawn where a system's forced colours drop shadows).
+   Shadows, so nothing moves. A control's own shadow is its rule's, above,
+   and the focus never writes `box-shadow`: it sets `--glass-ring`, which
+   each focusable control's shadow names first (so the ring lies over its
+   glow), and its own shadows follow. A focusable control whose shadow is
+   not one of Glass's is given one here that is only the ring, and its
+   states' shadows, Rack's or style.css's, are repeated with the ring first
+   (tests/test_ui_skins.py checks each control drawn, focused, is the ring
+   and then its shadows as they were). */
+.knob .dial, .tab, .add, .pedal-badge, .desk-dial, .desk-handle, .desk-fader, .desk-hit {
+  box-shadow: var(--glass-ring, 0 0 transparent);
+}
+.tab[aria-selected="true"] { box-shadow: var(--glass-ring, 0 0 transparent), inset 0 2px 0 var(--accent); }
+.pedal-badge.lit { box-shadow: var(--glass-ring, 0 0 transparent), 0 0 0 2px var(--accent), 0 0 10px var(--accent); }
+.desk-handle.failed { box-shadow: var(--glass-ring, 0 0 transparent), inset 0 0 0 1px var(--refused); }
+.desk-key.desk-lib-key.lifted, .desk-key.desk-lib-key.lifted:active:not(:disabled):not([aria-disabled="true"]) {
+  box-shadow: var(--glass-ring, 0 0 transparent), 0 10px 24px var(--shadow-deep), inset 0 1px 0 var(--edge);
+}
+.knob .dial:focus-visible, .tab:focus-visible, .add:focus-visible, .pedal-badge:focus-visible, .desk-key:focus-visible,
+button.desk-well:focus-visible, .desk-tab:focus-visible, .desk-dial:focus-visible, .desk-unit-key:focus-visible,
+.desk-handle:focus-visible, .desk-panel .switch:focus-visible, .desk-panel .selector select:focus-visible,
+.desk-light:focus-visible, .desk-fader:focus-visible, .desk-amp-bar:focus-visible, .desk-panel-tab:focus-visible,
+.desk-lib-select:focus-visible, .desk-lib-field:focus-visible, .desk-hit:focus-visible, .desk-vis-pick:focus-visible,
+.desk-vis-idle:focus-visible {
+  outline-color: transparent;
+  --glass-ring: 0 0 0 2px var(--white), 0 0 0 4px var(--orchid), 0 0 0 6px var(--orchid-ink);
+}
+/* Where style.css draws the ring inside the control, the frame around it
+   cutting what passes its edges, the bands are inside too, the near-black
+   at the edge. */
+.tab:focus-visible, .desk-handle:focus-visible, .desk-mix .desk-key:focus-visible {
+  --glass-ring: inset 0 0 0 2px var(--orchid-ink), inset 0 0 0 4px var(--orchid), inset 0 0 0 6px var(--white);
+}
+/* A value field's focus is its border, as style.css draws it. */
+.value-field:focus, .desk-strip-db.value-field:focus { border-color: var(--orchid); }

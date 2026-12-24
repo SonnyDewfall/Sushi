@@ -11370,6 +11370,163 @@ holds a push's read back for as long as it hangs (`settlePush` waits
 while any write is in flight), so the page shows another device's changes
 only at the 5 s read meanwhile. **Not run** on the rig. *(2026-12-11)*
 
+**Skins: Rack in its own sheet (the UI plan's pull request 16).** *Changed.*
+A skin is a stylesheet chosen per browser, loaded after `style.css`. Rack,
+the default and the only one, is `skins/rack.css`, and the boundary is
+drawn so: the skin holds the palette, every colour either sheet uses (the
+colour names moved whole from `style.css`'s `:root`, with `color-scheme`),
+and the desk's paint, each surface's ground and shading in every state
+(139 declarations of `background`, `box-shadow` and `filter`
+from the desk's rules, under the same selectors and in the same order, so
+the cascade is as it was), and the page's ground. `style.css` keeps the
+layout, the type, the scale, the borders, radii, text colours and opacity,
+painted through the skin's names, and every comment on what a rule is for.
+The rules for the screens before the desk keep their paint in `style.css`,
+through the same names. The choice is `sushi-rig.skin` in the browser's
+storage, read by `skin.js` (a plain script, not a module, since a module
+runs only once the page is parsed; so not `rig.js`) before the body is
+drawn, said on `<html>` as `data-skin`; one the page does not know, or
+storage that refuses, is Rack. No picker: the second skin brings its own,
+with the swap of the link and a test of its first paint. Packaged:
+`ui/static/skins/*.css` added to the package data. No visible change:
+over ten states of the desk at seven sizes (1280x800, 1440x900, 320x568,
+360x780, 390x844, 430x932, 844x390), every element's computed style before
+and after, 52,597 elements and 29.4 million values, none differed; of 70
+screenshots (the rig's uptime, the load and the times masked), 60 were the
+same bytes and 10 differed by at most 5 in 255 on a channel, where two runs
+of the unchanged page differ in 13, by up to 23. Tests: the link after
+`style.css` and the choice before the page's scripts; both files served;
+the desk drawn in Rack by default and when chosen, and for a choice it does
+not know or storage that throws (each failing with skin.js's check, its
+`try` or the link taken out); the colour checks over both sheets, and
+`style.css`'s `:root` writing no colour. The layout tests are unchanged.
+From the review: the package-data test matched with `fnmatch`, whose `*`
+crosses a `/`, so `ui/static/*.css` took `skins/rack.css` there and not in
+setuptools (a wheel built without the skins line had no palette, and the
+test passed); it matches with `glob` now, and fails with that line
+dropped. **Not run** on the rig. *(2026-12-11)*
+
+**Skins: Glass on the sea (the UI plan's pull request 17).** *Added.* The
+second skin, the mock-up "Glass on the sea": glass plates, gel keys, lit
+lenses and glass-bead lamps over a photo of the sea. Chosen in Help under
+Visualiser (**Skin**: Rack or Glass, a key each, the one in use lit,
+`R.deskSkinChoice`), kept in the browser (`sushi-rig.skin`). Offered on a
+laptop's width only: the desk stacked (932 px and under) has no Skin and is
+always Rack, whatever was chosen. `skins/glass.css` is laid over Rack, not
+instead of it: Rack stays linked and paints what Glass does not, so a part
+added later is drawn in Rack's paint until Glass gives it its own. Its link's
+media is the complement of `R.deskPhoneQuery`, and `skin.js` writes it with
+`document.write`, since only a link the parser makes holds the first paint
+until the sheet is in (a link added as a node, or its media changed, did
+not, in Chromium 159). Glass sets only paint (`background`, `box-shadow`,
+`filter`, `backdrop-filter`, `border-color`, `color`, `text-shadow`), never a
+size or a place, and names its colours in its own `:root`, never Rack's again
+(`test_ui_tokens.py` holds both, and the colour checks now cover both
+skins). The layout follows Rack's, not the mock-up's hand-placed one, so the
+desk's 32 layout tests on the laptop run once in each skin (`[rack]` and
+`[glass]`, the `desk_skin` fixture in `conftest.py`, which fails a Glass run
+that never asked for Glass's sheet and a Rack run that did). Its type is the
+page's own; the mock-up's faces are not bundled. **The sea**:
+`skins/sea/sea.jpg`, "close up photo of water" by Angelo Pantazis, under the
+Unsplash License, made 1920x1080 (97 KB), with `SOURCE.txt` giving its page,
+original, licence, how it was made and its checksum. It is asked for only
+where Glass is drawn. The mock-up's own photo (1280x800, no metadata) could
+not be traced to a source or licence, so it is not used; this is the nearest
+found that can be bundled, lighter than the mock-up's, under a dark wash.
+Packaged: `ui/static/skins/sea/*`. Tests: Glass drawn where chosen at 1280,
+1440 and 933 px and Rack at 390, 932 and 900 px, and a window narrowed and
+widened across 932/933; the first paint held for Glass's sheet on a laptop
+and not on a phone; skin.js's list and width the same as rig.js's; Help's
+Skin (its keys, the choice kept across a reload, Rack again unlinking Glass,
+none stacked) and nothing moving as it changes; the sea's checksum and where
+it is fetched; paint only, and Glass's names its own. Each fails without
+what it holds. Two tests changed: the unknown skins Rack falls back to are
+now `sea` and `Glass`, since `glass` is known; and the package's file list
+names Glass and the sea. **Not run** on the rig, and not seen at playing
+distance. *(2026-12-17)*
+
+**Skins: Glass polished (review of the UI plan's pull request 17).**
+*Fixed.* Three things the review of Glass found. A lamp that was off said
+its name as brightly as one that was on: its word is now a dimmer blue
+(`--lens-text-dim`) and only an ok lamp's is the lens's light; a bad
+lamp's stays coral. The focus ring, the page's amber, was lost on a key
+lit in the sun: Glass now rings in orchid (`--orchid`) on every selector
+`style.css` rings in the accent, by an outline or a border (a value
+field's), and `outline-color` joins the paint Glass may set. Orchid is
+3:1 against the named colours (3.1 to 3.3 against the sun, lime, aqua and
+the sea; 1.49 against coral, which it is not held to), and distinct by
+hue on the glass, not 3:1: measured pixel by pixel against what is drawn
+under it, the ring is 1.05 to 1.6 on most keys, wells, dials and faders,
+lying in a glow or on the glass. A two-tone ring was tried: a white band
+beside it, drawn as a box shadow, keeps a key's own shadows only if each
+of the 71 box-shadow rules of Rack's and Glass's sheets is written again
+for focus, and even then reached 2.94 on a lit Play key and 2.77 on a lit
+Power key, whose glow is as light; replacing the shadows on focus drops
+the key's glow and drop. So the ring stays one tone. The `desk_skin` fixture checked that a Glass run asked for
+Glass's sheet, not that the sheet was applied: it now reads each page as
+it loads and fails a Glass run at a laptop's width whose page has no sea
+(Glass's gradient on `<html>`), and a run in Rack, or stacked, whose page
+has one. The photo and the Master slider's colour are unchanged. `desk_skin` asks for `browser` itself, so a test that uses it is a
+browser test as collected. Tests: an off lamp's word dimmer than an ok
+one's in both skins, and Glass's the two named colours; orchid's
+contrast against the named colours; every accent ring in `style.css`, an
+outline's, a border's or a box shadow's, rung in orchid in Glass (and
+what counts as one); a lit Play key's ring orchid in Glass and amber in
+Rack, and a strip's level's border; a `desk_skin` test that never names
+`browser` has it among its fixtures; and the paint list. Each fails without
+its part: the fixture, with Glass's link given a media that is never met
+(the sheet asked for, not applied), errors the Glass runs of a layout test
+the old one passed. **Not run** on the rig, and not seen at playing
+distance. *(2026-12-19)*
+
+**Skins: Glass's focus ring in three bands.** *Changed.* Glass's focus
+ring was an outline in orchid, which a lit key's glow and the glass lost:
+measured on the desk as drawn, pixel by pixel against what lies under it,
+it was 1.0 on Play lit, Start lit, Mute lit in coral, a plain key and a
+dial, 1.13 on a lens and 1.69 on a key in the mix. It is now three bands of 2 px,
+white, orchid and near-black (`--orchid-ink`, new) from the control
+outward, drawn as shadows (the outline made transparent), so nothing
+moves: at every point round each of those seven, one band or another, as
+drawn, is 3:1 or more against what it covers there, measured band by band
+(3.41 at the worst, Play lit beside Edit; 4.1 or more on the rest), and
+the orchid is 3:1 or more against the white and the near-black beside it.
+A focused desk key, well, tab, dial, unit key or light is raised above its
+neighbours in `style.css` (`z-index: 1`, nothing moved): Edit, 4 px from
+Play, covered Play's outer band (2.7 without it). Each control keeps its
+own shadows under the ring: the focus sets one name, `--glass-ring`, and
+each focusable control's shadow in Glass names it first, a no-op until
+focused; the few focusable controls whose shadow was Rack's or
+`style.css`'s (a failed ear, a lifted key, the old board's selected tab
+and lit badge) have it repeated in Glass, ring first, the same paint
+otherwise. Where `style.css` draws the ring inside a control (a key
+in the mix, a unit's ear), the bands are inside, the near-black at the
+edge. A value field's focus stays its orchid border. `test_ui_tokens.py`'s
+paint list lets Glass set one name in a rule, `--glass-ring`, declared in
+no sheet's `:root`, and every use of it in any sheet paint. Tests: the
+bands against the named colours (coral now among them) and each other;
+the measured ring on the seven controls (fails on the orchid outline, on
+an outer band of mid-grey, and without the raise);
+every control the desk draws, in its panel at each tab and on each unit,
+in Play, with Mute lit and the rig down, focused: its shadow the bands and
+then its own as they were, its outline transparent, no other shadow and no
+box changed; each accent outline in `style.css` banded in Glass; a lit
+Play key's ring in Glass and in Rack. Each fails on the orchid outline.
+A knob's dial, the amp's picker and the old board's controls are not drawn
+in those states, and are held by their rules alone. Below 3:1 at some
+point, or with points where no band shows, measured over all 50 controls
+the desk draws and not fixed: Next, Back and Record held and a pedal's
+faded keys (about 1.13); the Visualiser key, faded (no band's own pixel);
+a unit's lights (1.07–1.1), round remove keys (1.12–1.16), dials
+(1.16–1.17, the ring cut top and bottom by the unit's frame) and ears,
+`.desk-handle-left` (1.0, points missing); the rack's "board" tab (2.71,
+points missing); `.desk-hit` (2.2, clipped). On screen most of these
+bands are visible; they fall short where a frame cuts or covers the ring,
+or the control is faded. `a.desk-key.desk-help-link` is static inside
+`li.desk-help-item`, so the raise does nothing there and its ring is not
+raised. **Not run**
+on the rig, not seen at playing distance, and not seen in forced colours.
+*(2026-12-22)*
+
 **When the amp dies, the guitar plays dry, and the amp comes back alone (rig
 review of 4 Dec, B1).** *Before:* the review killed Carla and the guitar went
 silent within half a second, with the rest of the rig healthy and nothing

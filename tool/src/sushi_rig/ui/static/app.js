@@ -7498,8 +7498,9 @@ function deskLibraryBody() {
   // line), last, so nothing above it moves for it: a row a key high, each
   // address a link, or a word where there is none (`R.deskPhone`).
   hp.phone = h("div", { class: "desk-lib-row desk-phone-row", role: "group", "aria-label": "Phone" });
+  hp.skin = deskSkinParts();
   hp.el = h("div", { class: "desk-lib-tab", "data-tab": "help" }, section("User guide", "guide", hp.list), hp.vis.el,
-    section("Phone", "phone", hp.phone));
+    hp.skin.el, section("Phone", "phone", hp.phone));
 
   lib.el = h("div", { class: "desk-lib", hidden: true }, r.el, s.el, g.el, t.el, d.el, m.el, hp.el);
   return lib;
@@ -7562,7 +7563,7 @@ function deskLibraryDraw(regions, tab, track) {
   else if (tab === "plugins") deskPluginsDraw(lib, views, track);
   else if (tab === "takes") deskTakesDraw(lib, views);
   else if (tab === "pedals") deskPedalsDraw(lib, views);
-  else if (tab === "help") { deskVisualiserDraw(lib.help.vis); deskPhoneDraw(lib.help.phone); }
+  else if (tab === "help") { deskVisualiserDraw(lib.help.vis); deskSkinDraw(lib.help.skin); deskPhoneDraw(lib.help.phone); }
   // Messages is drawn once the line's own are gathered (`deskMessagesDraw`,
   // at `renderDesk`'s end); Help's guide is built once and does not change.
   const shown = lib[tab].el;
@@ -7694,6 +7695,34 @@ function deskVisualiserDraw(v) {
   }
   deskText(v.note, d.note.text || "—");
   v.note.title = d.note.title || "What the visualiser last said: why it will not start, or what it heard.";
+}
+
+// The skin in Help (the plan's pull request 17; `R.deskSkinChoice`): Rack
+// and Glass, a key each, the one in use checked, under the Visualiser.
+// skin.js keeps the choice and links Glass (`window.sushiSkin`); a press
+// changes the paint and nothing's place or size. None while the desk is
+// stacked, which is always Rack, and none where skin.js did not run.
+function deskSkinParts() {
+  const s = {};
+  const choose = (skin) => {
+    if (window.sushiSkin) window.sushiSkin.choose(skin);
+    render();
+  };
+  s.keys = R.DESK_SKINS.map(([skin, label]) => deskKey("desk-skin-key", label,
+    { role: "radio", "aria-checked": "false", name: "desk-skin", "data-skin": skin, onclick: () => choose(skin) }));
+  s.el = h("section", { class: "desk-lib-section desk-lib-skin", "aria-label": "Skin" }, h("h3", {}, "Skin"),
+    h("div", { class: "desk-lib-row desk-skin-row", role: "radiogroup", "aria-label": "Skin" }, ...s.keys));
+  return s;
+}
+function deskSkinDraw(s) {
+  const choice = window.sushiSkin ? R.deskSkinChoice(window.sushiSkin.chosen(), deskIsStacked()) : null;
+  s.el.hidden = !choice;
+  if (!choice) return;
+  choice.forEach((c, i) => {
+    s.keys[i].setAttribute("aria-checked", String(c.checked));
+    s.keys[i].classList.toggle("lit", c.checked);
+    s.keys[i].title = c.title;
+  });
 }
 
 const deskLibSays = (el, text, title = "") => {

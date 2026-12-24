@@ -890,6 +890,7 @@ def watched(states, p, seen):
 
 
 @pytest.mark.parametrize("rig", ["harder", "plain"])
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_on_the_rack_in_any_state(browser, rig):
     """REAL-RIG.md section 3 on the rack: a plugin off (from elsewhere, and by
     its own light), a long name added, Edit's first press and Edit, More

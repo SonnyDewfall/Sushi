@@ -1024,6 +1024,7 @@ def pedal_states(s):
 
 
 @pytest.mark.parametrize("size", [(1280, 800), (390, 844), (360, 800)], ids=["1280", "390", "360"])
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_through_the_pedal_messages(browser, size):
     with Served(save=True, pedals=True, rig_file=RIG_FILE + VOLUME_MAP) as s:
         phone = size[0] <= 932
