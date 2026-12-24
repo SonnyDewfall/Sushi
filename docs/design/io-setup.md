@@ -18,6 +18,7 @@ The renders:
 | `io-optional-mic.png` | the optional USB mic added on in 4 and open: its source, its amp, its group |
 | `io-input-dropdown.png` | a channel's input dropdown held open: the named inputs by device, the rest disabled until named |
 | `io-shared-amp.png` | the same rig switched to one shared amp: both channels on iD14 input 1 through it |
+| `io-shared-amp-input2.png` | the shared amp moved to iD14 input 2 with its input dropdown: those channels through it, iD14 input 1's now dry |
 | `io-edit-amped-channel.png` | iD14 input 1's amped channel open |
 | `io-refused-inputs.png` | four channels added: nine inputs, refused, with why |
 | `io-refused-outputs.png` | a fourth group added: ten outputs, refused, with why |
@@ -97,9 +98,10 @@ The tuner's row is fixed and read-only: it always hears iD14 input 1 (the
 offers the optional USB mic, dashed, as a row to add.
 
 Under the inputs, the **Amps** dropdown, One shared amp or An amp per
-channel, switches the rig's amp form (`io-shared-amp.png`). Shared: one
-model dropdown, and each channel on iD14 input 1 shows "shared NAM" unless
-set to No amp. Per channel: each channel's panel has its own amp and
+channel, switches the rig's amp form (`io-shared-amp.png`). Shared: an
+**input** dropdown, the role the shared amp sits on (iD14 input 1 unless
+changed; `io-shared-amp-input2.png`), and a model dropdown; each channel on
+that input shows "shared NAM" unless set to No amp. Per channel: each channel's panel has its own amp and
 model dropdowns, and with more than one NAM the line under the switch
 and the message line warn that each is a process of its own and its CPU is
 not yet measured on the rig.
@@ -323,12 +325,16 @@ master:
     pop-up offers **No amp**, and beside it **The shared amp** in a shared
     rig or **Its own amp** (with the model picker over `amp/models/`) in a
     per-channel rig;
-  - shared: the switch's model picker edits the rig-level `amp:`; a channel
-    on the guitar role plays through it unless set to No amp. The field
-    that opts a channel out of the shared amp is **per #128** (being
-    chosen); the mock-up calls it `noShared`. A channel on another role is
-    dry, and its "The shared amp" is greyed with the reason, since ADR-0003
-    puts the shared amp on the guitar role only;
+  - shared: the switch's model and input dropdowns edit the rig-level
+    `amp:`. Its input is the optional `input:` that #128 adds to the
+    rig-level `amp:`, the role the shared amp sits on, `guitar-in` when
+    absent; Sonny decided on 24 Dec that a channel on iD14 input 2 can use
+    the shared amp. A channel on that role plays through it unless set to
+    No amp. The field that opts a channel out of the shared amp is **per
+    #128** (being chosen); the mock-up calls it `noShared`. A channel on
+    another role is dry, and its "The shared amp" is greyed with the
+    reason, "the shared amp is on <role>": whether one shared amp can take
+    two inputs at once is still open with Sonny;
   - per channel: No amp is a channel without `amp:`, as ADR-0003 has it;
   - shared to per channel: each channel playing through the shared amp gets
     an `amp:` of the shared model, the rig-level `amp:` goes, and every
@@ -462,7 +468,9 @@ rig is written through the existing channel routes.
   Sushi's inputs and outputs with the tracks on it, the tracks with their
   inputs, outputs and source role, `counts` and `limits` (8, 8, 32); and,
   given a rig, `options`: its `groups` (and None), the `amp_forms`, the
-  `amp_form` it uses, and the `amps` a channel may choose in it. The
+  `amp_form` it uses, the `amps` a channel may choose in it, `amp_input`
+  (the role the shared amp sits on), and `channel_amps`, each channel's
+  amp options by name, "shared" disabled with its reason off that role. The
   32 tracks are the one check of its own: the compiler does not count
   tracks, since no rig it takes today comes near. Writes nothing.
 - `POST /machine {"roles"?, "controllers"?, "hash"}`: the save. A role's

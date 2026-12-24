@@ -175,6 +175,10 @@ def machine_options(roles: dict[str, Any], controllers: dict[str, Any]) -> dict[
     }
 
 
+# The role the shared amp sits on when the rig's `amp:` names none (#128).
+SHARED_AMP_INPUT = "guitar-in"
+
+
 def rig_options(rig_raw: Any) -> dict[str, Any]:
     """The option lists a rig's dropdowns need: `groups`, its recording
     groups and None (#400: `recording.groups`, none without `recording:`);
@@ -182,13 +186,33 @@ def rig_options(rig_raw: Any) -> dict[str, Any]:
     uses ("shared" for a rig-level `amp:`, "channel" for a channel's, None
     for neither); `amps`, what a channel may choose in that form: "none"
     always (Sonny, 24 Dec: any channel can have no amp), with "shared" or
-    "own". How a channel opts out of the shared amp is #128's to name."""
+    "own". How a channel opts out of the shared amp is #128's to name.
+
+    The shared amp sits on one role: `amp_input`, the rig-level `amp:`'s
+    `input:` (#128), guitar-in without one. `channel_amps` gives each
+    channel its choices, by name: "The shared amp" is offered to a channel
+    on that role and disabled, with the reason, for any other, since
+    whether one shared amp can take two inputs is still open."""
     raw = rig_raw if isinstance(rig_raw, dict) else {}
     recording = raw.get("recording")
     groups = recording.get("groups") if isinstance(recording, dict) else None
     channels = [c for c in raw.get("channels") or [] if isinstance(c, dict)]
     form = "shared" if raw.get("amp") is not None else "channel" if any(c.get("amp") for c in channels) else None
+    amp = raw.get("amp")
+    on = amp.get("input") if isinstance(amp, dict) and isinstance(amp.get("input"), str) else SHARED_AMP_INPUT
+
+    def choices(channel: dict[str, Any]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = [{"value": "none", "disabled": False, "reason": None}]
+        if form == "shared":
+            off = channel.get("input") != on
+            out.append({"value": "shared", "disabled": off, "reason": f"the shared amp is on {on}" if off else None})
+        elif form == "channel":
+            out.append({"value": "own", "disabled": False, "reason": None})
+        return out
+
     return {
+        "amp_input": on if form == "shared" else None,
+        "channel_amps": {c["name"]: choices(c) for c in channels if isinstance(c.get("name"), str)},
         "groups": [*(g for g in groups or [] if isinstance(g, str)), None],
         "amp_forms": ["shared", "channel"],
         "amp_form": form,
