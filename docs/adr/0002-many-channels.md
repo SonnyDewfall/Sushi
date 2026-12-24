@@ -98,28 +98,32 @@ Sonny's decisions, 24 Dec:
 
 ## What is measured, and what is still a hypothesis
 
+"Measured" here means by the probe below, on Sushi 1.3.0 (the release's
+AppImage) on a dummy JACK server in a Linux container, on 24 Dec: twelve
+runs of twenty adds and mutes, under four busy loops. Not yet in CI's own
+image, which is what counts for merging, and not on the laptop.
+
 | Fact | Where it stands |
 |---|---|
 | Eight outputs, fixed in Sushi's build | Read from source (`base_audio_frontend.h:27`); the compiler's limit is tested |
-| Sushi 1.3.0 can create a track, plugins, a send, and connect inputs, outputs and keyboard MIDI while it plays | Read from source. The probe below does all of it on JACK |
-| A live-added track is one 64-frame chunk late in the master | Read from source (`return_plugin.cpp:58-60`). The probe asserts exactly 64 |
-| The channels already playing are untouched by an add | Hypothesis. The probe asserts every frame of a playing channel's stem against its input, and no xrun |
-| Muting the send removes a channel with no click | The ramp is read from source (`send_plugin.cpp`, 10 ms, linear). The probe asserts no step over 0.35 of the gain in 2 ms, in and out |
-| Clean twenty times running | The probe adds and mutes twenty channels, plain and JX10 alternately |
+| Sushi 1.3.0 can create a track, an LV2 plugin, a send, and connect inputs, outputs and keyboard MIDI while it plays | Measured: every call answered and read back, 8 to 61 ms each. The keyboard connection carried no MIDI (no sequencer in a container) |
+| A live-added track is one 64-frame chunk (1.3 ms) late in the master | Measured: exactly 64 frames, every add, plain and JX10. Its own stem is not late |
+| The channels already playing are untouched by an add | Measured: the playing channel's stem equal to its input at every frame of every run |
+| Muting the send removes a channel with no click | Measured: the send's gain never stepped more than 0.29 in 2 ms, in or out (a 10 ms ramp is about 0.2, a cut 0.5 or more); nothing of it in the master afterwards |
+| Clean twenty times running | Measured: 240 adds and mutes in all, every one clean |
+| **The order of an add matters** | Measured, and new: a send bypassed before it has a destination leaves its ramp half-way, and once pointed plays about 9 ms of its source into the master, at -11 to -14 dBFS, before it is un-bypassed. Clean when the send is pointed at the master first, then bypassed, the ramp left to run out, and the source connected last |
 | `delete_track` while the sound plays | Measured offline: stuck 3 in 300 with processors removed first (#190). Never done here |
 | Clean on the laptop, under PipeWire, with realtime scheduling and the iD14 | Not tried; for Sonny to run on his rig |
 | Whether 1.3 ms is heard | Not tried; for Sonny's ear on the rig |
 | The CPU of many channels on the laptop | Not measured |
 
 **The probe** is `tool/tests/test_live_add_sushi.py` (#400), a `slow` test
-in CI's rig container: Sushi 1.3.0 on a dummy jackd, with ALSA's sequencer
+for CI's rig container: Sushi 1.3.0 on a dummy jackd, with ALSA's sequencer
 stood in for, so the keyboard connection carries no MIDI and the synth's
 note is sent over gRPC. It runs in JACK's freewheel mode, held to the
 clock, so it shows what a graph change does to the audio, not whether a
-machine keeps time while one is made: that is the laptop's to show. Its analysis is tested on simulated recordings. At
-the time of writing it has **not yet run against Sushi**: Sushi runs only
-in CI's image. Its numbers will be in CI's log, and this table is to be
-updated from them.
+machine keeps time while one is made: that is the laptop's to show. Its
+analysis is also tested on simulated recordings.
 
 ## Consequences
 
@@ -130,7 +134,9 @@ updated from them.
   - `emit` allocating stems by it;
   - the take planner and `take check` accepting channels without a stem;
   - the desk's live-mode switch;
-  - live add for synth channels, once the probe passes;
+  - live add for synth channels, in the probe's order (send pointed,
+    bypassed and its ramp run out before the source is connected), once the
+    probe passes in CI;
   - the mute-then-drop remove;
   - the set-up screen, #408.
 - A take of a rig with more than three channels has stems for at most

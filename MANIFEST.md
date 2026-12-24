@@ -12553,9 +12553,11 @@ three recording groups, A, B and C, that each rig names and fills;
 channels named by input and amp. The input layout, the tuner and the amps
 are referred to ADR-0003, and the set-up screen to #408. A new table says
 which of the ADR's facts are measured and which are still read from
-source: none of the live-add facts is measured yet. The live-add probe
-(`tests/test_live_add_sushi.py`, not merged here) asserts them in CI and
-has not yet run against Sushi. In `docs/design/channels.md`, the person in
+source. The live-add facts are measured by the live-add probe
+(`tests/test_live_add_sushi.py`, not merged here), run on Sushi 1.3.0 in a
+container on 24 Dec but not yet in CI's image: clean, one chunk late, and
+clean only in the right order (a send pointed, bypassed and its ramp run
+out before its source is connected), which the ADR now says. In `docs/design/channels.md`, the person in
 the diagrams is now the user, the live-mode diagram is the desk's switch,
 and the page points to the ADR as the later word. Every diagram was
 rendered again with mermaid-cli and parses. *(2026-12-24)*
