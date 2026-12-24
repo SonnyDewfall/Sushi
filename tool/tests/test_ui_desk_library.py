@@ -1192,6 +1192,7 @@ def test_create_pressed_straight_after_undo_waits_for_its_answer_and_is_never_re
         expect(p.locator("#desk-panel .desk-lib-song .desk-lib-name")).to_have_text(["Opener", "clean", "electric-delay"])
         down.click()
         until(lambda: songs_of(s) == ["clean", "electric_board", "electric-delay"])
+        settled(p)
         assert [x[0] for x in sent] == ["setlists/friday/songs"], sent
         expect(line(p)).not_to_have_text(re.compile("Changed elsewhere"))
         expect(create).not_to_have_attribute("aria-disabled", "true")
