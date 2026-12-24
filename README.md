@@ -117,6 +117,8 @@ indexed in [docs/design](docs/design/README.md).
 
 ## What changed, and when
 
-[MANIFEST.md](MANIFEST.md) is the dated record: what was done, what was found
-on the rig, and what was decided. The backlog is in
+[changes/](changes/README.md) is the dated record, a file per change: what
+was done, what was found on the rig, and what was decided (`sushi-rig
+changes` prints it newest first). Before 2026-12-24 it is
+[MANIFEST.md](MANIFEST.md), kept as it stood then. The backlog is in
 [GitHub Issues](https://github.com/SonnyDewfall/Sushi/issues).
