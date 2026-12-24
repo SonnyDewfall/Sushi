@@ -3992,6 +3992,9 @@ function deskFrame() {
   const body = h("div", { class: "desk-body" },
     h("div", { class: "desk-left" }, ...deskLeftPlates(regions)),
     deskRackPlate(regions), deskMixPlate(regions));
+  // The set-up screens (#408), over the body while open.
+  regions.setup = setupBuild();
+  body.append(regions.setup.el);
   // Stacked from the first, so the laptop's width is never laid out on a phone.
   const frame = h("div", { class: `desk-screen${deskIsStacked() ? " desk-stacked" : ""}` }, top, line, body);
   regions.frame = frame;
@@ -7346,9 +7349,12 @@ function deskLibraryBody() {
   r.points = h("div", { class: "desk-lib-list", role: "list", "aria-label": "Saves" });
   r.revertBox = h("div", { class: "desk-lib-part desk-lib-revert", id: "desk-rig-revert", role: "group", "aria-label": "Revert",
     hidden: true }, r.points);
+  // Set up… (#408): the set-up screens, over the desk's body.
+  r.setup = key("r:setup", "desk-lib-wide desk-rig-setup");
+  r.setup.setAttribute("aria-controls", "desk-setup");
   r.el = h("div", { class: "desk-lib-tab", "data-tab": "rigs" },
     section("Rigs", "rigs", h("div", { class: "desk-rig-keys", role: "group", "aria-label": "Rig actions" },
-      r.newRig, r.openSaveAs, r.openRevert), r.form, r.saveBox, r.revertBox, r.list));
+      r.newRig, r.openSaveAs, r.openRevert), r.setup, r.form, r.saveBox, r.revertBox, r.list));
 
   const s = lib.setlists = {};
   s.pick = h("div", { class: "desk-lib-pick" });
@@ -7692,6 +7698,7 @@ function deskRigsDraw(lib, views) {
   }
 
   views.set("r:saveas", { view: file.saveAs, run: () => deskSaveAs() });
+  views.set("r:setup", { view: R.deskSetupOpener(state.setup.open), run: () => (state.setup.open ? setupClose() : setupOpen()) });
   if (document.activeElement !== r.name && r.name.value !== dl.saveAs) r.name.value = dl.saveAs;
 
   deskSavesRead(false);
@@ -8551,6 +8558,503 @@ function renderDesk(regions, model = null, unsaved = null) {
   deskHitsDraw(regions);
 }
 
+// ---------------------------------------------------------------- the set-up screens (#408)
+// Over the desk's body, opened from the Rigs tab's Set up… key: a rig's
+// inputs, tracks and outputs, and this machine's devices
+// (docs/design/io-setup.md; the mock-up is tool/spikes/io-setup/). Each
+// edits a draft, the rig file as data and an edit of the machine file;
+// every change is sent to POST /layout/check, and what it answers is what
+// the screen shows: what was refused (in the compiler's words), which of
+// Sushi's inputs, tracks and outputs each part takes, and the dropdowns'
+// options. Save writes the machine file (POST /machine, with the hash it
+// was read at) and the rig (POST /rigs/{name}/layout, the rig files' own
+// write), only on its press. Nothing else here writes. Decisions are
+// rig.js's (`R.setup*`).
+
+const setupBlank = () => ({
+  open: false, view: "io", rig: null, raw: null, draft: null, running: false, machine: null,
+  edit: { roles: {}, controllers: {} }, devices: null, models: [], check: null, layout: null, checkSeq: 0,
+  checking: false, said: null, saving: false, channel: null, device: null, form: null, group: "", reading: false,
+  showAll: false,
+});
+state.setup = setupBlank();
+
+function setupBuild() {
+  const s = {};
+  s.el = h("section", { class: "desk-setup", id: "desk-setup", role: "region", "aria-label": "Set up", hidden: true });
+  return s;
+}
+
+// Open on `rig` (else the rig up, else the first rig listed), reading it,
+// the machine file, the devices and the models afresh.
+async function setupOpen(rig = null) {
+  const run = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  const up = run.running ? run.config_name || null : null;
+  const listed = state.rigs && state.rigs.ok ? state.rigs.body.rigs || [] : [];
+  const name = rig || (up && listed.includes(up) ? up : null) || listed[0] || up;
+  state.setup = { ...setupBlank(), open: true, rig: name, reading: true, view: state.setup.view };
+  render();
+  await setupRead();
+}
+
+function setupClose() {
+  state.setup = { ...setupBlank(), view: state.setup.view };
+  render();
+}
+
+async function setupRead() {
+  const S = state.setup;
+  S.reading = true;
+  const [layout, machine, devices, models] = await Promise.all([
+    S.rig ? request("GET", `/rigs/${encodeURIComponent(S.rig)}/layout`) : Promise.resolve(null),
+    request("GET", "/machine"), request("GET", "/devices"), request("GET", "/amp/models")]);
+  if (state.setup !== S) return;
+  S.reading = false;
+  S.said = null;
+  if (layout && layout.ok) {
+    S.raw = layout.body.raw;
+    S.draft = JSON.parse(JSON.stringify(S.raw));
+    S.running = !!layout.body.running;
+  } else if (layout) S.said = { refused: true, lines: [`${S.rig} could not be read: ${layout.reason}`] };
+  if (machine.ok) S.machine = machine.body;
+  else S.said = { refused: true, lines: [`The machine file could not be read: ${machine.reason}`] };
+  S.devices = devices.ok ? devices.body : null;
+  S.models = models.ok ? models.body.models || [] : [];
+  S.edit = { roles: {}, controllers: {} };
+  S.form = null;
+  render();
+  await setupCheck();
+}
+
+// The draft and the edit, checked: the answer kept if it is the newest.
+async function setupCheck() {
+  const S = state.setup;
+  if (!S.open || !S.machine) return;
+  const seq = (S.checkSeq += 1);
+  S.checking = true;
+  render();
+  const body = {};
+  const machine = R.setupMachineBody(S.edit);
+  if (machine) body.machine = machine;
+  if (S.draft) { body.rig = S.draft; body.name = S.rig; }
+  const answer = await request("POST", "/layout/check", body);
+  if (state.setup !== S || seq !== S.checkSeq) return;
+  S.checking = false;
+  if (answer.ok || (answer.body && Array.isArray(answer.body.refused))) {
+    S.check = answer.body;
+    if (answer.body.layout) S.layout = answer.body.layout;
+  } else {
+    S.check = { ok: false, refused: [`The check was not answered: ${answer.reason}`], layout: null, options: S.check ? S.check.options : null };
+  }
+  render();
+}
+
+// A change to the draft (`draft`, a new one) or the machine edit (`edit`), then a check.
+function setupChange({ draft = undefined, edit = undefined } = {}) {
+  const S = state.setup;
+  if (draft !== undefined) S.draft = draft;
+  if (edit !== undefined) S.edit = edit;
+  S.said = null;
+  render();
+  setupCheck();
+}
+
+function setupRevert() {
+  const S = state.setup;
+  setupChange({ draft: S.raw ? JSON.parse(JSON.stringify(S.raw)) : null, edit: { roles: {}, controllers: {} } });
+  S.form = null;
+  S.channel = null;
+}
+
+// Save: the machine file first (a rig may name a role the edit adds), then
+// the rig. A refusal stops there and is said, nothing after it written.
+async function setupSave() {
+  const S = state.setup;
+  const key = R.setupSaveKey(setupKeyArgs(S));
+  if (key.held) { deskRefuse(key.held); return; }
+  if (key.disabled) return;
+  S.saving = true;
+  render();
+  const lines = [];
+  const machine = R.setupMachineBody(S.edit);
+  if (machine) {
+    const answer = await request("POST", "/machine", { ...machine, hash: S.machine.hash });
+    if (!answer.ok) {
+      S.saving = false;
+      S.said = { refused: true, stale: answer.code === "stale", lines: [`Not saved: ${answer.reason}`] };
+      render();
+      return;
+    }
+    lines.push(answer.body.changed ? `Saved ${answer.body.machine}.` : "The machine file was already so.");
+    if (answer.body.note) lines.push(`${answer.body.note}.`);
+  }
+  if (S.draft && R.setupDirty(S.raw, S.draft)) {
+    const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/layout`, { layout: R.setupLayoutBody(S.draft) });
+    if (!answer.ok) {
+      S.saving = false;
+      S.said = { refused: true, lines: [...lines, `${S.rig} not saved: ${answer.reason}`] };
+      render();
+      if (machine) await setupRead();
+      return;
+    }
+    lines.push(answer.body.how_reload === "restart"
+      ? `Saved ${S.rig}. It plays as it was until it is reloaded, and the reload restarts it.`
+      : answer.body.how_reload === "live" ? `Saved ${S.rig}. It plays as it was until it is reloaded, live.`
+        : `Saved ${S.rig}. It plays as saved the next time it starts.`);
+  }
+  S.saving = false;
+  await setupRead();
+  if (state.setup === S) { S.said = { refused: false, lines }; render(); }
+  inBackground("rigs", () => refreshRigs(true));
+}
+
+function setupKeyArgs(S) {
+  const dirty = (S.draft && R.setupDirty(S.raw, S.draft)) || !!R.setupMachineBody(S.edit);
+  return { locked: state.locked, dirty, checking: S.checking, check: S.check, saving: S.saving };
+}
+
+// The roles and controllers as the draft has them.
+function setupNames(S) {
+  const m = S.machine || {};
+  return { roles: R.setupRoles(m.roles, S.edit), controllers: R.setupControllers(m.controllers, S.edit) };
+}
+
+// A native select: `options` `[{value, label, disabled?, title?}]`, or
+// `groups` `[{label, options}]`; `id`, kept through a redraw so the focus stays.
+function setupSelect(id, label, { options = null, groups = null, value = null, onchange, disabled = false, title = null } = {}) {
+  const opt = (o) => h("option", { value: o.value === null ? "" : o.value, selected: o.value === value && !o.disabled,
+    disabled: !!o.disabled, title: o.title || null }, o.label);
+  const children = groups ? groups.map((g) => h("optgroup", { label: g.label }, g.options.map(opt))) : (options || []).map(opt);
+  return h("select", { class: "desk-lib-select", "data-setup": id, "aria-label": label, disabled, title,
+    onchange: (event) => onchange(event.target.value) }, children);
+}
+
+function setupDraw(s) {
+  const S = state.setup;
+  s.el.hidden = !S.open;
+  if (!S.open) { s.drawn = null; return; }
+  const key = JSON.stringify([S.view, S.rig, S.draft, S.edit, S.check, S.layout, S.checking, S.said, S.saving, S.channel,
+    S.device, S.form, S.reading, S.showAll, state.locked, S.machine && S.machine.hash, !!S.devices, S.models.length,
+    state.rigs && state.rigs.ok ? state.rigs.body.rigs : null]);
+  if (s.drawn === key) return;
+  s.drawn = key;
+  const focused = document.activeElement && s.el.contains(document.activeElement)
+    ? document.activeElement.getAttribute("data-setup") : null;
+  s.el.replaceChildren(setupHead(S), setupSaid(S), setupIo(S), setupDevicesScreen(S));
+  if (focused) {
+    const again = s.el.querySelector(`[data-setup="${CSS.escape(focused)}"]`);
+    if (again) again.focus({ preventScroll: true });
+  }
+}
+
+function setupHead(S) {
+  const views = R.SETUP_VIEWS.map((v) => deskKey(`setup-view${S.view === v.id ? " lit" : ""}`, v.label, {
+    "data-setup": `view:${v.id}`, "aria-pressed": String(S.view === v.id), onclick: () => { S.view = v.id; render(); } }));
+  const rigs = state.rigs && state.rigs.ok ? state.rigs.body.rigs || [] : [S.rig];
+  const rigPick = setupSelect("rig", "Rig", { options: rigs.map((r) => ({ value: r, label: r })), value: S.rig,
+    onchange: (v) => setupOpen(v) });
+  const fits = R.setupFits(S.check && S.check.layout ? S.check.layout : null);
+  const fitWells = ["inputs", "tracks", "outputs"].map((id) => {
+    const f = fits ? fits.find((x) => x.id === id) : null;
+    return h("span", { class: `desk-well setup-fit${f && f.over ? " over" : ""}`, "data-fit": id },
+      h("b", {}, `${f ? f.n : "—"} / ${f ? f.of : { inputs: 8, tracks: 32, outputs: 8 }[id]}`), id);
+  });
+  const k = R.setupSaveKey(setupKeyArgs(S));
+  const save = deskKey("setup-save", k.label, { "data-setup": "save", title: k.title, disabled: k.disabled && !k.held,
+    onclick: () => setupSave() });
+  deskHold(save, k.held);
+  const dirty = setupKeyArgs(S).dirty;
+  const revert = deskKey("setup-revert", "Revert", { "data-setup": "revert", disabled: !dirty || S.saving,
+    title: "Put back what was read: nothing is written.", onclick: () => setupRevert() });
+  const close = deskKey("setup-close", "Close", { "data-setup": "close", title: "Close the set-up screens.",
+    onclick: () => setupClose() });
+  // Live mode (Sonny, 24 Dec: a switch on the desk) is #400's and Lane 7's
+  // back end: its place is kept here, and nothing is built in it yet.
+  const live = h("span", { class: "desk-socket setup-live-slot", "data-slot": "live-mode", title: "Live mode: its switch comes with #400's back end." });
+  return h("div", { class: "setup-head" },
+    deskPlate("setup-views", "Set up", h("div", { class: "desk-row", role: "group", "aria-label": "Screens" }, views)),
+    deskPlate("setup-rig-plate", "Rig", h("div", { class: "desk-row" }, rigPick)),
+    deskPlate("setup-fits", "Fits Sushi", h("div", { class: "desk-row" }, fitWells)),
+    deskPlate("setup-live", "Live", h("div", { class: "desk-row" }, live)),
+    deskPlate("setup-file", "Files", h("div", { class: "desk-row" }, save, revert, close)));
+}
+
+function setupSaid(S) {
+  const k = setupKeyArgs(S);
+  let lines, refused = false;
+  if (S.reading) lines = ["Reading…"];
+  else if (S.said) { lines = S.said.lines; refused = S.said.refused; }
+  else if (S.check && S.check.ok === false && (S.check.refused || []).length) { lines = S.check.refused.map((r) => `Refused: ${r}`); refused = true; }
+  else {
+    const words = R.setupSaveWords(S.check, { rig: S.rig, rigDirty: !!(S.draft && R.setupDirty(S.raw, S.draft)),
+      machineDirty: !!R.setupMachineBody(S.edit), running: S.running });
+    lines = [words ? words.words : k.dirty ? "" : "Nothing changed. Each change is checked as it is made, and written only on Save."];
+  }
+  const keys = S.said && S.said.stale
+    ? [deskKey("setup-reread", "Read again", { "data-setup": "reread", title: "Read the machine file as it is now; what you changed here is let go.",
+      onclick: () => setupRead() })] : [];
+  return h("div", { class: `setup-said${refused ? " refused" : ""}`, role: "status", "data-setup-said": refused ? "refused" : "ok" },
+    lines.map((l) => h("p", {}, l)), keys);
+}
+
+// ---- Inputs, tracks and outputs
+
+function setupIo(S) {
+  const el = h("div", { class: "setup-screen setup-io", hidden: S.view !== "io" });
+  if (!S.draft) return el;
+  const { roles } = setupNames(S);
+  const layout = S.check && S.check.layout ? S.check.layout : S.layout;
+  const stale = !(S.check && S.check.layout);
+  const label = (key) => (key === "midi" ? "MIDI (a synth channel)" : roles[key] ? R.setupLabel(roles[key], key) : key || "—");
+  const channels = (S.draft.channels || []).filter((c) => c && typeof c === "object");
+  const byName = new Map(channels.map((c) => [c.name, c]));
+  const form = R.setupAmpForm(S.draft, S.form);
+
+  // Sushi's inputs: eight rows, each with the tracks on it and where it comes from.
+  const inputRows = (layout ? layout.inputs : Array.from({ length: 8 }, (_, n) => ({ n, tracks: [] }))).map((row) => {
+    const names = row.tracks;
+    const channel = names.map((n) => byName.get(n)).find(Boolean);
+    const tuner = names.includes("tuner");
+    const source = layout ? (layout.tracks.find((t) => names.includes(t.name)) || {}).source : null;
+    if (!names.length) {
+      return h("button", { type: "button", class: "desk-well setup-row free", "data-setup": `in:${row.n}`, "data-input": row.n,
+        title: "A channel added here, on the first named input; pick its input after.",
+        onclick: () => setupAddChannel(S, roles) },
+      h("span", { class: "setup-n" }, `in ${row.n}`), h("span", { class: "setup-cell" }, "free"), h("span", { class: "setup-cell" }, "+ a channel here"));
+    }
+    const words = [h("span", { class: "setup-n" }, `in ${row.n}`),
+      h("span", { class: "setup-cell" }, names.join(", "),
+        tuner ? h("small", {}, "the tuner, fixed: before any amp") : channel ? h("small", {}, setupAmpWords(S, channel, form)) : null),
+      h("span", { class: "setup-cell" }, label(source), h("small", {}, tuner ? "always iD14 input 1" : ""))];
+    if (tuner || !channel) return h("div", { class: "desk-well setup-row", "data-input": row.n, "data-fixed": tuner ? "tuner" : null }, words);
+    return h("button", { type: "button", class: `desk-well setup-row${S.channel === channel.name ? " open" : ""}`, "data-setup": `in:${row.n}`,
+      "data-input": row.n, onclick: () => { S.channel = channel.name; render(); } }, words);
+  });
+  const inputs = deskPlate("setup-inputs", "Sushi's inputs",
+    h("div", { class: `setup-rows${stale ? " setup-stale" : ""}` }, inputRows), setupAmpFoot(S, roles, form));
+
+  // The tracks: each channel (and the tuner and the master), or one channel's settings.
+  const middle = S.channel && byName.has(S.channel) ? setupChannelPanel(S, byName.get(S.channel), roles, form)
+    : h("div", { class: "setup-rows" }, channels.map((c) => {
+      const track = layout ? layout.tracks.find((t) => t.name === c.name) : null;
+      return h("button", { type: "button", class: "desk-well setup-row", "data-setup": `track:${c.name}`, "data-track": c.name,
+        onclick: () => { S.channel = c.name; render(); } },
+      h("span", { class: "setup-n" }, track && track.inputs.length ? `in ${track.inputs.join(",")}` : c.input === "midi" ? "MIDI" : "—"),
+      h("span", { class: "setup-cell" }, c.name, h("small", {}, label(c.input))),
+      h("span", { class: "setup-cell" }, setupAmpWords(S, c, form),
+        h("small", {}, c.group ? `records in ${c.group}` : track && track.outputs.length ? `stem: out ${track.outputs.join(",")}` : "no stem of its own")));
+    }));
+  const tracks = deskPlate("setup-tracks", "Sushi's tracks", middle,
+    h("div", { class: "setup-channel-keys" },
+      deskKey("setup-add", "+ Channel", { "data-setup": "add-channel", onclick: () => setupAddChannel(S, roles) })));
+
+  // Sushi's outputs: eight rows, then the master's output and the groups.
+  const outputRows = (layout ? layout.outputs : Array.from({ length: 8 }, (_, n) => ({ n, tracks: [] }))).map((row) =>
+    h("div", { class: `desk-well setup-row${row.tracks.length ? "" : " unused"}`, "data-output": row.n },
+      h("span", { class: "setup-n" }, `out ${row.n}`), h("span", { class: "setup-cell" }, row.tracks.join(", ") || "free"),
+      h("span", { class: "setup-cell" }, row.tracks.includes("master") ? label((S.draft.master || {}).output) : row.tracks.length ? "a stem in each take" : "")));
+  const groups = S.draft.recording && Array.isArray(S.draft.recording.groups) ? S.draft.recording.groups : null;
+  const outFoot = h("div", { class: "setup-foot" },
+    h("div", { class: "setup-line" }, h("label", {}, "Master goes to"),
+      setupSelect("master", "The master goes to", { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "to"),
+        value: (S.draft.master || {}).output, onchange: (v) => setupChange({ draft: R.setupWithMaster(S.draft, v) }) })),
+    h("div", { class: "setup-line" }, h("label", {}, groups ? `Groups: ${groups.join(", ") || "none yet"}` : "Each channel its own stem"),
+      h("input", { class: "desk-lib-field", type: "text", "data-setup": "group-name", "aria-label": "A new recording group's name",
+        placeholder: "new group", value: S.group, oninput: (e) => { S.group = e.target.value; } }),
+      deskKey("setup-add-group", "+ Group", { "data-setup": "add-group", onclick: () => {
+        const name = S.group.trim();
+        if (!name) return;
+        S.group = "";
+        setupChange({ draft: R.setupWithGroup(S.draft, name) });
+      } })));
+  const outputs = deskPlate("setup-outputs", "Sushi's outputs", h("div", { class: `setup-rows${stale ? " setup-stale" : ""}` }, outputRows), outFoot);
+  el.append(inputs, tracks, outputs);
+  return el;
+}
+
+function setupAmpWords(S, channel, form) {
+  if (channel.input === "midi") return "a synth channel";
+  const amp = R.setupChannelAmp(S.draft, channel, S.form);
+  if (amp === "shared") return `the shared amp: ${setupModelName(S.draft.amp.model)}`;
+  if (amp === "own") return `its own amp: ${setupModelName(channel.amp.model)}`;
+  return form === "none" ? "no amp" : "no amp (dry)";
+}
+
+function setupModelName(model) {
+  return String(model || "?").split("/").pop().replace(/\.nam$/, "");
+}
+
+// The amp models as a dropdown's options, by the path a rig file names; one
+// the file names that is not in amp/models/ is kept, said missing.
+function setupModelOptions(S, current) {
+  const list = S.models.map((m) => ({ value: `${R.SETUP_MODELS_DIR}${m.model}`, label: m.name, disabled: m.usable === false,
+    title: m.usable === false ? m.why : null }));
+  if (current && !list.some((o) => o.value === current)) list.unshift({ value: current, label: `${setupModelName(current)} (not in amp/models)` });
+  return list;
+}
+
+function setupFirstModel(S) {
+  const m = S.models.find((x) => x.usable !== false);
+  return m ? `${R.SETUP_MODELS_DIR}${m.model}` : null;
+}
+
+// Under the inputs: the Amps dropdown, and for one shared amp the input it
+// sits on and its model; for an amp per channel, how many NAMs and the CPU.
+function setupAmpFoot(S, roles, form) {
+  const forms = ["none", ...((S.check && S.check.options && S.check.options.amp_forms) || ["shared", "channel"])];
+  const lines = [h("div", { class: "setup-line" }, h("label", {}, "Amps"),
+    setupSelect("amp-form", "Amps", { options: forms.map((f) => ({ value: f, label: R.SETUP_FORM_WORDS[f] })), value: form,
+      onchange: (v) => {
+        S.form = v === "channel" ? "channel" : null;
+        setupChange({ draft: R.setupWithForm(S.draft, v, setupFirstModel(S)) });
+      } }))];
+  if (form === "shared") {
+    lines.push(h("div", { class: "setup-line" }, h("label", {}, "On"),
+      setupSelect("shared-input", "The shared amp's input", { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "from"),
+        value: R.setupSharedInput(S.draft), onchange: (v) => setupChange({ draft: R.setupWithShared(S.draft, { input: v }) }) }),
+      setupSelect("shared-model", "The shared amp's model", { options: setupModelOptions(S, S.draft.amp.model), value: S.draft.amp.model,
+        onchange: (v) => setupChange({ draft: R.setupWithShared(S.draft, { model: v }) }) })));
+  } else if (form === "channel") {
+    const n = (S.draft.channels || []).filter((c) => c && c.amp && typeof c.amp === "object").length;
+    lines.push(h("div", { class: `setup-line${n > 1 ? " warn" : ""}`, "data-setup-cpu": String(n) },
+      `${n} NAM${n === 1 ? "" : "s"}, a process each${n > 1 ? ": their CPU on the rig is not measured yet" : ""}`));
+  }
+  return h("div", { class: "setup-foot" }, lines);
+}
+
+function setupAddChannel(S, roles) {
+  const first = R.setupRoleGroups(roles, S.devices && S.devices.devices, "from").flatMap((g) => g.options).find((o) => !o.disabled);
+  const draft = R.setupWithChannelAdded(S.draft, first ? first.value : R.SETUP_TUNER_ROLE);
+  S.channel = draft.channels[draft.channels.length - 1].name;
+  setupChange({ draft });
+}
+
+// One channel's settings: where it comes from, its amp (and model), the
+// group it records in, and Remove.
+function setupChannelPanel(S, channel, roles, form) {
+  const name = channel.name;
+  const fields = [h("h3", {}, name)];
+  if (channel.input === "midi") {
+    fields.push(h("p", { class: "setup-why" }, `A synth channel, played by ${channel.device || "the pickup"}: it takes no Sushi input, and no amp.`));
+  } else {
+    fields.push(h("label", { class: "setup-field" }, "Comes from",
+      setupSelect(`ch-input:${name}`, `${name} comes from`, { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "from"),
+        value: channel.input, onchange: (v) => setupChange({ draft: R.setupWithChannelInput(S.draft, name, v) }) })),
+    h("p", { class: "setup-why" }, "A port not named yet is named on This machine's devices first, so every rig on this machine can use it."));
+    const choices = R.setupAmpChoices(S.check && S.check.options, name, form);
+    const now = R.setupChannelAmp(S.draft, channel, S.form);
+    const ampPick = setupSelect(`ch-amp:${name}`, `${name}'s amp`, { options: choices, value: now,
+      onchange: (v) => setupChange({ draft: R.setupWithChannelAmp(S.draft, name, v, setupFirstModel(S)) }) });
+    const model = now === "own"
+      ? setupSelect(`ch-model:${name}`, `${name}'s amp model`, { options: setupModelOptions(S, channel.amp.model), value: channel.amp.model,
+        onchange: (v) => setupChange({ draft: R.setupWithChannelModel(S.draft, name, v) }) })
+      : now === "shared" ? setupSelect(`ch-model:${name}`, `${name}'s amp model`, { options: [{ value: S.draft.amp.model, label: setupModelName(S.draft.amp.model) }],
+        value: S.draft.amp.model, disabled: true, title: "The shared amp's model is set under the inputs." }) : h("span");
+    const greyed = choices.filter((c) => c.disabled && c.title);
+    fields.push(h("label", { class: "setup-field" }, "Amp", h("span", { class: "setup-pair" }, ampPick, model)),
+      greyed.length ? h("p", { class: "setup-why", "data-setup-why": "amp" }, greyed.map((c) => `${c.label}: ${c.title}.`).join(" ")) : null);
+  }
+  const groups = (S.check && S.check.options && S.check.options.groups) || [null];
+  fields.push(h("label", { class: "setup-field" }, "Records in",
+    setupSelect(`ch-group:${name}`, `${name} records in`, {
+      options: groups.map((g) => ({ value: g, label: g === null ? "None: heard in the master only" : g })),
+      value: typeof channel.group === "string" ? channel.group : null,
+      disabled: groups.length < 2, title: groups.length < 2 ? "This rig has no recording groups: add one under the outputs." : null,
+      onchange: (v) => setupChange({ draft: R.setupWithChannelGroup(S.draft, name, v || null) }) })));
+  fields.push(h("div", { class: "setup-channel-keys" },
+    deskKey("setup-done", "Done", { "data-setup": "done", onclick: () => { S.channel = null; render(); } }),
+    deskKey("setup-remove", "Remove", { "data-setup": `remove:${name}`, onclick: () => {
+      S.channel = null;
+      setupChange({ draft: R.setupWithChannelRemoved(S.draft, name) });
+    } })));
+  return h("div", { class: "setup-channel", "data-channel": name }, fields);
+}
+
+// ---- This machine's devices
+
+function setupDevicesScreen(S) {
+  const el = h("div", { class: "setup-screen setup-devices", hidden: S.view !== "devices" });
+  if (!S.machine) return el;
+  const { roles, controllers } = setupNames(S);
+  const devices = S.devices && S.devices.devices;
+  if (!devices) {
+    el.append(deskPlate("setup-ports", "Devices", h("p", { class: "setup-why" },
+      `No snapshot of this machine's ports: ${(S.devices && S.devices.graph_error) || "GET /devices was not answered"}.`)));
+    return el;
+  }
+  // By default the devices with a port named, as the mock-up has it; the
+  // rest behind a box.
+  const named = (d) => d.ports.filter((p) => Object.values(roles).some((r) => r.ports.includes(p.alias))
+    || Object.values(controllers).some((c) => c.port === p.alias)).length;
+  const shown = devices.filter((d) => S.showAll || named(d));
+  const device = shown.find((d) => d.name === S.device) || shown[0] || devices[0];
+  const list = shown.map((d) => h("button", { type: "button", class: `desk-well setup-dev${d === device ? " open" : ""}`,
+    "data-setup": `device:${d.name}`, "data-device": d.name, onclick: () => { S.device = d.name; render(); } },
+  h("b", {}, d.name), h("small", {}, `${d.bus || d.api || ""} · ${named(d)} named`)));
+  list.push(h("label", { class: "setup-line" }, h("input", { type: "checkbox", "data-setup": "show-all", checked: S.showAll,
+    onchange: (e) => { S.showAll = e.target.checked; render(); } }), "Show devices with nothing named"));
+  const rows = R.setupPortRows(device, roles, controllers).map((row) => setupPortRow(S, device, row, roles));
+  el.append(deskPlate("setup-devlist", "Devices", h("div", { class: "setup-rows" }, list)),
+    deskPlate("setup-ports", `Ports · ${device.name}`, h("div", { class: "setup-rows" }, rows),
+      h("p", { class: "setup-why" }, "Save writes this machine's file, and nothing else does; its comments are kept. A name is what rigs use; the label is what the screens show.")));
+  return el;
+}
+
+function setupPortRow(S, device, row, roles) {
+  const dir = row.media === "midi" ? (row.way === "from" ? "MIDI in" : "MIDI out") : row.way === "from" ? "into the rig" : "out of the rig";
+  const cells = [h("span", { class: "setup-alias", title: row.alias }, row.alias), h("span", {}, dir)];
+  if (row.rightOf) {
+    return h("div", { class: "desk-well setup-port paired", "data-port": row.alias }, ...cells,
+      h("span", {}, `the right of ${R.setupLabel(roles[row.rightOf], row.rightOf)}`), h("span"), h("span"));
+  }
+  if (row.media === "midi") {
+    const pick = setupSelect(`port:${row.alias}`, `${row.alias} is`, {
+      options: [{ value: "", label: "Not used" }, ...row.controllers.map((c) => ({ value: c.value, label: c.label }))],
+      value: row.controller || "", disabled: row.way !== "from" || !row.controllers.length,
+      title: row.controllers.length ? null : "No controller in the machine file: the screen names a controller's port, and does not add one.",
+      onchange: (v) => {
+        let edit = S.edit;
+        if (row.controller && row.controller !== v) edit = R.setupWithController(edit, row.controller, { port: null });
+        if (v) edit = R.setupWithController(edit, v, { port: row.alias });
+        setupChange({ edit });
+      } });
+    return h("div", { class: "desk-well setup-port", "data-port": row.alias }, ...cells,
+      h("span", {}, row.controller ? R.setupLabel(setupNames(S).controllers[row.controller], row.controller) : "not named"),
+      h("span", { class: "setup-picks" }, pick), h("span"));
+  }
+  const kindPick = setupSelect(`kind:${row.alias}`, `${row.alias} is`, {
+    options: [{ value: "", label: "Not used" }, ...row.kinds.map((k) => ({ value: k, label: R.SETUP_KIND_WORDS[k] }))],
+    value: row.role ? row.kind || "" : "", onchange: (v) => {
+      if (!v) { if (row.role) setupChange({ edit: R.setupWithRole(S.edit, row.role, null) }); return; }
+      if (row.role) { setupChange({ edit: R.setupWithRole(S.edit, row.role, { ...roles[row.role], kind: v }) }); return; }
+      const key = R.setupRoleKey(device.name, row.alias, Object.keys(roles));
+      setupChange({ edit: R.setupWithRole(S.edit, key, { ports: [row.alias], mono_to_stereo: false,
+        label: `${device.name} ${row.short}`, kind: v }) });
+    } });
+  if (row.role && row.role && !row.kind) {
+    // A role with no kind written: "Not used" is not what it is, so the
+    // dropdown says what it is taken to be until one is picked.
+    kindPick.prepend(h("option", { value: "?", selected: true, disabled: true }, "No kind written"));
+  }
+  const picks = [kindPick];
+  if (row.role && (row.pair || row.pairable)) {
+    picks.push(setupSelect(`pair:${row.alias}`, `${row.alias}: mono or stereo`, {
+      options: [{ value: "mono", label: "Mono" }, { value: "stereo", label: "Stereo, with the next port" }],
+      value: row.pair ? "stereo" : "mono", onchange: (v) => {
+        const role = roles[row.role];
+        setupChange({ edit: R.setupWithRole(S.edit, row.role, { ...role, ports: v === "stereo" ? [row.alias, row.next] : [row.alias] }) });
+      } }));
+  }
+  const name = row.role
+    ? h("span", { class: "setup-picks" }, h("input", { class: "desk-lib-field", type: "text", "data-setup": `label:${row.alias}`,
+      "aria-label": `${row.role}'s label`, value: row.label, maxlength: "40",
+      onchange: (e) => setupChange({ edit: R.setupWithRole(S.edit, row.role, { ...roles[row.role], label: e.target.value.trim() || null }) }) }),
+    h("small", { class: "setup-alias" }, `name: ${row.role}`))
+    : h("span", {}, "not named");
+  return h("div", { class: "desk-well setup-port", "data-port": row.alias, "data-role": row.role || null }, ...cells, name,
+    h("span", { class: "setup-picks" }, picks), h("span"));
+}
+
 // ---------------------------------------------------------------- render
 
 // An old screen's address (`R.deskAddress`): put back to the page's own, and
@@ -8637,6 +9141,7 @@ function renderOnce() {
     const status = R.rigStatus(state.health, state.live);
     document.title = `${status.title} · sushi-rig`;
     renderDesk(state.regions, model, unsaved);
+    setupDraw(state.regions.setup);
     const ctx = { live, seq: state.liveSeq, ampSeq: state.seq };
     if (live) {
       const units = [...state.unitUpdaters.values()].flat();

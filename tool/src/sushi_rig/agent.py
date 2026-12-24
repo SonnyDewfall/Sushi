@@ -9599,6 +9599,8 @@ class Agent:
         app.router.add_get("/machine", self.machine_route)
         app.router.add_post("/layout/check", self.layout_check_route)
         app.router.add_post("/machine", self.machine_save_route)
+        app.router.add_get("/rigs/{name}/layout", self.rig_layout_route)
+        app.router.add_post("/rigs/{name}/layout", self.rig_layout_save_route)
 
     async def _machine_text(self) -> tuple[Path, str]:
         """The run's machine file and its text, or 409 `machine`."""
@@ -9665,22 +9667,76 @@ class Agent:
             "problems": problems,
         })
 
+    async def rig_layout_route(self, request):
+        """`GET /rigs/{name}/layout`: a rig file as data (`raw`), for the
+        set-up screen to edit and send to `POST /layout/check`, and whether
+        it is the running rig. 409 `rig_problem` for a file that will not
+        read."""
+        import yaml
+
+        path = self._rigfile_path(request.match_info["name"])
+        try:
+            raw = await asyncio.to_thread(lambda: yaml.safe_load(path.read_text()))
+        except Exception as exc:  # noqa: BLE001 -- a file that will not read is said
+            raise _conflict(" ".join(f"{path.name} could not be read: {type(exc).__name__}: {exc}".split()),
+                            "rig_problem")
+        if not isinstance(raw, dict):
+            raise _conflict(f"{path.name} is not a rig file", "rig_problem")
+        run = await self._rigfile_run(look=False)
+        return web.json_response({
+            "ok": True, "rig": path.stem, "file": self._save_shown(path), "raw": raw,
+            "running": run["running"] is not None and run["running"].resolve() == path.resolve(),
+        })
+
+    async def rig_layout_save_route(self, request):
+        """`POST /rigs/{name}/layout {"layout": {...}}`: the set-up screen's
+        Save of a rig (#408), through the rig files' own write
+        (`_write_edit`): each channel's input, amp and group, channels added,
+        removed and in order, the shared amp, the master's output and the
+        recording groups (`iosetup.with_layout`), compiled before it is
+        written and written in place with the file's comments. Refused and
+        answered as every rig file edit is; for the running rig, what a
+        reload would do (live, or a restart and why)."""
+        from . import iosetup
+
+        try:
+            layout = iosetup.layout_request(await self._json_body(request))
+        except iosetup.EditRequestError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        path = self._rigfile_path(request.match_info["name"])
+
+        def edit(raw: dict[str, Any], run: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+            edited = iosetup.with_layout(raw, layout)
+            return edited, {"op": "layout",
+                            "channels": [c.get("name") for c in edited.get("channels") or [] if isinstance(c, dict)]}
+
+        answer = await self._rigfile_locked(request, lambda run: self._write_edit(request, run, path, edit))
+        return web.json_response(await self._rigfile_answer(answer))
+
     async def layout_check_route(self, request):
         """`POST /layout/check {"machine"?: {"roles"?, "controllers"?},
-        "rig"?: <a rig file's data>}`: the machine file with that edit
+        "rig"?: <a rig file's data>, "name"?}`: the machine file with that edit
         (`iosetup.machine_edit`) and, given a rig, the rig on it
         (`iosetup.check_layout`): `ok`, `refused` (every reason, in the
         compiler's and `machine check`'s words), `machine_problems`,
         `rig_problems`, and `layout`, which of Sushi's inputs and outputs
-        each track takes and how many tracks there are. Writes nothing; the
-        page calls it on each change. 400 for a body of the wrong shape."""
+        each track takes and how many tracks there are. Given the rig's
+        `name`: `running`, whether it is the running rig, and for that rig
+        `restart`, why a reload of the file as edited would restart it ([]
+        for a live one), so the screen can say what Save will do before it
+        is pressed. Writes nothing; the page calls it on each change. 400
+        for a body of the wrong shape."""
         import tempfile
 
         from . import iosetup
 
         body = await self._json_body(request)
-        if not isinstance(body, dict) or any(k not in ("machine", "rig") for k in body):
-            raise web.HTTPBadRequest(reason="give {\"machine\"?: {\"roles\"?, \"controllers\"?}, \"rig\"?}")
+        if not isinstance(body, dict) or any(k not in ("machine", "rig", "name") for k in body):
+            raise web.HTTPBadRequest(reason="give {\"machine\"?: {\"roles\"?, \"controllers\"?}, \"rig\"?, "
+                                            "\"name\"?}")
+        name = body.get("name")
+        if name is not None and (not isinstance(name, str) or body.get("rig") is None):
+            raise web.HTTPBadRequest(reason="name is the rig's, given with its rig")
         try:
             edit = iosetup.edit_request(body.get("machine") or {})
         except iosetup.EditRequestError as exc:
@@ -9692,6 +9748,10 @@ class Agent:
             raise web.HTTPBadRequest(reason="rig must be a rig file's data, as an object")
         machine_file, text = await self._machine_text()
         root = self._midi_root()
+        run = await self._rigfile_run() if name is not None else None
+        path = self._rigfile_path(name) if name is not None else None
+        running = (run is not None and run["running"] is not None
+                   and run["running"].resolve() == path.resolve())
 
         def check() -> dict[str, Any]:
             using = iosetup.rigs_using(root)
@@ -9701,9 +9761,13 @@ class Agent:
                 with tempfile.TemporaryDirectory(prefix="sushi-rig-layout-") as scratch:
                     laid = iosetup.check_layout(rig, done["text"], root, Path(scratch))
                 answer["rig_problems"], answer["layout"] = laid["refused"], laid["layout"]
+                if running and laid["compiled"] is not None:
+                    answer["restart"] = self._would_restart(laid["compiled"], run)
             answer["refused"] = answer["machine_problems"] + answer["rig_problems"]
             if rig is not None:
                 answer["options"] = iosetup.rig_options(rig)
+            if name is not None:
+                answer["running"] = running
             return answer
 
         answer = await asyncio.to_thread(check)

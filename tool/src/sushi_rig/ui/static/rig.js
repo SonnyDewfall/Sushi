@@ -6014,6 +6014,10 @@ export const PLAY_RULE = {
   blend: { play: "held", why: "a pedal's blend is set in Edit" },
   channel: { play: "held", why: "adding a channel changes the rig's shape" },
   input: { play: "held", why: "changing a channel's input changes the rig's shape" },
+  // The set-up screens (#408): opening them is looking, and every change
+  // there is a draft until Save; Save itself is held, as every write of a
+  // rig file or the machine file is.
+  setup_save: { play: "held", why: "setting up inputs, amps and devices changes the rig's shape and the machine file" },
   load_channel: { play: "held", why: "loading a channel changes the rig's shape" },
   remove_channel: { play: "held", why: "removing a channel changes the rig's shape" },
   move_channel: { play: "held", why: "moving a channel changes the rig's shape" },
@@ -8723,4 +8727,455 @@ export const OLD_ADDRESSES = { "#stage": null, "#rack": null, "#new-rig": "newri
 export function deskAddress(hash) {
   if (typeof hash !== "string" || !Object.hasOwn(OLD_ADDRESSES, hash)) return null;
   return { open: OLD_ADDRESSES[hash] };
+}
+
+// ---------------------------------------------------------------- the set-up screens (#408)
+// Two screens over the desk's body (docs/design/io-setup.md): a rig's
+// inputs, tracks and outputs, and this machine's devices. Each edits a
+// draft: the rig file as data (GET /rigs/{name}/layout's `raw`) and an edit
+// of the machine file (`{roles, controllers}`, as POST /machine takes it).
+// What fits is never decided here: every change is sent to POST
+// /layout/check, which compiles it as `up --rig` would, and the screen
+// shows that answer (its refusals, its layout, its option lists). What is
+// decided here is only how the draft changes when a dropdown is set, and
+// what each dropdown offers from the answers. Every choice is a native
+// select (Sonny, 24 Dec: dropdowns wherever possible); free text only for
+// a port's label and a new group's name.
+
+export const SETUP_VIEWS = [
+  { id: "io", label: "Inputs, tracks and outputs" },
+  { id: "devices", label: "This machine's devices" },
+];
+// The tuner always hears iD14 input 1 (Sonny, 24 Dec): the guitar's role.
+export const SETUP_TUNER_ROLE = "guitar-in";
+// The role the shared amp sits on when the rig's `amp:` names none (#128).
+export const SETUP_SHARED_AMP_INPUT = "guitar-in";
+export const SETUP_KIND_WORDS = { instrument: "Instrument", mic: "Mic", output: "Output" };
+export const SETUP_AMP_WORDS = { none: "No amp", shared: "The shared amp", own: "Its own amp" };
+export const SETUP_FORM_WORDS = { none: "No amp", shared: "One shared amp", channel: "An amp per channel" };
+// Where a model the rig file names lives, from amp/models/ (GET /amp/models
+// gives each by file name).
+export const SETUP_MODELS_DIR = "amp/models/";
+
+const setupClone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+
+// A machine file's role as the screen holds it: `{ports, mono_to_stereo,
+// label, kind}`, from the short form (a list) or the long.
+export function setupRole(entry) {
+  if (Array.isArray(entry)) return { ports: [...entry], mono_to_stereo: false, label: null, kind: null };
+  const e = entry && typeof entry === "object" ? entry : {};
+  return { ports: Array.isArray(e.ports) ? [...e.ports] : [], mono_to_stereo: e.mono_to_stereo === true,
+    label: typeof e.label === "string" ? e.label : null, kind: typeof e.kind === "string" ? e.kind : null };
+}
+
+// The machine file's roles with the screen's edit on them (a role set to
+// null is taken away), each as `setupRole` holds it.
+export function setupRoles(roles, edit) {
+  const out = {};
+  for (const [key, entry] of Object.entries(roles || {})) out[key] = setupRole(entry);
+  for (const [key, entry] of Object.entries((edit && edit.roles) || {})) {
+    if (entry === null) delete out[key];
+    else out[key] = setupRole(entry);
+  }
+  return out;
+}
+
+// The controllers likewise: `{type, port, label}`, the edit's port and label on them.
+export function setupControllers(controllers, edit) {
+  const out = {};
+  for (const [key, spec] of Object.entries(controllers || {})) {
+    const s = spec && typeof spec === "object" ? spec : {};
+    out[key] = { type: s.type || null, port: typeof s.port === "string" ? s.port : null,
+      label: typeof s.label === "string" ? s.label : null };
+  }
+  for (const [key, change] of Object.entries((edit && edit.controllers) || {})) {
+    if (!out[key]) continue;
+    for (const field of ["port", "label"]) if (Object.hasOwn(change, field)) out[key][field] = change[field];
+  }
+  return out;
+}
+
+// What a role or a controller is called on the screens: its label, else its key.
+export function setupLabel(entry, key) {
+  return entry && typeof entry.label === "string" && entry.label.trim() ? entry.label : key;
+}
+
+// Which way a role goes, from its kind, else its ports' direction in the
+// snapshot, else its name: "from" for one the rig reads, "to" for one it
+// writes, as GET /devices says a port's direction.
+export function setupRoleWay(key, role, directions = {}) {
+  if (role.kind === "output") return "to";
+  if (role.kind === "instrument" || role.kind === "mic") return "from";
+  const seen = role.ports.map((p) => directions[p]).find((d) => d);
+  if (seen) return seen;
+  return /-out$/.test(key) ? "to" : "from";
+}
+
+// Each port's direction in GET /devices' snapshot, by its alias.
+export function setupDirections(devices) {
+  const out = {};
+  for (const d of devices || []) for (const p of d.ports || []) out[p.alias] = p.direction;
+  return out;
+}
+
+// The short name of a port: what follows its device's name.
+export function setupPortShort(alias) {
+  const i = String(alias).lastIndexOf(":");
+  return i < 0 ? String(alias) : String(alias).slice(i + 1);
+}
+
+// A dropdown's options, by device: `[{label, options: [{value, label,
+// disabled, title}]}]`. For a channel's input (`way` "from") or the master's
+// output ("to"): every named role that goes that way, under the device its
+// first port is on, and each of the device's ports not named yet, shown
+// disabled ("not named": a port is named on This machine's devices first,
+// so every rig on this machine can use it). A role whose ports are on no
+// device in the snapshot (not plugged in, or no snapshot) is under "Not
+// plugged in" (or "This machine's names" without a snapshot). Audio only:
+// a synth channel's input is `midi`, its own.
+export function setupRoleGroups(roles, devices, way) {
+  const directions = setupDirections(devices);
+  const groups = [];
+  const placed = new Set();
+  const named = new Map();
+  for (const [key, role] of Object.entries(roles)) for (const port of role.ports) if (!named.has(port)) named.set(port, key);
+  for (const d of devices || []) {
+    const options = [];
+    for (const p of d.ports || []) {
+      if (p.direction !== way || p.media !== "audio" || p.monitor) continue;
+      const key = named.get(p.alias);
+      if (key) {
+        const role = roles[key];
+        if (role.ports[0] !== p.alias || placed.has(key) || setupRoleWay(key, role, directions) !== way) continue;
+        placed.add(key);
+        options.push({ value: key, label: setupOptionWords(key, role), disabled: false, title: role.ports.join(" + ") });
+      } else {
+        options.push({ value: "", label: `${setupPortShort(p.alias)} · not named`, disabled: true,
+          title: `${p.alias} is not named yet: name it on This machine's devices first, so every rig on this machine can use it.` });
+      }
+    }
+    if (options.length) groups.push({ label: d.name, options });
+  }
+  const rest = Object.entries(roles).filter(([key, role]) => !placed.has(key) && setupRoleWay(key, role, directions) === way);
+  if (rest.length) {
+    groups.push({ label: devices ? "Not plugged in" : "This machine's names",
+      options: rest.map(([key, role]) => ({ value: key, label: setupOptionWords(key, role), disabled: false,
+        title: role.ports.join(" + ") })) });
+  }
+  return groups;
+}
+
+function setupOptionWords(key, role) {
+  const what = [role.kind ? SETUP_KIND_WORDS[role.kind] || role.kind : null, role.ports.length === 2 ? "stereo" : null]
+    .filter(Boolean).join(", ");
+  return `${setupLabel(role, key)}${what ? ` · ${what}` : ""}`;
+}
+
+// The rig's amp form, from its file: "shared" for a rig-level `amp:`,
+// "channel" for a channel's own, else what the user picked and has not yet
+// given an amp (`wanted`), else "none".
+export function setupAmpForm(raw, wanted = null) {
+  if (raw && raw.amp && typeof raw.amp === "object") return "shared";
+  if (((raw && raw.channels) || []).some((c) => c && c.amp && typeof c.amp === "object")) return "channel";
+  return wanted === "channel" ? "channel" : "none";
+}
+
+// The role the shared amp sits on: its `input:`, else the guitar's.
+export function setupSharedInput(raw) {
+  const amp = raw && raw.amp;
+  return amp && typeof amp.input === "string" ? amp.input : SETUP_SHARED_AMP_INPUT;
+}
+
+// What a channel's amp is, as its dropdown shows it: "none", "shared" or "own".
+export function setupChannelAmp(raw, channel, wanted = null) {
+  const form = setupAmpForm(raw, wanted);
+  if (form === "shared") return channel.amp !== "none" && channel.input === setupSharedInput(raw) ? "shared" : "none";
+  if (form === "channel") return channel.amp && typeof channel.amp === "object" ? "own" : "none";
+  return "none";
+}
+
+// The amp dropdown's options for a channel: the API's (`channel_amps`, from
+// POST /layout/check's options), each `{value, label, disabled, title}`, a
+// disabled one with the API's reason. Before the rig has its first own amp
+// (the form picked, the API's form still none) a channel may choose one.
+export function setupAmpChoices(options, name, form) {
+  const given = options && options.channel_amps ? options.channel_amps[name] : null;
+  let list = given ? given.map((c) => ({ ...c })) : [{ value: "none", disabled: false, reason: null }];
+  if (form === "channel" && !list.some((c) => c.value === "own")) list = [...list.filter((c) => c.value === "none"), { value: "own", disabled: false, reason: null }];
+  if (form !== "shared") list = list.filter((c) => c.value !== "shared");
+  return list.map((c) => ({ value: c.value, label: SETUP_AMP_WORDS[c.value] || c.value, disabled: !!c.disabled,
+    title: c.reason || null }));
+}
+
+// A channel of the draft by name, and the draft with `change(channel)` made to a copy of it.
+function setupWithChannel(raw, name, change) {
+  const out = setupClone(raw);
+  const channel = (out.channels || []).find((c) => c && c.name === name);
+  if (channel) change(channel, out);
+  return out;
+}
+
+// The draft with channel `name`'s amp set from its dropdown: "none" (in a
+// shared rig, `amp: none` on the shared amp's role so it takes its socket
+// dry; elsewhere no `amp:`), "shared" (no `amp:`), "own" (an amp of its
+// own, the model it had, else `model`).
+export function setupWithChannelAmp(raw, name, value, model = null) {
+  return setupWithChannel(raw, name, (c, out) => {
+    const shared = setupAmpForm(out) === "shared";
+    if (value === "own") {
+      const had = c.amp && typeof c.amp === "object" ? c.amp : null;
+      c.amp = had || { model };
+    } else if (value === "none" && shared && c.input === setupSharedInput(out)) c.amp = "none";
+    else delete c.amp;
+  });
+}
+
+// The draft with channel `name`'s own amp on model `model` (its levels kept
+// only while the model stays, as the save keeps them).
+export function setupWithChannelModel(raw, name, model) {
+  return setupWithChannel(raw, name, (c) => { c.amp = { model }; });
+}
+
+// The draft with channel `name`'s input, or group (null: none), set.
+export function setupWithChannelInput(raw, name, input) {
+  return setupWithChannel(raw, name, (c) => { c.input = input; });
+}
+export function setupWithChannelGroup(raw, name, group) {
+  return setupWithChannel(raw, name, (c) => { if (group) c.group = group; else delete c.group; });
+}
+
+// The draft switched to amp form `form` (ADR-0003: one form per rig, never
+// both), changing no channel between amped and dry where it can:
+// - to "channel": each channel through the shared amp gets an amp of its
+//   own of the shared model; the rest stay dry; the rig-level amp goes;
+// - to "shared": the first own amp's model, on that channel's input, is the
+//   shared amp; a dry channel on that input says `amp: none`; every own
+//   amp goes (one on another input is dry after: the shared amp serves one
+//   input, Sonny, 24 Dec); a rig with no amp gets `model`'s;
+// - to "none": every amp goes.
+export function setupWithForm(raw, form, model = null) {
+  const out = setupClone(raw);
+  const was = setupAmpForm(out);
+  const channels = (out.channels || []).filter((c) => c && typeof c === "object");
+  if (form === was) return out;
+  if (form === "channel") {
+    const on = setupSharedInput(out);
+    const sharedModel = out.amp && out.amp.model;
+    for (const c of channels) {
+      if (was === "shared" && c.input === on && c.amp !== "none" && sharedModel) c.amp = { model: sharedModel };
+      else delete c.amp;
+    }
+    delete out.amp;
+  } else if (form === "shared") {
+    const first = channels.find((c) => c.amp && typeof c.amp === "object");
+    const on = first ? first.input : SETUP_SHARED_AMP_INPUT;
+    const chosen = first ? first.amp.model : model;
+    for (const c of channels) {
+      const own = c.amp && typeof c.amp === "object";
+      delete c.amp;
+      if (first && c.input === on && !own) c.amp = "none";
+    }
+    if (chosen) out.amp = on === SETUP_SHARED_AMP_INPUT ? { model: chosen } : { model: chosen, input: on };
+  } else {
+    for (const c of channels) delete c.amp;
+    delete out.amp;
+  }
+  return out;
+}
+
+// The draft with the shared amp's model, or the role it sits on, set. A
+// channel on the new role that said `amp: none` for the old one is left
+// as it is; one on the old role is no longer behind it either way.
+export function setupWithShared(raw, { model = undefined, input = undefined } = {}) {
+  const out = setupClone(raw);
+  if (!out.amp || typeof out.amp !== "object") return out;
+  if (model !== undefined && model !== out.amp.model) {
+    const plugin = out.amp.plugin;
+    out.amp = { ...(plugin ? { plugin } : {}), model, ...(out.amp.input ? { input: out.amp.input } : {}) };
+  }
+  if (input !== undefined) {
+    if (input === SETUP_SHARED_AMP_INPUT) delete out.amp.input;
+    else out.amp.input = input;
+  }
+  return out;
+}
+
+// A channel's name not yet taken: ch1, ch2, ...
+export function setupNewChannelName(channels) {
+  const taken = new Set((channels || []).map((c) => c && c.name));
+  for (let n = 1; ; n += 1) if (!taken.has(`ch${n}`)) return `ch${n}`;
+}
+
+// The draft with a channel added on `input`, mono and with an empty chain, as the save adds one.
+export function setupWithChannelAdded(raw, input) {
+  const out = setupClone(raw);
+  out.channels = [...(out.channels || []), { name: setupNewChannelName(out.channels), input, width: "mono", chain: [] }];
+  return out;
+}
+
+export function setupWithChannelRemoved(raw, name) {
+  const out = setupClone(raw);
+  out.channels = (out.channels || []).filter((c) => !(c && c.name === name));
+  return out;
+}
+
+export function setupWithMaster(raw, output) {
+  const out = setupClone(raw);
+  out.master = { ...(out.master && typeof out.master === "object" ? out.master : {}), output };
+  return out;
+}
+
+// The draft with recording group `name` added (`recording:` made for it).
+export function setupWithGroup(raw, name) {
+  const out = setupClone(raw);
+  const recording = out.recording && typeof out.recording === "object" ? out.recording : {};
+  const groups = Array.isArray(recording.groups) ? recording.groups : [];
+  out.recording = { ...recording, groups: groups.includes(name) ? groups : [...groups, name] };
+  return out;
+}
+
+// What POST /rigs/{name}/layout takes for the draft: only what the screen
+// edits (each channel's name, input, amp and group; the shared amp; the
+// master's output; the groups). An own amp by its model: the save keeps its
+// levels while the model stays.
+export function setupLayoutBody(draft) {
+  const channels = (draft.channels || []).filter((c) => c && typeof c === "object").map((c) => ({
+    name: c.name, input: c.input,
+    amp: c.amp && typeof c.amp === "object" ? { model: c.amp.model } : c.amp === "none" ? "none" : null,
+    group: typeof c.group === "string" ? c.group : null,
+  }));
+  const amp = draft.amp && typeof draft.amp === "object"
+    ? { model: draft.amp.model, ...(draft.amp.input ? { input: draft.amp.input } : {}) } : null;
+  const out = { channels, amp };
+  if (draft.master && typeof draft.master.output === "string") out.master_output = draft.master.output;
+  out.groups = draft.recording && Array.isArray(draft.recording.groups) ? [...draft.recording.groups] : null;
+  return out;
+}
+
+// The machine edit as POST /machine and POST /layout/check take it, or null for none.
+export function setupMachineBody(edit) {
+  const roles = (edit && edit.roles) || {};
+  const controllers = (edit && edit.controllers) || {};
+  if (!Object.keys(roles).length && !Object.keys(controllers).length) return null;
+  return { ...(Object.keys(roles).length ? { roles } : {}), ...(Object.keys(controllers).length ? { controllers } : {}) };
+}
+
+export function setupDirty(raw, draft) {
+  return JSON.stringify(raw) !== JSON.stringify(draft);
+}
+
+// A new role's key for a port: lowercase words joined by "-", the device's
+// first word and the port's short name ("audient-capture-aux2"), not one
+// taken.
+export function setupRoleKey(device, alias, taken) {
+  const slug = (x) => String(x).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const base = [slug(String(device).split(/\s+/)[0] || "port"), slug(setupPortShort(alias))].filter(Boolean).join("-") || "port";
+  const used = new Set(taken || []);
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n += 1) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
+}
+
+// The machine edit with role `key` set to `role` (a `setupRole`), or taken
+// away (null). The edit holds each role whole, as POST /machine takes it.
+export function setupWithRole(edit, key, role) {
+  const out = { roles: { ...((edit && edit.roles) || {}) }, controllers: { ...((edit && edit.controllers) || {}) } };
+  if (role === null) out.roles[key] = null;
+  else {
+    const entry = { ports: [...role.ports] };
+    if (role.mono_to_stereo) entry.mono_to_stereo = true;
+    if (role.label) entry.label = role.label;
+    if (role.kind) entry.kind = role.kind;
+    out.roles[key] = entry;
+  }
+  return out;
+}
+
+// The machine edit with controller `key`'s port or label changed.
+export function setupWithController(edit, key, change) {
+  const out = { roles: { ...((edit && edit.roles) || {}) }, controllers: { ...((edit && edit.controllers) || {}) } };
+  out.controllers[key] = { ...(out.controllers[key] || {}), ...change };
+  return out;
+}
+
+// The Devices screen's rows for one device: each port with what names it,
+// as the draft has it. `{alias, short, way, media, monitor, role, label,
+// kind, kinds, pair, pairable, rightOf, controller, controllers}`: `kinds`,
+// what the port can be named as (its kind dropdown, "Not used" first);
+// `pair`, a role of two ports starting here (stereo); `pairable`, that the
+// next port is the same way, unnamed and could make it stereo; `rightOf`,
+// the role whose second port this is; for a MIDI port, `controller` the one
+// naming it and `controllers` the file's to pick from.
+export function setupPortRows(device, roles, controllers, showMonitors = false) {
+  const first = new Map(), second = new Map();
+  for (const [key, role] of Object.entries(roles)) {
+    if (role.ports[0]) first.set(role.ports[0], key);
+    if (role.ports[1]) second.set(role.ports[1], key);
+  }
+  const byPort = new Map(Object.entries(controllers).filter(([, c]) => c.port).map(([k, c]) => [c.port, k]));
+  const ports = (device.ports || []).filter((p) => showMonitors || !p.monitor);
+  return ports.map((p, i) => {
+    const key = first.get(p.alias) || null;
+    const role = key ? roles[key] : null;
+    const next = ports[i + 1];
+    const row = { alias: p.alias, short: setupPortShort(p.alias), way: p.direction, media: p.media, monitor: !!p.monitor,
+      role: key, label: role ? setupLabel(role, key) : null, kind: role ? role.kind : null,
+      kinds: p.media === "audio" ? (p.direction === "from" ? ["instrument", "mic"] : ["output"]) : [],
+      pair: !!(role && role.ports.length === 2), rightOf: !key && second.has(p.alias) ? second.get(p.alias) : null,
+      pairable: !!(role && role.ports.length === 1 && next && next.media === p.media && next.direction === p.direction
+        && !first.has(next.alias) && !second.has(next.alias)),
+      next: next ? next.alias : null, controller: byPort.get(p.alias) || null, controllers: [] };
+    if (p.media === "midi") row.controllers = Object.entries(controllers).map(([k, c]) => ({ value: k, label: setupLabel(c, k) }));
+    return row;
+  });
+}
+
+// The three counts, against Sushi's limits, from the check's layout.
+export function setupFits(layout) {
+  if (!layout) return null;
+  return ["inputs", "tracks", "outputs"].map((k) => ({ id: k, n: layout.counts[k], of: layout.limits[k],
+    over: layout.counts[k] > layout.limits[k] }));
+}
+
+// What Save will do, said before it is pressed: `{words, title}`, or null
+// with nothing to save. The rig's file is written in place and, for the
+// running rig, plays as it was until it is reloaded, which the check says
+// is live or a restart (and why); the machine file's change takes effect
+// when a rig next starts.
+export function setupSaveWords(check, { rig, rigDirty, machineDirty, running }) {
+  if (!rigDirty && !machineDirty) return null;
+  const parts = [];
+  if (rigDirty) {
+    if (running) {
+      const why = check && Array.isArray(check.restart) ? check.restart : null;
+      parts.push(why === null ? `Save writes ${rig}'s file; it plays as it was until it is reloaded.`
+        : why.length ? `Save writes ${rig}'s file; it plays as it was until it is reloaded, and the reload restarts it (${why.map((r) => r.detail || r.code).join("; ")}).`
+          : `Save writes ${rig}'s file; it plays as it was until it is reloaded, live, with no gap.`);
+    } else parts.push(`Save writes ${rig}'s file; it plays as saved the next time it starts.`);
+  }
+  if (machineDirty) parts.push(running ? "The machine file's change is used from the rig's next start." : "Save writes this machine's file, keeping its comments.");
+  return { words: parts.join(" "), title: parts.join("\n") };
+}
+
+// The Rigs tab's Set up… key (#408), under its row of three: opens the
+// set-up screens over the desk's body, on the rig up (else the first rig).
+// Looking is live in Play; only their Save is held there ("setup_save").
+export function deskSetupOpener(open) {
+  return libKey(open ? "Close set-up" : "Set up inputs and devices…",
+    open ? "Close the set-up screens" : "Set up inputs, amps, recording groups and this machine's devices", {
+      title: open ? "Close the set-up screens: what is not saved is kept until the page is reloaded."
+        : "A rig's inputs, tracks and outputs, and this machine's devices: each change checked as it is made, written only on Save.",
+    });
+}
+
+// The set-up screens' Save key: `{label, disabled, title, held}`. Held in
+// Play (`setup_save`); off with nothing to save, while a change is being
+// checked, while the check refuses (its reasons in the title), and while
+// a save is under way.
+export function setupSaveKey({ locked = false, dirty = false, checking = false, check = null, saving = false } = {}) {
+  const held = playHeld(locked, "setup_save");
+  const refused = check && check.ok === false ? check.refused || [] : [];
+  const off = !dirty ? "Nothing to save." : saving ? "Saving…" : checking ? "Checking the change…"
+    : refused.length ? `Refused: ${refused.join("; ")}` : !check ? "Not checked yet." : null;
+  return { label: saving ? "Saving…" : "Save", held, disabled: !!off || !!held,
+    title: held ? held.title : off || "Write what changed: the rig's file and, if it changed, this machine's file." };
 }

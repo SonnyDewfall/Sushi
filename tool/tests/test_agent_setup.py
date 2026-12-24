@@ -319,3 +319,63 @@ def test_a_save_with_a_rig_up_writes_its_machine_file_and_says_the_rig_keeps_its
     assert status == 200, body
     assert yaml.safe_load(machine_file(root).read_text())["roles"]["guitar-in"]["label"] == "In 1"
     assert body["note"] == "guitar_vocal keeps what it was wired with until it next starts"
+
+
+# --------------------------------------------------------------------------- #
+# A rig's layout: GET and POST /rigs/{name}/layout, and what Save will do
+# --------------------------------------------------------------------------- #
+
+def test_the_layout_route_gives_the_rig_file_as_data(root):
+    status, body = call(setup_agent(root), "GET", "/rigs/guitar_vocal/layout")
+    assert status == 200, body
+    assert body["raw"] == rig("guitar_vocal") and body["running"] is False
+    assert call(setup_agent(root), "GET", "/rigs/nowhere/layout")[0] == 404
+
+
+def test_a_layout_saved_writes_the_rig_in_place_keeping_its_comments(root):
+    path = root / "config" / "rigs" / "guitar_vocal.yaml"
+    before = path.read_text()
+    status, body = call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={"layout": {
+        "channels": [{"name": "guitar", "input": "guitar-in"}, {"name": "vocal", "input": "guitar-in"}]}})
+    assert status == 200, body
+    after = path.read_text()
+    assert yaml.safe_load(after)["channels"][1]["input"] == "guitar-in"
+    assert after.splitlines()[:14] == before.splitlines()[:14]  # the file's own comments
+    assert body["takes_effect"] == "next start" and body["running"] is False
+
+
+def test_a_layout_the_compiler_refuses_is_409_and_writes_nothing(root):
+    before = files_of(root)
+    status, body = call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={"layout": {
+        "channels": [{"name": "guitar", "input": "nowhere-in"}, {"name": "vocal"}]}})
+    assert status == 409 and body["code"] == "rig_problem", body
+    assert "nowhere-in" in body["reason"]
+    assert files_of(root) == before
+
+
+@pytest.mark.parametrize("body", [{}, {"layout": []}, {"layout": {"chain": []}},
+                                  {"layout": {"channels": [{"name": "a"}, {"name": "a"}]}},
+                                  {"layout": {"channels": [{"name": "a", "chain": []}]}},
+                                  {"layout": {"amp": {"plugin": "nam"}}}])
+def test_a_layout_of_the_wrong_shape_is_400_and_writes_nothing(root, body):
+    before = files_of(root)
+    assert call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json=body)[0] == 400
+    assert files_of(root) == before
+
+
+def test_a_check_of_the_running_rig_says_whether_its_save_restarts_it(root):
+    agent = setup_agent(root, rig="guitar_vocal")
+    same = rig("guitar_vocal")
+    moved = copy.deepcopy(same)
+    moved["channels"][1]["input"] = "guitar-in"
+    (_, as_is), (_, edited), (_, other) = calls(
+        agent, ("POST", "/layout/check", {"json": {"rig": same, "name": "guitar_vocal"}}),
+        ("POST", "/layout/check", {"json": {"rig": moved, "name": "guitar_vocal"}}),
+        ("POST", "/layout/check", {"json": {"rig": rig("accustomed"), "name": "accustomed"}}))
+    assert as_is["running"] is True and edited["running"] is True and other["running"] is False
+    assert edited["restart"] and edited["restart"] != as_is["restart"]
+    assert "restart" not in other
+
+
+def test_a_check_names_a_rig_only_with_its_rig(root):
+    assert call(setup_agent(root), "POST", "/layout/check", json={"name": "guitar_vocal"})[0] == 400

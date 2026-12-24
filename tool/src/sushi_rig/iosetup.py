@@ -445,9 +445,122 @@ def check_layout(rig_raw: Any, machine_text: str, root: Path, scratch: Path) -> 
         # The first line names the rig and ends with a colon when the reasons follow.
         if len(lines) > 1 and lines[0].endswith(":"):
             lines = [f"{lines[0][:-1]}: {line}" for line in lines[1:]]
-        return {"ok": False, "refused": lines, "layout": None}
+        return {"ok": False, "refused": lines, "layout": None, "compiled": None}
     layout = layout_of(compiled)
     refused = []
     if layout["counts"]["tracks"] > MAX_TRACKS:
         refused.append(f"the rig needs {layout['counts']['tracks']} tracks and Sushi has {MAX_TRACKS}")
-    return {"ok": not refused, "refused": refused, "layout": layout}
+    return {"ok": not refused, "refused": refused, "layout": layout, "compiled": compiled}
+
+
+# --------------------------------------------------------------------------- #
+# A rig's layout, as the set-up screen saves it
+# --------------------------------------------------------------------------- #
+
+# What the Inputs, tracks and outputs screen edits of a rig file, and nothing
+# else: each channel's `input`, `amp` and `group`, the channels' order, a
+# channel added or removed; the rig-level `amp:` (one shared amp, ADR-0003);
+# the master's `output`; and `recording.groups` (#400). Every other key of
+# the file is kept as written, comments included (`rigfile.write_rig`).
+LAYOUT_KEYS = ("channels", "amp", "master_output", "groups")
+_LAYOUT_CHANNEL_KEYS = ("name", "input", "amp", "group")
+
+
+def layout_request(body: Any) -> dict[str, Any]:
+    """A `POST /rigs/{name}/layout` body, `{"layout": {...}}`, checked for
+    shape only (what it may say is the compiler's): `channels`, a list of
+    `{name, input?, amp?, group?}`, each name once; `amp`, the rig-level
+    amp's `{model, input?}` or None for none; `master_output`, a role;
+    `groups`, a list of names or None for a rig with no `recording:`. Keys
+    left out are left as the file has them. `EditRequestError` otherwise."""
+    if not isinstance(body, dict) or set(body) != {"layout"} or not isinstance(body["layout"], dict):
+        raise EditRequestError('give {"layout": {"channels"?, "amp"?, "master_output"?, "groups"?}}')
+    layout = body["layout"]
+    unknown = sorted(set(layout) - set(LAYOUT_KEYS))
+    if unknown:
+        raise EditRequestError(f"a layout has {', '.join(LAYOUT_KEYS)}, not {', '.join(unknown)}")
+    if "channels" in layout:
+        channels = layout["channels"]
+        if not isinstance(channels, list) or not all(isinstance(c, dict) for c in channels):
+            raise EditRequestError("channels must be a list of {name, input?, amp?, group?}")
+        names = [c.get("name") for c in channels]
+        if not all(isinstance(n, str) and n for n in names):
+            raise EditRequestError("each channel needs its name")
+        if len(set(names)) != len(names):
+            raise EditRequestError("a channel is named twice")
+        for c in channels:
+            extra = sorted(set(c) - set(_LAYOUT_CHANNEL_KEYS))
+            if extra:
+                raise EditRequestError(f"channel {c['name']!r}: the screen sets {', '.join(_LAYOUT_CHANNEL_KEYS)}, "
+                                       f"not {', '.join(extra)}")
+    amp = layout.get("amp")
+    if amp is not None and not (isinstance(amp, dict) and isinstance(amp.get("model"), str)
+                                and set(amp) <= {"model", "input"}):
+        raise EditRequestError("amp must be {model, input?}, or null for no shared amp")
+    if "master_output" in layout and not isinstance(layout["master_output"], str):
+        raise EditRequestError("master_output must name a role")
+    groups = layout.get("groups")
+    if groups is not None and not (isinstance(groups, list) and all(isinstance(g, str) for g in groups)):
+        raise EditRequestError("groups must be a list of names, or null for a rig recorded as its master")
+    return layout
+
+
+def with_layout(raw: dict[str, Any], layout: dict[str, Any]) -> dict[str, Any]:
+    """`raw`, a rig file's data, with `layout` (`layout_request`'s) applied,
+    as a new mapping; `raw` is not changed. A channel keeps every key of its
+    own the layout does not set: its chain, strip, level, pan, width, and an
+    own amp's parameters when its model stays. One the layout names that the
+    file lacks is added, mono with an empty chain; one it leaves out goes.
+    In a channel, `amp` and `group` set to None take the key away. The
+    rig-level amp keeps its plugin and parameters when given a model;
+    `input` left out (or guitar-in) is not written, as every rig had it."""
+    out = copy.deepcopy(raw)
+    if "channels" in layout:
+        before = {c.get("name"): c for c in out.get("channels") or [] if isinstance(c, dict)}
+        channels = []
+        for asked in layout["channels"]:
+            entry = before.get(asked["name"])
+            entry = copy.deepcopy(entry) if entry is not None else {"name": asked["name"], "width": "mono", "chain": []}
+            if "input" in asked:
+                entry["input"] = asked["input"]
+            if "amp" in asked:
+                amp = asked["amp"]
+                if amp is None:
+                    entry.pop("amp", None)
+                elif amp == "none":
+                    entry["amp"] = "none"
+                elif isinstance(amp, dict):
+                    was = entry.get("amp") if isinstance(entry.get("amp"), dict) else {}
+                    kept = {k: v for k, v in was.items() if k != "model"} if was.get("model") == amp.get("model") \
+                        else {k: v for k, v in was.items() if k == "plugin"}
+                    entry["amp"] = {**kept, **amp}
+            if "group" in asked:
+                if asked["group"] is None:
+                    entry.pop("group", None)
+                else:
+                    entry["group"] = asked["group"]
+            channels.append(entry)
+        out["channels"] = channels
+    if "amp" in layout:
+        amp = layout["amp"]
+        if amp is None:
+            out.pop("amp", None)
+        else:
+            was = out.get("amp") if isinstance(out.get("amp"), dict) else {}
+            kept = dict(was) if was.get("model") == amp["model"] else {k: v for k, v in was.items() if k == "plugin"}
+            kept.pop("input", None)
+            kept["model"] = amp["model"]
+            if amp.get("input") not in (None, SHARED_AMP_INPUT):
+                kept["input"] = amp["input"]
+            out["amp"] = kept
+    if "master_output" in layout:
+        master = out.get("master") if isinstance(out.get("master"), dict) else {}
+        out["master"] = {**master, "output": layout["master_output"]}
+    if "groups" in layout:
+        groups = layout["groups"]
+        if groups is None:
+            out.pop("recording", None)
+        else:
+            recording = out.get("recording") if isinstance(out.get("recording"), dict) else {}
+            out["recording"] = {**recording, "groups": list(groups)}
+    return out

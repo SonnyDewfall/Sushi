@@ -1,0 +1,430 @@
+"""The set-up screens on the desk (#408): a rig's inputs, tracks and
+outputs, and this machine's devices (docs/design/io-setup.md).
+
+Two parts, as the desk's other tests are laid out. First rig.js's decisions
+(`R.setup*`), imported into a bare page and called. Then the page in
+Chromium against a real agent (`ui_fake.Served(save=True)`): its real
+set-up routes, its real rig files write, over a temporary checkout whose
+machine file is a copy of the frozen laptop's (`FROZEN_LAPTOP`: the iD14's
+and the RØDE's real port names), with invented amp models
+(`ui_fake.nam`), and the rig's pw-dump capture handed to
+`patchbay.read_pw_dump` (nothing runs pw-dump). No test reads or writes
+machines/ or config/rigs/ of the checkout.
+
+Every choice on the two screens is a native select (Sonny, 24 Dec); free
+text only for a port's label and a new group's name.
+
+NOT shown: any of it on the rig, against a live graph, with a MIDI device
+plugged in (the capture has none), or in the glass skin, which is on
+another branch: the screens are built of the desk's own plates, wells,
+keys and selects, which a skin restyles.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+pytest.importorskip("aiohttp")
+
+from test_ui import blank, browser, expect, rigjs  # noqa: E402,F401
+from test_ui_desk import desk_page  # noqa: E402
+from ui_fake import Served, nam  # noqa: E402
+
+from rig_fixtures import FROZEN_LAPTOP  # noqa: E402
+from sushi_rig import patchbay  # noqa: E402
+
+CAPTURED = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
+SETUP = "#desk-setup"
+SAID = f"{SETUP} .setup-said"
+TRACKS_GO = "the shared amp is on guitar-in; use an amp per channel to amp a second input"
+
+
+# --------------------------------------------------------------------------- #
+# rig.js: the decisions
+# --------------------------------------------------------------------------- #
+
+RAW = {"name": "r", "channels": [
+    {"name": "a", "input": "guitar-in", "chain": []},
+    {"name": "b", "input": "guitar-in", "chain": [], "amp": "none"},
+    {"name": "c", "input": "vocal-in", "chain": []}],
+    "amp": {"plugin": "nam", "model": "amp/models/x.nam", "parameters": {"Input Lvl": 1.0}},
+    "master": {"output": "monitor-out"}}
+
+
+def test_the_amp_form_switches_without_changing_what_is_amped(blank):
+    got = rigjs(blank, """
+      const raw = arg;
+      const channel = R.setupWithForm(raw, 'channel');
+      const back = R.setupWithForm(channel, 'shared');
+      const none = R.setupWithForm(raw, 'none');
+      const fresh = R.setupWithForm({channels: [{name: 'a', input: 'guitar-in'}]}, 'shared', 'amp/models/y.nam');
+      return {forms: [R.setupAmpForm(raw), R.setupAmpForm(channel), R.setupAmpForm(none), R.setupAmpForm(none, 'channel')],
+        channel, back, none, fresh, untouched: raw};
+    """, RAW)
+    assert got["forms"] == ["shared", "channel", "none", "channel"]
+    # Behind the shared amp, a: its own amp of the shared model; b (amp: none) and c (elsewhere) dry.
+    assert [c.get("amp") for c in got["channel"]["channels"]] == [{"model": "amp/models/x.nam"}, None, None]
+    assert "amp" not in got["channel"]
+    # Back: a's model shared, on a's input; b, dry on that input, says amp: none.
+    assert got["back"]["amp"] == {"model": "amp/models/x.nam"}
+    assert [c.get("amp") for c in got["back"]["channels"]] == [None, "none", None]
+    assert "amp" not in got["none"] and all("amp" not in c for c in got["none"]["channels"])
+    assert got["fresh"]["amp"] == {"model": "amp/models/y.nam"}
+    assert got["untouched"] == RAW
+
+
+def test_a_channels_amp_shared_amp_and_layout_body(blank):
+    got = rigjs(blank, """
+      const raw = arg;
+      return {
+        now: raw.channels.map((c) => R.setupChannelAmp(raw, c)),
+        dryA: R.setupWithChannelAmp(raw, 'a', 'none').channels[0].amp,
+        dryC: 'amp' in R.setupWithChannelAmp(raw, 'c', 'none').channels[2],
+        sharedB: 'amp' in R.setupWithChannelAmp(raw, 'b', 'shared').channels[1],
+        moved: R.setupWithShared(raw, {input: 'vocal-in'}).amp,
+        home: R.setupWithShared(R.setupWithShared(raw, {input: 'vocal-in'}), {input: 'guitar-in'}).amp,
+        model: R.setupWithShared(raw, {model: 'amp/models/z.nam'}).amp,
+        body: R.setupLayoutBody(R.setupWithGroup(R.setupWithChannelGroup(raw, 'a', 'g'), 'g')),
+        added: R.setupWithChannelAdded(raw, 'vocal-in').channels[3],
+      };
+    """, RAW)
+    assert got["now"] == ["shared", "none", "none"]
+    assert got["dryA"] == "none" and got["dryC"] is False and got["sharedB"] is False
+    assert got["moved"] == {**RAW["amp"], "input": "vocal-in"}
+    assert got["home"] == RAW["amp"]
+    assert got["model"] == {"plugin": "nam", "model": "amp/models/z.nam"}  # another model: its levels not carried
+    assert got["body"] == {
+        "channels": [{"name": "a", "input": "guitar-in", "amp": None, "group": "g"},
+                     {"name": "b", "input": "guitar-in", "amp": "none", "group": None},
+                     {"name": "c", "input": "vocal-in", "amp": None, "group": None}],
+        "amp": {"model": "amp/models/x.nam"}, "master_output": "monitor-out", "groups": ["g"]}
+    assert got["added"] == {"name": "ch1", "input": "vocal-in", "width": "mono", "chain": []}
+
+
+def test_the_amp_dropdown_is_the_apis_and_a_greyed_option_says_why(blank):
+    got = rigjs(blank, """
+      const options = {channel_amps: {c: [{value: 'none', disabled: false, reason: null},
+        {value: 'shared', disabled: true, reason: 'the shared amp is on guitar-in'}]}};
+      return [R.setupAmpChoices(options, 'c', 'shared'), R.setupAmpChoices({channel_amps: {c: [{value: 'none'}]}}, 'c', 'channel'),
+        R.setupAmpChoices(null, 'c', 'none')];
+    """)
+    assert got[0] == [{"value": "none", "label": "No amp", "disabled": False, "title": None},
+                      {"value": "shared", "label": "The shared amp", "disabled": True,
+                       "title": "the shared amp is on guitar-in"}]
+    assert [c["value"] for c in got[1]] == ["none", "own"]  # an amp per channel picked, none given yet
+    assert [c["value"] for c in got[2]] == ["none"]
+
+
+def test_a_dropdowns_options_are_by_device_with_unnamed_ports_disabled(blank):
+    devices = [{"name": "Audient iD14", "ports": [
+        {"alias": "Audient iD14:capture_AUX0", "direction": "from", "media": "audio", "monitor": False},
+        {"alias": "Audient iD14:capture_AUX1", "direction": "from", "media": "audio", "monitor": False},
+        {"alias": "Audient iD14:capture_AUX2", "direction": "from", "media": "audio", "monitor": False},
+        {"alias": "Audient iD14:playback_FL", "direction": "to", "media": "audio", "monitor": False}]}]
+    got = rigjs(blank, """
+      const roles = R.setupRoles(arg.roles, {roles: {'vocal-in': null}});
+      return [R.setupRoleGroups(roles, arg.devices, 'from'), R.setupRoleGroups(roles, arg.devices, 'to'),
+        R.setupRoleGroups(roles, null, 'from')];
+    """, {"devices": devices, "roles": {
+        "guitar-in": {"ports": ["Audient iD14:capture_AUX0"], "label": "iD14 input 1", "kind": "instrument"},
+        "vocal-in": ["Audient iD14:capture_AUX1"], "away-in": ["Gone:capture_1"],
+        "monitor-out": ["Audient iD14:playback_FL", "Audient iD14:playback_FR"]}})
+    inputs, outputs, blind = got
+    assert [g["label"] for g in inputs] == ["Audient iD14", "Not plugged in"]
+    assert [(o["value"], o["label"], o["disabled"]) for o in inputs[0]["options"]] == [
+        ("guitar-in", "iD14 input 1 · Instrument", False),
+        ("", "capture_AUX1 · not named", True), ("", "capture_AUX2 · not named", True)]
+    assert [o["value"] for o in inputs[1]["options"]] == ["away-in"]
+    assert [(o["value"], o["label"]) for o in outputs[0]["options"]] == [("monitor-out", "monitor-out · stereo")]
+    assert [g["label"] for g in blind] == ["This machine's names"]
+
+
+def test_the_port_rows_and_a_new_names_key(blank):
+    device = {"name": "Audient iD14", "ports": [
+        {"alias": "A:capture_AUX0", "direction": "from", "media": "audio", "monitor": False},
+        {"alias": "A:capture_AUX1", "direction": "from", "media": "audio", "monitor": False},
+        {"alias": "A:capture_AUX2", "direction": "from", "media": "audio", "monitor": False},
+        {"alias": "A:capture_AUX3", "direction": "from", "media": "audio", "monitor": False},
+        {"alias": "A:midi", "direction": "from", "media": "midi", "monitor": False}]}
+    got = rigjs(blank, """
+      const roles = R.setupRoles({one: ['A:capture_AUX0'], two: ['A:capture_AUX2', 'A:capture_AUX3']}, null);
+      const controllers = R.setupControllers({fbv: {type: 'pedal', port: 'A:midi', label: 'FBV'}}, null);
+      return {rows: R.setupPortRows(arg, roles, controllers),
+        keys: [R.setupRoleKey('Audient iD14', 'A:capture_AUX1', []), R.setupRoleKey('Audient iD14', 'A:capture_AUX1', ['audient-capture-aux1'])],
+        edit: R.setupWithRole(R.setupWithRole(null, 'one', null), 'new', {ports: ['x'], mono_to_stereo: false, label: 'X', kind: 'mic'})};
+    """, device)
+    rows = {r["short"]: r for r in got["rows"]}
+    assert (rows["capture_AUX0"]["role"], rows["capture_AUX0"]["pairable"]) == ("one", True)
+    assert rows["capture_AUX1"]["role"] is None and rows["capture_AUX1"]["kinds"] == ["instrument", "mic"]
+    assert rows["capture_AUX2"]["pair"] is True and rows["capture_AUX3"]["rightOf"] == "two"
+    assert rows["midi"]["controller"] == "fbv" and rows["midi"]["controllers"] == [{"value": "fbv", "label": "FBV"}]
+    assert got["keys"] == ["audient-capture-aux1", "audient-capture-aux1-2"]
+    assert got["edit"] == {"roles": {"one": None, "new": {"ports": ["x"], "label": "X", "kind": "mic"}}, "controllers": {}}
+
+
+def test_what_save_will_do_is_said_before_it_is_pressed_and_play_holds_it(blank):
+    got = rigjs(blank, """
+      const W = (check, o) => R.setupSaveWords(check, {rig: 'r', ...o});
+      return {
+        none: W(null, {rigDirty: false, machineDirty: false}),
+        down: W({}, {rigDirty: true, running: false}).words,
+        restart: W({restart: [{code: 'inputs', detail: 'the inputs changed'}]}, {rigDirty: true, running: true}).words,
+        live: W({restart: []}, {rigDirty: true, running: true}).words,
+        machine: W({}, {machineDirty: true, running: true}).words,
+        held: R.setupSaveKey({locked: true, dirty: true, check: {ok: true}}),
+        refused: R.setupSaveKey({dirty: true, check: {ok: false, refused: ['too many']}}),
+        ready: R.setupSaveKey({dirty: true, check: {ok: true}}),
+        clean: R.setupSaveKey({check: {ok: true}}),
+      };""")
+    assert got["none"] is None
+    assert got["down"] == "Save writes r's file; it plays as saved the next time it starts."
+    assert got["restart"] == ("Save writes r's file; it plays as it was until it is reloaded, and the reload "
+                              "restarts it (the inputs changed).")
+    assert got["live"].endswith("live, with no gap.")
+    assert got["machine"] == "The machine file's change is used from the rig's next start."
+    assert got["held"]["held"]["title"].startswith("Held in Play")
+    assert got["refused"]["disabled"] and got["refused"]["title"] == "Refused: too many"
+    assert got["ready"]["disabled"] is False and got["clean"]["disabled"] is True
+
+
+# --------------------------------------------------------------------------- #
+# The page
+# --------------------------------------------------------------------------- #
+
+@pytest.fixture
+def setup_served(monkeypatch):
+    """The fake rig up from its rig file, on the frozen laptop's machine
+    file, with three invented models and the rig's pw-dump capture."""
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda timeout=None: CAPTURED)
+    with Served(save=True) as served:
+        served.save.machine.write_text(FROZEN_LAPTOP.read_text())
+        models = served.save.root / "amp" / "models"
+        models.mkdir(parents=True)
+        nam(models / "Clean Room.nam", "Invented Twin Clean Room Mic")
+        nam(models / "Edge.nam", "Invented Edge Drive 2")
+        yield served
+
+
+def rig_file(served):
+    return served.save.root / "config" / "rigs" / "electric_board.yaml"
+
+
+def opened(browser, served, unlocked=True):
+    """The desk, Set up… pressed on the Rigs tab, the first check answered."""
+    page = desk_page(browser, served, unlocked=unlocked)
+    p = page.page
+    p.locator('[data-opener="rig"]').click()
+    p.locator('#desk-panel [data-key="r:setup"]').click()
+    expect(p.locator(SETUP)).to_be_visible()
+    expect(p.locator(f'{SETUP} .setup-fit[data-fit="tracks"] b')).to_have_text("4 / 32", timeout=10000)
+    return page, p
+
+
+def pick(p, which, value=None, label=None):
+    sel = p.locator(f'{SETUP} select[data-setup="{which}"]')
+    expect(sel).to_have_count(1)
+    if label is not None:
+        sel.select_option(label=label)
+    else:
+        sel.select_option(value)
+
+
+def checked(p):
+    """The check answered for the last change: Save no longer saying it is checking."""
+    expect(p.locator(f'{SETUP} [data-setup="save"]')).not_to_have_attribute("title", "Checking the change…")
+
+
+def test_every_choice_on_both_screens_is_a_dropdown(browser, setup_served):
+    """Sonny, 24 Dec: a native select wherever there is a choice. Free text
+    only for a new group's name and a port's label."""
+    page, p = opened(browser, setup_served)
+    pick(p, "amp-form", "shared")
+    checked(p)
+    p.locator(f'{SETUP} [data-track="board"]').click()
+    for which in ("rig", "amp-form", "shared-input", "shared-model", "master",
+                  "ch-input:board", "ch-amp:board", "ch-group:board"):
+        expect(p.locator(f'{SETUP} select[data-setup="{which}"]')).to_have_count(1)
+    # Free text on this screen (the devices' labels are on the other): a new group's name, only.
+    texts = p.locator(f'{SETUP} .setup-head input[type="text"], {SETUP} .setup-io input[type="text"]')
+    assert [texts.nth(i).get_attribute("data-setup") for i in range(texts.count())] == ["group-name"]
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    port = p.locator(f'{SETUP} .setup-port[data-role="guitar-in"]')
+    expect(port.locator("select")).to_have_count(1)  # kind; guitar-in is one port with none to pair
+    expect(p.locator(f'{SETUP} select[data-setup="kind:Audient iD14:capture_AUX2"]')).to_have_count(1)
+    labels = p.locator(f'{SETUP} .setup-devices input[type="text"]')
+    assert all((labels.nth(i).get_attribute("data-setup") or "").startswith("label:") for i in range(labels.count()))
+    page.close()
+
+
+def test_a_channels_input_dropdown_is_checked_and_says_what_save_will_do(browser, setup_served):
+    page, p = opened(browser, setup_served)
+    before = rig_file(setup_served).read_bytes()
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    options = p.locator(f'{SETUP} select[data-setup="ch-input:vocal"] option')
+    texts = [options.nth(i).inner_text() for i in range(options.count())]
+    assert "capture_AUX2 · not named" in texts  # an unnamed port: shown, disabled
+    assert p.locator(f'{SETUP} select[data-setup="ch-input:vocal"] option:disabled').count() >= 1
+    pick(p, "ch-input:vocal", "guitar-in")
+    checked(p)
+    expect(p.locator(f'{SETUP} [data-input="1"] .setup-cell').nth(1)).to_contain_text("guitar-in")
+    # The rig is up: Save writes the file, and the reload is said before Save is pressed.
+    expect(p.locator(SAID)).to_contain_text("Save writes electric_board's file; it plays as it was until it is reloaded")
+    expect(p.locator(f'{SETUP} [data-setup="save"]')).to_be_enabled()
+    assert rig_file(setup_served).read_bytes() == before  # a draft until Save
+    page.close()
+
+
+def test_the_shared_amp_is_greyed_off_its_input_and_moves_with_its_dropdown(browser, setup_served):
+    """One input only (Sonny, 24 Dec): "The shared amp" is offered on its
+    role, greyed elsewhere with the API's reason; its input dropdown moves it."""
+    page, p = opened(browser, setup_served)
+    pick(p, "amp-form", "shared")
+    checked(p)
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    shared = p.locator(f'{SETUP} select[data-setup="ch-amp:vocal"] option[value="shared"]')
+    expect(shared).to_be_disabled()
+    expect(shared).to_have_attribute("title", TRACKS_GO)
+    expect(p.locator(f'{SETUP} [data-setup-why="amp"]')).to_have_text(f"The shared amp: {TRACKS_GO}.")
+    pick(p, "shared-input", "vocal-in")
+    checked(p)
+    expect(p.locator(f'{SETUP} select[data-setup="ch-amp:vocal"] option[value="shared"]')).to_be_enabled()
+    expect(p.locator(f'{SETUP} select[data-setup="ch-amp:vocal"]')).to_have_value("shared")
+    p.locator(f'{SETUP} [data-setup="done"]').click()
+    p.locator(f'{SETUP} [data-track="board"]').click()
+    expect(p.locator(f'{SETUP} select[data-setup="ch-amp:board"] option[value="shared"]')).to_be_disabled()
+    page.close()
+
+
+def test_an_amp_per_channel_and_its_model_are_dropdowns(browser, setup_served):
+    page, p = opened(browser, setup_served)
+    pick(p, "amp-form", "channel")
+    checked(p)
+    p.locator(f'{SETUP} [data-track="board"]').click()
+    pick(p, "ch-amp:board", "own")
+    checked(p)
+    expect(p.locator(f'{SETUP} select[data-setup="ch-model:board"]')).to_have_value("amp/models/Clean Room.nam")
+    pick(p, "ch-model:board", "amp/models/Edge.nam")
+    checked(p)
+    expect(p.locator(f'{SETUP} [data-input="0"]')).to_contain_text("its own amp: Edge")
+    expect(p.locator(f'{SETUP} [data-setup-cpu]')).to_have_text("1 NAM, a process each")
+    page.close()
+
+
+def test_a_recording_group_is_a_dropdown_once_the_rig_has_one(browser, setup_served):
+    page, p = opened(browser, setup_served)
+    p.locator(f'{SETUP} [data-track="board"]').click()
+    expect(p.locator(f'{SETUP} select[data-setup="ch-group:board"]')).to_be_disabled()
+    p.locator(f'{SETUP} [data-setup="group-name"]').fill("guitars")
+    p.locator(f'{SETUP} [data-setup="add-group"]').click()
+    checked(p)
+    expect(p.locator(f'{SETUP} select[data-setup="ch-group:board"]')).to_be_enabled()
+    pick(p, "ch-group:board", "guitars")
+    checked(p)
+    expect(p.locator(f'{SETUP} select[data-setup="ch-group:board"]')).to_have_value("guitars")
+    page.close()
+
+
+def test_a_layout_past_sushi_is_refused_in_the_compilers_words_and_cannot_be_saved(browser, setup_served):
+    page, p = opened(browser, setup_served)
+    before = rig_file(setup_served).read_bytes()
+    for _ in range(2):
+        p.locator(f'{SETUP} [data-setup="add-channel"]').click()
+        p.locator(f'{SETUP} [data-setup="done"]').click()
+    checked(p)
+    said = p.locator(SAID)
+    expect(said).to_have_attribute("data-setup-said", "refused")
+    expect(said).to_contain_text(re.compile(r"Refused: electric_board\.yaml: 4 channels need 10 outputs.*Sushi has 8"))
+    expect(p.locator(f'{SETUP} [data-setup="save"]')).to_be_disabled()
+    p.locator(f'{SETUP} [data-setup="revert"]').click()
+    checked(p)
+    expect(said).to_have_attribute("data-setup-said", "ok")
+    assert rig_file(setup_served).read_bytes() == before
+    page.close()
+
+
+def test_save_writes_the_rig_and_the_machine_file_keeping_their_comments(browser, setup_served):
+    page, p = opened(browser, setup_served)
+    machine = setup_served.save.machine
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    pick(p, "ch-input:vocal", "guitar-in")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    label = p.locator(f'{SETUP} [data-setup="label:Audient iD14:capture_AUX0"]')
+    label.fill("iD14 input 1")
+    label.press("Tab")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(p.locator(SAID)).to_contain_text("Saved electric_board.", timeout=10000)
+    data = yaml.safe_load(machine.read_text())
+    assert data["roles"]["guitar-in"]["label"] == "iD14 input 1"
+    assert machine.read_text().startswith(FROZEN_LAPTOP.read_text().splitlines()[0])  # its comments kept
+    rig = rig_file(setup_served).read_text()
+    assert yaml.safe_load(rig)["channels"][1]["input"] == "guitar-in"
+    assert "# the drive: a comment the save keeps" in rig
+    expect(p.locator(f'{SETUP} [data-setup="save"]')).to_be_disabled()  # read again: nothing left to save
+    page.close()
+
+
+def test_play_holds_save_and_says_why(browser, setup_served):
+    page, p = opened(browser, setup_served, unlocked=False)
+    before = rig_file(setup_served).read_bytes()
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    pick(p, "ch-input:vocal", "guitar-in")
+    checked(p)
+    save = p.locator(f'{SETUP} [data-setup="save"]')
+    expect(save).to_have_attribute("aria-disabled", "true")
+    save.click(force=True)  # aria-disabled: Playwright's click would wait for it
+    expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
+    assert rig_file(setup_served).read_bytes() == before
+    page.close()
+
+
+def test_a_save_of_a_machine_file_changed_since_it_was_read_is_refused(browser, setup_served):
+    page, p = opened(browser, setup_served)
+    machine = setup_served.save.machine
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    pick(p, "kind:Audient iD14:capture_AUX2", "mic")
+    checked(p)
+    changed = machine.read_text() + "# changed by hand while the screen was open\n"
+    machine.write_text(changed)
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    said = p.locator(SAID)
+    expect(said).to_have_attribute("data-setup-said", "refused")
+    expect(said).to_contain_text("changed since it was read: nothing was written")
+    assert machine.read_text() == changed
+    p.locator(f'{SETUP} [data-setup="reread"]').click()
+    expect(said).to_have_attribute("data-setup-said", "ok")
+    expect(p.locator(f'{SETUP} select[data-setup="kind:Audient iD14:capture_AUX2"]')).to_have_value("")
+    page.close()
+
+
+def test_a_name_a_rig_uses_cannot_be_taken_away(browser, setup_served):
+    page, p = opened(browser, setup_served)
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    pick(p, "kind:Audient iD14:capture_AUX1", "")
+    checked(p)
+    said = p.locator(SAID)
+    expect(said).to_have_attribute("data-setup-said", "refused")
+    expect(said).to_contain_text("vocal-in cannot go: electric_board uses it. Change the rig first")
+    expect(p.locator(f'{SETUP} [data-setup="save"]')).to_be_disabled()
+    page.close()
+
+
+def test_a_new_name_is_offered_to_a_channel_once_named(browser, setup_served):
+    """A port named on Devices (a kind picked) is a channel's input at once,
+    in the draft, before anything is saved."""
+    page, p = opened(browser, setup_served)
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    pick(p, "kind:Audient iD14:capture_AUX2", "mic")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="view:io"]').click()
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    pick(p, "ch-input:vocal", "audient-capture-aux2")
+    checked(p)
+    expect(p.locator(SAID)).to_have_attribute("data-setup-said", "ok")
+    expect(p.locator(f'{SETUP} [data-input="1"]')).to_contain_text("Audient iD14 capture_AUX2")
+    page.close()

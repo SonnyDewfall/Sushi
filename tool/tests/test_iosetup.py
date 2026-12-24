@@ -427,3 +427,71 @@ def test_the_shared_amp_is_offered_on_its_own_role_and_greyed_with_why_elsewhere
     assert options["amp_input"] == "vocal-in"
     assert shared(options, "two")["disabled"] is False
     assert shared(options, "one") == {"value": "shared", "disabled": True, "reason": "the shared amp is on vocal-in; use an amp per channel to amp a second input"}
+
+
+# --------------------------------------------------------------------------- #
+# A rig's layout, as the set-up screen saves it
+# --------------------------------------------------------------------------- #
+
+def test_a_layout_sets_only_what_the_screen_edits_of_each_channel():
+    raw = rig("guitar_vocal")
+    out = iosetup.with_layout(raw, {"channels": [
+        {"name": "vocal", "input": "guitar-in", "group": "voices"},
+        {"name": "guitar", "amp": {"model": "amp/models/a.nam"}}]})
+    assert raw == rig("guitar_vocal")  # not changed in place
+    guitar, vocal = rig("guitar_vocal")["channels"]
+    assert [c["name"] for c in out["channels"]] == ["vocal", "guitar"]
+    assert out["channels"][0] == {**vocal, "input": "guitar-in", "group": "voices"}
+    assert out["channels"][1] == {**guitar, "amp": {"model": "amp/models/a.nam"}}
+    assert {k: v for k, v in out.items() if k != "channels"} == {k: v for k, v in raw.items() if k != "channels"}
+
+
+def test_a_channel_added_is_mono_and_empty_and_one_left_out_goes():
+    out = iosetup.with_layout(rig("guitar_vocal"), {"channels": [{"name": "guitar"}, {"name": "mic",
+                                                                                     "input": "vocal-in"}]})
+    assert [c["name"] for c in out["channels"]] == ["guitar", "mic"]
+    assert out["channels"][1] == {"name": "mic", "width": "mono", "chain": [], "input": "vocal-in"}
+
+
+def test_a_channels_amp_and_group_set_to_none_go_and_no_amp_is_written_as_none():
+    raw = rig("guitar_vocal")
+    raw["channels"][0].update(amp={"model": "amp/models/a.nam", "parameters": {"Input Lvl": 1.0}}, group="g")
+    out = iosetup.with_layout(raw, {"channels": [{"name": "guitar", "amp": None, "group": None},
+                                                 {"name": "vocal", "amp": "none"}]})
+    assert "amp" not in out["channels"][0] and "group" not in out["channels"][0]
+    assert out["channels"][1]["amp"] == "none"
+    kept = iosetup.with_layout(raw, {"channels": [{"name": "guitar", "amp": {"model": "amp/models/a.nam"}},
+                                                  {"name": "vocal"}]})
+    assert kept["channels"][0]["amp"]["parameters"] == {"Input Lvl": 1.0}  # its own model kept: so are its levels
+    other = iosetup.with_layout(raw, {"channels": [{"name": "guitar", "amp": {"model": "amp/models/b.nam"}},
+                                                   {"name": "vocal"}]})
+    assert other["channels"][0]["amp"] == {"model": "amp/models/b.nam"}
+
+
+def test_the_shared_amp_keeps_its_levels_for_its_model_and_writes_its_input_only_off_the_guitar():
+    raw = rig("accustomed")
+    model = raw["amp"]["model"]
+    same = iosetup.with_layout(raw, {"amp": {"model": model, "input": "guitar-in"}})
+    assert same["amp"] == raw["amp"]
+    moved = iosetup.with_layout(raw, {"amp": {"model": model, "input": "vocal-in"}})
+    assert moved["amp"] == {**raw["amp"], "input": "vocal-in"}
+    other = iosetup.with_layout(raw, {"amp": {"model": "amp/models/b.nam"}})
+    assert other["amp"] == {"plugin": "nam", "model": "amp/models/b.nam"}
+    assert "amp" not in iosetup.with_layout(raw, {"amp": None})
+
+
+def test_the_master_and_the_recording_groups():
+    out = iosetup.with_layout(rig("guitar_vocal"), {"master_output": "monitor-out", "groups": ["a", "b"]})
+    assert out["master"]["output"] == "monitor-out" and out["recording"] == {"groups": ["a", "b"]}
+    assert "recording" not in iosetup.with_layout(out, {"groups": None})
+
+
+@pytest.mark.parametrize("body", [None, {}, {"layout": None}, {"layout": {}, "more": 1}, {"layout": {"chain": 1}},
+                                  {"layout": {"channels": {}}}, {"layout": {"channels": [{"input": "x"}]}},
+                                  {"layout": {"channels": [{"name": "a"}, {"name": "a"}]}},
+                                  {"layout": {"channels": [{"name": "a", "width": "stereo"}]}},
+                                  {"layout": {"amp": {"input": "x"}}}, {"layout": {"amp": {"model": "m", "x": 1}}},
+                                  {"layout": {"master_output": 3}}, {"layout": {"groups": "a"}}])
+def test_a_layout_request_of_the_wrong_shape_is_refused(body):
+    with pytest.raises(iosetup.EditRequestError):
+        iosetup.layout_request(body)
