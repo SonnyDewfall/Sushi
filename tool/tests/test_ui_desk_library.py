@@ -1947,3 +1947,50 @@ def test_a_row_and_the_focus_on_it_are_kept_as_its_words_and_the_song_playing_ch
         page.close()
     finally:
         s.__exit__(None, None, None)
+
+
+def test_an_undo_that_fails_after_its_file_is_back_reads_the_setlist_before_its_keys_are_live(browser):
+    """The re-review of #410: an Undo whose answer is a failure that may
+    have landed (504: the agent put the file back, then its answer did not
+    come) left the setlist's keys live on the list from before it, where an
+    edit is refused "Changed elsewhere". The setlist is read again first,
+    as after an Undo done: held, Down says "Reading…" and sends nothing;
+    read, the list is the one put back, and Down goes."""
+    s = lib_served()
+    try:
+        page = lib_page(browser, s, edit=True)
+        p = page.page
+        open_tab(p, "song", "setlists")
+        key(p, "s:down:0").click()
+        until(lambda: songs_of(s) == ["clean", "electric_board", "electric-delay"])
+        expect(p.locator(".desk-undo")).to_have_attribute("title", "Undo songs of friday")
+        sent = posts(p, "/setlists")
+
+        def lost(route):
+            # The agent does the Undo; its answer never reaches the page.
+            route.fetch()
+            route.fulfill(status=504, json={"ok": False, "reason": "the agent timed out (test)"})
+
+        p.route("**/undo", lambda route: lost(route) if route.request.method == "POST" else route.fallback())
+        held, let_go = held_reads(p)
+        p.locator(".desk-undo").click()
+        until(lambda: songs_of(s) == ["electric_board", "clean", "electric-delay"])
+        down = key(p, "s:down:0")
+        expect(down).to_have_attribute("aria-disabled", "true")
+        expect(down).to_have_attribute("title", re.compile(re.escape(
+            "Reading the setlist again: it may have changed since it was shown.")))
+        down.click(force=True)
+        expect(line(p)).to_have_text("Reading…")
+        settled(p)
+        assert sent == [], sent
+        let_go()
+        expect(p.locator("#desk-panel .desk-lib-song .desk-lib-name")).to_have_text(["Opener", "clean", "electric-delay"])
+        expect(down).not_to_have_attribute("aria-disabled", "true")
+        down.click()
+        until(lambda: songs_of(s) == ["clean", "electric_board", "electric-delay"])
+        settled(p)
+        assert [x[0] for x in sent] == ["setlists/friday/songs"], sent
+        expect(line(p)).not_to_have_text(re.compile("Changed elsewhere"))
+        page.close()
+    finally:
+        s.__exit__(None, None, None)

@@ -1806,11 +1806,18 @@ async function undo(opts = {}, step = null, { held = null } = {}) {
   // again with the answer, and what was answered before kept.
   u.ask = said.ask ? { what: said.ask, opts, seq: next && Number.isInteger(next.seq) ? next.seq : null } : null;
   u.said = said.ask ? null : { ...said, at: noticeClock() };
+  // Whether the Undo may have put a file back: done, or a failure that may
+  // have landed (`R.writeUncertain`: no answer, a 504) or that moved the
+  // history on (`next` another step: a step dropped). A refusal before any
+  // write (busy, `changed` with the same step) leaves the list as shown.
+  const seqOf = (n) => (n && Number.isInteger(n.seq) ? n.seq : null);
+  const moved = !!answer.body && "next" in answer.body && seqOf(answer.body.next) !== seqOf(next);
+  const putBack = answer.ok || moved || R.writeUncertain(answer);
   if (answer.body && "next" in answer.body) u.answer = { ok: true, status: 200, body: { next: answer.body.next ?? null } };
   // The setlist shown may be what the Undo put back (#393's review): its
   // keys read "Reading…" (SONGGUARD), not live on the list from before, until
-  // it is read again below, as when the tab opens (`deskLibraryOpened`).
-  if (answer.ok && setlistsShown()) state.setlistUi.stale = true;
+  // it is read again, as when the tab opens (`deskLibraryOpened`).
+  if (putBack && setlistsShown()) state.setlistUi.stale = true;
   armNotices();
   render();
   kick();
@@ -1827,6 +1834,12 @@ async function undo(opts = {}, step = null, { held = null } = {}) {
     // "just added" is no longer that.
     state.setlistUi.added = null;
     state.setlistUi.version += 1;  // a read from before the Undo is dropped
+    if (setlistsShown()) refreshSetlists(true).then(render);
+  } else if (putBack) {
+    // Failed, but perhaps after the file was put back (the re-review of
+    // #410): the setlist is read again before its keys are live.
+    state.setlistUi.added = null;
+    state.setlistUi.version += 1;
     if (setlistsShown()) refreshSetlists(true).then(render);
   }
 }

@@ -13387,5 +13387,16 @@ too (/health's `busy: "undo"`). POST /undo is given up after 150 s
 120 s), so a hung one does not hold the keys for ever. The first test now
 holds the read after the Undo and presses Down on it, and presses Add and
 Go during the Undo; a new test has a second page's setlist keys wait for
-the first page's Undo. Each fails without its change. **Not run** on the
-rig. *(2026-12-24)*
+the first page's Undo. Each fails without its change. *After the
+re-review.* An Undo whose failure may have landed (a 504 or no answer:
+`R.writeUncertain`), or whose answer names another step as next, has the
+setlist read again before its keys are live, as one done does: a 504
+after the file was back left them live on the list from before. The
+desk's ported test of an edit right after an Undo now has it wait for
+the read ("Reading…", nothing sent) and then go, rather than be refused
+"Changed elsewhere". New tests hold Save and Mute all during the Undo,
+which nothing showed (Save read from raw /health passed every test),
+and press Down after an Undo answered 504 once done. Each fails without
+its change. Mute all, while any command holds the agent, is a plain
+disabled button and says no reason; that is as it was. **Not run** on
+the rig. *(2026-12-24)*

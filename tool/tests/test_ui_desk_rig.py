@@ -1181,3 +1181,57 @@ def test_stop_and_the_rigs_switch_wait_while_this_pages_undo_runs_and_send_nothi
         page.close()
     finally:
         s.close()
+
+
+@pytest.mark.parametrize("which", ["save", "mute"])
+def test_save_and_mute_all_wait_while_this_pages_undo_runs_and_send_nothing(browser, monkeypatch, which):
+    """The re-review of #410: the Rig plate's Save and Mute all read the
+    busy agent through `undoBusyHealth` too, and nothing showed it (Save
+    read from raw /health passed every test). While this page's Undo holds
+    the agent, which refuses both (409 `busy`), each is held, says why, and
+    a press sends nothing; once the Undo has answered it is live again.
+    /health is held as it was before the Undo (the page between two polls)."""
+    from test_ui_desk_back import undo_held, undoable_setlist_step
+    from test_ui_desk_left import left_page, setlist_served
+    from test_ui_song_band import freeze_health
+
+    path, body = {"save": ("/rig/save", {}), "mute": ("/rig/mute", {"muted": True})}[which]
+    s = setlist_served()
+    try:
+        undoable_setlist_step(s)
+        page = left_page(browser, s, unlocked=True)
+        p = page.page
+        k = save_key(p) if which == "save" else p.locator(".desk-mute")
+
+        def held(on):
+            # Save is held as the plate's keys are (aria-disabled, why in its
+            # title); Mute all is a plain disabled button while the agent is
+            # busy, for any page's command, and says no reason.
+            if which == "save":
+                (expect(k).to_have_attribute if on else expect(k).not_to_have_attribute)("aria-disabled", "true")
+                if on:
+                    expect(k).to_have_attribute("title", re.compile(r"(Undoing|undo is running)"))
+            else:
+                (expect(k).to_be_disabled if on else expect(k).to_be_enabled)()
+
+        held(False)
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Undo songs of probe")
+        sent = posts(p, path.lstrip("/"))
+        frozen = freeze_health(p)
+        with undo_held(monkeypatch) as (written, release):
+            undo.click()
+            assert written.wait(10), "the Undo never wrote the setlist back"
+            status, answer = agent_client.ask(s.url, "POST", path, body)
+            assert status == 409 and answer.get("code") == "busy", (status, answer)
+            held(True)
+            press_held(p, k)
+            settled(p)
+            assert sent == [], sent
+            release.set()
+            expect(undo).not_to_have_attribute("title", "Undoing…")
+            held(False)
+        p.unroute(frozen)
+        page.close()
+    finally:
+        s.close()
