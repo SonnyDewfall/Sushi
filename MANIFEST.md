@@ -1,5 +1,10 @@
 # Work manifest
 
+> **Frozen on 2026-12-24.** New entries go in [changes/](changes/), a file
+> per change, so that two pull requests never write to the same file; `sushi-rig
+> changes` prints them newest first. This file is the record up to then,
+> oldest first, and is not written to again.
+
 What is being worked on, why, and what's been learned along the way. The live
 backlog of what's left to do now lives in
 [GitHub Issues](https://github.com/SonnyDewfall/Sushi/issues) — this file is
