@@ -2593,6 +2593,18 @@ class Agent:
         self._limits: limits_module.Table | None = None
         self._limits_reading: asyncio.Future | None = None  # the first read, begun at startup
         self._plugin_uris: dict[tuple[str, Any], str | None] | None = None
+        # And the Sushi run that cache is of (`_sushi_run`): Sushi gives ids per
+        # process, so a Sushi started again outside this agent (`up --direct`,
+        # `restart --direct`) gives the same layout the same ids, and a
+        # processor of the same name and id may now be another plugin (#409's
+        # review). A run that cannot be told keeps nothing.
+        self._plugin_uris_run: tuple | None = None
+        # Processors whose plugin could not be told when a limited parameter
+        # of theirs was set, so no limit was held on them (#409's review):
+        # by processor, for /health's `agent.limits`; and every such line
+        # said on stderr, once.
+        self._limits_unheld: dict[str, str] = {}
+        self._limits_said: set[str] = set()
         # The master's dip around a structural edit (#137, `_dip`): the wait
         # after the gain goes down, which a test stands in, and the level the
         # dip will put back while one is under way, which GET /live shows.
@@ -2734,6 +2746,8 @@ class Agent:
                 "busy_detail": self.busy_detail,
                 "stuck_live_calls": self.stuck_live_calls,
                 "last_error": self.last_error,
+                # The profiles' limits (#178) not held now, and why (#409's review).
+                "limits": self.limits_status(),
                 # A master a dip could not put back (#137): until it is put right.
                 "master_down": self._master_down,
                 # A master over 0 dB a dip brought down to it (#137).
@@ -4482,9 +4496,20 @@ class Agent:
             args["after"] = addition.after
             if dry_run:
                 return list(addition.chain), {"track": addition.track, "chain": addition.expected}
-            for parameter, value in args["parameters"].items():
+            # Held to its profile's limits (#409's review), as a preset's
+            # recall is, through the profile's range: a value recorded before
+            # the limit was, or past it by hand, plays at the limit and is
+            # said (`state["limited"]`), and the log records what was set.
+            table = await self._limit_table_now()
+            values, limited = limits_module.hold(
+                addition.name, table.get(addition.uri) or {},
+                {parameter: float(value) for parameter, value in args["parameters"].items()})
+            args["parameters"] = values
+            if limited:
+                args["limited"] = limited
+            for parameter, value in values.items():
                 await self._sushi(request, self.live.set_parameter, controller, addition.name, parameter,
-                                  float(value), reading=False)
+                                  value, reading=False)
             # A bypass the remove could not read comes back on: what a
             # processor made live is, and what silence would hide.
             bypassed = args["bypassed"] if isinstance(args["bypassed"], bool) else False
@@ -4493,7 +4518,8 @@ class Agent:
             if not sent or exc.status not in SUSHI_FAILED:
                 raise
             await self._take_back(request, controller, sent[0], exc)
-        return list(addition.chain), {"track": addition.track, "chain": addition.expected}
+        return list(addition.chain), {"track": addition.track, "chain": addition.expected,
+                                      **({"limited": args["limited"]} if args.get("limited") else {})}
 
     async def _take_back(self, request, controller, addition: "Addition", exc: "web.HTTPException") -> None:
         """A plugin an undo put back whose bypass, read-back or values then
@@ -5600,8 +5626,39 @@ class Agent:
         switch, a start or restart): which plugin each is (`_plugin_uri`) is
         read from Sushi's session again when next it is needed. Kept by
         Sushi's id for each as well as its name, so a processor made again
-        under its old name by a path that did not say so is still a miss."""
+        under its old name by a path that did not say so is still a miss,
+        and by the Sushi run (`_sushi_run`), for a Sushi started again by a
+        path that did not."""
         self._plugin_uris = None
+
+    def _sushi_run(self) -> tuple | None:
+        """Which Sushi is running, as the state file says: its run's start,
+        process group and Sushi's pid, which `up` and `restart` write afresh
+        whether the agent ran them or not (`--direct`). None when no rig is
+        running by it, or it cannot be read: then nothing is kept."""
+        try:
+            described = self.describe()
+        except Exception:  # noqa: BLE001 -- an unreadable state file: nothing is kept, so nothing is stale
+            return None
+        if not isinstance(described, dict) or not described.get("running"):
+            return None
+        sushi = (described.get("children") or {}).get("sushi") or {}
+        run = (described.get("started_at"), described.get("pgid"), sushi.get("pid") if isinstance(sushi, dict) else None)
+        return None if run == (None, None, None) else run
+
+    def _limits_problem(self, said: str) -> None:
+        """A limit not held (#409's review), on stderr the first time it is said."""
+        if said not in self._limits_said:
+            self._limits_said.add(said)
+            print(f"sushi-rig agent: warning: {said}", file=sys.stderr, flush=True)
+
+    def limits_status(self) -> dict[str, Any]:
+        """/health's `agent.limits`: `problems`, each a way a profile's limit
+        is not being held now: a profile that says `limit` and will not load,
+        a processor whose plugin Sushi's session could not name when a
+        limited parameter of it was set. Never blocks: the last read."""
+        table = self._limits
+        return {"problems": [*(table.problems if table is not None else []), *self._limits_unheld.values()]}
 
     def _limit_table(self) -> dict[str, Any]:
         if self._limits is None:
@@ -5654,6 +5711,9 @@ class Agent:
         `Live.parameter` read) gives."""
         ids = (reading or {}).get("ids") or {}
         key = (processor, ids.get(processor))
+        run = self._sushi_run()
+        if run is None or run != self._plugin_uris_run:
+            self._plugin_uris = None  # another Sushi, or one that cannot be told: read again
         if self._plugin_uris is not None and key in self._plugin_uris:
             return self._plugin_uris[key]
         plugins = getattr(self.live, "plugins", None)
@@ -5662,6 +5722,7 @@ class Agent:
         found = (await self._sushi(request, plugins, controller, reading=True)) or {}
         self._plugin_uris = {(name, ids.get(name)): plugin.get("uri") if isinstance(plugin, dict) else None
                              for name, plugin in found.items()}
+        self._plugin_uris_run = run
         self._plugin_uris.setdefault(key, None)
         return self._plugin_uris[key]
 
@@ -5679,7 +5740,17 @@ class Agent:
         if not self._limits.names().intersection(values):
             return
         uri = await self._plugin_uri(request, controller, processor, next(iter(readings.values()), None))
-        limits = table.get(uri or "") or {}
+        if not uri:
+            # Let through, as a parameter no profile limits is, but said
+            # (#409's review): failing open quietly would look like a limit held.
+            limited = sorted(self._limits.names().intersection(values))
+            said = (f"which plugin {processor} is could not be told from Sushi's session (it is not "
+                    f"there, or has no path), so no profile limit is held on its {', '.join(limited)}")
+            self._limits_unheld[processor] = said
+            self._limits_problem(said)
+            return
+        self._limits_unheld.pop(processor, None)
+        limits = table.get(uri) or {}
         for name, value in values.items():
             limit = limits.get(name)
             info = (((readings.get(name) or {}).get("parameters") or {}).get(name)) or {}

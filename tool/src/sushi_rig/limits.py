@@ -145,7 +145,7 @@ def by_uri(profiles: dict[str, Any]) -> dict[str, dict[str, Limit]]:
     return {uri: held for uri, held in out.items() if held}
 
 
-def load(directory: Path) -> dict[str, dict[str, Limit]]:
+def load(directory: Path, problems: list[str] | None = None) -> dict[str, dict[str, Limit]]:
     """Every limit of the profiles under `directory` (`library.PROFILES_DIR`
     of a checkout), in name order. Only a file whose text says `limit` is
     parsed: the rest have none, and parsing every profile took about half a
@@ -153,7 +153,11 @@ def load(directory: Path) -> dict[str, dict[str, Limit]]:
     will not read has none: the page's profiles say it
     (`library.load_profiles`'s problems), and so do two files for one plugin,
     where the page uses the first; here the first that limits it is used,
-    since holding a value is the safe side of that mistake."""
+    since holding a value is the safe side of that mistake.
+
+    A file that says `limit` and will not load is the one way a limit could
+    be lost without a word (#409's review): each is a line in `problems`,
+    when given, so the agent can say that its limits are not held."""
     from .profile import ProfileError, load_profile
 
     out: dict[str, dict[str, Limit]] = {}
@@ -165,8 +169,15 @@ def load(directory: Path) -> dict[str, dict[str, Limit]]:
         try:
             if "limit" not in path.read_text(encoding="utf-8", errors="replace"):
                 continue
+        except OSError:
+            continue  # unreadable: nothing in it can be known, a limit included (the page's profiles say it)
+        try:
             loaded = load_profile(path)
-        except (OSError, ProfileError):
+        except (OSError, ProfileError) as exc:
+            if problems is not None:
+                why = " ".join(str(exc).split()) or type(exc).__name__
+                problems.append(f"{path.name} mentions a limit but will not load ({why}), so no limit "
+                                "in it is held")
             continue
         plugin = loaded.get("plugin") if isinstance(loaded.get("plugin"), dict) else {}
         uri = plugin.get("uri")
@@ -202,6 +213,8 @@ class Table:
         self._looked: float | None = None
         self._held: dict[str, dict[str, Limit]] = {}
         self._names: frozenset[str] = frozenset()
+        # The files that say `limit` and would not load, at the last read (`load`).
+        self.problems: list[str] = []
 
     def fresh(self) -> bool:
         return self._looked is not None and self.clock() - self._looked < self.every
@@ -212,7 +225,9 @@ class Table:
         stamp = _stamp(self.directory)
         self._looked = self.clock()
         if stamp != self._stamp:
-            self._held = load(self.directory) if stamp else {}
+            problems: list[str] = []
+            self._held = load(self.directory, problems) if stamp else {}
+            self.problems = problems
             self._names = frozenset(name for held in self._held.values() for name in held)
             self._stamp = stamp
         return self._held

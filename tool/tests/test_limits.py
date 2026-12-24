@@ -188,7 +188,7 @@ def test_a_table_reads_again_only_when_a_profile_changes(tmp_path, monkeypatch):
     shutil.copy(PROFILES / "gxechocat.yaml", tmp_path / "gxechocat.yaml")
     loads = []
     real = limits.load
-    monkeypatch.setattr(limits, "load", lambda d: loads.append(d) or real(d))
+    monkeypatch.setattr(limits, "load", lambda d, problems=None: loads.append(d) or real(d, problems))
     table = limits.Table(tmp_path)
     assert set(table.get()) == {ECHO} and table.names() == {"Output", "Input"}
     table.get()
@@ -279,7 +279,10 @@ from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 from sushi_rig.agent import Agent, AgentError, Switching  # noqa: E402
 from sushi_rig.library import PROFILES_DIR  # noqa: E402
 
-UP = {"verdict": "running", "running": True, "config_name": "board", "message": "board, up 2m"}
+# A run the state file names (`Agent._sushi_run`): which plugin each processor
+# is is kept for the Sushi of this run only.
+UP = {"verdict": "running", "running": True, "config_name": "board", "message": "board, up 2m",
+      "started_at": "2026-12-24T10:00:00+00:00", "pgid": 4100, "children": {"sushi": {"pid": 4101, "alive": True}}}
 
 
 class EchoLive:
@@ -373,7 +376,8 @@ def served(tmp_path):
         shutil.copy(REPO / PROFILES_DIR / name, profiles / name)
     fake = EchoLive()
     config = {"midi": {"cc_mappings": []}}
-    agent = Agent(root=tmp_path, live=fake, describe=lambda: dict(UP),
+    fake.described = copy.deepcopy(UP)  # what the state file says: a test may start another Sushi
+    agent = Agent(root=tmp_path, live=fake, describe=lambda: copy.deepcopy(fake.described),
                   switching=Switching(read_state=lambda: {"config": "running.json"},
                                       read_config=lambda path: copy.deepcopy(config)))
     yield agent, fake, tmp_path
@@ -539,3 +543,141 @@ def test_a_preset_inside_its_limits_loads_as_it_was_saved(served):
     status, body = call(agent, "POST", "/live/preset", json={"processor": "echo", "preset": "Loud"})
     assert status == 200 and body["limited"] == [] and body["said"] is None
     assert fake.values_of["echo"]["parameters"]["Output"] == 0.3
+
+
+# --------------------------------------------------------------------------- #
+# #409's review: the edges of a limit, a Sushi the agent did not start, an
+# undo's values, and a limit that is not being held said so
+# --------------------------------------------------------------------------- #
+
+# The smallest step past a limit that is not a float's error (`limits.TOLERANCE`).
+STEP = 2e-6
+
+
+def test_a_value_a_step_past_a_limit_is_held_and_one_exactly_at_it_is_not():
+    """Over Sushi's range and over the profile's, at the top and the bottom."""
+    assert OUTPUT.held(0.75, 0.0, 2.0) is None, "exactly at 1.5 of Sushi's 0 to 2"
+    assert OUTPUT.held(0.75 + STEP, 0.0, 2.0) == 0.75
+    assert OUTPUT.held(0.375 + STEP) == 0.375, "over the profile's 0 to 4"
+    gain = Limit("x", "Gain", 1.0, 2.0, 0.0, 4.0, None, None)
+    assert gain.bounds() == (0.25, 0.5)
+    assert gain.held(0.25) is None and gain.held(0.5) is None
+    assert gain.held(0.25 - STEP) == 0.25 and gain.held(0.5 + STEP) == 0.5
+
+
+def test_stored_values_a_step_past_a_limit_over_sushis_range_are_held_and_at_it_are_not():
+    ranges = {"Output": (0.0, 2.0)}
+    held, said = limits.hold("echo", ECHO_LIMITS[ECHO], {"Output": 0.75}, ranges)
+    assert (held, said) == ({"Output": 0.75}, [])
+    held, said = limits.hold("echo", ECHO_LIMITS[ECHO], {"Output": 0.75 + STEP}, ranges)
+    assert held == {"Output": 0.75} and len(said) == 1
+
+
+def test_a_live_set_a_step_past_a_limit_over_sushis_range_is_refused_and_at_it_is_set(served):
+    agent, fake, _ = served
+    fake.domain[("echo", "Output")] = (0.0, 2.0)  # 1.5 is 0.75 of it
+    assert set_one(agent, "echo", "Output", 0.75 + STEP)[0] == 400
+    assert fake.sets() == []
+    assert set_one(agent, "echo", "Output", 0.75)[0] == 200
+    assert fake.sets() == [("echo", "Output", 0.75)]
+    status, _ = call(agent, "POST", "/live/parameters", json={"processor": "echo", "parameters": {"Output": 0.75 + STEP}})
+    assert status == 400, "the batch's path too"
+
+
+def test_a_preset_a_step_past_a_limit_is_held_and_one_at_it_is_not(served):
+    agent, fake, root = served
+    save_preset(root, {"Output": 0.375 + STEP})
+    status, body = call(agent, "POST", "/live/preset", json={"processor": "echo", "preset": "Loud"})
+    assert status == 200 and len(body["limited"]) == 1
+    assert fake.values_of["echo"]["parameters"]["Output"] == 0.375
+    save_preset(root, {"Output": 0.375})
+    status, body = call(agent, "POST", "/live/preset", json={"processor": "echo", "preset": "Loud"})
+    assert status == 200 and body["limited"] == []
+
+
+def test_a_sushi_started_again_outside_the_agent_is_asked_which_plugin_each_is_again(served):
+    """`up --direct` or `restart --direct`: Sushi gives ids per process, so
+    the same layout has the same ids, and `echo` may now be EchoCat where it
+    was GxTape. The run the state file names is part of what is kept."""
+    agent, fake, _ = served
+    fake.session["echo"] = {"track": "board", "uri": TAPE, "uid": None, "type": "lv2"}
+    assert set_one(agent, "echo", "Output", 1.0)[0] == 200, "GxTape has no Output limit"
+    assert set_one(agent, "echo", "Output", 0.9)[0] == 200
+    assert fake.looks() == 1, "the same run: kept"
+    fake.session["echo"] = {"track": "board", "uri": ECHO, "uid": None, "type": "lv2"}
+    fake.described.update(started_at="2026-12-24T10:05:00+00:00", pgid=4200,
+                          children={"sushi": {"pid": 4201, "alive": True}})
+    status, body = set_one(agent, "echo", "Output", 1.0)
+    assert status == 400 and "held to 0 to 1.5" in body["reason"], body
+    assert fake.looks() == 2
+
+
+def test_a_run_the_state_file_cannot_name_keeps_nothing(served):
+    agent, fake, _ = served
+    fake.described = {"verdict": "absent", "running": False}
+    for value in (0.1, 0.2):
+        assert set_one(agent, "echo", "Output", value)[0] == 200
+    assert fake.looks() == 2, "no run to keep it for: read every time"
+
+
+def test_a_processor_whose_plugin_cannot_be_told_is_let_through_and_said(served, capsys):
+    """Failing open, as a parameter no profile limits is, but not quietly."""
+    agent, fake, _ = served
+    fake.session["echo"] = {"track": "board", "uri": None, "uid": None, "type": "lv2"}  # no path
+    assert set_one(agent, "echo", "Output", 1.0)[0] == 200
+    assert set_one(agent, "echo", "Output", 0.9)[0] == 200
+    said = ("which plugin echo is could not be told from Sushi's session (it is not there, or has no path), "
+            "so no profile limit is held on its Output")
+    assert agent.limits_status()["problems"] == [said]
+    assert capsys.readouterr().err.count(said) == 1, "on stderr once"
+    status, health = call(agent, "GET", "/health")
+    assert status == 200
+    assert health["agent"]["limits"]["problems"] == [said]
+    fake.session["echo"] = {"track": "board", "uri": ECHO, "uid": None, "type": "lv2"}
+    agent._plugins_changed()
+    assert set_one(agent, "echo", "Output", 0.3)[0] == 200
+    assert agent.limits_status()["problems"] == [], "told again: no longer said"
+
+
+def test_a_profile_that_says_limit_and_will_not_load_is_said(tmp_path, served):
+    agent, _, root = served
+    (root / PROFILES_DIR / "broken.yaml").write_text("plugin: {uri: urn:x}\nparameters:\n  - limit: [\n")
+    problems: list = []
+    assert ECHO in limits.load(root / PROFILES_DIR, problems)
+    assert len(problems) == 1 and problems[0].startswith("broken.yaml mentions a limit but will not load (")
+    assert set_one(agent, "echo", "Output", 0.3)[0] == 200
+    status, health = call(agent, "GET", "/health")
+    assert status == 200
+    assert health["agent"]["limits"]["problems"] == problems
+    (root / PROFILES_DIR / "quiet.yaml").write_text("not: [a profile\n")
+    problems = []
+    limits.load(root / PROFILES_DIR, problems)
+    assert len(problems) == 1, "a file that says nothing of a limit has none to lose"
+
+
+def test_undoing_a_remove_puts_its_values_back_held_to_the_limits_and_says_so(tmp_path):
+    """A plugin removed with a value past its limit (set before the limit
+    was): put back by undo at the limit, said, and logged as what was set."""
+    import test_agent_edits as edits
+
+    profiles = tmp_path / PROFILES_DIR
+    profiles.mkdir(parents=True)
+    text = (REPO / PROFILES_DIR / "gxts9.yaml").read_text()
+    drive = "    label: {value: Drive, provenance: fact}\n"
+    assert text.count(drive) == 1
+    (profiles / "gxts9.yaml").write_text(text.replace(drive, drive + "    limit: {value: {min: 0.0, max: 0.5}, provenance: draft}\n"))
+    agent, fake = edits.edit_agent(root=tmp_path)
+    try:
+        fake.values_of["drive"]["parameters"]["Drive"] = 0.9
+        status, _ = edits.call(agent, "POST", "/live/remove", json={"processor": "drive"})
+        assert status == 200
+        status, body = edits.undo(agent)
+        assert status == 200, body
+        assert fake.values_of["drive"]["parameters"]["Drive"] == 0.5
+        assert fake.values_of["drive"]["parameters"]["Level"] == 0.4
+        said = [("drive Drive: GxTubeScreamer's Drive is held to 0 to 0.5 by its profile (gxts9.yaml): 0.9 is past it, "
+                 "so it plays at 0.5")]
+        assert body["state"]["limited"] == said
+        assert body["args"]["parameters"] == {"Drive": 0.5, "Level": 0.4} and body["args"]["limited"] == said
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
