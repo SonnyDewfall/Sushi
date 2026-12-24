@@ -218,3 +218,25 @@ def test_cc_where_and_cc_unlisted():
     assert cc_unlisted([rounded, FEEDBACK], [dict(rounded, min_range=0.0, max_range=0.0)]) == [FEEDBACK]
     assert cc_unlisted([MIX, MIX], [MIX]) == [MIX], "one listed entry is one mapping"
     assert cc_unlisted([MIX], []) == [MIX] and cc_unlisted([], [MIX]) == []
+    unnamed = dict(FEEDBACK, parameter_name="parameter 3")
+    assert cc_unlisted([FEEDBACK], [unnamed]) == [], "an unnamed entry at its place may be it: not connected over"
+    assert cc_unlisted([FEEDBACK], [dict(unnamed, cc_number=8)]) == [FEEDBACK], "another place is not it"
+    assert cc_unlisted([FEEDBACK], [dict(FEEDBACK, plugin_name="processor 4")]) == []
+
+
+def test_a_sibling_sushi_lists_unnamed_is_not_connected_over_and_the_map_is_said_not_known():
+    """Sushi's list names a parameter it cannot read "parameter N": the
+    feedback may be that entry, so it is not connected again beside it; the
+    exact read-back then cannot show the place as the change leaves it, so
+    the change is undone and the map said not known."""
+    was = [MIX, FEEDBACK]
+    sushi = Sushi(was)
+    sushi.disconnect = lambda c, m: (sushi.calls.append(("disconnect", m["parameter_name"])),
+                                     setattr(sushi, "held", [h for h in sushi.held if h != m]))
+    real = sushi.read
+    sushi.read = lambda c: [dict(h, parameter_name="parameter 3") if h["parameter_name"] == "Feedback" else h
+                            for h in real(c)]
+    failure, unknown = change(sushi, [MIX], [], was)
+    assert failure is not None and unknown is not None and "not the running config's" in unknown, (failure, unknown)
+    assert ("connect", "Feedback") not in sushi.calls
+

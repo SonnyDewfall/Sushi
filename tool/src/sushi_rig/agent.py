@@ -14515,17 +14515,27 @@ def cc_where(mapping: dict[str, Any]) -> tuple:
     return (identity[0], *identity[2:5])
 
 
+# How `live.read_live_cc` says a processor or parameter it could not name.
+_CC_UNNAMED = re.compile(r"(processor|parameter) \d+")
+
+
 def cc_unlisted(mappings: list[dict[str, Any]], held: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The mappings of `mappings` that Sushi's own list (`held`) does not
     show, each entry of it counting for one mapping at most, read as Sushi
     lists it (`cc_held_as`): what to connect again, with no second of one
     Sushi still has (Sushi 1.3.0 connects a second of a mapping it holds,
-    #233). Pure."""
+    #233). An entry at the mapping's place (`cc_where`'s CC, input and
+    channel) whose processor or parameter the list could not name may be
+    it, so the mapping is not counted as missing: the exact read-back after
+    says what Sushi holds is not known. Pure."""
     unclaimed = list(held)
     out = []
     for mapping in mappings:
         claim = next((h for h in unclaimed if cc_same(mapping, h)), None) or next(
-            (h for h in unclaimed if cc_held_as(mapping, h)), None)
+            (h for h in unclaimed if cc_held_as(mapping, h)), None) or next(
+            (h for h in unclaimed if cc_where(h)[1:] == cc_where(mapping)[1:]
+             and (_CC_UNNAMED.fullmatch(str(h.get("plugin_name"))) or
+                  _CC_UNNAMED.fullmatch(str(h.get("parameter_name"))))), None)
         if claim is None:
             out.append(mapping)
         else:
