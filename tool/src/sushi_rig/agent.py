@@ -2744,7 +2744,8 @@ class Agent:
                 # And the power profile, when a rig is up, its power hold
                 # runs, and the profile is not performance (`power_status`).
                 "warnings": self._run_warnings(rig, wiring := await self._amp_wiring(rig, wait=False))
-                + ([power["warning"]] if (power := self.power_status(rig)).get("warning") else []),
+                + ([power["warning"]] if (power := self.power_status(rig)).get("warning") else [])
+                + ([id14["warning"]] if (id14 := self.id14_status()).get("warning") else []),
                 # The last look, without waiting on a new one (`wait`).
                 "amp_wiring": wiring,
                 # The rig this agent holds, and its children that exited with
@@ -2760,6 +2761,10 @@ class Agent:
                 # Doctor's `power-profile` check, and what to say of it while
                 # a rig is up (Sonny's crackle of 22 Dec): the last look.
                 "power": power,
+                # Doctor's `id14-volume` check (#136): whether the iD14's
+                # volume fix is in place, the last look. A fault is a line in
+                # `warnings` too, with the commands that fix it.
+                "id14": id14,
                 # Whether the elkpy installed is the one the tool's seam into
                 # it was read against (`live.elkpy_fit`, #403's review): None
                 # before this process's first connection, empty when it is.
@@ -2913,6 +2918,60 @@ class Agent:
             said = {"name": "power-profile", "state": UNCHECKED, "remedy": "", "warning": None,
                     "message": f"the power profile could not be read: {type(exc).__name__}: {exc}"}
         self._power_seen = (time.monotonic(), key, said)
+
+    # Doctor's `id14-volume` check for /health (#136), looked at as the power
+    # profile is: the last look, never waited on, a new one on its own thread
+    # on the first /health ID14_REFRESH seconds after the last. A look is a
+    # `pw-dump` and an `amixer`, each allowed 5 s by doctor; a replug, or a
+    # system update, is what changes it, so a minute is soon enough.
+    # `id14_check` is what looks (`doctor.id14_now` on this machine's file
+    # when None); the tests' stand-in for the interface.
+    ID14_REFRESH = 60.0
+    _id14_seen: tuple[float, dict] | None = None
+    _id14_looking: threading.Thread | None = None
+    id14_check: Callable[[], Any] | None = None
+
+    def id14_status(self) -> dict:
+        """`{name, state, message, remedy, warning}`: doctor's `id14-volume`
+        check as last looked at, and its /health line (`doctor.id14_warning`,
+        None unless it is a fault). Never blocks and never raises."""
+        from .doctor import UNCHECKED
+
+        seen = self._id14_seen
+        stale = seen is None or time.monotonic() - seen[0] >= self.ID14_REFRESH
+        looking = self._id14_looking
+        if stale and (looking is None or not looking.is_alive()):
+            self._id14_looking = threading.Thread(target=self._id14_look, name="sushi-rig id14 look", daemon=True)
+            self._id14_looking.start()
+        if seen is None:
+            return {"name": "id14-volume", "state": UNCHECKED, "message": "looking at the iD14's volume fix",
+                    "remedy": "", "warning": None}
+        return seen[1]
+
+    def _id14_now(self) -> Any:
+        """`doctor.id14_now` for this machine's file, as doctor finds it."""
+        from .doctor import id14_now
+        from .machine import MachineError, MachineSpec, machine_path
+        from .paths import checkout_root
+
+        root = self.root or checkout_root()
+        try:
+            spec = MachineSpec.load(machine_path(root))
+        except MachineError:
+            spec = None  # doctor's `machine-file` says why; this has nothing to look at
+        return id14_now(spec, None, root=root)
+
+    def _id14_look(self) -> None:
+        """One look at the iD14's volume fix, on its own thread (`id14_status`)."""
+        from .doctor import UNCHECKED, id14_warning
+
+        try:
+            check = (self.id14_check or self._id14_now)()
+            said = {**check.as_dict(), "warning": id14_warning(check)}
+        except Exception as exc:  # noqa: BLE001 -- the rest of /health is still worth answering
+            said = {"name": "id14-volume", "state": UNCHECKED, "remedy": "", "warning": None,
+                    "message": f"the iD14's volume fix could not be looked at: {type(exc).__name__}: {exc}"}
+        self._id14_seen = (time.monotonic(), said)
 
     async def rig(self, request):
         return web.json_response(await self._rig_answer())
