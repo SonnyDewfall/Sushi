@@ -11214,22 +11214,6 @@ Tests: the limits, the words, a hung /health at 1280x800 and 390x844
 (Not answering within 7 s, counting, Start and Save faded, Up again once
 answered), and the dead child at both; each fails without its fix.
 **Not run** on the rig: the hang was a /health left unanswered in Chromium,
-not a stopped agent or a dropped Wi-Fi. *(2026-12-08)*
-
-**The guide's code says what the desk sends it.** *Before:* guide.py's
-docstrings described the old screens: `?from=` as `stage`, `rack`,
-`new-rig` or `desk`; "Back to the rig" with none opening the stage on a
-phone and the rack on a laptop; and `img/rack.png` as the example of a
-picture, which the guide no longer has. *Now:* they say that the page sends
-`desk` alone, from the library's Help tab, that the other three are the old
-screens' and still taken for a link made before, that their way back is an
-old address the page opens as the desk (`#new-rig` the Rigs tab with New
-rig's form in Edit), and that with no `from` the way back is `/`, the desk;
-the example is `img/desk.png`. No code changed. A test holds it to the page:
-every `helpLink` call in rig.js and app.js passes `"desk"`, every `from`
-rig.js can send is one `BACK` takes, and the docstring names `desk`; it
-fails on the old docstring. **Not run**: a browser. *(2026-12-08)*
-
 not a stopped agent or a dropped Wi-Fi. *After review.* A 4 s limit took
 a busy rig for a gone one: with /health taking 5 s every one was given up
 unheard, and the desk went Not answering for as long as it lasted, Mute
@@ -11277,6 +11261,20 @@ outcome's words and the limit; each failed on the code before. Slow's
 title says "No full answer from the rig", the whole poll's, /live
 included. Left: "Not confirmed" stays on the line after a poll has shown
 where Mute all is. *(2026-12-09)*
+
+**The guide's code says what the desk sends it.** *Before:* guide.py's
+docstrings described the old screens: `?from=` as `stage`, `rack`,
+`new-rig` or `desk`; "Back to the rig" with none opening the stage on a
+phone and the rack on a laptop; and `img/rack.png` as the example of a
+picture, which the guide no longer has. *Now:* they say that the page sends
+`desk` alone, from the library's Help tab, that the other three are the old
+screens' and still taken for a link made before, that their way back is an
+old address the page opens as the desk (`#new-rig` the Rigs tab with New
+rig's form in Edit), and that with no `from` the way back is `/`, the desk;
+the example is `img/desk.png`. No code changed. A test holds it to the page:
+every `helpLink` call in rig.js and app.js passes `"desk"`, every `from`
+rig.js can send is one `BACK` takes, and the docstring names `desk`; it
+fails on the old docstring. **Not run**: a browser. *(2026-12-08)*
 
 **When the amp dies, the guitar plays dry, and the amp comes back alone (rig
 review of 4 Dec, B1).** *Before:* the review killed Carla and the guitar went
