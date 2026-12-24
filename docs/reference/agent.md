@@ -1653,14 +1653,22 @@ iosetup.py; design and the screens still to build in
   rig is compiled and wired as `up --rig` would compile and wire it, so a
   refusal is the compiler's own words. Writes nothing.
 - `POST /machine` is the Save, the only route that writes the machine file.
-  It takes the same edit and the `hash`; it refuses (409, `problems`, nothing
-  written) a file changed since it was read (`stale`), an edit `machine
-  check` would refuse, and a role taken away that a rig of config/rigs/
-  still uses (`machine`). It keeps every comment and every key it does not
-  edit. A running rig keeps its wiring until it next starts.
+  It takes the same edit and the `hash`. A role's edit patches it: what it
+  gives changes, null takes a key away, the rest is kept. It refuses (409,
+  `problems`, nothing written) a file changed since it was read (`stale`),
+  a save while the agent is busy (`busy`), and (`machine`) an edit `machine
+  check` would refuse, a role taken away that a rig of config/rigs/ still
+  uses, a role rewired (its ports, `mono_to_stereo` or `kind`) so that a
+  rig naming it would no longer compile and wire, said with the rig's name
+  in the compiler's words, a role taken away or rewired while a rig file
+  will not read, and, when a graph can be read, a kind its ports'
+  direction contradicts. `POST /layout/check` says the same before Save.
+  It keeps every comment and every key it does not edit. A running rig
+  keeps its wiring until it is next started, reloaded or switched, each of
+  which reads the machine file as saved.
 
 A role may now carry `label` (what the screens show; at most 40
-characters, one line) and `kind` (`instrument`, `mic` or `output`), and a
+characters, one line, no tab or other control character) and `kind` (`instrument`, `mic` or `output`), and a
 controller a `label`. `machine check` checks both; the compiler and the
 patchbay never read them.
 

@@ -87,6 +87,8 @@ def test_a_kind_is_one_of_three(kind):
     (7, "label must be some text"),
     (" padded", "must be one line, with no space at either end"),
     ("two\nlines", "must be one line"),
+    ("in\t1", "no tab or other control character"),
+    ("in\u200b1", "no tab or other control character"),
     ("x" * (LABEL_MAX + 1), f"at most {LABEL_MAX} fit a row"),
 ])
 def test_a_label_is_one_short_line(label, why):
@@ -145,7 +147,7 @@ def test_a_machine_file_read_from_text_is_read_as_load_reads_it(tmp_path):
 def test_a_label_and_kind_added_change_only_their_own_lines_and_keep_every_comment():
     done = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {
         "ports": ["Audient iD14:capture_AUX0"], "mono_to_stereo": True, "label": "iD14 input 1",
-        "kind": "instrument"}}), {})
+        "kind": "instrument"}}), None)
     assert done["problems"] == []
     assert changed_lines(LAPTOP, done["text"]) == ["+    label: iD14 input 1", "+    kind: instrument"]
     assert comments(done["text"]) == comments(LAPTOP)
@@ -153,9 +155,9 @@ def test_a_label_and_kind_added_change_only_their_own_lines_and_keep_every_comme
 
 def test_a_role_written_short_stays_short_until_it_says_more():
     ports = ["Audient iD14:playback_FL", "Audient iD14:playback_FR"]
-    same = iosetup.machine_edit(LAPTOP, edit({"monitor-out": {"ports": ports}}), {})
+    same = iosetup.machine_edit(LAPTOP, edit({"monitor-out": {"ports": ports}}), None)
     assert same["text"] == LAPTOP
-    labelled = iosetup.machine_edit(LAPTOP, edit({"monitor-out": {"ports": ports, "label": "Monitors"}}), {})
+    labelled = iosetup.machine_edit(LAPTOP, edit({"monitor-out": {"ports": ports, "label": "Monitors"}}), None)
     assert labelled["problems"] == []
     assert yaml.safe_load(labelled["text"])["roles"]["monitor-out"] == {"ports": ports, "label": "Monitors"}
     assert comments(labelled["text"]) == comments(LAPTOP)
@@ -163,7 +165,7 @@ def test_a_role_written_short_stays_short_until_it_says_more():
 
 def test_a_port_named_on_the_screen_is_a_new_role_and_nothing_else_changes():
     mic = {"ports": ["RØDE NT-USB Mini:capture_MONO"], "mono_to_stereo": True, "label": "RØDE mic", "kind": "mic"}
-    done = iosetup.machine_edit(LAPTOP, edit({"usb-mic": mic}), {})
+    done = iosetup.machine_edit(LAPTOP, edit({"usb-mic": mic}), None)
     assert done["problems"] == []
     after, before = yaml.safe_load(done["text"]), yaml.safe_load(LAPTOP)
     assert after["roles"].pop("usb-mic") == mic
@@ -173,19 +175,18 @@ def test_a_port_named_on_the_screen_is_a_new_role_and_nothing_else_changes():
 
 @pytest.mark.parametrize("key", ["USB mic", "usb_mic", "-mic", "mic-", "", "mic--in"])
 def test_a_new_roles_name_is_one_a_rig_can_use(key):
-    done = iosetup.machine_edit(LAPTOP, edit({key: {"ports": ["RØDE NT-USB Mini:capture_MONO"]}}), {})
+    done = iosetup.machine_edit(LAPTOP, edit({key: {"ports": ["RØDE NT-USB Mini:capture_MONO"]}}), None)
     assert done["text"] is None
     assert done["problems"] == [f"{key!r} is not a name a rig can use: lowercase letters and digits, "
                                 "words joined by -"]
 
 
 def test_a_role_a_rig_uses_cannot_be_unnamed_and_one_no_rig_uses_can(root):
-    using = iosetup.rigs_using(root)
-    refused = iosetup.machine_edit(LAPTOP, edit({"vocal-in": None}), using)
+    refused = iosetup.machine_edit(LAPTOP, edit({"vocal-in": None}), root)
     assert refused["text"] is None
     assert refused["problems"] == ["vocal-in cannot go: guitar_vocal uses it. Change the rig first"]
     (root / "config" / "rigs" / "guitar_vocal.yaml").unlink()
-    done = iosetup.machine_edit(LAPTOP, edit({"vocal-in": None}), iosetup.rigs_using(root))
+    done = iosetup.machine_edit(LAPTOP, edit({"vocal-in": None}), root)
     assert done["problems"] == []
     assert "vocal-in" not in yaml.safe_load(done["text"])["roles"]
     # Its comment goes with it, and no other.
@@ -194,37 +195,122 @@ def test_a_role_a_rig_uses_cannot_be_unnamed_and_one_no_rig_uses_can(root):
         "# the interface's business, not the rig's."}
 
 
-def test_which_rigs_use_which_role_is_read_from_the_files_as_they_stand(root):
-    assert iosetup.rigs_using(root) == {
+def test_which_rigs_name_which_role_is_read_from_the_files_as_they_stand(root):
+    rigs, unread = iosetup.rig_files(root)
+    assert sorted(rigs) == ["accustomed", "guitar_vocal"] and unread == []
+    assert iosetup.rigs_naming(rigs, ["guitar-in", "vocal-in", "monitor-out", "keys-in"]) == {
         "guitar-in": ["accustomed", "guitar_vocal"], "monitor-out": ["accustomed", "guitar_vocal"],
         "vocal-in": ["guitar_vocal"]}
+    # Anywhere in the data: the shared amp's `input`, and a key not known yet.
+    assert iosetup.rigs_naming({"r": {"amp": {"input": "keys-in"}}, "s": {"x": [{"y": "keys-in"}]}},
+                               ["keys-in"]) == {"keys-in": ["r", "s"]}
     (root / "config" / "rigs" / "broken.yaml").write_text("channels: [\n")
-    assert "broken" not in str(iosetup.rigs_using(root))
+    (root / "config" / "rigs" / "listed.yaml").write_text("- a list\n")
+    assert iosetup.rig_files(root)[1] == ["broken", "listed"]
+
+
+def test_a_rig_that_will_not_read_holds_back_a_role_taken_away_or_rewired_not_a_label(root):
+    """#418 review, L3: what a broken rig names is not known, so a role it
+    might name is not taken away or rewired under it."""
+    (root / "config" / "rigs" / "broken.yaml").write_text("channels: [\n")
+    why = "broken will not read, so which roles it names is not known: mend it before taking a role away or rewiring one"
+    assert iosetup.machine_edit(LAPTOP, edit({"vocal-in": None}), root)["problems"] == [
+        why, "vocal-in cannot go: guitar_vocal uses it. Change the rig first"]
+    assert iosetup.machine_edit(LAPTOP, edit({"monitor-out": {"ports": ["Audient iD14:playback_FL"]}}),
+                                root)["problems"][0] == why
+    assert iosetup.machine_edit(LAPTOP, edit({"monitor-out": {"label": "Monitors"}}), root)["problems"] == []
+
+
+@pytest.mark.parametrize("change, rigs", [
+    # Made stereo, as the Devices screen's "Stereo, with the next port" writes it.
+    ({"guitar-in": {"ports": ["Audient iD14:capture_AUX0", "Audient iD14:capture_AUX1"], "mono_to_stereo": None}},
+     ["accustomed", "guitar_vocal"]),
+    ({"monitor-out": {"ports": ["Audient iD14:playback_FL"]}}, ["accustomed", "guitar_vocal"]),
+    ({"vocal-in": {"ports": ["Audient iD14:capture_AUX1", "Audient iD14:capture_AUX2"], "mono_to_stereo": None}},
+     ["guitar_vocal"]),
+])
+def test_a_role_rewired_so_a_rig_naming_it_would_not_come_up_is_refused_naming_the_rig(root, change, rigs):
+    """#418 review, H1: `machine check` passed these, and the rigs failed
+    at their next start. Each rig naming the role is compiled and wired
+    against the edited file, and refused in the compiler's words."""
+    done = iosetup.machine_edit(LAPTOP, edit(change), root)
+    assert done["text"] is None
+    assert [p.split(" would not come up: ")[0] for p in done["problems"]] == rigs
+    assert all("engine channel" in p or "pair" in p or "stereo" in p for p in done["problems"]), done["problems"]
+
+
+def test_mono_to_stereo_taken_from_a_role_a_stereo_channel_is_on_is_refused(root):
+    """`mono_to_stereo` is wiring as well as ports: a stereo channel on a
+    one-port role stands on it."""
+    (root / "config" / "rigs" / "wide.yaml").write_text(yaml.safe_dump({
+        "name": "wide", "channels": [{"name": "board", "input": "guitar-in", "width": "stereo", "chain": []}],
+        "master": {"output": "monitor-out"}}))
+    assert iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"label": "In 1"}}), root)["problems"] == []
+    done = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"mono_to_stereo": None}}), root)
+    assert [p.split(" would not come up: ")[0] for p in done["problems"]] == ["wide"], done["problems"]
+
+
+def test_a_role_rewired_that_every_rig_naming_it_still_wires_with_is_saved(root):
+    done = iosetup.machine_edit(LAPTOP, edit({"vocal-in": {"ports": ["Audient iD14:capture_AUX2"]}}), root)
+    assert done["problems"] == []
+    assert yaml.safe_load(done["text"])["roles"]["vocal-in"]["ports"] == ["Audient iD14:capture_AUX2"]
+
+
+def test_a_label_or_a_new_role_compiles_no_rig(root, monkeypatch):
+    """#418 review, M3: config/rigs/ is read only for a role taken away or rewired."""
+    monkeypatch.setattr(iosetup, "rig_files", lambda root: pytest.fail("read the rigs for a label"))
+    assert iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"label": "In 1"}, "usb-mic": {
+        "ports": ["RØDE NT-USB Mini:capture_MONO"]}}), root)["problems"] == []
+
+
+def test_a_kind_the_graphs_ports_contradict_is_refused_and_none_without_a_graph():
+    """#418 review, M1: `guitar-in kind: output` was saved."""
+    directions = {"Audient iD14:capture_AUX0": "out", "Audient iD14:playback_FL": "in", "Audient iD14:playback_FR": "in"}
+    assert iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"kind": "output"}}), None, directions=directions)[
+        "problems"] == ["guitar-in cannot be an output: its ports are ones the rig reads from"]
+    assert iosetup.machine_edit(LAPTOP, edit({"monitor-out": {"kind": "mic"}}), None, directions=directions)[
+        "problems"] == ["monitor-out cannot be a mic: its ports are ones the rig writes to"]
+    assert iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"kind": "instrument"}}), None,
+                                directions=directions)["problems"] == []
+    assert iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"kind": "output"}}), None)["problems"] == []
+
+
+def test_a_role_edit_patches_what_it_names_and_keeps_the_rest():
+    """#418 review, L4: an edit of the ports dropped the label and kind."""
+    labelled = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"label": "In 1", "kind": "instrument"}}), None)
+    moved = iosetup.machine_edit(labelled["text"], edit({"guitar-in": {"ports": ["Audient iD14:capture_AUX2"]}}), None)
+    assert yaml.safe_load(moved["text"])["roles"]["guitar-in"] == {
+        "ports": ["Audient iD14:capture_AUX2"], "mono_to_stereo": True, "label": "In 1", "kind": "instrument"}
+    unlabelled = iosetup.machine_edit(moved["text"], edit({"guitar-in": {"label": None, "mono_to_stereo": None}}), None)
+    assert yaml.safe_load(unlabelled["text"])["roles"]["guitar-in"] == {
+        "ports": ["Audient iD14:capture_AUX2"], "kind": "instrument"}
+    assert iosetup.machine_edit(LAPTOP, edit({"new-in": {"label": "New"}}), None)["problems"] == [
+        "role 'new-in' is new: give its ports"]
 
 
 def test_an_edit_machine_check_refuses_is_refused_in_its_words():
-    done = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"ports": ["no colon"]}}), {}, "laptop.yaml")
+    done = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"ports": ["no colon"]}}), None, "laptop.yaml")
     assert done["text"] is None
     assert done["problems"] == ["laptop.yaml: role 'guitar-in': port 'no colon' is not in <client>:<port> form"]
-    done = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"ports": ["A:b"], "kind": "drum"}}), {})
+    done = iosetup.machine_edit(LAPTOP, edit({"guitar-in": {"ports": ["A:b"], "kind": "drum"}}), None)
     assert done["problems"] == [
         "the machine file: role 'guitar-in': kind must be one of instrument, mic, output (got 'drum')"]
 
 
 def test_a_controllers_port_and_label_change_and_nothing_else_of_it():
     done = iosetup.machine_edit(LAPTOP, edit(controllers={"fbv": {"port": "FBV Express Mk II:Port 2",
-                                                                    "label": "FBV"}}), {})
+                                                                    "label": "FBV"}}), None)
     assert done["problems"] == []
     after, before = yaml.safe_load(done["text"]), yaml.safe_load(LAPTOP)
     assert after["controllers"]["fbv"] == {**before["controllers"]["fbv"], "port": "FBV Express Mk II:Port 2",
                                            "label": "FBV"}
     assert comments(done["text"]) == comments(LAPTOP)
-    unlabelled = iosetup.machine_edit(done["text"], edit(controllers={"fbv": {"label": None}}), {})
+    unlabelled = iosetup.machine_edit(done["text"], edit(controllers={"fbv": {"label": None}}), None)
     assert "label" not in yaml.safe_load(unlabelled["text"])["controllers"]["fbv"]
 
 
 def test_a_controller_is_not_added_from_the_screen():
-    done = iosetup.machine_edit(LAPTOP, edit(controllers={"pickup": {"port": "P:Q"}}), {})
+    done = iosetup.machine_edit(LAPTOP, edit(controllers={"pickup": {"port": "P:Q"}}), None)
     assert done["problems"] == ["there is no controller 'pickup': the screen names a controller's port, and "
                                 "does not add one"]
 
@@ -233,8 +319,22 @@ def test_a_controller_is_not_added_from_the_screen():
     ([], "the body must be a JSON object"),
     ({"interface": "x"}, "unknown key 'interface'"),
     ({"roles": []}, "must each be an object"),
-    ({"roles": {"guitar-in": {"label": "x"}}}, "with its ports, or null"),
+    ({"roles": {"guitar-in": {}}}, "give what changes"),
+    ({"roles": {"guitar-in": "x"}}, "give what changes"),
     ({"roles": {"guitar-in": {"ports": [], "colour": 1}}}, "unknown key 'colour'"),
+    # #418 review, L1: ports a list of text, or a 400 (a dict was taken; None and an int were 500s).
+    ({"roles": {"guitar-in": {"ports": {"a": "b"}}}}, "ports must be a list of port names"),
+    ({"roles": {"guitar-in": {"ports": None}}}, "ports must be a list of port names"),
+    ({"roles": {"guitar-in": {"ports": 3}}}, "ports must be a list of port names"),
+    ({"roles": {"guitar-in": {"ports": []}}}, "ports must be a list of port names"),
+    ({"roles": {"guitar-in": {"ports": ["A:b", 4]}}}, "ports must be a list of port names"),
+    ({"roles": {"guitar-in": {"ports": ["A:b\tc"]}}}, "control character"),
+    # #418 review, L6: a tab or other control character in a label.
+    ({"roles": {"guitar-in": {"label": "In\t1"}}}, "tab or other control character"),
+    ({"roles": {"guitar-in": {"label": "In\u200b1"}}}, "tab or other control character"),
+    ({"roles": {"guitar-in": {"label": 3}}}, "label must be text or null"),
+    ({"controllers": {"fbv": {"label": "F\x07BV"}}}, "tab or other control character"),
+    ({"controllers": {"fbv": {"port": 7}}}, "port must be text or null"),
     ({"controllers": {"fbv": {"channel": 1}}}, "only its port and label, not 'channel'"),
     ({"controllers": {"fbv": {}}}, "its port or its label"),
 ])
@@ -245,7 +345,7 @@ def test_an_edit_of_the_wrong_shape_is_refused_before_anything_is_read(body, why
 
 def test_an_edit_that_changes_nothing_gives_the_file_back_as_it_was():
     data = yaml.safe_load(LAPTOP)
-    done = iosetup.machine_edit(LAPTOP, edit({"guitar-in": data["roles"]["guitar-in"]}), {})
+    done = iosetup.machine_edit(LAPTOP, edit({"guitar-in": data["roles"]["guitar-in"]}), None)
     assert done == {"text": LAPTOP, "data": data, "problems": []}
 
 
@@ -349,7 +449,7 @@ def test_a_rig_on_a_role_the_edited_machine_lacks_is_the_patchbays_refusal_and_n
     assert not laid["ok"]
     assert any("role 'usb-mic' feeds a track but the machine file does not define it" in r for r in laid["refused"])
     named = iosetup.machine_edit(LAPTOP, edit({"usb-mic": {"ports": ["RØDE NT-USB Mini:capture_MONO"],
-                                                           "mono_to_stereo": True}}), {})
+                                                           "mono_to_stereo": True}}), None)
     assert iosetup.check_layout(raw, named["text"], checkout_root(), tmp_path)["ok"]
 
 
