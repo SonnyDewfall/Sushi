@@ -36,6 +36,7 @@ from sushi_rig.agent import (  # noqa: E402
     Agent, AgentError, Switching, pick_undo, record_refusal, record_request, recorder_run, take_rig_name,
 )
 from sushi_rig.recorder_process import RecorderCore, RecorderLink  # noqa: E402
+from sushi_rig.rig import QUANTUM  # noqa: E402
 from sushi_rig.rigfile import load_rig  # noqa: E402
 from sushi_rig.supervisor import AmpRestart, Outcome  # noqa: E402
 from sushi_rig.take import check_name, check_take, list_takes, load_take, start_take, take_summary  # noqa: E402
@@ -514,6 +515,29 @@ def test_record_while_recording_and_stop_while_stopped_are_refused(root):
     assert not (root / "takes" / "second").exists()
 
 
+def test_record_with_under_a_minute_of_room_is_refused_as_space_not_a_failure(root, monkeypatch):
+    """B2f: the recorder refuses a start with less than `MIN_RECORD_S` of
+    room. A refusal the player can act on, so 409 `space` with its words,
+    not a 502 remembered on /health as the rig failing."""
+    from sushi_rig import recorder_process
+
+    monkeypatch.setattr(recorder_process, "free_bytes", lambda path: 1000)
+    agent, _, _, _ = record_agent(root)
+    (status, body), (_, now) = calls(agent, START, STATUS)
+    assert (status, body["code"]) == (409, "space")
+    assert body["reason"].startswith(f"only 0 s of takes fit in {root / 'takes'} (1000 bytes free,")
+    assert agent.last_error is None
+    assert now["state"] == "idle" and not (root / "takes" / "riff-idea").exists()
+
+
+def test_a_running_takes_status_carries_the_writers_error_and_frames_lost(root):
+    """B2f: GET /record while recording passes on the recorder's `error`
+    and `lost_frames`, for the record bar to say a disk that filled."""
+    agent, _, _, _ = record_agent(root)
+    (_, _), (_, now), (_, _) = calls(agent, START, STATUS, STOP)
+    assert now["state"] == "recording" and (now["error"], now["lost_frames"]) == (None, 0)
+
+
 def test_a_bad_name_is_400_and_nothing_is_asked(root):
     agent, _, link, _ = record_agent(root)
     status, body = call(agent, "POST", "/record/start", json={"name": "Riff Idea"})
@@ -664,7 +688,7 @@ def test_the_takes_are_listed_newest_first_with_take_checks_verdict(root):
     assert set(names) == {"first", "second", "cut-off", "not-a-take"}
     assert names.index("first") < names.index("second"), "the take recorded last comes first"
     first = next(t for t in body["takes"] if t["name"] == "first")
-    assert first["problems"] == [] and first["complete"] and first["seconds"] == round(40 * 256 / 48000, 3)
+    assert first["problems"] == [] and first["complete"] and first["seconds"] == round(40 * QUANTUM / 48000, 3)
     assert first["stems"] == ["guitar.wav", "guitar-dry.wav", "keys.wav", "keys-dry.wav", "master.wav"]
     cut = next(t for t in body["takes"] if t["name"] == "cut-off")
     assert cut["complete"] is False and cut["problems"][0].startswith("this take was never finished")

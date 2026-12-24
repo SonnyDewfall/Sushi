@@ -262,7 +262,7 @@ python3 -I rtlat_analyse.py /tmp/rt <emit_at> 48000 10 S32_LE [--skew-frames N]
 - **Commit to `claude/ui-tests`** with these trailers:
 
   ```
-  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+  Co-Authored-By: Claude <noreply@anthropic.com>
   Claude-Session: https://claude.ai/code/session_019Pcg2R4ZAgHxiixbiur9hj
   ```
 

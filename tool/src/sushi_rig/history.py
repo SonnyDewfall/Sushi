@@ -36,6 +36,11 @@ happens and one method:
   `before` None for one that was not there) and a digest of what the edit
   left (`after`, None for one it removed), put back only while each is as
   the edit left it; the playing setlist follows, as the edit made it follow.
+- `presets`: a preset saved into config/presets/ (#370). It holds the
+  file's bytes before (`before`, None for a file the save made) and a
+  digest of what the save wrote (`after`), put back only while the file is
+  still as the save left it. Nothing plays differently: a recall is a
+  `live` step.
 - `none`: a change recorded so Undo does not skip past it as if it had not
   happened, which cannot be put back (`why`): a Save as, which makes a new
   rig the running one.
@@ -89,8 +94,9 @@ PAGE: contextvars.ContextVar[str | None] = contextvars.ContextVar("sushi_rig_und
 # drag sends many of (a plugin dragged to a new place is a run of moves).
 # The rest (a save, a switch, a take, an undo, a skip's marker) are not
 # entries here.
-LIVE_OPS = ("parameter", "parameters", "bypass", "move", "add", "remove", "amp", "amp_model")
-DRAGGED = ("parameter", "parameters", "amp", "move")
+LIVE_OPS = ("parameter", "parameters", "bypass", "move", "add", "remove", "amp", "amp_model",
+            "level", "pan", "mute")
+DRAGGED = ("parameter", "parameters", "amp", "move", "level", "pan")
 
 
 def digest(data: bytes | None) -> str | None:
@@ -105,13 +111,20 @@ def live_label(entry: dict[str, Any]) -> str:
     if op == "parameter":
         return f"{args.get('processor')} {args.get('parameter')}"
     if op == "parameters":
+        if args.get("preset"):  # a preset recalled (#370)
+            return f"preset {args['preset']} on {args.get('processor')}"
         return f"{args.get('processor')}"
     if op == "bypass":
         processor = str(args.get("processor"))
         if processor.endswith(SEND_SUFFIX):
             # A channel's mute is its send bypassed (#210): said as the mute.
+            # (A panned channel's, two sends, is `op: "mute"`, #141.)
             return f"{'mute' if args.get('bypassed') else 'unmute'} {processor[: -len(SEND_SUFFIX)]}"
         return f"{'bypass' if args.get('bypassed') else 'enable'} {processor}"
+    if op in ("level", "pan"):
+        return f"{args.get('channel')} {op}"  # a channel in the mix (#141)
+    if op == "mute":
+        return f"{'mute' if args.get('muted') else 'unmute'} {args.get('channel')}"
     if op == "move":
         return f"move {args.get('processor')}"
     if op == "add":
@@ -131,9 +144,13 @@ def _target(entry: dict[str, Any]) -> tuple | None:
     if op == "parameter":
         return (op, args.get("processor"), args.get("parameter"))
     if op == "parameters":
+        if args.get("preset"):  # a recall (#370) is a step of its own, never a drag's
+            return None
         return (op, args.get("processor"), tuple(sorted(args.get("parameters") or {})))
     if op == "amp":
         return (op, args.get("name"))
+    if op in ("level", "pan"):
+        return (op, args.get("channel"))
     if op == "move":
         return (op, args.get("processor"))
     return None

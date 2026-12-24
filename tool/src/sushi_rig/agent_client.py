@@ -193,6 +193,12 @@ def lifecycle_request(command: str, args: Any) -> tuple[str, dict[str, Any]]:
             body["setlist"] = args.setlist
             if getattr(args, "song", None) is not None:
                 body["song"] = args.song
+        elif getattr(args, "no_setlist", False):
+            # `up --no-setlist`: none, not even the setlist the rig was
+            # playing when it stopped, which an `up` naming none plays on in.
+            body["setlist"] = None
+        if getattr(args, "quantum", None) is not None:
+            body["quantum"] = args.quantum  # `up --quantum N`: sent only when asked
         return "/rig/up", body
     if command == "down":
         return "/rig/down", {"force": args.force}
@@ -202,6 +208,8 @@ def lifecycle_request(command: str, args: Any) -> tuple[str, dict[str, Any]]:
         body = {"discard": True} if getattr(args, "discard", False) else {}
         if getattr(args, "amp_on", False):
             body["amp"] = True  # `restart --amp` (#246): the amp back on a run started with --no-amp
+        if getattr(args, "quantum", None) is not None:
+            body["quantum"] = args.quantum  # `restart --quantum N`
         return "/rig/restart", body
     raise ValueError(f"not a lifecycle command: {command!r}")
 
@@ -231,7 +239,14 @@ def lifecycle_result(status: int, body: Any) -> tuple[int, str, str]:
     output = body.get("output") if isinstance(body.get("output"), str) else ""
     if status == 200 and body.get("ok") is True:
         warnings = body.get("warnings") if isinstance(body.get("warnings"), list) else []
-        return 0, output, "".join(f"warning: {w}\n" for w in warnings)
+        # An `up` that played on in the setlist the rig was playing when it
+        # stopped, or that could not and why (the agent's `resumed`,
+        # `not_resumed`): said, since nothing in the command asked for it.
+        resumed = body.get("resumed") if isinstance(body.get("resumed"), dict) else {}
+        said = [f"sushi-rig: {resumed['said']}\n"] if isinstance(resumed.get("said"), str) else []
+        if isinstance(body.get("not_resumed"), str):
+            said.append(f"sushi-rig: {body['not_resumed']}\n")
+        return 0, output, "".join(said) + "".join(f"warning: {w}\n" for w in warnings)
     reason = body.get("reason") or f"the agent answered {status}"
     if status == 400:
         # The agent takes a name where the CLI also takes a path (an amp
@@ -242,9 +257,10 @@ def lifecycle_result(status: int, body: Any) -> tuple[int, str, str]:
 
 def status_text(health: dict[str, Any]) -> str:
     """`status` from the agent's /health: what `status` prints from the state
-    file, then each child the agent saw crash and each problem it found (a
-    lost group holder, a start that left processes), which the state file
-    cannot say. Pure.
+    file, then each child the agent saw crash, the sleep lock lost (B6), the
+    power hold lost and
+    each problem it found (a lost group holder, a start that left
+    processes), which the state file cannot say. Pure.
 
     A crash of a child the rig no longer starts (`state.RETIRED_CHILDREN`,
     the tuner, #262) is left out: only an agent from before then could
@@ -264,6 +280,24 @@ def status_text(health: dict[str, Any]) -> str:
         how = f"killed by {crash['signal']}" if crash.get("signal") else f"exited {crash.get('returncode')}"
         lines.append(f"  CRASHED    {crash.get('name')} (pid {crash.get('pid')}) {how} at {crash.get('at')}"
                      f"{' — see ' + crash['log'] if crash.get('log') else ''}")
+    lost = supervisor.get("sleep_lock_lost")
+    if isinstance(lost, dict):
+        # The sleep lock's exit (B6): not a crash, but what it means is not
+        # in the state file's "(DEAD)".
+        how = f"killed by {lost['signal']}" if lost.get("signal") else f"exited {lost.get('returncode')}"
+        lines.append(f"  NO LOCK    {lost.get('name')} (pid {lost.get('pid')}) {how} at {lost.get('at')}: "
+                     f"{lost.get('means') or 'nothing keeps the machine awake'}"
+                     f"{' — see ' + lost['log'] if lost.get('log') else ''}")
+    lost = supervisor.get("power_hold_lost")
+    if isinstance(lost, dict):
+        # The power hold's exit: not a crash either, said as the lock's is.
+        how = f"killed by {lost['signal']}" if lost.get("signal") else f"exited {lost.get('returncode')}"
+        lines.append(f"  NO HOLD    {lost.get('name')} (pid {lost.get('pid')}) {how} at {lost.get('at')}: "
+                     f"{lost.get('means') or 'nothing holds the performance power profile'}"
+                     f"{' — see ' + lost['log'] if lost.get('log') else ''}")
+    power = (health.get("agent") or {}).get("power") or {}
+    if power.get("warning"):
+        lines.append(f"  POWER      {power['warning']}")
     for problem in supervisor.get("problems") or []:
         lines.append(f"  PROBLEM    {problem.get('message')}")
     if supervisor.get("note"):
