@@ -13522,3 +13522,20 @@ as before: all 18 committed rigs on each of the three machine files, config
 and patchbay, are byte for byte the same. schema_version stays 1. No
 committed rig names groups yet, and the desk's Live switch and group
 pickers are still to come. *(2026-12-24)*
+
+**The machine file's Save no longer leaves a rig unable to start (#408, #418's review).**
+*Before:* the Save refused only taking away a role a rig used. Making
+guitar-in stereo, as the Devices screen's "Stereo, with the next port"
+writes it, saved, and two rigs then failed to wire at their next start or
+switch; an `output` kind on a capture saved; a role edit dropped the label
+and kind it did not repeat; a tab could go into a label; a dict of ports
+was taken and None a 500; every check read all of config/rigs/. *Now:* an
+edit that takes a role away or rewires one (its ports, `mono_to_stereo`,
+`kind`) compiles and wires every rig naming it against the edited file
+and is refused naming any that would not come up, in the compiler's
+words, and while a rig file will not read; with a graph, a kind its ports
+contradict is refused; a role edit patches; labels refuse control
+characters; config/rigs/ is read only when a role is taken away or
+rewired. The busy refusal and two saves at once are tested. Not tried on
+the rig.
+*(2026-12-24)*

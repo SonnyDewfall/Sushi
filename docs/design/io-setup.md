@@ -259,8 +259,10 @@ controllers:
   (capture ports), `output` for one written to (playback ports). Absent, a
   capture role reads as `instrument` and a playback role as `output`, which
   is what every role in today's files is. A `kind` against the ports'
-  direction is refused by `machine check` (an `output` on capture ports).
-  It decides what pickers offer; the compiler ignores it.
+  direction (an `output` on capture ports) is refused by the machine-file
+  save and the set-up check when there is a graph to read; `machine check`
+  reads no graph, so it checks only that the kind is one of the three. It
+  decides what pickers offer; the compiler ignores it.
 - **Stereo**: two `ports` and no `mono_to_stereo`, as today's list form
   already means. The screen's "stereo, with the next port" writes that.
 - **Naming a port** adds a role whose key is made from the device and port
@@ -388,8 +390,10 @@ master:
 | inputs ≤ 8, outputs ≤ 8, tracks ≤ 32, with the arithmetic | rig against machine | the compiler (`rigfile.compile_rig`'s ceiling today, extended to groups per #400 and to `_amps`) |
 | a channel's role exists, has the width it is used at, and is a capture | rig against machine | the compiler and `rigedit.role_options`, as today |
 | one amp form per rig; an `amp:` only on an audio channel | rig | the compiler, per ADR-0003 |
-| `label`, `kind`, stereo pairs, unique keys, `kind` against direction | machine | `MachineSpec.validate` (`machine check`) |
-| a role or controller still named by a rig | machine against every rig | the machine-file save, before writing |
+| `label`, `kind` one of three, stereo pairs, unique keys | machine | `MachineSpec.validate` (`machine check`) |
+| `kind` against the ports' direction | machine against the graph | the machine-file save and the check, when a graph can be read (none offline) |
+| a role still named by a rig | machine against every rig | the machine-file save and the check, before writing |
+| every rig naming a rewired role (ports, `mono_to_stereo`, `kind`) still compiles and wires | machine against every rig | the machine-file save and the check, through `rig.compile_rig_draft` |
 | a role's port or a controller's port not in the live graph | machine against the graph | a warning from `GET /devices`, never a refusal |
 
 ## Saving
@@ -403,8 +407,11 @@ master:
 - **The machine file** is written by the agent, on Save only, through the
   same `yamlmerge.merged`, so its comments (the iD14's notes, the FBV's)
   stay. Before writing, it validates the result as `sushi-rig machine check`
-  does, and checks every rig in `config/rigs/` still names only roles it
-  has. It refuses if the file changed on disk since the page read it (the
+  does, checks every rig in `config/rigs/` still names only roles it has,
+  and compiles and wires every rig that names a role the edit rewires,
+  refusing, with the rig's name and the compiler's words, any that would
+  not come up. A rig file that will not read holds back any role taken
+  away or rewired, since what it names is not known. It refuses if the file changed on disk since the page read it (the
   page sends the hash it was given). **Tests and CI never write a machine
   file**: they run on copies in a temporary directory, as the frozen
   fixtures' rule already has it (`tests/rig_fixtures.py`).
@@ -479,16 +486,22 @@ rig is written through the existing channel routes.
   32 tracks are the one check of its own: the compiler does not count
   tracks, since no rig it takes today comes near. Writes nothing.
 - `POST /machine {"roles"?, "controllers"?, "hash"}`: the save. A role's
-  entry is the role as it is to be (`ports`, `mono_to_stereo`, `label`,
-  `kind`), or null to take it away; a controller's names only its `port`
-  or `label`. Refused (409, `problems`), nothing written: `stale` when the
-  file is not the one read; `machine` when `machine check` refuses the
-  result, a new role's key breaks the naming rule, the edit names a
-  controller the file lacks, or a role it takes away is used by a rig of
-  config/rigs/. Written through `yamlmerge.merged`, so comments and every
-  key the screen does not edit stay; a role written short stays short
-  until it says more. A running rig keeps its wiring until it next starts.
-  No test writes a machine file of machines/: they use copies.
+  entry patches it (`ports`, `mono_to_stereo`, `label`, `kind`): a key
+  given replaces, a key given null is taken away, a key left out is kept;
+  a new role needs its `ports`; null for the whole role takes it away. A
+  controller's names only its `port` or `label`. `ports` is a list of port
+  names; a label or port with a tab or other control character is a 400.
+  Refused (409, `problems`), nothing written: `stale` when the file is not
+  the one read; `busy` while another lifecycle step holds the lock;
+  `machine` when `machine check` refuses the result, a new role's key
+  breaks the naming rule, the edit names a controller the file lacks, a
+  role it takes away is used by a rig of config/rigs/, a rig naming a role
+  it rewires would not come up, a rig file will not read while a role is
+  taken away or rewired, or, with a graph, a kind its ports contradict.
+  Written through `yamlmerge.merged`, so comments and every key the screen
+  does not edit stay; a role written short stays short until it says more.
+  A running rig keeps its wiring until it is next started, reloaded or
+  switched. No test writes a machine file of machines/: they use copies.
 
 Still to build, for the rig half:
 

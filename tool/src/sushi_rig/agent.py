@@ -9592,7 +9592,15 @@ class Agent:
     # lifecycle lock (`busy: "machine file edit"`) as a rig file edit takes
     # it, with the hash of the file the screen read: a file changed since
     # (by hand, or by another page) is refused, never overwritten. A running
-    # rig is not restarted: what it was wired with stays until its next start.
+    # rig is not restarted: what it was wired with stays until it is next
+    # started, reloaded or switched (each of which compiles against the
+    # machine file as it then stands).
+    #
+    # An edit that takes a role away or rewires one (its ports,
+    # `mono_to_stereo`, `kind`) compiles and wires every rig of config/rigs/
+    # that names it against the edited file, and is refused naming any that
+    # would not come up (`iosetup.machine_edit`). With a graph to read, a
+    # kind its ports' direction contradicts is refused as well.
 
     def _setup_routes(self, app) -> None:
         app.router.add_get("/devices", self.devices_route)
@@ -9601,6 +9609,23 @@ class Agent:
         app.router.add_post("/machine", self.machine_save_route)
         app.router.add_get("/rigs/{name}/layout", self.rig_layout_route)
         app.router.add_post("/rigs/{name}/layout", self.rig_layout_save_route)
+
+    @staticmethod
+    def _graph_directions(edit: dict[str, Any]) -> dict[str, str] | None:
+        """The graph's ports and which way each goes (alias -> "out" for one
+        that sends, "in" for one that takes), for `iosetup.kind_problems`;
+        read only when the edit gives a role's kind or ports, and None when
+        there is no graph to read (offline: nothing is checked)."""
+        from . import devices as devices_module
+        from . import patchbay
+
+        if not any(isinstance(v, dict) and ("kind" in v or "ports" in v) for v in edit["roles"].values()):
+            return None
+        try:
+            found = devices_module.from_pw_dump(patchbay.read_pw_dump(), include_monitors=True)
+        except Exception:  # noqa: BLE001 -- no graph, or one that will not read: nothing to check against
+            return None
+        return {p.alias: p.direction for d in found for p in d.ports}
 
     async def _machine_text(self) -> tuple[Path, str]:
         """The run's machine file and its text, or 409 `machine`."""
@@ -9754,15 +9779,16 @@ class Agent:
                    and run["running"].resolve() == path.resolve())
 
         def check() -> dict[str, Any]:
-            using = iosetup.rigs_using(root)
-            done = iosetup.machine_edit(text, edit, using, self._save_shown(machine_file))
-            answer: dict[str, Any] = {"machine_problems": done["problems"], "rig_problems": [], "layout": None}
-            if rig is not None and done["text"] is not None:
-                with tempfile.TemporaryDirectory(prefix="sushi-rig-layout-") as scratch:
+            with tempfile.TemporaryDirectory(prefix="sushi-rig-layout-") as scratch:
+                done = iosetup.machine_edit(text, edit, root, self._save_shown(machine_file), Path(scratch),
+                                            self._graph_directions(edit))
+                answer: dict[str, Any] = {"machine_problems": done["problems"], "rig_problems": [],
+                                          "layout": None}
+                if rig is not None and done["text"] is not None:
                     laid = iosetup.check_layout(rig, done["text"], root, Path(scratch))
-                answer["rig_problems"], answer["layout"] = laid["refused"], laid["layout"]
-                if running and laid["compiled"] is not None:
-                    answer["restart"] = self._would_restart(laid["compiled"], run)
+                    answer["rig_problems"], answer["layout"] = laid["refused"], laid["layout"]
+                    if running and laid["compiled"] is not None:
+                        answer["restart"] = self._would_restart(laid["compiled"], run)
             answer["refused"] = answer["machine_problems"] + answer["rig_problems"]
             if rig is not None:
                 answer["options"] = iosetup.rig_options(rig)
@@ -9779,12 +9805,14 @@ class Agent:
         machine file with the edit, on the user's Save and nothing else.
         Refused, nothing written (409, with `problems`): `stale` when the file
         is not the one read (`hash`, from `GET /machine`), `machine` when the
-        edit leaves a file `machine check` refuses or takes away a role a rig
-        of config/rigs/ uses. Comments and every key the screen does not edit
+        edit leaves a file `machine check` refuses, takes away a role a rig
+        of config/rigs/ uses, rewires one so a rig naming it would not come
+        up, or gives a kind the graph's ports contradict. Comments and every key the screen does not edit
         are kept (`yamlmerge.merged`). 400 for a body of the wrong shape.
         200 with `changed` (false when the edit changes nothing) and `hash`,
         the file's as written. A running rig keeps what it was wired with
-        until its next start, and the answer says so."""
+        until it is next started, reloaded or switched, and the answer says
+        so."""
         from . import iosetup
         from .state import write_atomically
 
@@ -9798,6 +9826,9 @@ class Agent:
             raise web.HTTPBadRequest(reason="give the hash GET /machine answered, so a file changed since "
                                             "is not overwritten")
         root = self._midi_root()
+        # Read before the lock: pw-dump is a second or so at worst, and the
+        # graph is what it is whichever save goes first.
+        directions = await asyncio.to_thread(self._graph_directions, edit)
 
         async def write(run: dict[str, Any]) -> dict[str, Any]:
             machine_file = run["machine"]
@@ -9811,7 +9842,7 @@ class Agent:
                 if iosetup.text_hash(text) != seen:
                     raise RigFileRefused(f"{shown} changed since it was read: nothing was written. Read it "
                                          "again and make the change on that", "stale")
-                done = iosetup.machine_edit(text, edit, iosetup.rigs_using(root), shown)
+                done = iosetup.machine_edit(text, edit, root, shown, directions=directions)
                 if done["problems"]:
                     raise RigFileRefused("nothing was written: " + "; ".join(done["problems"]), "machine",
                                          {"problems": done["problems"]})
@@ -9840,7 +9871,8 @@ class Agent:
         return web.json_response({
             "ok": True, "machine": self._save_shown(run["machine"]), **answer,
             "note": (None if running is None or not answer["changed"] else
-                     f"{running.stem} keeps what it was wired with until it next starts"),
+                     f"{running.stem} keeps what it was wired with until it is next started, reloaded or "
+                     "switched: each reads the machine file as saved"),
         })
 
     # ======================================================================= #

@@ -2,8 +2,8 @@
 the machine file, and whether a layout of a rig on a machine fits Sushi.
 
 `docs/design/io-setup.md` is the design. agent.py's set-up block is the
-routes; everything they decide is here, and pure but for `rigs_using` and
-`check_layout`, which read config/rigs/ and compile.
+routes; everything they decide is here, and pure but for `rig_files`,
+`machine_edit` and `check_layout`, which read config/rigs/ and compile.
 
 - **Devices** (`devices_answer`): one pw-dump snapshot's devices and their
   physical ports (`devices.from_pw_dump`), each port with the roles and
@@ -13,12 +13,17 @@ routes; everything they decide is here, and pure but for `rigs_using` and
 - **An edit of the machine file** (`edit_request`, `edited`,
   `machine_edit`): the screen changes roles (their ports, `mono_to_stereo`,
   `label`, `kind`; a role added or taken away) and a controller's `port`
-  and `label`, nothing else. The edit is applied to the file as it is,
-  checked as `machine check` checks a file, refused when it takes away a
-  role a rig of config/rigs/ still uses, and written through
-  `yamlmerge.merged`, so every comment and every key the screen does not
-  know stays as it was. Nothing here writes: the route writes, and only on
-  the user's Save.
+  and `label`, nothing else. A role's edit patches it: a key not given is
+  kept, a key given None is taken away. The edit is applied to the file as
+  it is, checked as `machine check` checks a file, and refused when it
+  takes away a role a rig of config/rigs/ still uses, or rewires one (its
+  ports, `mono_to_stereo` or `kind`) so that a rig naming it would no
+  longer compile and wire (`rigs_broken`, the compiler's words), or while a
+  rig that will not read might name it. With a graph, a kind its ports'
+  direction contradicts is refused too (`kind_problems`). It is written
+  through `yamlmerge.merged`, so every comment and every key the screen
+  does not know stays as it was. Nothing here writes: the route writes,
+  and only on the user's Save.
 - **A layout** (`check_layout`): a rig file and a machine file, compiled
   and wired exactly as `up --rig` would (`rig.compile_rig_draft`), so the
   screen and the compiler cannot disagree on what fits. Its refusals are
@@ -54,6 +59,13 @@ _CONTROLLER_EDIT_KEYS = ("port", "label")
 
 class EditRequestError(ValueError):
     """A body of the wrong shape: the route's 400."""
+
+
+def _control_free(text: str) -> bool:
+    """No tab, newline or other control character (Unicode's Cc and Cf)."""
+    import unicodedata
+
+    return not any(unicodedata.category(ch) in ("Cc", "Cf") for ch in text)
 
 
 def text_hash(text: str) -> str:
@@ -194,10 +206,14 @@ def rig_options(rig_raw: Any) -> dict[str, Any]:
     on that role and disabled, with the reason, for any other: the shared
     amp serves one input only (Sonny, 24 Dec), and the compiler refuses two
     inputs through it, a refusal `check_layout` passes on as it stands."""
+    # Any shape at all (L2 of #418's review): what the compiler refuses is
+    # its to say, in `refused`; the options are only what reads as options.
     raw = rig_raw if isinstance(rig_raw, dict) else {}
     recording = raw.get("recording")
     groups = recording.get("groups") if isinstance(recording, dict) else None
-    channels = [c for c in raw.get("channels") or [] if isinstance(c, dict)]
+    groups = groups if isinstance(groups, list) else []
+    channels = raw.get("channels")
+    channels = [c for c in channels if isinstance(c, dict)] if isinstance(channels, list) else []
     form = "shared" if raw.get("amp") is not None else "channel" if any(c.get("amp") for c in channels) else None
     amp = raw.get("amp")
     on = amp.get("input") if isinstance(amp, dict) and isinstance(amp.get("input"), str) else SHARED_AMP_INPUT
@@ -214,7 +230,7 @@ def rig_options(rig_raw: Any) -> dict[str, Any]:
     return {
         "amp_input": on if form == "shared" else None,
         "channel_amps": {c["name"]: choices(c) for c in channels if isinstance(c.get("name"), str)},
-        "groups": [*(g for g in groups or [] if isinstance(g, str)), None],
+        "groups": [*(g for g in groups if isinstance(g, str)), None],
         "amp_forms": ["shared", "channel"],
         "amp_form": form,
         "amps": ["none", *({"shared": ["shared"], "channel": ["own"]}.get(form or "", []))],
@@ -228,9 +244,13 @@ def rig_options(rig_raw: Any) -> dict[str, Any]:
 def edit_request(body: Any) -> dict[str, dict[str, Any]]:
     """`{"roles": {key: entry | None}, "controllers": {key: {"port"?,
     "label"?}}}`, both optional, or `EditRequestError`. A role's entry is
-    `{"ports": [...], "mono_to_stereo"?, "label"?, "kind"?}`, the whole role
-    as it is to be; None takes the role away. A controller's names only what
-    changes; a `label` of None takes the label away."""
+    a patch of `{"ports": [...], "mono_to_stereo"?, "label"?, "kind"?}`:
+    what it names changes, what it leaves out is kept, and a key given None
+    is taken away (not `ports`: a role has ports, so None takes the whole
+    role away instead). A role the file does not have needs its ports. A
+    controller's names only what changes; a `label` of None takes the label
+    away. `ports` is a list of strings, a `label` or a controller's `port`
+    one line of text with no control character."""
     if not isinstance(body, dict):
         raise EditRequestError("the body must be a JSON object")
     unknown = [k for k in body if k not in ("roles", "controllers", "hash")]
@@ -243,12 +263,21 @@ def edit_request(body: Any) -> dict[str, dict[str, Any]]:
     for key, entry in roles.items():
         if entry is None:
             continue
-        if not isinstance(entry, dict) or "ports" not in entry:
-            raise EditRequestError(f"role {key!r}: give the role as it is to be, with its ports, or null")
+        if not isinstance(entry, dict) or not entry:
+            raise EditRequestError(f"role {key!r}: give what changes (its ports, mono_to_stereo, label, "
+                                   "kind), or null to take it away")
         extra = [k for k in entry if k not in _ROLE_EDIT_KEYS]
         if extra:
             raise EditRequestError(f"role {key!r}: unknown key {extra[0]!r} (the screen edits "
                                    f"{', '.join(_ROLE_EDIT_KEYS)})")
+        if "ports" in entry:
+            ports = entry["ports"]
+            if not isinstance(ports, list) or not ports or not all(isinstance(p, str) and p for p in ports):
+                raise EditRequestError(f"role {key!r}: ports must be a list of port names, as text "
+                                       "(to take the role away, give null for the role)")
+            if not all(_control_free(p) for p in ports):
+                raise EditRequestError(f"role {key!r}: a port name has a control character in it")
+        _text_field(f"role {key!r}", entry, "label")
     for key, entry in controllers.items():
         if not isinstance(entry, dict) or not entry:
             raise EditRequestError(f"controller {key!r}: give what changes, its port or its label")
@@ -256,7 +285,36 @@ def edit_request(body: Any) -> dict[str, dict[str, Any]]:
         if extra:
             raise EditRequestError(f"controller {key!r}: the screen edits only its port and label, "
                                    f"not {extra[0]!r}")
+        _text_field(f"controller {key!r}", entry, "label")
+        _text_field(f"controller {key!r}", entry, "port")
     return {"roles": roles, "controllers": controllers}
+
+
+def _text_field(what: str, entry: dict[str, Any], key: str) -> None:
+    """A `label` or `port` given: None (taken away) or text with no control
+    character (#418 review, L6: a tab got into a label). Blank, too long or
+    spaced is `machine check`'s to say, in its words."""
+    value = entry.get(key)
+    if value is None:
+        return
+    if not isinstance(value, str):
+        raise EditRequestError(f"{what}: {key} must be text or null")
+    if not _control_free(value):
+        raise EditRequestError(f"{what}: {key} {value!r} has a tab or other control character in it")
+
+
+def _patched(entry: dict[str, Any], had: Any) -> dict[str, Any]:
+    """A role's edit applied to the role as the file has it (`had`: its
+    short form, its long form, or None for a new one): each key given
+    replaces, None takes it away, a key not given is kept (#418 review, L4:
+    a whole-role edit dropped the label and kind it did not repeat)."""
+    whole: dict[str, Any] = ({"ports": had} if isinstance(had, list) else dict(had) if isinstance(had, dict) else {})
+    for key, value in entry.items():
+        if value is None:
+            whole.pop(key, None)
+        else:
+            whole[key] = value
+    return whole
 
 
 def _role_written(entry: dict[str, Any], had: Any) -> Any:
@@ -302,7 +360,11 @@ def edited(data: dict[str, Any], edit: dict[str, dict[str, Any]]) -> tuple[dict[
             problems.append(f"{key!r} is not a name a rig can use: lowercase letters and digits, "
                             "words joined by -")
             continue
-        roles[key] = _role_written(entry, roles.get(key))
+        whole = _patched(entry, roles.get(key))
+        if not isinstance(whole.get("ports"), list):
+            problems.append(f"role {key!r} is new: give its ports")
+            continue
+        roles[key] = _role_written(whole, roles.get(key))
     controllers = out.get("controllers")
     for key, entry in edit["controllers"].items():
         spec = controllers.get(key) if isinstance(controllers, dict) else None
@@ -320,38 +382,135 @@ def edited(data: dict[str, Any], edit: dict[str, dict[str, Any]]) -> tuple[dict[
     return out, problems
 
 
-def rigs_using(root: Path) -> dict[str, list[str]]:
-    """role -> the rigs of config/rigs/ whose file names it (a channel's
-    `input`, the master's `output`), read as the files stand. A file that
-    will not read is passed over: what it names is not known, and the rigs
-    route says so for it."""
+def _wiring(entry: Any) -> Any:
+    """What of a role a rig's wiring reads: its ports, `mono_to_stereo`
+    and `kind`. Its label is words for the screens, and wires nothing."""
+    if isinstance(entry, list):
+        return (tuple(entry), False, None)
+    if isinstance(entry, dict):
+        ports = entry.get("ports")
+        return (tuple(ports) if isinstance(ports, list) else ports, entry.get("mono_to_stereo", False) is True,
+                entry.get("kind"))
+    return entry
+
+
+def roles_touched(before: Any, after: Any) -> tuple[list[str], list[str]]:
+    """`(gone, rewired)`: the roles of `before` that `after` takes away,
+    and those whose wiring (`_wiring`) it changes. A role added touches no
+    rig: none can name it yet."""
+    before = before if isinstance(before, dict) else {}
+    after = after if isinstance(after, dict) else {}
+    gone = [k for k in before if k not in after]
+    rewired = [k for k in before if k in after and _wiring(before[k]) != _wiring(after[k])]
+    return gone, rewired
+
+
+def rig_files(root: Path) -> tuple[dict[str, Any], list[str]]:
+    """`(name -> data, names that will not read)` for config/rigs/*.yaml
+    as the files stand. Read only when an edit takes a role away or
+    rewires one (#418 review, M3: every check read all of them)."""
     import yaml
 
-    using: dict[str, list[str]] = {}
+    rigs: dict[str, Any] = {}
+    unread: list[str] = []
     folder = Path(root) / "config" / "rigs"
     for path in sorted(folder.glob("*.yaml")) if folder.is_dir() else []:
         try:
             raw = yaml.safe_load(path.read_text())
-        except Exception:  # noqa: BLE001 -- see the docstring
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            unread.append(path.stem)
             continue
         if not isinstance(raw, dict):
+            unread.append(path.stem)
             continue
-        named = [c.get("input") for c in raw.get("channels") or [] if isinstance(c, dict)]
-        master = raw.get("master")
-        named.append(master.get("output") if isinstance(master, dict) else None)
-        for role in named:
-            if isinstance(role, str) and path.stem not in using.setdefault(role, []):
-                using[role].append(path.stem)
-    return using
+        rigs[path.stem] = raw
+    return rigs, unread
 
 
-def machine_edit(text: str, edit: dict[str, dict[str, Any]], using: dict[str, list[str]],
-                 name: str = "the machine file") -> dict[str, Any]:
+def _strings(value: Any) -> set[str]:
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, dict):
+        return set().union(*(_strings(v) for v in value.values())) if value else set()
+    if isinstance(value, list):
+        return set().union(*(_strings(v) for v in value)) if value else set()
+    return set()
+
+
+def rigs_naming(rigs: dict[str, Any], roles: list[str]) -> dict[str, list[str]]:
+    """role -> the rigs (of `rig_files`) that name it, for each of `roles`
+    a rig names. Anywhere in its data: a channel's `input`, the master's
+    `output`, the shared amp's `input`, and whatever names a role next,
+    so a key added to rig files is not a way round the check."""
+    out: dict[str, list[str]] = {}
+    for name, raw in rigs.items():
+        named = _strings(raw)
+        for role in roles:
+            if role in named:
+                out.setdefault(role, []).append(name)
+    return out
+
+
+def rigs_broken(rigs: dict[str, Any], names: list[str], machine_text: str, root: Path,
+                scratch: Path) -> list[str]:
+    """Each of the rigs `names` compiled and wired against a machine file
+    holding `machine_text` (`rig.compile_rig_draft`, as `up` would): one
+    line for each that would not come up, naming it, in the compiler's
+    words (#418 review, H1: a role made stereo saved, and two rigs could no
+    longer start). The text is written to `scratch`, never machines/."""
+    from .rig import RigError, compile_rig_draft
+
+    machine_file = Path(scratch) / "machine-edited.yaml"
+    machine_file.write_text(machine_text)
+    out = []
+    for name in names:
+        raw = rigs[name]
+        if not isinstance(raw.get("name"), str):
+            raw = {**raw, "name": name}
+        try:
+            compile_rig_draft(raw, root, machine_file)
+        except RigError as exc:
+            out.append(f"{name} would not come up: " + " ".join(str(exc).split()))
+    return out
+
+
+def kind_problems(roles: Any, keys: list[str], directions: dict[str, str] | None) -> list[str]:
+    """For each role of `keys` with a `kind` written: whether its ports, as
+    the graph has them (`directions`: alias -> "out" for a port that sends,
+    a capture, and "in" for one that takes, a playback), go the way the kind
+    says. None without a graph: nothing to check, and nothing refused (#418
+    review, M1: an output kind on a capture was saved)."""
+    if directions is None or not isinstance(roles, dict):
+        return []
+    problems = []
+    for key in keys:
+        entry = roles.get(key)
+        if not isinstance(entry, dict) or entry.get("kind") not in ROLE_KINDS:
+            continue
+        ports = entry.get("ports") if isinstance(entry.get("ports"), list) else []
+        seen = {directions[p] for p in ports if p in directions}
+        if entry["kind"] == "output" and "out" in seen:
+            problems.append(f"{key} cannot be an output: its ports are ones the rig reads from")
+        elif entry["kind"] in ("instrument", "mic") and "in" in seen:
+            problems.append(f"{key} cannot be {'a mic' if entry['kind'] == 'mic' else 'an instrument'}: "
+                            "its ports are ones the rig writes to")
+    return problems
+
+
+def machine_edit(text: str, edit: dict[str, dict[str, Any]], root: Path | None,
+                 name: str = "the machine file", scratch: Path | None = None,
+                 directions: dict[str, str] | None = None) -> dict[str, Any]:
     """An edit of the machine file whose text is `text`, checked:
     `{"text", "data", "problems"}`, `text` the file as it would be written
     (None when there are problems), `problems` every reason it would not:
-    the edit's own, `machine check`'s on the result, and a role taken away
-    that a rig uses (`using`, from `rigs_using`)."""
+    the edit's own; `machine check`'s on the result; a kind the graph
+    contradicts (`kind_problems`, given `directions`); and against the rigs
+    of `root`'s config/rigs/ (None: no rigs), read only when the edit takes
+    a role away or rewires one: a role taken away that a rig names, a rig
+    that would no longer come up (`rigs_broken`, compiled in `scratch`), and
+    a rig that will not read, whose roles are not known."""
+    import tempfile
+
     import yaml
 
     from . import yamlmerge
@@ -363,11 +522,21 @@ def machine_edit(text: str, edit: dict[str, dict[str, Any]], using: dict[str, li
     if not isinstance(data, dict):
         return {"text": None, "data": None, "problems": [f"{name} is not a mapping"]}
     after, problems = edited(data, edit)
-    for key, entry in edit["roles"].items():
-        if entry is None and using.get(key):
-            rigs = using[key]
-            problems.append(f"{key} cannot go: {', '.join(rigs)} {'uses' if len(rigs) == 1 else 'use'} it. "
-                            "Change the rig first")
+    gone, rewired = roles_touched(data.get("roles"), after.get("roles"))
+    rigs: dict[str, Any] = {}
+    naming: dict[str, list[str]] = {}
+    if root is not None and (gone or rewired):
+        rigs, unread = rig_files(root)
+        naming = rigs_naming(rigs, gone + rewired)
+        for rig in unread:
+            problems.append(f"{rig} will not read, so which roles it names is not known: mend it before "
+                            "taking a role away or rewiring one")
+        for key in gone:
+            using = naming.get(key)
+            if using:
+                problems.append(f"{key} cannot go: {', '.join(using)} {'uses' if len(using) == 1 else 'use'} it. "
+                                "Change the rig first")
+    problems += kind_problems(after.get("roles"), [k for k, v in edit["roles"].items() if v is not None], directions)
     if problems:
         return {"text": None, "data": after, "problems": problems}
     try:
@@ -384,6 +553,15 @@ def machine_edit(text: str, edit: dict[str, dict[str, Any]], using: dict[str, li
         return {"text": None, "data": after, "problems": [f"{name}: {p}" for p in problems]}
     if yaml.safe_load(new_text) != after:
         return {"text": None, "data": after, "problems": [f"{name}: the write would not read back as the edit"]}
+    affected = sorted({rig for key in rewired for rig in naming.get(key, [])})
+    if affected:
+        if scratch is None:
+            with tempfile.TemporaryDirectory(prefix="sushi-rig-machine-") as folder:
+                broken = rigs_broken(rigs, affected, new_text, root, Path(folder))
+        else:
+            broken = rigs_broken(rigs, affected, new_text, root, scratch)
+        if broken:
+            return {"text": None, "data": after, "problems": broken}
     return {"text": new_text, "data": after, "problems": []}
 
 

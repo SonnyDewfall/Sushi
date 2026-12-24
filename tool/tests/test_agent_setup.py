@@ -240,8 +240,63 @@ def test_a_machine_edit_alone_is_checked_and_a_role_in_use_cannot_go(root):
     assert body["machine_problems"] == ["vocal-in cannot go: guitar_vocal uses it. Change the rig first"]
 
 
+def test_a_machine_edit_that_would_stop_rigs_coming_up_is_refused_naming_them(root):
+    """#418 review, H1: guitar-in made stereo (as the Devices screen's
+    "Stereo, with the next port" writes it) was checked ok and saved, and
+    both rigs then failed to wire at their next start."""
+    stereo = {"ports": ["Audient iD14:capture_AUX0", "Audient iD14:capture_AUX1"], "mono_to_stereo": None}
+    status, body = call(setup_agent(root), "POST", "/layout/check", json={"machine": {"roles": {"guitar-in": stereo}}})
+    assert status == 200 and not body["ok"], body
+    assert [p.split(":")[0] for p in body["machine_problems"]] == [
+        "accustomed would not come up", "guitar_vocal would not come up"]
+    assert "role 'guitar-in' has 2 port(s)" in body["machine_problems"][1]
+    before = files_of(root)
+    status, body = call(setup_agent(root), "POST", "/machine",
+                        json={"hash": iosetup.text_hash(LAPTOP), "roles": {"guitar-in": stereo}})
+    assert status == 409 and body["code"] == "machine", body
+    assert [p.split(":")[0] for p in body["problems"]] == ["accustomed would not come up", "guitar_vocal would not come up"]
+    assert files_of(root) == before
+
+
+def test_a_kind_the_graph_contradicts_is_refused_and_offline_it_is_not(root, graph):
+    """#418 review, M1: `guitar-in kind: output` was saved."""
+    before = files_of(root)
+    status, body = call(setup_agent(root), "POST", "/machine",
+                        json={"hash": iosetup.text_hash(LAPTOP), "roles": {"guitar-in": {"kind": "output"}}})
+    assert status == 409 and body["problems"] == [
+        "guitar-in cannot be an output: its ports are ones the rig reads from"], body
+    status, body = call(setup_agent(root), "POST", "/layout/check", json={"machine": {"roles": {"guitar-in": {"kind": "output"}}}})
+    assert body["machine_problems"] == ["guitar-in cannot be an output: its ports are ones the rig reads from"]
+    assert files_of(root) == before
+    graph["dump"] = patchbay.PatchbayError(["pw-dump: not found"])
+    status, body = call(setup_agent(root), "POST", "/machine",
+                        json={"hash": iosetup.text_hash(LAPTOP), "roles": {"guitar-in": {"kind": "output"}}})
+    assert status == 200, body
+
+
+def test_a_label_check_reads_no_rig_and_no_graph(root, graph, monkeypatch):
+    """#418 review, M3: config/rigs/ is read for a role taken away or rewired, not on every check."""
+    monkeypatch.setattr(iosetup, "rig_files", lambda root: pytest.fail("read every rig for a label"))
+    status, body = call(setup_agent(root), "POST", "/layout/check",
+                        json={"machine": {"roles": {"guitar-in": {"label": "In 1"}}}})
+    assert status == 200 and body["ok"], body
+    assert graph["calls"] == 0
+
+
+def test_a_rig_of_any_shape_is_checked_not_a_500(root):
+    """#418 review, L2: `recording.groups: 5` was a 500 from the options."""
+    for bad in ({"recording": {"groups": 5}}, {"recording": 5}, {"channels": 5}, {"channels": [5, "x"]}):
+        status, body = call(setup_agent(root), "POST", "/layout/check", json={"rig": {**rig("guitar_vocal"), **bad}})
+        assert status == 200 and not body["ok"] and body["refused"], (bad, body)
+        assert body["options"]["groups"] == [None]
+
+
 @pytest.mark.parametrize("body", [[], {"rig": []}, {"other": 1}, {"machine": {"roles": {"x": {}}}},
-                                  {"machine": {"hash": "abc"}}])
+                                  {"machine": {"hash": "abc"}},
+                                  # #418 review, L1: None and an int were 500s, a dict was taken.
+                                  {"machine": {"roles": {"guitar-in": {"ports": None}}}},
+                                  {"machine": {"roles": {"guitar-in": {"ports": 4}}}},
+                                  {"machine": {"roles": {"guitar-in": {"ports": {"a": "b"}}}}}])
 def test_a_check_of_the_wrong_shape_is_400(root, body):
     assert call(setup_agent(root), "POST", "/layout/check", json=body)[0] == 400
 
@@ -304,7 +359,9 @@ def test_a_save_that_changes_nothing_writes_nothing(root):
     assert machine_file(root).stat().st_mtime_ns == before
 
 
-@pytest.mark.parametrize("body", [None, [], {"roles": {}}, {"roles": {}, "hash": ""}, {"hash": "x", "rig": {}}])
+@pytest.mark.parametrize("body", [None, [], {"roles": {}}, {"roles": {}, "hash": ""}, {"hash": "x", "rig": {}},
+                                  {"hash": "x", "roles": {"guitar-in": {"ports": None}}},
+                                  {"hash": "x", "roles": {"guitar-in": {"label": "In\t1"}}}])
 def test_a_save_without_a_hash_or_of_the_wrong_shape_is_400_and_writes_nothing(root, body):
     before = files_of(root)
     kwargs = {} if body is None else {"json": body}
@@ -318,7 +375,9 @@ def test_a_save_with_a_rig_up_writes_its_machine_file_and_says_the_rig_keeps_its
                                                           "roles": {"guitar-in": guitar_in(label="In 1")}})
     assert status == 200, body
     assert yaml.safe_load(machine_file(root).read_text())["roles"]["guitar-in"]["label"] == "In 1"
-    assert body["note"] == "guitar_vocal keeps what it was wired with until it next starts"
+    # L5 of #418's review: a switch reads the machine file too, live or not.
+    assert body["note"] == ("guitar_vocal keeps what it was wired with until it is next started, reloaded or "
+                            "switched: each reads the machine file as saved")
 
 
 # --------------------------------------------------------------------------- #
@@ -379,3 +438,61 @@ def test_a_check_of_the_running_rig_says_whether_its_save_restarts_it(root):
 
 def test_a_check_names_a_rig_only_with_its_rig(root):
     assert call(setup_agent(root), "POST", "/layout/check", json={"name": "guitar_vocal"})[0] == 400
+
+
+def test_a_save_while_the_agent_is_busy_is_refused_and_writes_nothing(root):
+    """#418 review, M2: the busy refusal was untested."""
+    agent = setup_agent(root)
+    before = files_of(root)
+
+    async def go():
+        async with TestClient(TestServer(agent.app())) as client:
+            async with agent._lock:
+                agent.busy = "rig file edit"
+                # Bounded: a save that waited for the lock, not refusing,
+                # would wait here for ever.
+                response = await asyncio.wait_for(client.post("/machine", json={
+                    "hash": iosetup.text_hash(LAPTOP), "roles": {"guitar-in": {"label": "In 1"}}}), 5)
+                agent.busy = None
+                return response.status, await response.json()
+
+    status, body = asyncio.run(go())
+    assert status == 409 and body["code"] == "busy", body
+    assert files_of(root) == before
+
+
+def test_two_saves_on_one_hash_at_once_exactly_one_is_written(root, monkeypatch):
+    """#418 review, M2: without the lock both read the same file, both
+    matched the hash and both wrote, the second over the first. The write
+    is slowed so the two overlap."""
+    import time
+
+    from sushi_rig import state
+
+    real = state.write_atomically
+
+    def slow(path, text):
+        time.sleep(0.4)
+        real(path, text)
+
+    monkeypatch.setattr(state, "write_atomically", slow)
+    agent = setup_agent(root)
+    seen = iosetup.text_hash(LAPTOP)
+
+    async def go():
+        async with TestClient(TestServer(agent.app())) as client:
+            async def save(label):
+                response = await client.post("/machine", json={"hash": seen, "roles": {"guitar-in": {"label": label}}})
+                return response.status, await response.json()
+
+            return await asyncio.gather(save("First"), save("Second"))
+
+    answers = asyncio.run(go())
+    statuses = sorted(status for status, _ in answers)
+    assert statuses == [200, 409], answers
+    refused = next(body for status, body in answers if status == 409)
+    assert refused["code"] in ("busy", "stale"), refused
+    won = next(body for status, body in answers if status == 200)
+    text = machine_file(root).read_text()
+    assert won["hash"] == iosetup.text_hash(text)
+    assert yaml.safe_load(text)["roles"]["guitar-in"]["label"] in ("First", "Second")
