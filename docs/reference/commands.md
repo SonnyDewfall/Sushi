@@ -199,6 +199,19 @@ even when `up` itself was started with SIGINT ignored (a script's `&`, #236).
 Running `./sushi -c <config>` by hand, outside these commands, needs `LV2_PATH`
 set: see [Plugins](plugins.md#lv2_path).
 
+## The change log: `changes`
+
+```bash
+sushi-rig changes                    # every entry in changes/, newest first
+sushi-rig changes --since 2026-12-24 # only those on or after a day
+sushi-rig changes --check            # what is wrong with the files, as the tests say it
+```
+
+The record of what was done, found and decided is a file per change under
+`changes/` ([its README](../../changes/README.md) says how to add one); before
+2026-12-24 it is `MANIFEST.md`, kept as it stood then, which `changes` ends by
+pointing to. It reads the checkout it was installed from, and nothing else.
+
 ## The play log
 
 ```bash
