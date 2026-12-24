@@ -1,0 +1,638 @@
+"""Recording groups (#400): a rig that records by group, not by channel.
+
+ADR-0002's option B, built as the spike found (tool/spikes/groups/README.md
+on the spike's branch): each group is a track of the compiler's, its return
+and then a unity send into the master's return, on out 2-3, 4-5 or 6-7,
+placed after every channel and before the master. A rig without
+`recording:` compiles exactly as it always has.
+
+The fast tests are the schema, the compiled layout, the take planner and a
+take. The slow ones render the compiled rig on CI's Sushi 1.3.0
+(rig-container.yml): what the master hears does not change, a group's stem
+is its channels as the master hears them, an impulse reaches a group's stem
+on the sample it went in, and an empty group's stem is silence.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import tempfile
+import textwrap
+import warnings
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+import yaml
+from rig_fixtures import FROZEN
+
+np = pytest.importorskip("numpy")
+
+from sushi_rig import rigfile, signals  # noqa: E402
+from sushi_rig import take as take_module  # noqa: E402
+from sushi_rig.machine import MachineSpec  # noqa: E402
+from sushi_rig.paths import checkout_root  # noqa: E402
+from sushi_rig.render import Stimulus, offline_problem, render_offline  # noqa: E402
+from sushi_rig.rigfile import RigFileError, compile_rig, emit_compiled, parse_rig  # noqa: E402
+from sushi_rig.take import DRY, PROCESSED, Stem  # noqa: E402
+from sushi_rig.transport import PlanError, rig_stems  # noqa: E402
+
+ROOT = checkout_root()
+
+
+def chain(*plugins: tuple[str, str]) -> list[dict]:
+    return [{"name": name, "uri": uri} for name, uri in plugins]
+
+
+MDA = "http://drobilla.net/plugins/mda/"
+EQ = "http://distrho.sf.net/plugins/3BandEQ"
+
+# Sonny's layout (#400): iD14 input 1 through an amp and dry, input 2 the
+# same, and a USB microphone. Group a is input 1, both ways, one of them
+# panned; group b input 2's amp; group c the mic; input 2's dry channel in
+# no group, heard through the master only. Each "nam" channel has an mda
+# amp in the neural amp's place, which runs outside Sushi and is not in CI's
+# image: what is measured is the routing.
+RIG = {
+    "kind": "rig", "schema_version": 1, "name": "grouped",
+    "recording": {"groups": ["a", "b", "c"]},
+    "channels": [
+        {"name": "in1_nam", "input": "in-1", "width": "mono", "level": -12.0, "group": "a",
+         "chain": chain(("in1_amp", MDA + "Combo"), ("in1_eq", EQ))},
+        {"name": "in1_dry", "input": "in-1", "width": "mono", "level": -9.0, "pan": -40, "group": "a",
+         "chain": []},
+        {"name": "in2_nam", "input": "in-2", "width": "mono", "level": -12.0, "pan": 30, "group": "b",
+         "chain": chain(("in2_amp", MDA + "Overdrive"), ("in2_delay", MDA + "Delay"))},
+        {"name": "in2_dry", "input": "in-2", "width": "mono", "level": -6.0, "chain": chain(("in2_eq", EQ))},
+        {"name": "mic", "input": "mic-in", "width": "mono", "level": -6.0, "group": "c",
+         "chain": chain(("mic_dynamics", MDA + "Dynamics"), ("mic_deess", MDA + "DeEss"))},
+    ],
+    "master": {"output": "monitor-out", "chain": []},
+}
+CHANNELS = [c["name"] for c in RIG["channels"]]
+
+MACHINE = textwrap.dedent("""\
+    schema_version: 1
+    roles:
+      in-1:
+        ports: ["iface:capture_AUX0"]
+        mono_to_stereo: true
+      in-2:
+        ports: ["iface:capture_AUX1"]
+        mono_to_stereo: true
+      mic-in:
+        ports: ["usbmic:capture_MONO"]
+        mono_to_stereo: true
+      monitor-out: ["iface:playback_FL", "iface:playback_FR"]
+    """)
+
+
+def rig_of(raw: dict, **changes) -> rigfile.Rig:
+    raw = copy.deepcopy(raw)
+    raw.update(changes)
+    return parse_rig(raw)
+
+
+def compiled(raw: dict) -> dict:
+    rig = parse_rig(copy.deepcopy(raw))
+    return emit_compiled(rig, *compile_rig(rig))
+
+
+def destinations(config: dict) -> dict[str, str]:
+    return {e["processor"]: e["properties"]["destination_name"]
+            for e in config["initial_state"] if "destination_name" in (e.get("properties") or {})}
+
+
+def with_group(raw: dict, channel: str, group) -> dict:
+    raw = copy.deepcopy(raw)
+    for entry in raw["channels"]:
+        if entry["name"] == channel:
+            if group is None:
+                entry.pop("group", None)
+            else:
+                entry["group"] = group
+    return raw
+
+
+def refused(raw: dict) -> list[str]:
+    with pytest.raises(RigFileError) as caught:
+        parse_rig(raw)
+    return caught.value.problems
+
+
+# --------------------------------------------------------------------------- #
+# The schema
+# --------------------------------------------------------------------------- #
+
+def test_a_rig_names_its_groups_and_each_channel_one_or_none():
+    rig = parse_rig(copy.deepcopy(RIG))
+    assert rig.recording == rigfile.Recording(("a", "b", "c"))
+    assert {c.name: c.group for c in rig.channels} == {
+        "in1_nam": "a", "in1_dry": "a", "in2_nam": "b", "in2_dry": None, "mic": "c",
+    }
+
+
+def test_a_rig_without_recording_has_none_and_its_channels_no_group():
+    for path in sorted(FROZEN.glob("*.yaml")):
+        rig = rigfile.load_rig(path)
+        assert rig.recording is None, path.name
+        assert all(c.group is None for c in rig.channels), path.name
+
+
+def test_five_channels_compile_with_groups_where_without_them_three_is_the_most():
+    """Without groups each channel's stem takes two outputs, so three is the
+    most; with them the outputs are the master's and the groups', and the
+    channels are held by the inputs alone."""
+    parse_rig(copy.deepcopy(RIG))
+    without = copy.deepcopy(RIG)
+    del without["recording"]
+    for entry in without["channels"]:
+        entry.pop("group", None)
+    assert any("at most 3 channels" in p for p in refused(without))
+
+
+def test_the_inputs_still_hold_a_grouped_rig_to_eight():
+    raw = copy.deepcopy(RIG)
+    raw["channels"] = [{"name": f"ch{i}", "input": "in-1", "width": "mono", "chain": []} for i in range(9)]
+    problems = refused(raw)
+    assert any("the channels need 9 inputs" in p for p in problems), problems
+    assert not any("outputs" in p for p in problems), problems
+
+
+@pytest.mark.parametrize("groups, said", [
+    (["a", "b", "c", "d"], "4 groups, and Sushi has 8 outputs: 2 for the master and 2 for each group, "
+                           "so a rig has at most 3"),
+    (["a", "a"], "recording: group 'a' appears twice"),
+    (["A"], "recording: group 'A' must be a name"),
+    ([3], "recording: group 3 must be a name"),
+    ("a", "recording: groups must be a list of names"),
+])
+def test_a_rig_names_at_most_three_groups_each_once_by_a_name(groups, said):
+    raw = copy.deepcopy(RIG)
+    raw["recording"] = {"groups": groups}
+    for entry in raw["channels"]:
+        entry.pop("group", None)
+    problems = refused(raw)
+    assert any(said in p for p in problems), problems
+
+
+def test_recording_is_a_mapping_of_groups_alone():
+    assert any("recording must be a mapping" in p for p in refused({**RIG, "recording": ["a"]}))
+    problems = refused({**RIG, "recording": {"groups": ["a", "b", "c"], "live": True}})
+    assert any("recording" in p and "live" in p for p in problems), problems
+
+
+def test_a_channel_names_a_group_the_rig_has():
+    problems = refused(with_group(RIG, "in2_dry", "d"))
+    assert any("channel 'in2_dry': group 'd' is not one of the rig's recording groups (a, b, c)" in p
+               for p in problems), problems
+    problems = refused(with_group(RIG, "in2_dry", ["a"]))
+    assert any("channel 'in2_dry': group must name one" in p for p in problems), problems
+
+
+def test_a_group_without_recording_is_refused():
+    raw = {k: v for k, v in copy.deepcopy(RIG).items() if k != "recording"}
+    raw["channels"] = raw["channels"][:2]
+    problems = refused(raw)
+    assert any("channel 'in1_nam': group 'a' needs the rig's recording: groups" in p for p in problems), problems
+
+
+@pytest.mark.parametrize("name", ["group_a", "group_b_return", "group_c_send"])
+def test_the_groups_names_are_the_compilers(name):
+    raw = copy.deepcopy(RIG)
+    raw["channels"][3]["name"] = name
+    problems = refused(raw)
+    assert any(f"channel {name!r}: a name the compiler gives" in p for p in problems), problems
+    raw = copy.deepcopy(RIG)
+    raw["channels"][3]["chain"] = chain((name, EQ))
+    problems = refused(raw)
+    assert any(f"plugin {name!r} has a name the compiler gives" in p for p in problems), problems
+
+
+def test_a_name_like_a_groups_is_a_channels_in_a_rig_without_that_group():
+    """`group_x` is the compiler's only where the rig has a group x: a rig
+    with no recording may still call a channel `group_a`."""
+    raw = {"kind": "rig", "schema_version": 1, "name": "plain",
+           "channels": [{"name": "group_a", "input": "in-1", "width": "mono"}],
+           "master": {"output": "monitor-out"}}
+    assert parse_rig(raw).channels[0].name == "group_a"
+
+
+# --------------------------------------------------------------------------- #
+# The compiler
+# --------------------------------------------------------------------------- #
+
+def test_the_group_tracks_come_after_the_channels_and_before_the_master():
+    config = compiled(RIG)
+    assert [t["name"] for t in config["tracks"]] == CHANNELS + ["group_a", "group_b", "group_c", "master"]
+    outputs = {t["name"]: t["outputs"] for t in config["tracks"]}
+    assert all(outputs[c] == [] for c in CHANNELS), "no channel keeps a stem of its own"
+    assert [outputs[t] for t in ("master", "group_a", "group_b", "group_c")] == [
+        [{"engine_bus": bus, "track_bus": 0}] for bus in (0, 1, 2, 3)
+    ], "the master on out 0-1, the groups on 2-3, 4-5 and 6-7"
+    for group in "abc":
+        track = next(t for t in config["tracks"] if t["name"] == f"group_{group}")
+        assert track["inputs"] == []
+        assert [p["name"] for p in track["plugins"]] == [f"group_{group}_return", f"group_{group}_send"]
+        assert [p["uid"] for p in track["plugins"]] == [rigfile.RETURN_UID, rigfile.SEND_UID]
+        assert rigfile.is_group_track(track)
+
+
+def test_each_channel_sends_to_its_groups_return_and_each_group_to_the_masters():
+    assert destinations(compiled(RIG)) == {
+        "in1_nam_send": "group_a_return", "in1_dry_send": "group_a_return", "in1_dry_send_r": "group_a_return",
+        "in2_nam_send": "group_b_return", "in2_nam_send_r": "group_b_return",
+        "in2_dry_send": "master_return", "mic_send": "group_c_return",
+        "group_a_send": "master_return", "group_b_send": "master_return", "group_c_send": "master_return",
+    }
+
+
+def test_a_groups_send_is_at_unity_so_its_stem_is_what_the_master_hears():
+    state = {e["processor"]: e for e in compiled(RIG)["initial_state"]}
+    for group in "abc":
+        entry = state[f"group_{group}_send"]
+        assert entry == {"processor": f"group_{group}_send", "properties": {"destination_name": "master_return"}}
+
+
+def test_an_empty_group_keeps_its_track_so_the_outputs_do_not_move():
+    """Moving the mic out of group c leaves c empty: its track and its
+    output stay, and every other track's output is where it was."""
+    full, emptied = compiled(RIG), compiled(with_group(RIG, "mic", None))
+    assert [t["name"] for t in emptied["tracks"]] == [t["name"] for t in full["tracks"]]
+    assert {t["name"]: t["outputs"] for t in emptied["tracks"]} == {t["name"]: t["outputs"] for t in full["tracks"]}
+    assert destinations(emptied)["mic_send"] == "master_return"
+
+
+def test_the_tuner_is_in_no_group():
+    raw = copy.deepcopy(RIG)
+    raw["channels"][0]["input"] = raw["channels"][1]["input"] = "guitar-in"
+    config = compiled(raw)
+    names = [t["name"] for t in config["tracks"]]
+    assert names == CHANNELS + [rigfile.TUNER_TRACK, "group_a", "group_b", "group_c", "master"]
+    tuner = next(t for t in config["tracks"] if t["name"] == rigfile.TUNER_TRACK)
+    assert tuner["outputs"] == [] and rigfile.is_tuner_track(tuner)
+    assert not any(p.get("uid") == rigfile.SEND_UID for p in tuner["plugins"])
+
+
+def test_a_grouped_rig_wires_like_any_other():
+    """The patchbay links the inputs and the master, and nothing of a group:
+    a group's stem is on Sushi's own output port, as a channel's was."""
+    from sushi_rig.patchbay import routes_from_rig
+
+    rig = parse_rig(copy.deepcopy(RIG))
+    spec, _ = compile_rig(rig, routing_only=True)
+    sources, sinks = routes_from_rig(spec)
+    assert set(sources) == {"in-1", "in-2", "mic-in"}
+    assert set(sinks) == {"monitor-out"}
+
+
+def test_the_frozen_rigs_compile_as_they_did():
+    """Nothing about groups reaches a rig that does not name them: every
+    track keeps its stem and every send goes to the master's return."""
+    for path in sorted(FROZEN.glob("*.yaml")):
+        config = compiled(yaml.safe_load(path.read_text()))
+        assert not any(rigfile.is_group_track(t) for t in config["tracks"]), path.name
+        assert set(destinations(config).values()) == {"master_return"}, path.name
+        channels = [t for t in config["tracks"] if t["name"] != "master" and not rigfile.is_tuner_track(t)]
+        assert [t["outputs"] for t in channels] == [
+            [{"engine_bus": 1 + i, "track_bus": 0}] for i in range(len(channels))
+        ], path.name
+
+
+def test_what_the_monitors_hear_is_rendered_per_channel_through_its_group():
+    views = dict(rigfile.heard(compiled(RIG)))
+    assert sorted(views) == sorted(f"grouped.{c}" for c in CHANNELS)
+    a = views["grouped.in1_nam"]
+    assert [t["name"] for t in a["tracks"]] == ["in1_nam", "group_a", "master"]
+    assert [t["name"] for t in a["tracks"] if t["outputs"]] == ["master"]
+    assert [t["name"] for t in views["grouped.in2_dry"]["tracks"]] == ["in2_dry", "master"]
+
+
+def test_a_save_folds_no_group_into_a_channel():
+    """SAVE reads a live capture: the group tracks are the compiler's, so
+    the file written is the file read, groups and all."""
+    raw = copy.deepcopy(RIG)
+    config = compiled(raw)
+    captured = {"tracks": {t["name"]: {p["name"]: {"bypassed": False} for p in t["plugins"]}
+                           for t in config["tracks"]}}
+    folded = rigfile.fold_state(copy.deepcopy(raw), captured)
+    assert folded["recording"] == raw["recording"]
+    assert [c.get("group") for c in folded["channels"]] == [c.get("group") for c in raw["channels"]]
+    assert [c["name"] for c in folded["channels"]] == CHANNELS
+    parse_rig(folded)
+
+
+def test_the_agent_takes_no_group_track_for_a_channel():
+    """A running rig read as its chains: a group's track is the compiler's,
+    as the master's and the tuner's are. No plugin goes on it, it is no
+    channel to set, and its return and send are protected as a channel's
+    send is."""
+    from sushi_rig.agent import Agent, AddRequest, AgentError, Conflict, check_add
+    from sushi_rig.live import protected_processor
+
+    reading = {"chains": {"in1_dry": ["in1_dry_send"], "group_a": ["group_a_return", "group_a_send"],
+                          "master": ["master_return", "master_limiter"]},
+               "ids": {}, "uids": {"group_a_return": rigfile.RETURN_UID, "group_a_send": rigfile.SEND_UID}}
+    with pytest.raises(Conflict, match="'group_a' is a recording group's track"):
+        check_add(reading, AddRequest(track="group_a", uri=MDA + "Delay", name="echo", after=None, named=True))
+    with pytest.raises(AgentError, match=r"no channel 'group_a': it has \['in1_dry'\]"):
+        Agent._channel_of(reading, "group_a")
+    assert Agent._channel_of(reading, "in1_dry") == ["in1_dry_send"]
+    assert protected_processor("group_a", "group_a_return", rigfile.RETURN_UID) == "'group_a_return' is a return"
+    assert protected_processor("group_a", "group_a_send", rigfile.SEND_UID)
+    assert not rigfile.is_group_chain("group_a", ["group_a_return", "echo", "group_a_send"])
+
+
+# --------------------------------------------------------------------------- #
+# The take planner
+# --------------------------------------------------------------------------- #
+
+def machine() -> MachineSpec:
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "machine.yaml"
+        path.write_text(MACHINE)
+        spec = MachineSpec.load(path)
+    assert spec.validate() == []
+    return spec
+
+
+def plan(raw: dict) -> list[tuple[str, str, str, int]]:
+    rig = parse_rig(copy.deepcopy(raw))
+    stems = rig_stems(rig, machine(), emit_compiled(rig, *compile_rig(rig)))
+    return [(s.channel, s.tap, s.port, width) for s, width in stems]
+
+
+def test_a_take_records_the_dry_taps_each_group_with_a_channel_and_the_master():
+    assert plan(RIG) == [
+        ("in-1", DRY, "iface:capture_AUX0", 1),
+        ("in-2", DRY, "iface:capture_AUX1", 1),
+        ("mic", DRY, "usbmic:capture_MONO", 1),
+        ("group_a", PROCESSED, "sushi:audio_output_2", 2),
+        ("group_b", PROCESSED, "sushi:audio_output_4", 2),
+        ("group_c", PROCESSED, "sushi:audio_output_6", 2),
+        ("master", PROCESSED, "sushi:audio_output_0", 2),
+    ]
+
+
+def test_an_empty_groups_stem_is_not_in_a_take():
+    planned = plan(with_group(RIG, "mic", None))
+    assert "group_c" not in [channel for channel, *_ in planned]
+    assert [c for c, tap, *_ in planned if tap == PROCESSED] == ["group_a", "group_b", "master"]
+
+
+def test_a_take_of_a_rig_without_groups_is_planned_as_before():
+    raw = {"kind": "rig", "schema_version": 1, "name": "duo",
+           "channels": [{"name": "one", "input": "in-1", "width": "mono"},
+                        {"name": "two", "input": "in-2", "width": "mono"}],
+           "master": {"output": "monitor-out"}}
+    assert [(c, tap) for c, tap, *_ in plan(raw)] == [
+        ("one", PROCESSED), ("one", DRY), ("two", PROCESSED), ("two", DRY), ("master", PROCESSED),
+    ]
+
+
+def test_a_config_whose_group_track_is_gone_is_not_recorded():
+    rig = parse_rig(copy.deepcopy(RIG))
+    config = emit_compiled(rig, *compile_rig(rig))
+    config["tracks"] = [t for t in config["tracks"] if t["name"] != "group_b"]
+    with pytest.raises(PlanError) as caught:
+        rig_stems(rig, machine(), config)
+    assert any("no track 'group_b'" in p for p in caught.value.problems), caught.value.problems
+
+
+# --------------------------------------------------------------------------- #
+# A take
+# --------------------------------------------------------------------------- #
+
+def grouped_stems(raw: dict) -> list[Stem]:
+    return [Stem(channel, tap, port) for channel, tap, port, _ in plan(raw)]
+
+
+def take_of(tmp_path, raw: dict, stems=None):
+    rig_text = yaml.safe_dump(raw, sort_keys=False)
+    paths = take_module.start_take(
+        tmp_path, "grouped-take", compiled(raw), stems if stems is not None else grouped_stems(raw),
+        sample_rate=48000, subtype="pcm24", quantum=128, config_source="config/rigs/grouped.yaml",
+        now=datetime(2026, 12, 24, 20, 0, tzinfo=timezone.utc), rig_text=rig_text,
+    )
+    for path in paths.values():
+        signals.write_wav(path, signals.sine(48000, 0.1, 220.0), 48000, subtype="pcm24")
+    return take_module.finish_take(tmp_path / "grouped-take", {}, measured_by="test"), paths
+
+
+def test_a_take_says_which_channels_each_groups_stem_holds(tmp_path):
+    finished, paths = take_of(tmp_path, RIG)
+    assert sorted(paths) == sorted([
+        "in-1-dry.wav", "in-2-dry.wav", "mic-dry.wav", "group_a.wav", "group_b.wav", "group_c.wav", "master.wav",
+    ])
+    written = yaml.safe_load((tmp_path / "grouped-take" / take_module.TAKE_FILE).read_text())
+    assert written["groups"] == {"group_a": ["in1_nam", "in1_dry"], "group_b": ["in2_nam"], "group_c": ["mic"]}
+    assert take_module.check_take(finished) == []
+
+
+def test_a_take_of_an_empty_group_writes_no_stem_of_it(tmp_path):
+    raw = with_group(RIG, "mic", None)
+    finished, paths = take_of(tmp_path, raw)
+    assert "group_c.wav" not in paths
+    assert not (tmp_path / "grouped-take" / "group_c.wav").exists()
+    written = yaml.safe_load((tmp_path / "grouped-take" / take_module.TAKE_FILE).read_text())
+    assert written["groups"] == {"group_a": ["in1_nam", "in1_dry"], "group_b": ["in2_nam"]}
+    assert take_module.check_take(finished) == []
+
+
+def test_a_take_is_refused_a_stem_of_an_empty_group_or_of_a_channel(tmp_path):
+    raw = with_group(RIG, "mic", None)
+    stems = grouped_stems(raw) + [Stem("group_c", PROCESSED, "sushi:audio_output_6")]
+    with pytest.raises(take_module.TakeError) as caught:
+        take_of(tmp_path, raw, stems)
+    assert any("group_c.wav is a recording group no channel is in" in p for p in caught.value.problems)
+    stems = grouped_stems(RIG) + [Stem("in2_dry", PROCESSED, "sushi:audio_output_7")]
+    with pytest.raises(take_module.TakeError) as caught:
+        take_of(tmp_path, RIG, stems)
+    assert any("in2_dry.wav is the own output of channel 'in2_dry'" in p for p in caught.value.problems)
+
+
+def test_take_check_holds_the_groups_to_the_rig_in_the_folder(tmp_path):
+    finished, _ = take_of(tmp_path, RIG)
+    path = tmp_path / "grouped-take" / take_module.TAKE_FILE
+    meta = yaml.safe_load(path.read_text())
+    meta["groups"]["group_a"] = ["in1_nam"]
+    path.write_text(yaml.safe_dump(meta, sort_keys=False))
+    problems = take_module.check_take(take_module.load_take(tmp_path / "grouped-take"))
+    assert any("take.yaml's groups are" in p for p in problems), problems
+
+
+def test_a_take_of_a_rig_without_groups_says_nothing_of_them(tmp_path):
+    raw = {"kind": "rig", "schema_version": 1, "name": "duo",
+           "channels": [{"name": "one", "input": "in-1", "width": "mono"}],
+           "master": {"output": "monitor-out"}}
+    finished, _ = take_of(tmp_path, raw)
+    written = yaml.safe_load((tmp_path / "grouped-take" / take_module.TAKE_FILE).read_text())
+    assert "groups" not in written
+    assert take_module.check_take(finished) == []
+
+
+# --------------------------------------------------------------------------- #
+# Heard, on CI's Sushi 1.3.0
+# --------------------------------------------------------------------------- #
+
+SUSHI = ROOT / "sushi"
+needs_sushi = pytest.mark.skipif(
+    not SUSHI.exists() or not (ROOT / "plugins").is_dir(),
+    reason="needs the Sushi binary and the rig's plugins",
+)
+SR = 48000
+# A copy, or the same sums in another order, to float32 rounding.
+EXACT = 1e-6
+# A send's gain is smoothed over 20 ms from its default (GAIN_SMOOTHING_TIME,
+# include/sushi/constants.h:43); comparisons across rigs start after it.
+SETTLED = SR // 10
+# Which offline input stands in for each socket: input 1 on the left,
+# input 2 on the right, the mic on the left.
+SIDES = {"in-1": 0, "in-2": 1, "mic-in": 0}
+
+
+class Distinct(Stimulus):
+    """The default sweep on the left, and on the right the same sweep
+    inverted and 6 dB down, so a channel on the wrong input cannot match."""
+
+    def render(self, sample_rate: int):
+        fed = super().render(sample_rate).copy()
+        fed[:, 1] *= -0.5
+        return fed
+
+
+class Impulse(Stimulus):
+    """One impulse on the left at `AT`: an arrival read to the sample."""
+
+    def render(self, sample_rate: int):
+        fed = np.zeros((int(sample_rate * self.duration_s), 2))
+        fed[AT, 0] = 0.25
+        return fed
+
+
+AT = 2000
+
+
+def view(config: dict, raw: dict, bus: int, *, pre_limiter: bool = False) -> dict:
+    """What engine bus `bus` carries in `config`, as the offline frontend can
+    render it: the tracks on `bus` moved to bus 0, every other track's output
+    taken away, every send still running, and each channel's input the
+    offline side its socket stands for. `pre_limiter`: the master as its
+    return gathered it, without the limiter."""
+    sides = {c["name"]: SIDES[c["input"]] for c in raw["channels"]}
+    out = copy.deepcopy(config)
+    for track in out["tracks"]:
+        if track["inputs"]:
+            side = sides[track["name"]]
+            track["inputs"] = [{"engine_channel": side, "track_channel": 0},
+                               {"engine_channel": side, "track_channel": 1}]
+        on_bus = any(o.get("engine_bus") == bus for o in track["outputs"])
+        track["outputs"] = [{"engine_bus": 0, "track_bus": 0}] if on_bus else []
+        if pre_limiter and track["name"] == rigfile.MASTER:
+            track["plugins"] = [p for p in track["plugins"] if p["name"] == rigfile.RETURN]
+    if pre_limiter:
+        kept = {p["name"] for t in out["tracks"] for p in t["plugins"]} | {t["name"] for t in out["tracks"]}
+        out["initial_state"] = [e for e in out["initial_state"] if e["processor"] in kept]
+    assert any(t["outputs"] for t in out["tracks"]), f"nothing is on engine bus {bus}"
+    problem = offline_problem(out)
+    assert problem is None, problem
+    return out
+
+
+def render(tmp, name: str, config: dict, stimulus: Stimulus):
+    path = tmp / f"{name}.json"
+    path.write_text(json.dumps(config))
+    return render_offline(path, ROOT, tmp / name, stimulus=stimulus, sushi_bin=str(SUSHI))["rendered"]
+
+
+def peak(x) -> float:
+    return float(np.max(np.abs(x)))
+
+
+def tell(what: str) -> None:
+    """A measurement, said in the run's warnings summary, which is where CI's
+    log shows it when the test passes."""
+    warnings.warn(f"#400 recording groups: {what}", UserWarning)
+
+
+def ungrouped(raw: dict) -> dict:
+    """`raw` with its groups named and no channel in any: every channel to
+    the master, as in a rig with no groups."""
+    raw = copy.deepcopy(raw)
+    for entry in raw["channels"]:
+        entry.pop("group", None)
+    return raw
+
+
+def without_recording(raw: dict, channels: list[str]) -> dict:
+    """The rig of `channels` alone with no `recording:`, as every rig
+    before groups compiles: each channel straight to the master's return."""
+    raw = ungrouped(raw)
+    del raw["recording"]
+    raw["channels"] = [c for c in raw["channels"] if c["name"] in channels]
+    return raw
+
+
+@pytest.fixture(scope="module")
+def heard(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("recording_groups")
+    sweep = Distinct(duration_s=2.0)
+    grouped, flat = compiled(RIG), compiled(ungrouped(RIG))
+    out = {
+        "master": render(tmp, "master", view(grouped, RIG, 0), sweep),
+        "flat": render(tmp, "flat", view(flat, RIG, 0), sweep),
+    }
+    for index, group in enumerate("abc"):
+        out[group] = render(tmp, group, view(grouped, RIG, 1 + index), sweep)
+        members = [c["name"] for c in RIG["channels"] if c.get("group") == group]
+        alone = without_recording(RIG, members)
+        out[f"{group}_alone"] = render(tmp, f"{group}_alone", view(compiled(alone), alone, 0, pre_limiter=True),
+                                       sweep)
+    emptied = with_group(RIG, "mic", None)
+    out["empty_c"] = render(tmp, "empty_c", view(compiled(emptied), emptied, 3), sweep)
+    for name in ("master", "a", "b", "c"):
+        assert peak(out[name][:, 0]) > 1e-3 and peak(out[name][:, 1]) > 1e-3, f"{name} is silent"
+    return out
+
+
+@needs_sushi
+@pytest.mark.slow
+def test_what_the_master_hears_is_the_same_with_the_channels_in_groups(heard):
+    error = peak(heard["master"] - heard["flat"])
+    tell(f"the grouped rig's master against the same rig with no channel in a group: {error:.2e}")
+    assert error < EXACT, f"putting channels in groups changed the master by {error:.3g}"
+
+
+@needs_sushi
+@pytest.mark.slow
+def test_a_groups_stem_is_its_channels_as_the_master_hears_them(heard):
+    """Each group's stem against the master, before its limiter, of a rig of
+    that group's channels alone and no groups: the channels at their level
+    and pan, which is what a rig before groups sent to the master."""
+    for group in "abc":
+        error = peak(heard[group][SETTLED:] - heard[f"{group}_alone"][SETTLED:])
+        tell(f"group {group}'s stem against its channels alone through a rig with no groups: {error:.2e}")
+        assert error < EXACT, f"group {group}'s stem is not its channels as the master hears them: {error:.3g}"
+
+
+@needs_sushi
+@pytest.mark.slow
+def test_an_empty_groups_stem_is_silent(heard):
+    assert peak(heard["empty_c"]) == 0.0, "a group with no channel in it is not silent"
+
+
+@needs_sushi
+@pytest.mark.slow
+def test_an_impulse_reaches_a_groups_stem_and_the_master_on_the_sample_it_went_in(tmp_path):
+    raw = {"kind": "rig", "schema_version": 1, "name": "impulse",
+           "recording": {"groups": ["a", "b", "c"]},
+           "channels": [{"name": "in1_dry", "input": "in-1", "width": "mono", "chain": [], "group": "a"}],
+           "master": {"output": "monitor-out", "chain": []}}
+    config = compiled(raw)
+    fed = Impulse(duration_s=0.256)
+    for bus, name in ((0, "master"), (1, "group a's stem")):
+        out = render(tmp_path, f"bus{bus}", view(config, raw, bus), fed)
+        arrived = [int(i) for i in np.flatnonzero(np.abs(out[:, 0]) > 1e-4)]
+        tell(f"an impulse fed at sample {AT} reaches {name} at {arrived}")
+        assert arrived == [AT], f"{name}: the impulse fed at {AT} arrived at {arrived}"

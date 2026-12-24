@@ -1619,8 +1619,11 @@ def protected_processor(track: str, processor: str, uid: str | None = None) -> s
 
     if is_send(track, processor, uid):
         return f"{processor!r} is {track!r}'s send"
-    if uid == RETURN_UID or (track == MASTER and processor == RETURN):
+    if track == MASTER and processor == RETURN:
         return f"{processor!r} is the master's return"
+    if uid == RETURN_UID:
+        # The master's, or a recording group's (#400), on its group's track.
+        return f"{processor!r} is a return" if processor != RETURN else f"{processor!r} is the master's return"
     if is_limiter(track, processor):
         return f"{processor!r} is the master's limiter"
     if stereo.is_copy(processor, uid):
@@ -1899,8 +1902,13 @@ def add_live_right_send(
                 set_live_parameter(right, parameter, value, address, c)
             prop = next(p.id for p in c.parameters.get_processor_properties(right_id)
                         if p.name == "destination_name")
-            _wait(c.parameters.set_property_value(right_id, prop, RETURN), strict=True,
-                  applied=lambda: c.parameters.get_property_value(right_id, prop) == RETURN)
+            # Where the left send goes: the master's return, or a recording
+            # group's (#400), which the right side must reach too.
+            left_prop = next(p.id for p in c.parameters.get_processor_properties(left_id)
+                             if p.name == "destination_name")
+            destination = c.parameters.get_property_value(left_id, left_prop) or RETURN
+            _wait(c.parameters.set_property_value(right_id, prop, destination), strict=True,
+                  applied=lambda: c.parameters.get_property_value(right_id, prop) == destination)
             set_live_parameter(left, "channel_count", send_channel(1), address, c)
             set_live_parameter(left, "gain", left_gain, address, c)
         except Exception as exc:
