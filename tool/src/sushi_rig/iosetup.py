@@ -31,11 +31,13 @@ routes; everything they decide is here, and pure but for `rig_files`,
   screen and the compiler cannot disagree on what fits. Its refusals are
   the compiler's words. From the compiled config it reads which of Sushi's
   8 inputs and 8 outputs each track uses, and how many tracks there are.
-  The one check of its own is the 32 tracks: Sushi's engine holds 32
-  (`MAX_TRACKS`), and the compiler does not count them because no rig it
-  accepts today comes near. Amps per channel (#128) and recording groups
-  (#400) are the compiler's when they land; here they are only what the
-  compiled config shows.
+  Sushi's 32 tracks are the compiler's to count (`rigfile.MAX_TRACKS`,
+  `rigfile.track_count`, #416): a rig past them is refused in its words,
+  with its sum of channels, tuner, recording groups and master, as `up`
+  would refuse it. The one check of its own is a backstop on the same
+  limit, over the tracks the compiled config has, for any the compiler's
+  count leaves out. Amps per channel (#128) and recording groups (#400)
+  are the compiler's; here they are only what the compiled config shows.
 """
 
 from __future__ import annotations
@@ -48,10 +50,8 @@ from typing import Any, Callable
 
 from . import devices as devices_module
 from .machine import ROLE_KINDS, MachineError, MachineSpec
-from .rigfile import MAX_FRONTEND_CHANNELS
-
-# Sushi's engine: `MAX_TRACKS` in audio_engine.cpp (32, as 1.3.0 has it).
-MAX_TRACKS = 32
+# Sushi's engine holds `MAX_TRACKS` (32), the compiler's own (`check_layout`).
+from .rigfile import MAX_FRONTEND_CHANNELS, MAX_TRACKS
 # A role the screen adds: what a rig file can name and a person can type.
 # Lowercase words and digits joined by "-", as every role written so far.
 ROLE_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -713,8 +713,10 @@ def layout_of(compiled: dict[str, Any]) -> dict[str, Any]:
 def check_layout(rig_raw: Any, machine_text: str, root: Path, scratch: Path) -> dict[str, Any]:
     """Whether a rig file holding `rig_raw` fits Sushi on a machine whose
     file is `machine_text`: `{"ok", "refused", "layout"}`. `refused`, the
-    compiler's and the patchbay's reasons (`rig.compile_rig_draft`), and the
-    track count's; `layout`, `layout_of` the compiled config, None when it
+    compiler's and the patchbay's reasons (`rig.compile_rig_draft`), Sushi's
+    32 tracks among them, and the backstop's, a compiled config with more
+    tracks than that whatever the compiler counted; `layout`, `layout_of`
+    the compiled config, None when it
     did not compile. The machine text is written to `scratch` for the
     compile to read: a folder of the caller's, never machines/."""
     from .rig import RigError, compile_rig_draft

@@ -11,10 +11,14 @@ analysis lets pass, fails it. The cut's figures are unchanged. *slow:* CI
 fails on any skip, and the run on Sushi skipped for want of a sequencer.
 `docker run` gives the container no /dev/snd/seq, and ci/Dockerfile never
 built the stand-in the test looks for (its docstring said it did). The
-image now builds it from tool/spikes/tuner/alsa_seq_standin.c in a stage of
-its own and puts it at /opt/alsa-seq-standin/alsa_seq_standin.so, where the
-test looks by default. The other three needs were there already: ./sushi,
-mda's plugins in plugins/ (every compiled rig's limiter), and jackd.
+image now builds it from tool/spikes/tuner/alsa_seq_standin.c, in a stage
+of its own, to /opt/alsa-seq-standin/alsa_seq_standin.so, where the test
+looks by default. That stage is #421's (`seq-standin`, built with
+`-Wall -Werror`), which merged first with the same stand-in at the same
+path for tests/test_live_add_sushi.py; this change's own copy of it was
+dropped as master was merged in, and the stage's comments name both
+tests. The other three needs were there already: ./sushi, mda's plugins
+in plugins/ (every compiled rig's limiter), and jackd.
 **Not run here:** the image's build and the slow test, which need Docker
-and Sushi; the stand-in compiles with gcc here and exports its 23
-`snd_seq_*` calls. *(2026-12-25)*
+and Sushi; the stand-in compiles with gcc 13.3 here, with `-Wall -Werror`, and
+exports its 23 `snd_seq_*` calls. *(2026-12-25)*

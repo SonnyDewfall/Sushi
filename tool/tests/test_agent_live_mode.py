@@ -356,9 +356,12 @@ def test_a_change_wakes_the_arm_loop_at_once(root):
 
     agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
 
-    async def waited(count):
-        for _ in range(100):  # a second, well inside KEEP_ARM_S
-            if len(arms(link)) >= count:
+    async def waited(count, until=lambda: True):
+        # A second, well inside KEEP_ARM_S. An arm is in `link.asked` as it
+        # is sent, before the recorder has handled it (off the loop), so
+        # what it did is waited for too, inside the same second.
+        for _ in range(100):
+            if len(arms(link)) >= count and until():
                 return True
             await asyncio.sleep(0.01)
         return False
@@ -368,7 +371,7 @@ def test_a_change_wakes_the_arm_loop_at_once(root):
         try:
             assert await waited(1)
             await client.post("/live-mode", json={"live": True})
-            assert await waited(2), "live mode on did not arm at once"
+            assert await waited(2, lambda: Held.made[0].stopped == 1), "live mode on did not let the buffer go at once"
             assert arms(link)[1].get("live") is True and Held.made[0].stopped == 1
             await client.post("/live-mode", json={"live": False})
             assert await waited(3), "live mode off did not arm again at once"
@@ -435,3 +438,230 @@ def test_live_mode_on_whose_file_could_not_be_written_says_so_where_a_take_is_re
     (_, on), (status, start) = calls(agent, ON, START)
     assert status == 409 and "could not be written" in start["reason"]
     assert start["reason"].startswith(LIVE_MODE_REFUSAL)
+
+
+# --------------------------------------------------------------------------- #
+# #420's review: its Lows, and the mutants that lived
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("how", ["mode", "child"])
+def test_live_mode_is_refused_beside_a_run_still_holding_the_retired_panel(root, how):
+    """The panel's own record bar records outside the agent, so live mode on
+    beside it would say recording is off while it may not be: 409 `panel`,
+    restart the rig first; live mode left off, and nothing written. Off is
+    never refused."""
+    agent, world, link, path = kept_agent(root)
+    if how == "mode":
+        world.state["mode"] = "panel"
+    else:
+        world.state["children"]["open-stage-control"] = 4300
+    (status, said), (_, mode), (off_status, off) = calls(agent, ON, MODE, OFF)
+    assert status == 409 and said["code"] == "panel", said
+    assert "restart it" in said["reason"] and said["reason"].endswith("then turn live mode on")
+    assert mode["live"] is False and not path.exists()
+    assert link.asked == [], "nothing asked of a recorder beside the panel's"
+    assert off_status == 200 and off["live"] is False
+
+
+def test_an_off_that_could_not_be_written_takes_the_file_away_and_the_next_agent_records(root, monkeypatch):
+    """A full disk refuses the write but not the removal: no file is off
+    too, so the off is kept after all, and nothing is said."""
+    from sushi_rig import state as state_module
+
+    agent, _, _, path = kept_agent(root)
+    (status, _), = calls(agent, ON)
+    assert status == 200 and json.loads(path.read_text())["live"] is True
+
+    def refusing(target, text):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(state_module, "write_atomically", refusing)
+    (status, off), = calls(agent, OFF)
+    assert status == 200 and off["live"] is False and off["kept"] is True and off["problem"] is None, off
+    assert not path.exists()
+    monkeypatch.undo()
+    again, _, _, _ = kept_agent(root)
+    assert again.live_mode is False and again.live_mode_status()["problem"] is None
+
+
+def test_an_off_not_written_where_no_file_is_left_holds_and_says_nothing(root, monkeypatch):
+    """#446's review, L1: the write fails and there is no file to take away
+    (gone since live mode went on): no file is off, so the off holds."""
+    from sushi_rig import state as state_module
+
+    agent, _, _, path = kept_agent(root)
+    calls(agent, ON)
+    path.unlink()
+
+    def refusing(target, text):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(state_module, "write_atomically", refusing)
+    (status, off), = calls(agent, OFF)
+    assert status == 200 and off["live"] is False and off["kept"] is True and off["problem"] is None, off
+    monkeypatch.undo()
+    again, _, _, _ = kept_agent(root)
+    assert again.live_mode is False
+
+
+@pytest.mark.parametrize("held", ["absent", "off", "on", "unreadable", "other"])
+def test_on_a_read_only_mount_what_the_file_holds_decides_whether_the_off_holds(root, monkeypatch, held):
+    """#446's review, M and L2: a read-only mount refuses the write and the
+    removal both, the removal with EROFS even for a name that is not there.
+    No file, or one that says off, and the off holds: nothing said. One
+    that says on, or cannot be read, or says neither, and the next agent
+    starts in live mode: said."""
+    import errno
+    from pathlib import Path
+
+    from sushi_rig import state as state_module
+
+    agent, _, _, path = kept_agent(root)
+    calls(agent, ON)
+    if held == "absent":
+        path.unlink()
+    elif held == "off":
+        path.write_text('{"live": false}\n')
+    elif held == "unreadable":
+        path.write_text("{not json")
+    elif held == "other":
+        path.write_text('{"live": 0}\n')  # neither on nor off, so on, as `_live_mode_init` reads it
+
+    def read_only(*args, **kwargs):
+        raise OSError(errno.EROFS, "Read-only file system")
+
+    real_unlink = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self == path:
+            raise OSError(errno.EROFS, "Read-only file system")  # missing or not, as a real mount does
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(state_module, "write_atomically", read_only)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    (status, off), = calls(agent, OFF)
+    assert status == 200 and off["live"] is False
+    if held in ("absent", "off"):
+        assert off["kept"] is True and off["problem"] is None, off
+    else:
+        assert off["kept"] is False and off["problem"].endswith("so the next agent starts in live mode again"), off
+    monkeypatch.undo()
+    again, _, _, _ = kept_agent(root)
+    assert again.live_mode is (held in ("on", "unreadable", "other"))
+
+
+def test_an_off_that_could_neither_be_written_nor_removed_is_said_and_so_is_the_next_agents_on(root, monkeypatch):
+    """A folder that cannot be written: the file still says on, so the next
+    agent does start in live mode, and this one says so outright; the next
+    one says why too, seeing the folder it cannot write (#420's re-review:
+    it came back on without saying so)."""
+    import os
+    from pathlib import Path
+
+    from sushi_rig import state as state_module
+
+    agent, _, _, path = kept_agent(root)
+    (status, _), = calls(agent, ON)
+    assert status == 200 and json.loads(path.read_text())["live"] is True
+
+    def refusing(target, text):
+        raise PermissionError(13, "Permission denied")
+
+    real_unlink = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self == path:
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(state_module, "write_atomically", refusing)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    (status, off), = calls(agent, OFF)
+    assert status == 200 and off["live"] is False and off["kept"] is False
+    assert off["problem"].endswith("so the next agent starts in live mode again"), off["problem"]
+    assert json.loads(path.read_text())["live"] is True, "the file still says on"
+
+    real_access = os.access
+    monkeypatch.setattr(os, "access", lambda p, mode: False if Path(p) == path.parent else real_access(p, mode))
+    again, _, _, _ = kept_agent(root)
+    status_again = again.live_mode_status()
+    assert again.live_mode is True and status_again["kept"] is False
+    assert "its folder cannot be written, so an off given since may not have been kept" in status_again["problem"]
+    (status, start), = calls(again, START)
+    assert status == 409 and "may not have been kept" in start["reason"], start
+
+
+def test_a_new_agent_in_live_mode_whose_folder_can_be_written_says_nothing_more(root):
+    agent, _, _, _ = kept_agent(root)
+    calls(agent, ON)
+    again, _, _, _ = kept_agent(root)
+    assert again.live_mode is True and again.live_mode_status()["problem"] is None
+
+
+def test_a_recorder_refusing_the_live_arm_for_another_reason_is_said_in_its_own_words(root):
+    """Only `bad_request` is the older recorder's refusal of `live`: any
+    other refusal is given as the recorder said it, with no guess at its age."""
+    agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    asked = link.ask
+
+    def failing(request, timeout):
+        if request["op"] == "arm" and "live" in request:
+            link.asked.append(request)
+            return {"ok": False, "code": "failed", "reason": "the keep engine would not stop"}
+        return asked(request, timeout)
+
+    link.ask = failing
+
+    async def test(client):
+        assert (await agent.keep_arm())["keep"]["state"] == "filling"
+        await client.post("/live-mode", json={"live": True})
+        answer = await agent.keep_arm()
+        assert answer["code"] == "failed"
+        mode = await (await client.get("/live-mode")).json()
+        assert mode["live"] is True
+        assert "failed: the keep engine would not stop" in mode["problem"]
+        assert "older than this agent" not in mode["problem"] and "Restart the rig" not in mode["problem"]
+        assert "is not known" in mode["problem"]
+
+    against(agent, test)
+
+
+def test_a_status_that_times_out_where_no_take_can_start_leaves_live_mode_off(root):
+    """K8: a recorder the state file names, asked whether it holds a take
+    where none can be started from here, and not answering: 502
+    `take_running`, live mode left off, nothing written."""
+    from sushi_rig.recorder_process import RecorderTimeout
+
+    agent, world, link, path = kept_agent(root)
+    world.state.pop("rig")
+
+    def timing_out(request, timeout):
+        link.asked.append(request)
+        raise RecorderTimeout("the recorder did not answer a status within 2 s")
+
+    link.ask = timing_out
+    (status, said), (_, mode) = calls(agent, ON, MODE)
+    assert status == 502 and said["code"] == "take_running", said
+    assert "did not say whether it holds one" in said["reason"]
+    assert mode["live"] is False and not path.exists()
+    assert [r["op"] for r in link.asked] == ["status"]
+
+
+def test_a_recorder_named_but_down_where_no_take_can_start_lets_live_mode_on(root):
+    """K13: the state file names a recorder that no longer answers (gone
+    with Sushi, say): none is holding a take, so live mode goes on, with
+    nothing stopped."""
+    from sushi_rig.recorder_process import RecorderDown
+
+    agent, world, link, path = kept_agent(root)
+    world.state.pop("rig")
+
+    def down(request, timeout):
+        link.asked.append(request)
+        raise RecorderDown("nothing listens on the recorder's socket")
+
+    link.ask = down
+    (status, on), = calls(agent, ON)
+    assert status == 200 and on["live"] is True and "stopped" not in on, on
+    assert [r["op"] for r in link.asked] == ["status"]
+    assert json.loads(path.read_text())["live"] is True

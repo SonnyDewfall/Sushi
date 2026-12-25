@@ -648,6 +648,26 @@ def test_a_switch_finishes_the_take_first_and_a_refused_one_leaves_it_running(ro
     assert load_take(root / "takes" / "riff-idea").complete
 
 
+def test_a_restart_switch_the_wiring_check_refuses_leaves_the_take_recording(root, monkeypatch):
+    """#426's follow-up, K7: the check `up` would make (`check_restart`) is
+    asked before the take is finished, so a switch it refuses leaves the
+    take recording, as one whose compile is refused does."""
+    from sushi_rig import agent as agent_module
+    from sushi_rig.rig import RigError
+
+    def refuse(name, root, machine):
+        raise RigError(f"{name}.yaml cannot be wired on this machine:\n  a port went (test)")
+
+    monkeypatch.setattr(agent_module, "_restart_switch_check", refuse)
+    agent, world, _, _ = record_agent(root)
+    _, (status, refused), (_, now) = calls(
+        agent, START, ("POST", "/rig/switch", {"json": {"config_name": "other"}}), STATUS)
+    assert (status, refused["code"]) == (409, "rig_problem"), refused
+    assert "a port went (test)" in refused["reason"] and "take" not in refused, refused
+    assert now["state"] == "recording", "a switch the check refuses leaves the take alone"
+    assert world.ran == []
+
+
 def test_the_agent_tells_a_take_recording_from_none(root):
     """What a live move between recording groups is refused for (#400,
     `take_running`): asked of the recorder, idle and then recording."""
