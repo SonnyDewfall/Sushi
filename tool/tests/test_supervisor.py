@@ -4823,3 +4823,58 @@ def test_a_down_that_lands_while_a_channel_is_being_linked_dry_leaves_no_dry_rec
     assert dry == {}, "the gone rig's channel is not recorded as dry"
     assert not any("AMP IS GONE" in line for line in lines), lines
     assert crashed and all("dry" not in record for record in crashed), crashed
+
+
+# --- #439's review of the down fix: its two Lows ----------------------------------
+
+def test_the_agents_reap_keeps_a_killed_known_childs_status_through_the_group_wait():
+    """L1: a child the watch knows that is killed between its own poll and
+    the look at the rest of the held group: its Popen waits for it, so its
+    exit record says killed, not "exited with status 0" (the group wait had
+    reaped it from under its Popen)."""
+    from types import SimpleNamespace
+
+    from test_reap_group import ExitsAfterItsPoll
+
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], process_group=0)
+    carla = ExitsAfterItsPoll([sys.executable, "-c", "import time; time.sleep(60)"], process_group=holder.pid)
+    held = SimpleNamespace(pgid=holder.pid, holder=holder, children={"carla": SimpleNamespace(proc=carla)})
+    try:
+        Supervisor._reap(held)
+        assert carla.returncode == -signal.SIGKILL, carla.returncode
+        record = supervisor_module.exit_record("carla", carla.pid, carla.returncode, at="now",
+                                               phase="running", config_name="t", log=None)
+        assert supervisor_module.how_it_ended(record) == "was killed by SIGKILL"
+        assert holder.poll() is None
+    finally:
+        for proc in (carla, holder):
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_down_of_a_rig_the_agent_does_not_hold_reaps_its_orphan_under_a_subreaper(world, runtime):
+    """L2: a rig started --direct, or by an agent before this one, is stopped
+    through its state file with no `poll`. Where the agent is a reaper (pid 1
+    in CI's container, or a subreaper) a crashed member's orphan in that
+    group is the agent's child, and its zombie made `down` fail as "survived
+    SIGKILL"; now `stop_group` reaps the group itself there."""
+    from test_reap_group import Orphaning, _set_subreaper
+
+    from sushi_rig.procs import is_reaper
+
+    was = is_reaper()
+    _set_subreaper(True)
+    group = Orphaning()
+    try:
+        group.orphan()
+        state_file.write_state({"supervisor_pid": group.pgid, "pgid": group.pgid, "config_name": "t",
+                                "started_at": "2026-12-25T00:00:00+00:00"})
+        supervisor = Supervisor(world.world, say=lambda m: None)
+        assert supervisor.held is None
+        stopped = run(supervisor.down(force=True))
+        assert stopped.ok, stopped
+        assert not pgid_alive(group.pgid)
+    finally:
+        group.clean()
+        _set_subreaper(was and os.getpid() != 1)
