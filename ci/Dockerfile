@@ -123,7 +123,8 @@ RUN /build/build-nam.sh /opt/nam
 # Sushi's JACK frontend opens ALSA's sequencer for MIDI and fails to start
 # without /dev/snd/seq. tool/spikes/tuner/alsa_seq_standin.c answers those
 # calls with a sequencer that never has an event; it is preloaded into Sushi
-# alone by tests/test_live_add_sushi.py. Built in a stage of its own so the
+# alone by tests/test_live_add_sushi.py and tests/test_live_group_move_sushi.py,
+# which look for it here by default. Built in a stage of its own so the
 # compiler stays out of the image. A second or so.
 FROM ubuntu:24.04 AS seq-standin
 ENV DEBIAN_FRONTEND=noninteractive
@@ -345,8 +346,9 @@ RUN grep -q 'neural-amp-modeler-lv2 v0.2.5, commit e9a4e4ad12f3464fe6f3bf8583ea2
     && test -f /opt/nam/model/test.nam \
     && command -v carla && command -v jackd
 
-# The live-add test's (#400): the sequencer stand-in, with the calls Sushi
-# makes. Without it tests/test_live_add_sushi.py skips, which fails the job.
+# The live-add and group-move tests' (#400): the sequencer stand-in, with the
+# calls Sushi makes. Without it tests/test_live_add_sushi.py and
+# tests/test_live_group_move_sushi.py skip, which fails the job.
 RUN python3 -c "import ctypes; ctypes.CDLL('/opt/alsa-seq-standin/alsa_seq_standin.so').snd_seq_open"
 
 WORKDIR /rig/tool
