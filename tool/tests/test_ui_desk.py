@@ -901,15 +901,20 @@ def test_undo_takes_back_the_last_change_and_says_so_on_the_line(browser):
         page.close()
 
 
-def dial_box(p, label):
+def dial_box(p, label, timeout=10.0):
     """The dial's box as the page draws it now, waited for until it has one:
     `bounding_box()` does not wait, and a dial redrawn just then (the rack
     after a change) had none, even just after it was seen visible."""
-    return p.wait_for_function("""(label) => {
-      const e = document.querySelector(`.desk-dial[aria-label="${label}"]`);
-      const r = e && e.getBoundingClientRect();
-      return r && r.width > 0 && r.height > 0 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
-    }""", arg=label).json_value()
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    try:
+        return p.wait_for_function("""(label) => {
+          const e = document.querySelector(`.desk-dial[aria-label="${label}"]`);
+          const r = e && e.getBoundingClientRect();
+          return r && r.width > 0 && r.height > 0 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+        }""", arg=label, timeout=timeout * 1000).json_value()
+    except PlaywrightTimeout:
+        raise AssertionError(f"the dial {label!r} was not drawn within {timeout} s") from None
 
 
 # The page's pause before it reads GET /undo again once its writes stop
@@ -918,21 +923,37 @@ UNDO_READ_MS = 150
 
 
 def undo_read_too_soon(log):
-    """The page's reads of GET /undo in `log` (`[what, ms]`, the page's own
-    clock: "sent" and "landed" for its writes, "read") made while its writes
-    had not paused: a write of its in flight, or less than UNDO_READ_MS since
-    the last one landed (a millisecond less, for the clock's coarsening).
-    A drag the test makes can itself pause past UNDO_READ_MS when its
-    thread is slow (40 ms between moves by its clock, up to 430 by the
-    page's under load), and a read then is the page doing as it should."""
+    """The page's reads of GET /undo in `log` made while its writes had not
+    paused. `log` is the page's own fetches, `[what, ms, ...]` in its clock:
+    "sent" and "landed" for its writes, a landing with its HTTP status
+    third; "read", with whose third ("own", `readUndo`, once the writes
+    pause, or "poll"). Too soon is a write of the page's in flight, or less
+    than UNDO_READ_MS since the last one landed (a millisecond less, for the
+    clock's coarsening), refused or not: a write sent stops the pause and
+    each landing begins it again (`request`, `undoReadLater`).
+    A poll reads unless that pause runs, and it runs only while the answer
+    is stale: an answered write made it so, and a read since, the page's or
+    a poll's, begun after that write landed, settled it. With none answered
+    since the last read a refused write leaves nothing to wait for, and a
+    poll's read 38 ms after its answer (the drag having paused 199 ms, read
+    once) was the page doing as it should, as is a read when the drag the
+    test makes pauses past UNDO_READ_MS on a slow thread (40 ms between
+    moves by its clock, up to 430 by the page's under load)."""
     too_soon = []
-    for what, at, *_ in log:
+    for i, (what, at, *rest) in enumerate(log):
         if what != "read":
             continue
-        sent = sum(1 for w, t, *_ in log if w == "sent" and t < at)
-        landed = [t for w, t, *_ in log if w == "landed" and t < at]
+        before = log[:i]
+        sent = sum(1 for w, *_ in before if w == "sent")
+        landings = [(t, r) for w, t, *r in before if w == "landed"]
+        if rest[:1] == ["poll"]:
+            last_read = max((t for w, t, *_ in before if w == "read"), default=float("-inf"))
+            answered = [t for t, r in landings if t > last_read and (not r or 200 <= r[0] < 300)]
+            if sent == len(landings) and not answered:
+                continue  # nothing stale: no pause to wait out
+        landed = [t for t, _ in landings]
         if sent > len(landed) or (landed and at - landed[-1] < UNDO_READ_MS - 1):
-            too_soon.append((round(at), sent - len(landed), round(at - landed[-1]) if landed else None))
+            too_soon.append((round(at), rest[:1], sent - len(landed), round(at - landed[-1]) if landed else None))
     return too_soon
 
 
@@ -963,7 +984,7 @@ def test_a_dial_dragged_neither_flickers_undo_nor_reads_it_until_it_rests(browse
             const write = method === 'POST' && path === '/live/parameter';
             if (write) window.__log.push(['sent', performance.now()]);
             const r = await real(path, opts);
-            if (write) window.__log.push(['landed', performance.now()]);
+            if (write) window.__log.push(['landed', performance.now(), r.status]);
             return r;
           };
         }""")
@@ -1015,7 +1036,7 @@ def test_a_write_slower_than_the_pause_mid_drag_is_waited_for_before_undo_is_rea
             window.__log.push(['sent', performance.now(), n]);
             if (n === 4) await new Promise((done) => setTimeout(done, 600));
             const r = await real(path, opts);
-            window.__log.push(['landed', performance.now(), n]);
+            window.__log.push(['landed', performance.now(), r.status, n]);
             return r;
           };
         }""")
@@ -1033,7 +1054,7 @@ def test_a_write_slower_than_the_pause_mid_drag_is_waited_for_before_undo_is_rea
         landed = [entry[1] for entry in log if entry[0] == "landed"]
         reads = [entry[1] for entry in log if entry[0] == "read"]
         held_sent = next(t for what, t, n in sent if n == 4)
-        held_landed = next(entry[1] for entry in log if entry[0] == "landed" and entry[2] == 4)
+        held_landed = next(entry[1] for entry in log if entry[0] == "landed" and entry[3] == 4)
         assert held_landed - held_sent >= 600, (held_sent, held_landed)
         assert len(landed) >= 6, landed
         assert [t for t in reads if held_sent < t < held_landed] == [], f"no read while the held write is in flight: {log}"
@@ -1096,7 +1117,7 @@ def test_writes_a_tenth_of_a_second_apart_are_one_burst_with_none_in_flight_betw
             const write = method === 'POST' && path === '/live/parameter';
             if (write) window.__log.push(['sent', performance.now()]);
             const r = await real(path, opts);
-            if (write) window.__log.push(['landed', performance.now()]);
+            if (write) window.__log.push(['landed', performance.now(), r.status]);
             return r;
           };
         }""")
@@ -1116,7 +1137,11 @@ def test_writes_a_tenth_of_a_second_apart_are_one_burst_with_none_in_flight_betw
         # None in flight between them: each answered before the next went.
         assert all(a < b for a, b in zip(landed, sent[1:])), log
         assert undo_read_too_soon(log) == [], f"no read within UNDO_READ_MS of a write's answer: {log}"
-        own = [entry[1] for entry in log if entry[0] == "read" and entry[1] > landed[-1] and entry[2] == "own"]
+        # The one read once the last write that changed anything landed: a
+        # refused one after it makes nothing stale, and on a slow thread the
+        # drag can pause long enough for that read to come before it.
+        answered = [entry[1] for entry in log if entry[0] == "landed" and 200 <= entry[2] < 300]
+        own = [entry[1] for entry in log if entry[0] == "read" and entry[1] > answered[-1] and entry[2] == "own"]
         assert len(own) == 1, f"the one read once the dial rests: {log}"
         page.close()
 
@@ -1156,6 +1181,65 @@ def test_a_write_that_hangs_holds_the_undo_key_stale_three_seconds_not_for_good(
         took = time.monotonic() - sent
         assert len(held) == 1 and 2.9 <= took <= 5.5, took
         print(f"the key named the other device's change {took:.2f} s after the write was sent, still held")
+        p.unroute("**/live/bypass")
+        let_go(held)
+        page.close()
+
+
+def test_a_write_landing_beside_one_hung_past_three_seconds_has_undo_read_after_the_pause(browser):
+    """The review of #444: with a write of this page's hung past UNDO_WAIT_MS
+    (3 s), another that lands still has GET /undo read by the page once the
+    writes pause (UNDO_READ_MS after it), as with nothing in flight: the
+    hung one holds nothing back now (`undoHeld`), so the pause is begun
+    (`undoReadLater`), not left to the next poll."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Nothing to undo")
+        held = []
+
+        def first_held(route):
+            if route.request.method == "POST" and not held:
+                held.append(route)
+            else:
+                route.fallback()
+
+        p.route("**/live/bypass", first_held)
+        p.evaluate("""() => {
+          window.__log = [];
+          const real = window.fetch;
+          window.fetch = async (path, opts = {}) => {
+            const method = opts.method || 'GET';
+            if (method === 'GET' && path === '/undo') window.__log.push(['read', performance.now(),
+              String(new Error().stack).includes('at readUndo ') ? 'own' : 'poll']);
+            const write = method === 'POST' && path === '/live/bypass';
+            if (write) window.__log.push(['sent', performance.now()]);
+            const r = await real(path, opts);
+            if (write) window.__log.push(['landed', performance.now(), r.status]);
+            return r;
+          };
+        }""")
+        p.locator('.desk-unit[data-unit="delay"] .desk-light').click()
+        waited(p, lambda: len(held) == 1)
+        # Past UNDO_WAIT_MS by the page's clock since the hung one was sent.
+        waited(p, lambda: p.evaluate("() => performance.now() - window.__log.find((e) => e[0] === 'sent')[1]") > 3100,
+               timeout=10.0)
+        p.locator('.desk-unit[data-unit="overdrive"] .desk-light').click()
+        until(lambda: s.rig.bypassed["overdrive"] is True)
+
+        def landed():
+            return [entry for entry in p.evaluate("() => window.__log") if entry[0] == "landed"]
+
+        waited(p, lambda: len(landed()) == 1)
+        landing = landed()[0][1]
+        waited(p, lambda: any(e[0] == "read" and e[2] == "own" and e[1] > landing
+                              for e in p.evaluate("() => window.__log")))
+        log = p.evaluate("() => window.__log")
+        own = [e[1] for e in log if e[0] == "read" and e[2] == "own" and e[1] > landing]
+        assert landed()[0][2] == 200 and len(held) == 1, log
+        assert own[0] - landing >= UNDO_READ_MS - 1, f"read once the writes pause: {log}"
+        expect(undo).to_have_attribute("title", "Undo bypass overdrive")
         p.unroute("**/live/bypass")
         let_go(held)
         page.close()

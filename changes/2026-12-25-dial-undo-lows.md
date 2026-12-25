@@ -23,4 +23,24 @@ dial's box with `bounding_box()`, which found none once in 20 runs under
 load even just after the dial was seen visible, as it was redrawn between
 the two; they now read it in the page, waiting until it has one
 (`dial_box`). Under 4 busy loops, 20 runs in 20 of each of the four
-tests. **Not run** on the rig. *(2026-12-25)*
+tests. *The review of this change* found the refused-write test failing
+one run in ten under load: a poll read GET /undo 38 ms after a refused
+write's answer, the drag having paused 199 ms and the page read once. The
+page was right: a refused write makes nothing stale, so no pause runs and
+a poll reads. The test was wrong, holding a poll's read to the pause as
+it did the page's own, and counting the one read once the dial rests from
+the last write even when that one was refused and the read had come
+before it. Each write's status is logged now: the page's own reads are
+held to UNDO_READ_MS after every landing, refused or not (still failing
+3 runs in 3 without the stop), a poll's only while an answered write has
+landed since the last read, and the read at rest is counted from the last
+answered write. Under 20 busy loops (load average about 24) the test as it
+was failed 2 runs in 20, both the reviewer's case. A write landing beside
+one hung past 3 s has Undo read once the writes pause, UNDO_READ_MS after
+it, not at the next poll (`undoReadLater` asks `undoHeld`, not whether any
+write is in flight): a new test fails 3 runs in 3 with the in-flight check
+put back. `dial_box` gives up after 10 s, naming the dial. *Known, not
+fixed here* (from the change of 11 Dec): a stuck write still holds a
+push's read back for as long as it hangs (`settlePush` waits while any
+write is in flight), so meanwhile only the poll reads another device's
+changes. **Not run** on the rig. *(2026-12-25)*
