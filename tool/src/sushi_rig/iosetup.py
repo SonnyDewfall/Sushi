@@ -755,9 +755,13 @@ def layout_request(body: Any) -> dict[str, Any]:
             if isinstance(own, dict) and not _amp_shape(own, ()):
                 raise EditRequestError(f"channel {c['name']!r}: amp must be {{model, plugin?, parameters?}}, "
                                        "\"none\" or null")
+            if isinstance(own, dict):
+                _refuse_amp(f"channel {c['name']!r}", own)
     amp = layout.get("amp")
     if amp is not None and not (isinstance(amp, dict) and _amp_shape(amp, ("input",))):
         raise EditRequestError("amp must be {model, input?, plugin?, parameters?}, or null for no shared amp")
+    if amp is not None:
+        _refuse_amp("the shared amp", {k: v for k, v in amp.items() if k != "input"})
     if "master_output" in layout and not isinstance(layout["master_output"], str):
         raise EditRequestError("master_output must name a role")
     groups = layout.get("groups")
@@ -774,6 +778,17 @@ def _amp_shape(amp: dict[str, Any], more: tuple[str, ...]) -> bool:
             and isinstance(amp.get("plugin", ""), str) and isinstance(amp.get("parameters", {}), dict))
 
 
+def _refuse_amp(where: str, amp: dict[str, Any]) -> None:
+    """An amp a layout gives, refused (`EditRequestError`) as the compiler
+    refuses it (`amp.amp_problems`): a knob that is not a number, not one of
+    NAM's or out of its range is never written (#445's review, M1)."""
+    from .amp import amp_problems
+
+    problems = amp_problems(where, amp)
+    if problems:
+        raise EditRequestError("; ".join(problems))
+
+
 def with_layout(raw: dict[str, Any], layout: dict[str, Any]) -> dict[str, Any]:
     """`raw`, a rig file's data, with `layout` (`layout_request`'s) applied,
     as a new mapping; `raw` is not changed. A channel keeps every key of its
@@ -783,10 +798,14 @@ def with_layout(raw: dict[str, Any], layout: dict[str, Any]) -> dict[str, Any]:
     In a channel, `amp` and `group` set to None take the key away. The
     rig-level amp keeps its plugin and parameters when given a model;
     `input` left out (or guitar-in) is not written, as every rig had it.
-    An amp, a channel's or the rig's, that gives its `parameters` is
-    written with those and its `plugin` as given: the knobs a conversion
+    An amp, a channel's or the rig's, that gives knobs (`parameters`, not
+    empty) is written as given, plugin and knobs: the knobs a conversion
     between the amp forms carried over (`rigfile.with_amp_form`), which the
-    file does not yet have where they go."""
+    file does not have where they go.
+    The screen gives knobs only for such an amp, one that is not the file's
+    as it read it, so a draft read before another save does not put back
+    knobs saved since (#445's review, M2). `parameters: {}` gives none: the
+    file's knobs and plugin are kept while its model stays."""
     out = copy.deepcopy(raw)
     if "channels" in layout:
         before = {c.get("name"): c for c in out.get("channels") or [] if isinstance(c, dict)}
@@ -802,13 +821,13 @@ def with_layout(raw: dict[str, Any], layout: dict[str, Any]) -> dict[str, Any]:
                     entry.pop("amp", None)
                 elif amp == "none":
                     entry["amp"] = "none"
-                elif isinstance(amp, dict) and "parameters" in amp:
+                elif isinstance(amp, dict) and amp.get("parameters"):
                     entry["amp"] = copy.deepcopy(amp)
                 elif isinstance(amp, dict):
                     was = entry.get("amp") if isinstance(entry.get("amp"), dict) else {}
                     kept = {k: v for k, v in was.items() if k != "model"} if was.get("model") == amp.get("model") \
                         else {k: v for k, v in was.items() if k == "plugin"}
-                    entry["amp"] = {**kept, **amp}
+                    entry["amp"] = {**kept, **{k: v for k, v in amp.items() if k != "parameters"}}
             if "group" in asked:
                 if asked["group"] is None:
                     entry.pop("group", None)
@@ -822,7 +841,7 @@ def with_layout(raw: dict[str, Any], layout: dict[str, Any]) -> dict[str, Any]:
             out.pop("amp", None)
         else:
             was = out.get("amp") if isinstance(out.get("amp"), dict) else {}
-            if "parameters" in amp:
+            if amp.get("parameters"):
                 kept = {k: copy.deepcopy(v) for k, v in amp.items() if k != "input"}
             elif was.get("model") == amp["model"]:
                 kept = dict(was)

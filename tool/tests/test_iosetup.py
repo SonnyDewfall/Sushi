@@ -13,6 +13,7 @@ page (there is no page yet).
 from __future__ import annotations
 
 import copy
+import re
 import difflib
 import shutil
 from pathlib import Path
@@ -678,6 +679,38 @@ def test_an_amp_that_gives_its_knobs_is_written_with_them():
     assert given["channels"][0]["amp"] == knobs  # a channel's too
     assert iosetup.layout_request({"layout": {"amp": {**shared, "input": "vocal-in"},
                                               "channels": [{"name": "a", "amp": shared}]}})
+
+
+def test_an_amp_given_no_knobs_keeps_the_files_knobs_and_plugin():
+    """#445's review, M2: `parameters: {}` dropped every knob and the
+    plugin; a draft read before another save put back the knobs it had.
+    An amp given by its model alone, or with no knobs, keeps the file's as
+    they are now, while its model stays."""
+    raw = rig("accustomed")
+    raw["amp"]["parameters"] = {**raw["amp"]["parameters"], "Input Lvl": 5.0}  # saved since the screen read it
+    model = raw["amp"]["model"]
+    for given in ({"model": model}, {"model": model, "parameters": {}}, {"model": model, "plugin": "nam", "parameters": {}}):
+        assert iosetup.with_layout(raw, {"amp": given})["amp"] == raw["amp"], given
+    name = raw["channels"][0]["name"]
+    raw["channels"][0]["amp"] = copy.deepcopy(raw.pop("amp"))
+    for given in ({"model": model}, {"model": model, "parameters": {}}):
+        out = iosetup.with_layout(raw, {"channels": [{"name": name, "amp": given}]})
+        assert out["channels"][0]["amp"] == raw["channels"][0]["amp"], given
+
+
+@pytest.mark.parametrize("parameters, said", [
+    ({"Input Lvl": "loud"}, "Input Lvl must be a number (got 'loud')"),
+    ({"Bogus": 1.0}, "unknown parameter 'Bogus'"),
+    ({"Input Lvl": 1e9}, "Input Lvl must be from"),
+    ({"Input Lvl": True}, "Input Lvl must be a number (got True)"),
+])
+def test_a_layout_whose_amp_has_a_knob_the_amp_cannot_take_is_refused(parameters, said):
+    """#445's review, M1: the layout save wrote such a knob as given."""
+    amp = {"model": "amp/models/a.nam", "parameters": parameters}
+    for layout in ({"amp": amp}, {"channels": [{"name": "a", "amp": amp}]}):
+        with pytest.raises(iosetup.EditRequestError, match=re.escape(said)):
+            iosetup.layout_request({"layout": layout})
+    assert iosetup.layout_request({"layout": {"amp": {"model": "amp/models/a.nam", "parameters": {"Input Lvl": 1.0}}}})
 
 
 def test_the_master_and_the_recording_groups():

@@ -9110,30 +9110,48 @@ export function setupGroupRows(raw, layout) {
 // edits (each channel's name, input, amp and group; the shared amp; the
 // master's output; the groups). An own amp by its model: the save keeps its
 // levels while the model stays.
-export function setupLayoutBody(draft) {
+export function setupLayoutBody(draft, raw = null) {
+  const was = (name) => ((raw && raw.channels) || []).find((c) => c && c.name === name);
   const channels = (draft.channels || []).filter((c) => c && typeof c === "object").map((c) => ({
     name: c.name, input: c.input,
-    amp: c.amp && typeof c.amp === "object" ? setupAmpBody(c.amp) : c.amp === "none" ? "none" : null,
+    amp: c.amp && typeof c.amp === "object" ? setupAmpBody(c.amp, (was(c.name) || {}).amp) : c.amp === "none" ? "none" : null,
     group: typeof c.group === "string" ? c.group : null,
   }));
   const amp = draft.amp && typeof draft.amp === "object"
-    ? { ...setupAmpBody(draft.amp), ...(draft.amp.input ? { input: draft.amp.input } : {}) } : null;
+    ? { ...setupAmpBody(draft.amp, raw && raw.amp), ...(draft.amp.input ? { input: draft.amp.input } : {}) } : null;
   const out = { channels, amp };
   if (draft.master && typeof draft.master.output === "string") out.master_output = draft.master.output;
   out.groups = draft.recording && Array.isArray(draft.recording.groups) ? [...draft.recording.groups] : null;
   return out;
 }
 
-// An amp of the draft as the layout save takes it: its model, and its
-// plugin and knobs where the draft has them (an amp per channel converted
-// from the shared amp has the shared amp's, which the file does not yet
-// have on that channel); a model changed on the screen has none, and the
-// save keeps the file's knobs only while the model stays.
-function setupAmpBody(amp) {
+// An amp of the draft as the layout save takes it: its model; and its
+// plugin and knobs only for an amp that is not the file's as read at the
+// same place (`was`: that channel's, or the rig's), which is one a
+// conversion made (an amp per channel from the shared amp has the shared
+// amp's knobs, which the file does not have on that channel). The file's
+// own amp, unchanged on the screen, is sent as its model alone, so the save
+// keeps the knobs the file has now, saved since the screen read it or not
+// (#445's review, M2); so is a model changed on the screen, which has none.
+function setupAmpBody(amp, was = null) {
   const out = { model: amp.model };
+  const same = !!was && typeof was === "object" && setupSame(amp, was);
+  if (same) return out;
   if (typeof amp.plugin === "string") out.plugin = amp.plugin;
-  if (amp.parameters && typeof amp.parameters === "object") out.parameters = { ...amp.parameters };
+  if (amp.parameters && typeof amp.parameters === "object" && Object.keys(amp.parameters).length) {
+    out.parameters = { ...amp.parameters };
+  }
   return out;
+}
+
+function setupSame(a, b) {
+  return JSON.stringify(setupSorted(a)) === JSON.stringify(setupSorted(b));
+}
+
+function setupSorted(v) {
+  if (Array.isArray(v)) return v.map(setupSorted);
+  if (v && typeof v === "object") return Object.fromEntries(Object.keys(v).sort().map((k) => [k, setupSorted(v[k])]));
+  return v;
 }
 
 // The machine edit as POST /machine and POST /layout/check take it, or null for none.

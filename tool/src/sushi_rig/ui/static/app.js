@@ -8574,7 +8574,7 @@ function renderDesk(regions, model = null, unsaved = null) {
 
 const setupBlank = () => ({
   open: false, view: "io", rig: null, raw: null, draft: null, running: false, machine: null,
-  edit: { roles: {}, controllers: {} }, devices: null, models: [], check: null, layout: null, checkSeq: 0,
+  edit: { roles: {}, controllers: {} }, devices: null, models: [], check: null, layout: null, checkSeq: 0, formSeq: 0,
   checking: false, said: null, ampSaid: null, saving: false, channel: null, device: null, form: null, group: "", reading: false,
   showAll: false, devicesAt: 0,
 });
@@ -8711,7 +8711,7 @@ async function setupSave() {
     if (answer.body.note) lines.push(`${answer.body.note}.`);
   }
   if (S.draft && R.setupDirty(S.raw, S.draft)) {
-    const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/layout`, { layout: R.setupLayoutBody(S.draft) });
+    const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/layout`, { layout: R.setupLayoutBody(S.draft, S.raw) });
     if (!answer.ok) {
       S.saving = false;
       S.said = { refused: true, lines: [...lines, `${S.rig} not saved: ${answer.reason}`] };
@@ -8978,9 +8978,15 @@ function setupAmpFoot(S, roles, form) {
 // (POST /rigs/{rig}/amps: the rig file's own conversion, not one of the
 // page's), its notes said on the Amps line; or its refusal said there, the
 // draft left as it was, so the dropdown shows the form the rig still has.
+// An answer is kept only if it is the newest asked for and the draft it
+// converted is still the draft (#445's review, L3): one that comes back
+// after another conversion, or after an edit, would put back the draft as
+// it was before them.
 async function setupToForm(S, v) {
-  const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/amps`, R.setupFormBody(S.draft, v, setupFirstModel(S)));
-  if (state.setup !== S) return;
+  const seq = (S.formSeq += 1);
+  const draft = S.draft;
+  const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/amps`, R.setupFormBody(draft, v, setupFirstModel(S)));
+  if (state.setup !== S || seq !== S.formSeq || S.draft !== draft) return;
   if (!answer.ok) {
     const problems = answer.body && Array.isArray(answer.body.problems) ? answer.body.problems : [answer.reason];
     S.ampSaid = { refused: true, lines: problems };

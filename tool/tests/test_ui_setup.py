@@ -104,6 +104,31 @@ def test_a_channels_amp_shared_amp_and_layout_body(blank):
     assert got["added"] == {"name": "ch1", "input": "vocal-in", "width": "mono", "chain": []}
 
 
+def test_the_layout_body_gives_knobs_only_for_an_amp_that_is_not_the_files(blank):
+    """#445's review, M2: the file's own amp, unchanged, is sent as its
+    model, so the save keeps the file's knobs as they are now; an amp a
+    conversion made, not the file's at that place, is sent with its plugin
+    and knobs; empty knobs are never sent."""
+    got = rigjs(blank, """
+      const raw = arg;
+      const own = R.setupWithChannelAmp(raw, 'a', 'none');
+      own.channels[0].amp = {plugin: 'nam', model: 'amp/models/x.nam', parameters: {'Input Lvl': 1.0}};
+      delete own.amp;
+      const empty = JSON.parse(JSON.stringify(raw));
+      empty.amp = {model: 'amp/models/y.nam', parameters: {}};
+      return {
+        same: R.setupLayoutBody(raw, raw).amp,
+        made: R.setupLayoutBody(own, raw).channels[0].amp,
+        kept: R.setupLayoutBody(own, own).channels[0].amp,
+        empty: R.setupLayoutBody(empty, raw).amp,
+      };
+    """, RAW)
+    assert got["same"] == {"model": "amp/models/x.nam"}
+    assert got["made"] == {"model": "amp/models/x.nam", "plugin": "nam", "parameters": {"Input Lvl": 1.0}}
+    assert got["kept"] == {"model": "amp/models/x.nam"}
+    assert got["empty"] == {"model": "amp/models/y.nam"}
+
+
 def test_the_amp_dropdown_is_the_apis_and_a_greyed_option_says_why(blank):
     got = rigjs(blank, """
       const options = {channel_amps: {c: [{value: 'none', disabled: false, reason: null},
@@ -397,6 +422,66 @@ def test_two_inputs_amps_made_one_shared_amp_is_refused_on_the_amps_line(browser
     expect(p.locator(f'{SETUP} [data-setup-cpu]')).to_have_text("2 NAMs, a process each: their CPU on the rig is not measured yet")
     expect(p.locator(f'{SETUP} [data-setup="save"]')).to_be_disabled()
     assert rig_file(two_inputs_served).read_bytes() == before
+    page.close()
+
+
+def test_a_save_after_another_keeps_the_knobs_saved_since_the_screen_read_the_file(browser, shared_served):
+    """#445's review, M2: the screen sent every amp's knobs as its draft had
+    them, so a save put back the knobs the file had when the screen opened
+    over those saved since (Input Lvl 5.0 back to 1.5). The file's own amp,
+    unchanged on the screen, is sent as its model: the file's knobs stay."""
+    page, p = opened(browser, shared_served)
+    path = rig_file(shared_served)
+    path.write_text(path.read_text().replace("Input Lvl: 1.5", "Input Lvl: 5.0", 1))  # a save from elsewhere
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    pick(p, "ch-input:vocal", "guitar-in")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(p.locator(SAID)).to_contain_text("Saved electric_board.", timeout=10000)
+    saved = yaml.safe_load(path.read_text())
+    assert saved["amp"] == {"plugin": "nam", "model": "amp/models/Clean Room.nam",
+                            "parameters": {**KNOBS, "Input Lvl": 5.0}}, saved["amp"]
+    assert saved["channels"][1]["input"] == "guitar-in"
+    page.close()
+
+
+def test_the_amps_line_goes_with_the_next_edit(browser, shared_served):
+    """#445's review, U9: what a conversion said is about the draft it
+    made; another edit takes it away."""
+    page, p = opened(browser, shared_served)
+    pick(p, "amp-form", "channel")
+    checked(p)
+    said = p.locator(f'{SETUP} [data-setup-amp-said]')
+    expect(said).to_have_count(1)
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    pick(p, "ch-input:vocal", "guitar-in")
+    checked(p)
+    expect(said).to_have_count(0)
+    page.close()
+
+
+def test_a_conversion_answered_after_another_edit_does_not_undo_it(browser, shared_served):
+    """#445's review, L3: the agent's answer to the Amps dropdown, come
+    back after an edit made while it was asked, would put back the draft
+    as it was before that edit. It is dropped, as a late check is."""
+    page, p = opened(browser, shared_served)
+    held = []
+    p.route("**/rigs/*/amps", lambda route: held.append(route))
+    pick(p, "amp-form", "channel")
+    deadline = 50
+    while not held and deadline:
+        p.wait_for_timeout(100)
+        deadline -= 1
+    assert held, "the conversion was asked"
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    pick(p, "ch-input:vocal", "guitar-in")
+    checked(p)
+    held[0].continue_()
+    p.wait_for_timeout(500)  # the answer in, and dropped
+    checked(p)
+    expect(p.locator(f'{SETUP} select[data-setup="amp-form"]')).to_have_value("shared")
+    expect(p.locator(f'{SETUP} [data-setup-amp-said]')).to_have_count(0)
+    expect(p.locator(f'{SETUP} select[data-setup="ch-input:vocal"]')).to_have_value("guitar-in")
     page.close()
 
 
