@@ -132,6 +132,7 @@ def test_what_a_reload_says_and_the_second_tap_each_refusal_offers(blank):
       const no = (code, reason, body = {}) => ({ok: false, status: 409, code, reason, body: {ok: false, code, reason, ...body}});
       return {
         live: R.reloadOutcome(ok({how: 'live', why: []})),
+        cut: R.reloadOutcome(ok({how: 'live', why: [], notes: ["the keep buffer's group stems have a cut at the move"]})),
         restart: R.reloadOutcome(ok({how: 'restart', why: [{code: 'track_added', detail: "track 'keys'"}],
           discard: {note: '1 unsaved change dropped: the rig restarted from its file, which drops them'}})),
         same: R.reloadOutcome(ok({how: 'unchanged', note: 'config/rigs/r.yaml is what r plays: nothing to reload'})),
@@ -144,6 +145,11 @@ def test_what_a_reload_says_and_the_second_tap_each_refusal_offers(blank):
       };""")
     assert (out["live"]["title"], out["live"]["said"]) == ("Reloaded", "Live")
     assert out["live"]["text"] == "Played config/rigs/r.yaml live, with no restart."
+    assert out["live"]["notes"] == []
+    # A reload that moved a channel while the keep buffer holds every stem:
+    # said where it shows, not only in the hover (#448's review).
+    assert out["cut"]["said"] == "Live · Note: the keep buffer's group stems have a cut at the move"
+    assert out["cut"]["notes"] == ["Note: the keep buffer's group stems have a cut at the move."]
     assert (out["restart"]["said"], out["restart"]["text"]) == ("Restarted", "Restarted to play config/rigs/r.yaml (track 'keys').")
     assert out["restart"]["notes"] == ["1 unsaved change dropped: the rig restarted from its file, which drops them."]
     assert out["same"]["title"] == "Unchanged" and out["same"]["offer"] is None

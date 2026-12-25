@@ -1953,9 +1953,12 @@ export function lifecycleOutcome(op, name, answer) {
       // `notes`: what a live switch did that nothing else shows, a channel
       // moved while the keep buffer holds every stem (#400's review, L2).
       const notes = (body.notes || []).filter((n) => typeof n === "string");
+      // The title is what the notice shows; the text is its hover, which a
+      // touch screen never sees, so a note goes in both (#448's review).
+      const noted = notes.length ? ` Note: ${notes.join("; ")}.` : "";
       return body.how === "live"
-        ? { ok: true, title: `Switched to ${name}`,
-          text: `Switched to ${name} live${secs}: Sushi was not restarted.${notes.length ? ` Note: ${notes.join("; ")}.` : ""}` }
+        ? { ok: true, title: `Switched to ${name}${notes.length ? ` · Note: ${notes.join("; ")}` : ""}`,
+          text: `Switched to ${name} live${secs}: Sushi was not restarted.${noted}` }
         : { ok: true, ...tagged(`Switched to ${name}`, `Switched to ${name} by restart${secs}, because ${why || "the agent gave no reason"}.`) };
     }
     return { ok: false, title: `Not switched to ${name}${body.how === "restart" ? " (by restart)" : ""}`,
@@ -3729,7 +3732,13 @@ export function reloadOutcome(answer, asked = {}) {
   if (body.discard && body.discard.note) notes.push(`${body.discard.note}.`);
   const live = body.how === "live";
   const why = whyText(body.why);
-  return { ok: true, title: "Reloaded", said: live ? "Live" : "Restarted", notes, offer: null, ask: null,
+  // What a live reload did that nothing else shows (the keep buffer's cut
+  // at a group move, #400): in `said`, which shows, as well as the notes,
+  // which are the hover (#448's review).
+  const cut = (body.notes || []).filter((n) => typeof n === "string");
+  notes.push(...cut.map((n) => `Note: ${n}.`));
+  const said = (live ? "Live" : "Restarted") + (live && cut.length ? ` · Note: ${cut.join("; ")}` : "");
+  return { ok: true, title: "Reloaded", said, notes, offer: null, ask: null,
     text: live ? `Played ${body.file} live, with no restart.` : `Restarted to play ${body.file}${why ? ` (${why})` : ""}.` };
 }
 

@@ -8435,12 +8435,15 @@ class Agent:
                     # leaves the dip with the level put back, before the
                     # restart the failure leads to.
                     span = ramp.switch_span([step.op for step in plan.steps])
+                    # What the steps read of Sushi once for the whole switch
+                    # (`_switch_step`'s `seen`): the session, for its moves.
+                    seen: dict[str, Any] = {}
                     async with contextlib.AsyncExitStack() as dipped:
                         for index, step in enumerate(plan.steps):
                             if span and index == span[0]:
                                 await dipped.enter_async_context(
                                     self._dip(origin, controller, (before or {}).get("tracks")))
-                            await self._switch_step(origin, controller, step)
+                            await self._switch_step(origin, controller, step, seen)
                             progress["applied"] += 1
                             if span and index == span[1]:
                                 await dipped.aclose()
@@ -8485,11 +8488,19 @@ class Agent:
             return ()  # nothing to take out: the link is not asked
         return tuple(tracks) if getattr(self.live, "remove_track", None) is not None else ()
 
-    async def _switch_step(self, origin, controller, step: rigfile.SwitchStep) -> None:
+    async def _switch_step(self, origin, controller, step: rigfile.SwitchStep,
+                           seen: dict[str, Any] | None = None) -> None:
         """One step of a plan, through what the route for it uses: the same
         reads and checks (`check_remove`, `_apply_move`, ...) and each chain
         edit confirmed by reading the chain back. `AgentError` (or an HTTP
-        error from `_sushi`) when the rig is not as the plan expects."""
+        error from `_sushi`) when the rig is not as the plan expects.
+
+        `seen` is what the switch's earlier steps read of Sushi and a later
+        one may use: the session with its uids, read by the first
+        `move_group` and used by the rest (#448's review). The plan puts its
+        moves together, after the bypasses and before any track is taken
+        out, and pointing a send changes no chain and no uid, so the one
+        reading holds for every move in the switch."""
         args = step.args
         if step.op not in ("parameter", "bypass", "move", "amp"):
             self._plugins_changed()  # #178: the processors change under this step
@@ -8536,7 +8547,10 @@ class Agent:
                 raise AgentError("this agent's Sushi link cannot point a send at another return, so a channel "
                                  "moved between recording groups needs a restart")
             track, sends, destination = args["track"], list(args["sends"]), args["destination"]
-            reading = await self._sushi(origin, self.live.walk, controller, True, reading=True)
+            seen = {} if seen is None else seen
+            if "session" not in seen:
+                seen["session"] = await self._sushi(origin, self.live.walk, controller, True, reading=True)
+            reading = seen["session"]
             chain = ((reading or {}).get("chains") or {}).get(track) or []
             missing = [send for send in sends if send not in chain]
             if missing:
@@ -12216,8 +12230,11 @@ class Agent:
                                "the file as it is now").split())
             self._remember(command or ["revert", name], reason, kind="lifecycle")
             return {"ok": False, "code": "not_switched", "reason": reason, "written": True}
+        # `notes`: what a live switch did that nothing else shows (the keep
+        # buffer's cut at a group move, #400), for a reload or a revert that
+        # moved a channel as for a switch (#448's review).
         out = {k: switched.get(k) for k in ("how", "why", "seconds", "plan", "applied", "counts", "entry",
-                                            "state", "take", "abandoned", "half_switched", "warnings")
+                                            "state", "take", "abandoned", "half_switched", "warnings", "notes")
                if k in switched}
         if not switched.get("ok"):
             reason = " ".join((f"{name}'s file was {done} ({said['what']}), but the rig did not come up "
