@@ -1047,9 +1047,10 @@ class Supervisor:
             # watch does not know made the stop fail as "survived SIGKILL", and
             # the rig and its dry links stayed held (#439's CI). A rig the
             # agent does not hold (started --direct, or by an agent before
-            # this) is stopped with no `poll`: `stop_group` then reaps the
+            # this) is stopped with no `poll`: `rig.down` then reaps the
             # group itself where the agent is a reaper (pid 1, a subreaper),
-            # the only way an orphan in that group is the agent's (L2).
+            # the only way an orphan in that group is the agent's (L2), and
+            # the agent holds no Popen in it whose status that could take.
             code = await asyncio.to_thread(lambda: rig_module.down(
                 force, out=out, err=err, state=state, **({"hung": True} if hung else {}),
                 **({"poll": lambda: self._reap(held)} if held is not None else {})))

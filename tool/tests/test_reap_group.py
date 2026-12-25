@@ -11,8 +11,9 @@ that leaves one ends in "survived SIGKILL". Two Lows:
 - L2: a stop with no `poll` (`rig.down` for a rig the agent does not hold,
   `rig._kill_group_of`, `verify`'s stop) left the orphans of a group's
   members alone, which are the caller's children where it is a reaper: pid 1,
-  as pytest is in CI's container, or a subreaper. `stop_group` now reaps the
-  group itself there.
+  as pytest is in CI's container, or a subreaper. Each of those reaps the
+  group there, keeping the status of the caller's own Popens in it;
+  `stop_group` itself, given no `poll`, still waits for nothing (#452).
 
 The reaper is this test process, made a subreaper with prctl(2) for the test
 alone, as #439's down fix was reproduced; the orphan is a real one, a
@@ -203,11 +204,22 @@ def test_a_child_the_caller_does_not_know_is_reaped_and_one_still_running_is_lef
 
 # --- L2: a stop with no poll, under a reaper ---------------------------------------
 
-def test_stop_group_with_no_poll_reaps_an_orphan_where_this_process_is_a_subreaper(orphaning):
-    group = orphaning()
-    group.orphan()
-    assert stop_group(group.pgid, QUICK)
-    assert not pgid_alive(group.pgid)
+def test_stop_group_with_no_poll_leaves_a_reapers_own_child_its_status(subreaper):
+    """#452's review, High: as a reaper, `stop_group` with no `poll` reaped
+    the group itself, the caller's own Popen children with it, whose
+    `wait` then read 0 where SIGINT had stopped them. It waits for nothing
+    with no `poll`, reaper or not; the zombie is the caller's to wait for,
+    as `test_stop_group_without_poll_cannot_see_past_a_zombie` says."""
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    try:
+        assert _until(lambda: _state(child.pid) in ("S", "R"))
+        stop_group(child.pid, ((signal.SIGINT, 0.3),))
+        assert _state(child.pid) == "Z", "not waited for behind its Popen"
+    finally:
+        if _state(child.pid) not in (None, "Z"):
+            child.kill()
+        returncode = child.wait(timeout=5)
+    assert returncode == -signal.SIGINT, returncode
 
 
 def test_rig_down_stops_a_group_whose_orphan_is_this_process_child(orphaning, runtime):

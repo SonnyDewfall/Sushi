@@ -1967,8 +1967,10 @@ def down(
     `poll` is `stop_group`'s, called on every tick: for a caller some of
     whose children are in the group, which are zombies, and members of it,
     until it waits for them (the agent's, `Supervisor._reap`). With none,
-    `stop_group` reaps the group itself where this process is a reaper (pid
-    1, or a subreaper), whose orphans in it are this process's children.
+    the caller holds no Popen in the group, and where this process is a
+    reaper (pid 1, or a subreaper), whose orphans in it are its children,
+    the group is reaped (`reap_group`), with no status of the caller's own
+    to lose (#439's review, L2; #452's).
     """
     out = out or sys.stdout
     err = err or sys.stderr
@@ -2017,6 +2019,8 @@ def down(
     steps = (((signal.SIGKILL, 2.0),) if (force or verdict == "invalid")
              else HUNG_STEPS if hung else SHUTDOWN_STEPS)
     print(f"Stopping {state.get('config_name')}...", file=out)
+    if poll is None and is_reaper():
+        poll = lambda: reap_group(pgid)  # noqa: E731
     try:
         gone = stop_group(pgid, steps, poll=poll)
     except PermissionError:

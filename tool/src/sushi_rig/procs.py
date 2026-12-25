@@ -269,10 +269,12 @@ def stop_group(
     `process.poll` or a `waitpid(..., WNOHANG)`; `reap_group` with the
     caller's Popens waits for its other children in the group too.
 
-    With no `poll`, a caller that is a reaper (`is_reaper`: pid 1, or a
-    subreaper) reaps the group (`reap_group`): an orphan of the group's
-    members becomes its child, a zombie and a member once killed, and the
-    escalation would otherwise end in "survived SIGKILL" (#439's review, L2).
+    With no `poll` nothing is waited for, reaper or not: a caller that is
+    a reaper (`is_reaper`) and wants the group's orphans reaped passes
+    `reap_group` with its own Popens in the group as `known`, so that their
+    exit status is theirs to read (`rig.down` does, for a group it holds no
+    Popen in). A default that reaped the group without them took that
+    status from the caller's own children (#452's review).
 
     A step whose signal every member left ignores (`group_ignores`, read
     from /proc on each tick) is not waited out: the next is sent at once. A
@@ -298,8 +300,6 @@ def stop_group(
     """
     if pgid <= 1 or pgid == os.getpgrp():
         raise ValueError(f"refusing to signal process group {pgid}")
-    if poll is None and is_reaper():
-        poll = lambda: reap_group(pgid)  # noqa: E731
     last = len(steps) - 1
     frozen = False
     continued: float | None = None  # when SIGCONT was sent, once
