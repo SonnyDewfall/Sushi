@@ -621,7 +621,7 @@ def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(worl
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
     def never(alive):
-        time.sleep(0.3)  # the lock has gone by now
+        _gone(world, "systemd-inhibit")  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
@@ -930,7 +930,7 @@ def test_a_failed_start_does_not_list_the_power_holds_exit_beside_its_cause(worl
     (daemon / "refuse").write_text("")
 
     def never(alive):
-        time.sleep(0.3)  # the hold has gone by now
+        _gone(world, "powerprofilesctl")  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)

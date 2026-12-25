@@ -19,11 +19,13 @@ failed, then waited and passed, with the late start too:
 
 Each still fails when the agent does not say what it tests.
 
+Two failed starts check that neither hold is listed beside the cause. Made
+late, they did not fail: a late exit is not seen at all, so they passed
+without testing their point, even with the holds listed. They now wait for
+the exit too, and listing a hold fails them, late or not.
+
 **Left as they were**, since lateness cannot make them fail:
 
-- **Two failed starts** that check neither hold is listed beside the cause.
-  A late exit is not seen at all, so the test then passes without testing
-  its point.
 - **A tap killed once linked**, refused as not started. Late watches leave
   the start to see it first, which is refused the same way.
 - **An impostor pid never signalled.** The sleep is a wait for nothing to
