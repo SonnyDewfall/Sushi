@@ -144,6 +144,8 @@ def _each_test_has_its_own_shared_pw_dump(monkeypatch):
     from sushi_rig import patchbay
 
     monkeypatch.setattr(patchbay, "SHARED", patchbay.SharedDump())
+    # And the `pw-link -l` the looks at links share.
+    monkeypatch.setattr(patchbay, "SHARED_LINKS", patchbay.shared_links())
 
 
 @pytest.fixture(autouse=True)
@@ -370,8 +372,9 @@ def pytest_terminal_summary(terminalreporter):
     """Print the stereo renders' table (test_stereo.py), the repeated
     renders' (test_render_spread.py) and the octave's (test_octave.py), when
     any ran: the CI container's log is
-    the only place those numbers can be read. Then every render the null tests
-    retried after a NaN, with a count, on every run that had one."""
+    the only place those numbers can be read. (Until #423 it then listed every
+    render the null tests retried after gx_detune_'s NaN; nothing is retried
+    now.)"""
     import octave_table
     import spread_table
     import stereo_table
@@ -396,12 +399,3 @@ def pytest_terminal_summary(terminalreporter):
         terminalreporter.section(octave_table.TITLE)
         for line in octave_table.lines(octave):
             terminalreporter.write_line(line)
-    retried = stash.get(spread_table.RETRIES, [])
-    if retried:
-        from sushi_rig.render import RETRIED_PREFIX
-
-        # One prefixed line per retry, which the CI job counts (`^RETRIED-NAN:`).
-        terminalreporter.section(spread_table.RETRIES_TITLE)
-        for note in retried:
-            terminalreporter.write_line(f"{RETRIED_PREFIX} {note}")
-        terminalreporter.write_line(f"{len(retried)} render(s) retried after a NaN, each once")

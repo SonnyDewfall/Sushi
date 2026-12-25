@@ -553,13 +553,14 @@ def wiring_said(problems: list[str] | None, *, checked: bool = True, why: str | 
     return {"wired": not problems, "problems": list(problems or [])}
 
 
-def read_links(patchbay: Path, dump: Any = None) -> dict[str, Any] | None:
+def read_links(patchbay: Path, dump: Any = None, listing: Any = None) -> dict[str, Any] | None:
     """The amp's wiring as the live graph has it now: `wiring_said`'s answer,
     or None when the run has no amp patchbay to read (a run with no amp, or
     a checkout where there was none to wire it into, which `up` warned of).
     One look, no waiting: qpwgraph has made what it will by the time a rig
     is up (`up` waits for it). `dump` reads the graph (`read_pw_dump` when
-    None; the agent's look passes the shared one, `patchbay.SHARED`).
+    None; the agent's look passes the shared one, `patchbay.SHARED`), and
+    `listing` runs `pw-link -l` (`patchbay.SHARED_LINKS` for the agent's).
     Blocking."""
     import subprocess
 
@@ -572,8 +573,8 @@ def read_links(patchbay: Path, dump: Any = None) -> dict[str, Any] | None:
         return None
     try:
         names = live_port_names((dump or read_pw_dump)())
-        result = subprocess.run(["pw-link", "-l"], capture_output=True, text=True, check=False,
-                                timeout=PATCHBAY_TIMEOUT)
+        result = listing() if listing is not None else subprocess.run(
+            ["pw-link", "-l"], capture_output=True, text=True, check=False, timeout=PATCHBAY_TIMEOUT)
         if result.returncode != 0:
             raise OSError(f"pw-link -l exited {result.returncode}: {result.stderr.strip() or 'no output'}")
         return wiring_said(unmade_amp_links(xml, names, result.stdout))
@@ -581,7 +582,7 @@ def read_links(patchbay: Path, dump: Any = None) -> dict[str, Any] | None:
         return wiring_said(None, checked=False, why=f"the amp's links could not be looked at: {exc}")
 
 
-def link_dry(patchbay: Path) -> dict[str, Any]:
+def link_dry(patchbay: Path, client: str | None = None) -> dict[str, Any]:
     """Link the guitar straight into the Sushi inputs the amp fed
     (`amp.dry_ports` of the run's amp patchbay), with `pw-link`: what the
     supervisor does when Carla exits, so the guitar plays dry rather than
@@ -596,7 +597,8 @@ def link_dry(patchbay: Path) -> dict[str, Any]:
     from .patchbay import live_port_names, read_pw_dump
     from .qpwgraph import PATCHBAY_TIMEOUT
 
-    guitars, inputs = dry_ports(patchbay.read_text())
+    # `client`: a channel's own amp (#128), `NAM-<channel>`; None, the shared amp.
+    guitars, inputs = dry_ports(patchbay.read_text(), *([client] if client else []))
     if not guitars or not inputs:
         return {"links": [], "problems": [
             f"{patchbay.name} links nothing {'into the amp' if not guitars else 'out of the amp'}, so there is "
@@ -737,13 +739,16 @@ class Carla:
                     pass
 
         def links() -> dict[str, Any] | None:
-            from .patchbay import shared_pw_dump
+            from .patchbay import shared_pw_dump, shared_pw_links
             from .paths import runtime_dir
+            from .qpwgraph import PATCHBAY_TIMEOUT
 
             # The agent's look, every `WIRING_EVERY` while a page polls: on
             # the dump the supervisor's looks share (`patchbay.SHARED`), at
-            # most `AMP_SHARED_AGE` old (#419's review, L1).
+            # most `AMP_SHARED_AGE` old (#419's review, L1), and the `pw-link
+            # -l` the links' looks share (`patchbay.SHARED_LINKS`) likewise.
             return read_links(runtime_dir() / AMP_PATCHBAY,
-                              dump=lambda: shared_pw_dump("amp", AMP_SHARED_AGE))
+                              dump=lambda: shared_pw_dump("amp", AMP_SHARED_AGE),
+                              listing=lambda: shared_pw_links("amp", AMP_SHARED_AGE, PATCHBAY_TIMEOUT))
 
         return cls(answering=lambda: port_is_open(host, port), send=send, forget=forget, links=links)

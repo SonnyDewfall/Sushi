@@ -1715,8 +1715,11 @@ def protected_processor(track: str, processor: str, uid: str | None = None) -> s
 
     if is_send(track, processor, uid):
         return f"{processor!r} is {track!r}'s send"
-    if uid == RETURN_UID or (track == MASTER and processor == RETURN):
+    if track == MASTER and processor == RETURN:
         return f"{processor!r} is the master's return"
+    if uid == RETURN_UID:
+        # The master's, or a recording group's (#400), on its group's track.
+        return f"{processor!r} is a return" if processor != RETURN else f"{processor!r} is the master's return"
     if is_limiter(track, processor):
         return f"{processor!r} is the master's limiter"
     if stereo.is_copy(processor, uid):
@@ -1936,6 +1939,12 @@ def add_live_right_send(
     dip): between the add and the left's narrowing the right side is heard
     twice.
 
+    The right send goes where the left send goes, read off it before
+    anything is added: the master's return, or a recording group's (#400).
+    A left send whose destination cannot be read, or is empty, is refused
+    with the channel as it was, rather than guessed at: the master's return
+    would send a grouped channel's right half past its group.
+
     On any failure after the add, the right send is deleted again and the
     left send's channel count put back to what it read, so the channel is
     one send carrying both sides as before, and the failure is raised. If
@@ -1952,12 +1961,21 @@ def add_live_right_send(
     is in rigfile's offline renders of the compiled two sends, not of this."""
     from elkpy import sushi_info_types as info
 
-    from .rigfile import RETURN, RIGHT_SEND_SUFFIX, SEND_SUFFIX, SEND_UID, send_channel
+    from .rigfile import RIGHT_SEND_SUFFIX, SEND_SUFFIX, SEND_UID, send_channel
 
     left, right = track + SEND_SUFFIX, track + RIGHT_SEND_SUFFIX
     with _connection(address, controller) as c:
         track_id = c.audio_graph.get_track_id(track)
         left_id = c.audio_graph.get_processor_id(left)
+        # Where the left send goes: the master's return, or a recording
+        # group's (#400), which the right side must reach too.
+        left_prop = next((p.id for p in c.parameters.get_processor_properties(left_id)
+                          if p.name == "destination_name"), None)
+        destination = c.parameters.get_property_value(left_id, left_prop) if left_prop is not None else None
+        if not isinstance(destination, str) or not destination:
+            raise LiveError(
+                f"panning {track}: Sushi gives {left} no destination to read ({destination!r}), so where its "
+                f"right side should go is not known: {track} is as it was, centred")
         count_id = c.parameters.get_parameter_id(left_id, "channel_count")
         count_before = c.parameters.get_parameter_value(left_id, count_id)
         response = c.audio_graph.create_processor_on_track(
@@ -1995,8 +2013,8 @@ def add_live_right_send(
                 set_live_parameter(right, parameter, value, address, c)
             prop = next(p.id for p in c.parameters.get_processor_properties(right_id)
                         if p.name == "destination_name")
-            _wait(c.parameters.set_property_value(right_id, prop, RETURN), strict=True,
-                  applied=lambda: c.parameters.get_property_value(right_id, prop) == RETURN)
+            _wait(c.parameters.set_property_value(right_id, prop, destination), strict=True,
+                  applied=lambda: c.parameters.get_property_value(right_id, prop) == destination)
             set_live_parameter(left, "channel_count", send_channel(1), address, c)
             set_live_parameter(left, "gain", left_gain, address, c)
         except Exception as exc:

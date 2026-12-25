@@ -518,7 +518,7 @@ def _nulltest(args: argparse.Namespace) -> int:
     )
     from .paths import checkout_root
     from .render import (
-        FROZEN_SOUND, RETRIED, RETRIED_PREFIX, SOUND_DIR, V1_REFERENCE_SUFFIX, RenderError, Unplayable,
+        FROZEN_SOUND, SOUND_DIR, V1_REFERENCE_SUFFIX, RenderError, Unplayable,
         calibrate,
         channels_of, frozen_reference_path, frozen_rigs_to_check, is_frozen, measure, offline_problem,
         reference_path, rig_channels, rig_file_hash, rigs_to_check, v1_reference_path,
@@ -553,9 +553,6 @@ def _nulltest(args: argparse.Namespace) -> int:
     failed = 0
     checked = 0
     unrenderable: list[str] = []
-    # Every render retried after gx_detune_'s known NaN (`render.measure`),
-    # printed beside its channel and again at the end, every time.
-    retried: list[str] = []
     # Each committed rig's channel with no reference made from the rig as it
     # is, and each orphaned reference of one: warnings, said at the end too.
     stale: list[str] = []
@@ -629,9 +626,6 @@ def _nulltest(args: argparse.Namespace) -> int:
                 ref_name = ref_file.stem
                 expected["frozen" if kind == "frozen" else "sound"].add(ref_name)
                 work = Path(tmp) / kind / ref_name
-                # Where this channel's retries start, so they are printed beside
-                # it whether it passes, differs or cannot be checked.
-                already = len(retried)
                 if args.calibrate and args.missing and ref_file.exists():
                     # --missing calibrates only what has no reference yet, so
                     # adding a channel does not quietly re-baseline the others,
@@ -689,7 +683,7 @@ def _nulltest(args: argparse.Namespace) -> int:
                             bypassed = work / "reverbs-bypassed.json"
                             bypassed.write_text(json.dumps(without, indent=2) + "\n")
                             rendered_without.append(measure(bypassed, root, work / "reverbs-bypassed",
-                                                            sushi_bin=sushi, retried=retried))
+                                                            sushi_bin=sushi))
                         return rendered_without[0]
 
                     def played(fp, is_rig=is_rig, config=channel.config, render_without=render_without):
@@ -700,7 +694,7 @@ def _nulltest(args: argparse.Namespace) -> int:
                     if args.calibrate:
                         try:
                             fp, measured = calibrate(source, root, work, sushi_bin=sushi,
-                                                     retried=retried, refuse=played)
+                                                     refuse=played)
                         except Unplayable as exc:
                             # Through --calibrate, --missing and the job's
                             # failure path alike: a reference made of such a
@@ -708,8 +702,6 @@ def _nulltest(args: argparse.Namespace) -> int:
                             failed += 1
                             print(f"{label}: NOT CALIBRATED — {'; '.join(str(f) for f in exc.findings)}",
                                   file=sys.stderr)
-                            for note in retried[already:]:
-                                print(f"   {note}", file=sys.stderr)
                             continue
                         tolerance = keep_wider(measured, committed_tolerance(ref_file))
                         if tolerance != measured:
@@ -728,8 +720,6 @@ def _nulltest(args: argparse.Namespace) -> int:
                             f"-> {ref_file.relative_to(root)}"
                         )
                         say_delay_margins(label, fp)
-                        for note in retried[already:]:
-                            print(f"   {note}")
                         continue
 
                     reference = tolerance = raw = None
@@ -750,10 +740,10 @@ def _nulltest(args: argparse.Namespace) -> int:
                         # same, and held to what any rig must sound like.
                         try:
                             if args.candidates is not None:
-                                fp, measured = calibrate(source, root, work, sushi_bin=sushi, retried=retried,
+                                fp, measured = calibrate(source, root, work, sushi_bin=sushi,
                                                          refuse=played)
                             else:
-                                fp = measure(source, root, work, sushi_bin=sushi, retried=retried)
+                                fp = measure(source, root, work, sushi_bin=sushi)
                             problems = played(fp)
                         except Unplayable as exc:
                             problems = exc.findings
@@ -781,8 +771,6 @@ def _nulltest(args: argparse.Namespace) -> int:
                                    "candidate"),
                                 file=sys.stderr,
                             )
-                        for note in retried[already:]:
-                            print(f"   {note}")
                         continue
 
                     if reference is None:
@@ -803,15 +791,13 @@ def _nulltest(args: argparse.Namespace) -> int:
                         failed += 1
                         continue
 
-                    fp = measure(source, root, work, sushi_bin=sushi, retried=retried)
+                    fp = measure(source, root, work, sushi_bin=sushi)
                     differences = compare(reference, fp, tolerance) + played(fp)
                 except (RenderError, ValueError, OSError, KeyError, TypeError,
                         AttributeError, yaml.YAMLError) as exc:
                     # Everything a hand-edited reference can do, caught per
                     # channel so one bad file does not abandon the rest.
                     cannot_check(label, exc)
-                    for note in retried[already:]:
-                        print(f"   {note}", file=sys.stderr)
                     continue
 
                 if differences:
@@ -821,8 +807,6 @@ def _nulltest(args: argparse.Namespace) -> int:
                         print(f"   {difference}")
                 else:
                     print(f"{label}: sounds the same")
-                for note in retried[already:]:
-                    print(f"   {note}")
 
     if args.check_all:
         # A reference nothing produces any more — a config renamed, a track
@@ -875,14 +859,6 @@ def _nulltest(args: argparse.Namespace) -> int:
             f"sound is not protected: {', '.join(unrenderable)}",
             file=sys.stderr,
         )
-    if retried:
-        # Every run, like the unrenderable list: a retry that passes is still a
-        # NaN the rig's plugin produced, and reading as a clean pass would hide
-        # how often that happens.
-        # One prefixed line per retry, here only: what the CI job counts.
-        print(f"\n{len(retried)} render(s) {RETRIED}, each once:", file=sys.stderr)
-        for note in retried:
-            print(f"{RETRIED_PREFIX} {note}", file=sys.stderr)
     if stale:
         # The warnings, one prefixed line each, here only: what the CI job
         # turns into its annotation. Not failures, and never quiet.

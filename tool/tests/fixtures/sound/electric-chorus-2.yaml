@@ -5,10 +5,10 @@ sample_rate: 48000
 frames: 240000
 measured:
   peak_dbfs: -6.6692
-  rms_dbfs: -15.9566
+  rms_dbfs: -15.9582
   channel_rms_dbfs:
-  - -15.9482
-  - -15.965
+  - -15.9498
+  - -15.9667
   delay_samples: 0
   bands:
   - low_hz: 20.0
