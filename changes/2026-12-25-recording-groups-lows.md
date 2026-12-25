@@ -20,7 +20,11 @@ to the run.** #416's Lows.
   `is_group_chain`'s other refusals, each failing with its line taken
   out; a grouped rig of 28 synth channels refused by `check_layout` with
   the compiler's sum, 27 fitting; and Lane 1's five tests of recording
-  groups with channel amps (`test_groups_with_channel_amps.py`), as written.
+  groups with channel amps (`test_groups_with_channel_amps.py`). Since
+  #439 runs channel amps, its start test no longer expects the "does not
+  run yet" refusal: it pins what the run prepares, a Carla project for each
+  amp and each NAM wired in front of its own channel, the dry channel and
+  the tuner hearing input 1 straight.
 
 Shown against the stand-ins and the compiler only; not run on a running
 grouped rig. *(2026-12-25)*
