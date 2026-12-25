@@ -607,7 +607,10 @@ def exit_event(record: Mapping[str, Any]) -> dict[str, Any]:
 
 _PHASES = (("preparing", "prepare"), ("starting qpwgraph", "qpwgraph"), ("waiting for sushi", "sushi_up"),
            ("keeping qpwgraph", "qpwgraph_kept"),
-           ("checking the patchbay", "links"), ("restoring the amp", "amp_knobs"), ("stopping", "stop"))
+           ("checking the patchbay", "links"), ("restoring the amp", "amp_knobs"),
+           # A channel's own amp (#128): one phase for all, not one per name.
+           ("restoring the knobs of channel", "channel_amp_knobs"),
+           ("checking each channel amp", "channel_amps_checked"), ("stopping", "stop"))
 
 
 def phase_name(doing: str) -> str:

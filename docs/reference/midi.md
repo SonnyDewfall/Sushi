@@ -663,6 +663,26 @@ names a processor the running rig does not have. **Unverified on a real Sushi**:
 whether 1.3.0 honours these calls on a running rig at all (`live.py`, "A
 pedal's mapping, live"); if it does not, every such assignment is the restart.
 
+**A disconnect takes its siblings with it (#425).** Sushi 1.3.0's
+`disconnect_cc` takes off every mapping of the processor on that MIDI input,
+CC and channel, whatever the parameter (`MidiDispatcher::disconnect_cc_from_parameter`,
+a `remove_if` on the processor), shown on 1.3.0 by
+`tests/test_cc_siblings_sushi.py`. So after its removes the agent reads
+Sushi's list and connects again each mapping of the running config that stays
+at a place a remove reached and that Sushi no longer lists (never a second of
+one it still lists), before the adds; the read-back is then exact at each such
+place: Sushi must list there what the change leaves, and nothing else. An
+add's own place is read back as an add, not exactly, whether or not a remove
+happened elsewhere. An entry Sushi lists at a sibling's place without a name
+it could read stands for that sibling (so it is not connected beside it) only
+when its processor is unnamed, or is the sibling's with its parameter
+unnamed. An undo's disconnect takes siblings too, so after an undo the running config's
+mappings at the places it touched are connected again where Sushi no longer
+lists them, before the list is checked against the running config. A sibling
+is unmapped for the two gRPC calls between, so a pedal moved in that moment
+moves its parameter only once it moves again. No rig file makes siblings today:
+the compiler refuses a control bound twice and two controls on one CC.
+
 A restart is refused while the rig holds unsaved changes, and so is an
 assignment that needs one, which the restart would drop: the page offers
 **Save & assign**, which saves, assigns again and offers the restart. An
@@ -810,8 +830,26 @@ Sushi starts (from ALSA's announcements, as for a hot-plugged pedal):
   reads ALSA's own list of the pedal's links, not the plan. One taken down by
   hand while that Sushi still runs is left down until that Sushi goes
   (whichever ALSA announces first, the link going or Sushi going), or the
-  next `up`, restart or switch. The link outlives the agent: it is the
+  next `up`, restart or switch, which make it again, and stays down across
+  the pedal's port opened again or its listener restarted by a re-plan
+  (#233). An `up` or restart that changes nothing (refused, or failed
+  before the rig went down) leaves it down. It is that link that stays
+  down: a re-plan onto another of Sushi's inputs makes that one, and the
+  hold goes with it, so a re-plan back makes the first again. A listener's
+  port left reading past its listener's stop only reads and reports: it
+  makes no link and takes none down. So does one its thread was still
+  opening as the stop came: a port is of its listener's time, not of the
+  moment it opened. The link outlives the agent: it is the
   pedal's and Sushi's, and goes when either does.
+- **Which Sushi.** ALSA gives a client the lowest free number, so the next
+  Sushi often has the last one's. The agent tells them apart by their
+  process (ALSA's client info's `pid`, #233): its list of the links it made,
+  and a link taken down by hand, are each for the Sushi they were made to,
+  so a link to the next Sushi made by hand is never the agent's to take
+  down. Where ALSA gives no `pid` (an older kernel or libasound), or will not
+  say it at a look, the list of the agent's links goes by the number as
+  before, and a link taken down by hand stays down only for the port that
+  saw it go, as before #233: in doubt, the link is made again.
 - **`/health`**: each of `agent.midi.feeds` has `linked_to_sushi` (what ALSA
   lists), `link_wanted` (whether the plan links it) and `link`, why: "linked
   by the agent: ...", "linked already, not by this agent ...", or "not linked

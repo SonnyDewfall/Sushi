@@ -1,5 +1,10 @@
 # Work manifest
 
+> **Frozen on 2026-12-24.** New entries go in [changes/](changes/), a file
+> per change, so that two pull requests never write to the same file; `sushi-rig
+> changes` prints them newest first. This file is the record up to then,
+> oldest first, and is not written to again.
+
 What is being worked on, why, and what's been learned along the way. The live
 backlog of what's left to do now lives in
 [GitHub Issues](https://github.com/SonnyDewfall/Sushi/issues) — this file is
@@ -12561,76 +12566,297 @@ and /health carries it (`agent.elkpy`), since a close the seam cannot finish
 leaves a connection's descriptors behind. Like every elkpy test they skip without elkpy, and CI's 3.14
 leg and the rig container fail on such a skip. *(2026-12-24)*
 
-**An amp per channel (#128), part 1: how to host more than one NAM.** *Before:*
-one amp per rig, in one Carla, named `NAM` and set over OSC port 22752 as
-plugin 0. Nobody knew what a second Carla would do. *Now:* a spike
-(`tool/spikes/amp_hosting/`, run in a container on a dummy-driver jackd with
-Ubuntu's Carla 2.5.8 and NAM v0.2.5) answers it, and
-`docs/adr/0003-amp-per-channel.md` proposes one Carla per amped channel.
-- Two Carlas started as the rig starts one today clash and say nothing. The
-  second's plugin became `Carla.01/NAM`, and its OSC moved one port up.
-- An OSC path is for the engine whose name it starts with, so today's
-  `/Carla/0/…` works only because the engine is called `Carla`.
-- With its own engine name, plugin name and OSC port, each Carla is
-  addressed on its own. Restarting one, as a model change does, left the
-  other playing with no silent block.
-- One Carla holding both NAMs silenced both for about 0.3 s on a restart.
-  Carla 2.5.8 can't change a model without one, since its OSC
-  `set_custom_data` is a TODO.
+**No test of frozen data can sit in the non-blocking job unseen, whatever
+it is called.** *Before:* the check that no frozen case was left to the
+rig set-up's job (`test_ci_split.py`, the review of #399) asked only whether
+a `rig_setup` case's id said "frozen". A frozen test whose name does not,
+`test_patchbay.py`'s check of the hand-made patchbay say, could be marked
+`rig_setup` and gate nowhere with the check green; tried, and it was.
+*Now:* a slow test beside it runs every case `-m rig_setup` selects with
+the set-up emptied, collects them again with another machine's set-up in
+its place, and requires each to be seen to read the set-up: pytest's case
+for a parametrize over nothing; a parameter, or a global its code names,
+holding a path into it; a use of one of `rig_fixtures`' ways to it
+(`committed`, `valid_committed`, ...) by the test or a helper of its module;
+what it is given changing with the set-up (a mapping indexed by its
+parameter taken at that key alone); or a file of it opened, scanned or
+listed while it ran. A mapping is taken at the key a case picks: a
+parameter, a string in its code, or a string default of a helper it calls
+(`compiled(name, where="frozen")`). A case whose set-up did not finish (no
+browser, say) is not judged, and said as a warning, since its code never
+ran. What the cases find is not asked. Tried by marking eleven modules
+`rig_setup` whole (`test_rig_diff`, `test_patchbay`, `test_ui_mix`,
+`test_doctor`, `test_probes`, `test_rigfile_master`, `test_ui_pedals`,
+`test_stereo`, `test_stereo_compile`, `test_render_spread`, `test_machine`):
+of their 1,171 cases not marked already, 1,051 were named, 106 were not
+judged (their set-up skips without Sushi, lilv or the plugins), and 14
+passed. Thirteen of the 14 have "frozen" in their ids, which the quick check
+by id names; `test_rig_diff.py`'s `test_steps_name_only_what_the_routes_take`
+passes both. What the check cannot tell: a case that picks its frozen half
+in its body by a test of a value, of a reader it names or a global holding
+both (`valid_committed() if which == "committed" else []`), a helper that
+computes its key, a read by a child process, and `rig_fixtures.controller_of`,
+which globs the checkout's machines/ rather than the set-up's folder. The
+quick check by id stays, on every leg. *(2026-12-24)*
 
-The ADR keeps today's rig-level `amp:` as one NAM shared by every channel on
-the guitar role, so no committed rig changes. It also says what each answer
-to Sonny's two open questions (the tuner's input, and a vocal mic when both
-iD14 inputs are instruments) would change. The CPU of two NAMs, the
-dry-to-amped offset and a model change's gap are Sonny's to measure on the
-rig. Proposed. *(2026-12-24)*
+**Doctor and the page say when the iD14's volume fix is not in place
+(#136).** *Before:* the left-only fault of 12 Nov is cured by two settings
+on the laptop, a WirePlumber rule (`51-id14-soft-volume.conf`) and the
+iD14's `Speaker Playback Volume` stored at 127, and a reinstall or an update
+could undo either with nothing saying so; the guide said doctor did not
+check. *Now:* doctor's `id14-volume`, when the machine file's monitor output
+is on an iD14 and one is attached (its card from the iD14's nodes in
+`pw-dump`), reads the control with `amixer -c iD14 cget` and requires 127
+on all four values, and requires PipeWire to do the iD14's volume in
+software: `api.alsa.soft-mixer` on its device in `pw-dump`, or, where the
+graph does not say, the rule in one of WirePlumber's folders. Either missing
+is a fault that says the right side will be quiet or silent and gives the
+commands from the rule's header. It changes nothing itself. With no iD14 in
+the machine file or none attached it is unchecked. `/health` carries it as
+`agent.id14`, looked at off the loop once a minute as the power profile is,
+and a fault is a line in `warnings`: the desk lights the Engine lamp ("right
+side quiet"), the old page boxes it, and it is never the broken band, whose
+Restart would fix nothing. **Written, not captured:** the `amixer` output
+and the iD14's PipeWire device the tests read (`tests/fixtures/id14/`, whose
+README says from what, and gives the two-minute capture). The capture's
+nodes do not carry `api.alsa.soft-mixer`, so whether the device does is the
+one thing the check rests on that has not been seen. Not yet run on the
+laptop. After its review: the card is named by its id
+(`iD14`), never a number a replug can hand to a laptop's own speaker
+control, in the reading and in the fix; with two iD14s it takes the one the
+monitor output is on, and with two that both answer to its name reads
+neither; the fix is for the rig down and in the guide's order, the rule
+first, the rule's path absolute; the graph is parsed once a look; and no
+test runs the machine's `amixer` or looks in its WirePlumber folders, a
+fake `amixer` first on the PATH showing it. *(2026-12-24)*
 
-**An amp per channel (#128), part 2: the rig file and the compiler.** *Before:*
-a rig had one amp or none, the rig's `amp:`, in front of every channel on the
-guitar's input, and a channel could not refuse it. *Now:* ADR-0003 is
-accepted, with Sonny's answers recorded, and the rig file takes both forms.
-- A channel may carry its own `amp:`, compiled to `_amps`: its name, model,
-  every knob, and the Carla engine name, plugin name and OSC port it will be
-  started with (`Carla-<channel>`, `NAM-<channel>`, 22760 + 10 for each).
-  A rig with both forms is refused, as is an amped channel's name too long
-  for JACK.
-- `amp: none` on a channel means no amp on it, in either form. Behind the
-  shared amp it takes the socket dry while the rest stay behind the NAM
-  (`_amp_dry`, which the amp patchbay reads).
-- `rigfile.amp_per_channel` and `rigfile.shared_amp` convert between the
-  forms, copying the knob values across. Each says what it did, and is
-  refused where the other form can't say what the rig does.
-- The shared amp may sit on another input: the rig-level `amp:` takes an
-  `input:` role, the guitar's when left out. A save keeps it. Two inputs
-  never share one amp (Sonny's decision): a conversion that would need it
-  is refused.
-- The tuner stays on iD14 input 1 (the guitar's role), the rule as it was.
-- A start with channel amps is refused by name until part 3 starts them.
-- Every committed rig compiles as before: `emit`, `patchbay generate` and
-  `amp.prepare`, run for every rig under config/rigs/ and the frozen rigs
-  against every machine file, gave the same files before and after, byte
-  for byte. The two new fixture rigs are under `tool/tests/fixtures/amps/`.
-Nothing here starts a second Carla yet. *(2026-12-24)*
+**Flaky tests on master: a signal missed between `ready` and a sleep.**
+test_procs' children that handle a signal printed `ready`, then slept
+60 s. A signal that landed between the two was taken by CPython's C
+handler, and the Python handler ran only once the sleep had ended, 60 s
+later: the stop moved on to SIGTERM or SIGKILL with a member that would
+have acted on SIGINT, and the test failed on its exit status or its note
+of the signals it had. Sent at once after `ready`, SIGINT was missed 11
+times in 40 on 3.14 (CI runs it) and 0 in 100 on 3.13; sent 0.2 s after,
+never. Each stuck child sat in `nanosleep` with nothing pending. The
+children now wait in 50 ms sleeps (`HANDLED_WAIT`), so a handler runs
+within 50 ms; only tests changed, and their claims are as they were. The
+five tests with such a child failed 17 runs in 100 under load before
+(the stopped-member ones 3 and 12 in 20, a step waited out 2 in 20), and
+passed 200 in 200 under load after. The rig's own processes have no such
+wait: the recorder looks at its stop flag every 0.2 s, and the
+supervisor's `HOLDER` leaves SIGINT and SIGTERM to the kernel.
+*(2026-12-24)*
 
-**An amp per channel (#128), part 2: the review's fixes.**
-- A shared amp's `input:` that no channel plays from is refused at
-  compile; it had put the amp in front of input 1 in silence.
-- At the start, a shared amp off the guitar's role is wired only from a
-  role of exactly one port. Otherwise it is left unwired, and the start
-  says `THE AMP IS NOT WIRED` with the reason. The guitar's own fallback to
-  Sushi's first input is unchanged.
-- Converting to an amp per channel refuses a shared amp whose knobs a
-  channel's `amp:` may not have, rather than writing a file the compiler
-  refuses.
-- A channel `amp:` must be on a mono channel.
-- Converting to one shared amp refuses channels with different models
-  unless the caller names the one to keep. It writes `input: guitar-in`
-  when the caller says the file stated it.
-- `selftest`'s probes, a load's note on the amp, the page's amp card and
-  the desk's Add amp all follow the shared amp's role and `amp: none`
-  instead of `guitar-in`. GET /amp now gives `role` and `dry`.
-- Add amp counts a channel's own amp, and `doctor` lists channel-amp
-  models.
-- A guard over the frozen rigs checks that none compiles `_amps` or
-  `_amp_dry`, and that each `_amp` is the file's `amp:` exactly.
-  *(2026-12-24)*
+**A prompt for the day the pickup arrives (#284).** *Before:* the checks the
+TriplePlay Express needs on its first day were three lists in different places:
+#284's day-it-arrives steps, the machine file's steps for adding an
+instrument, and what synth channels (#286) leave open until a real pickup
+plays. Nothing joined them into one run Sonny could start. *Now:*
+`docs/design/pickup-day.md` is one ready-to-paste prompt for a Claude Code
+session on the laptop, in #207's shape: what to read, the rules, the parts,
+and what to send back in `~/pickup-day-writeup.md`. The parts are:
+- the plug-in checks, in factory and Hardware Mode;
+- the bend range worked out from what the pickup sends;
+- the Fishman setup on Windows, which Sonny does, and whether it survives an
+  unplug;
+- the `pickup:` lines for Sonny to add, then `machine check` and `doctor`;
+- a rig for each synth of the #289 shortlist, in order (string-machine, the
+  spike's plucked string, mda JX10 in Poly mode), checking the agent's link
+  to Sushi's second input, per-string bends, CC 7 and Program Change
+  isolation, an unplug, and Sonny's ear;
+- optionally, Sushi run by hand for one track taking audio and MIDI and for
+  a raw connection.
+It takes no figure from a render: bend ranges, CPU and latency are measured
+on the laptop, the latency from a take's stems. It changes nothing in
+`~/Sushi` except, if Sonny agrees, the spike's rig files in `config/rigs/`,
+because `up` starts rigs only from there. It builds nothing and copies no
+plugin without asking. Each part saves the writeup, so the day can be split.
+Not run. *(2026-12-24)*
+
+**The tests' stand-in FBV is the board as it is set up (#205).** *Before:*
+the UI and agent tests' fake board (`tests/ui_fake.py`) and the listener
+tests' description of it still had the guess from before the board came:
+momentary switches pressed as CC n = 127 then 0, a heel of 0, and no wah or
+toe switch. *Now:* both take the board's entry whole from the frozen copy of
+`machines/example.yaml` (`rig_fixtures.frozen_controller_entry`), which
+aseqdump checked against the board on 2026-11-22 (#204). The fake sends
+what the board sends: A to D a CC n = 0 and then CC 0 = 0 (`single`), the
+toe CC 43, 127 then 0, one message a press (`latching`), and the pedal CC 7,
+or CC 11 once the toe has put it in Wah. The tests that held the old
+shape say the real one now: a switch's binding is `single`, a press of B is
+heard once (its release is on CC 0), the rack offers the toe beside A to D
+and the wah beside the pedal. The tests of a momentary job switch keep a
+board set to momentary proper, as the entry says FBV Control could (not
+tried). New: assigning the toe to an effect's on/off, which plays now and
+follows its value; the wah sweeping a parameter, Sushi's mapping on CC 11;
+the pedal's sweep heard as the wah after the toe and as the pedal after it
+again; and the same from the rack in Chromium. A pedal with no range
+is still tested, on the file written before the board came. After the
+review: the rack's pure tests take the board from a fake agent's own GET
+/midi, not a copy written out, so the frozen file's ranges reach them (its
+CCs are pinned by the listener's tests); `board_of` refuses a control the
+board has, and gives a board of one pedal for the tests of one; the fake
+pedal sends only what the board was heard to (8 to 127), its heel at rest
+12, and the heel tests sweep there; the toe test starts with the effect
+off, so each press is seen to change it. The heel of 20 is Sonny's,
+confirmed on 24 Dec. Invented still: that the board starts in Vol. The
+rig is not changed. *(2026-12-24)*
+
+**A design for setting up inputs, amps and recording on the desk (#408).**
+*Before:* a new interface, the RØDE USB mic or another laptop meant editing
+the machine file by hand, and nothing showed which of Sushi's 8 inputs, 8
+outputs and 32 tracks a rig used. *Now:* `docs/design/io-setup.md` designs
+two desk screens, Sonny's tables of 24 Dec made editable: a rig's inputs,
+tracks and outputs, each row's source, amp and recording group picked in
+place, one shared amp or an amp per channel (with a CPU warning), the tuner
+fixed on input 1, and a layout that does not fit refused with the arithmetic; and this
+machine's devices, where ports are named and typed (instrument, mic,
+output, MIDI) instead of written in YAML. It proposes one schema for the
+two files (a role's optional `label` and `kind`; a channel's `amp:` as
+ADR-0003 has it; groups left to #400), the saving rules (the machine file
+written only when the user presses Save, never by tests) and the API. An interactive
+mock-up, `tool/spikes/io-setup/mock.html`, standalone in the desk's Glass
+and Rack skins, shows Sonny's layout on his laptop's real ports and a
+second machine that is invented; its renders are beside it. The one piece
+of code is read-only: `devices.from_pw_dump` lists a snapshot's devices and
+their physical ports (the iD14 as one device of two nodes, the RØDE's
+`capture_MONO`, no program's ports), on `patchbay.ports_with_nodes`, tested
+against the rig's capture. No endpoint, screen, rig or machine file changed.
+*(2026-12-24)*
+
+**The set-up screens' back end: devices, a layout check and the machine file's Save (#408).**
+*Before:* naming a new interface's ports, or the RØDE USB mic, meant
+editing the machine file by hand, and nothing could say whether a rig and
+a machine file together fit Sushi without starting it. *Now:* the agent
+answers `GET /devices` (this machine's devices and ports from one
+`pw-dump`, which role or controller names each, and what is not plugged
+in), `GET /machine`, `POST /layout/check` (an edit of the machine file and
+a rig, compiled and wired as `up --rig` would, with which of Sushi's 8
+inputs, 8 outputs and 32 tracks each track takes, refused in the
+compiler's own words), and `POST /machine`, the Save: the only thing that
+writes the machine file, keeping its comments, refusing a file changed
+since it was read and a role a rig still uses. A role may carry a `label`
+and a `kind` (instrument, mic, output) and a controller a `label`, checked
+by `machine check`; a pickup (#286's instrument) may have a label too.
+The answers carry the option lists the screens'
+dropdowns need, and the mock-up now uses dropdowns for every choice, as
+Sonny asked. No screen yet; the channel amp and the recording groups
+are left to their own issues. Tested on copies of the frozen machine file
+and the rig's pw-dump capture; not tried on the rig.
+*(2026-12-24)*
+
+**The machine file's Save no longer leaves a rig unable to start (#408, #418's review).**
+*Before:* the Save refused only taking away a role a rig used. Making
+guitar-in stereo, as the Devices screen's "Stereo, with the next port"
+writes it, saved, and two rigs then failed to wire at their next start or
+switch; an `output` kind on a capture saved; a role edit dropped the label
+and kind it did not repeat; a tab could go into a label; a dict of ports
+was taken and None a 500; every check read all of config/rigs/. *Now:* an
+edit that takes a role away or rewires one (its ports, `mono_to_stereo`,
+`kind`) compiles and wires every rig naming it against the edited file
+and is refused naming any that would not come up, in the compiler's
+words, and while a rig file will not read; with a graph, a kind its ports
+contradict is refused; a role edit patches; labels refuse control
+characters; config/rigs/ is read only when a role is taken away or
+rewired. The busy refusal and two saves at once are tested. Not tried on
+the rig.
+*(2026-12-24)*
+
+**CI plays the amp end to end (#212).** *Before:* CI's image had no Carla
+and no NAM, so nothing in CI had loaded the amp: its tests were pure, and
+the amp half of the rig was checked only on the rig machine. *Now:* the
+image has Ubuntu 24.04's Carla (2.5.8-0ubuntu5) and jackd2
+(1.9.21~dfsg-3ubuntu3), both pinned, and neural-amp-modeler-lv2 v0.2.5
+(commit `e9a4e4a`, its submodules pinned by that commit) built by the new
+`scripts/build-nam.sh` into `/opt/nam`, with NAM Core's 4 KB example WaveNet
+model (MIT, checked by sha256). `tests/test_amp_e2e.py` (marked `slow`, so
+in the rig-container job, which fails on a skip) starts a dummy jackd and
+Carla from the supervisor's own plan (`rig.plan_children`, less `pw-jack`),
+on the project and patchbay `amp.prepare` writes, links the patchbay's
+links, and plays a 220 Hz sine. Measured where it was written: dry −15.1
+dBFS RMS with no harmonics to speak of; amped −34.7 dBFS, THD 2.7 %, over
+selftest's 1 % and the bands above 220 Hz up by more than 20 dB against the
+fundamental's; `Output Lvl` −20 sent by `rig._replay_amp` is −20.00 dB;
+`Input Lvl` +12 raises the distortion several-fold. Those are the
+assertions, with `selftest.level_findings` and `nonlinearity_findings` as
+the verdicts. A control starts the same Carla on a model that is not there:
+it registers the same ports, answers OSC and passes the sine through
+untouched, which selftest calls linear. So, for NAM v0.2.5 at least, an
+amp with no model plays the guitar dry, not silent as `amp.resolve_model`'s
+docstring says; that text is left as it was. The amp's links are retried
+until they hold: jackd refuses (-1) a link to a port whose client has
+registered it but not yet activated, and the test waits only for Carla's
+ports to be registered. That is the harness's own race; on the rig the
+amp's links are qpwgraph's. The dummy jackd runs without realtime
+scheduling, and under load a client misses its cycle (jackd logs "XRun:
+client = NAM was not finished"); in review that failed 2 runs in 26. So a
+take is played in JACK's freewheel mode, where each cycle waits for every
+client and there is no clock to miss, and the stand-in counts the xruns the
+server reports while it freewheels: a take with one is taken again, up to
+three times, failing with "an xrun in every take" otherwise. No tolerance
+changed. Retaking alone was not enough: under four busy loops on a machine
+already at a load of about 10, every take had an xrun and 4 of the 5 tests
+failed in each of 5 runs. With freewheel, 30 runs in 30 passed under the
+same, with 2 takes taken again in all; the xruns left are the dummy
+driver's as it leaves freewheel, outside the take. NAM stays out of CI's `plugins/`,
+and stays waived there. The module takes about 6 to 15 s; the image build gains
+a NAM stage, about 2 minutes of compiling on four cores, and Carla's Qt
+and PyQt5 packages. Not yet run in CI: the image was not built where this
+was written, which has no Docker daemon. *(2026-12-24)*
+
+**Many channels: the spike, the architecture page and the first ADRs
+(#400).** *Before:* a rig had at most three channels, because the compiler
+gives the master and every channel's stem two of Sushi's eight outputs. A
+fourth channel was refused, and every add or remove was a restart. Nothing
+said whether either limit was Sushi's or ours. *Now:* the spike's answers
+are in `docs/design/channels.md`, each marked as measured, read from source
+(with file and line) or unknown. The findings:
+
+- The eight is a constant in Sushi 1.3.0 (`base_audio_frontend.h:27`). No
+  config or option reaches it, so raising it is a rebuild.
+- The three-channel limit is ours: a channel without a stem plays through
+  the master, as the tuner's track already does with no output.
+- Over gRPC, Sushi 1.3.0 can create a track, its plugins, its send and its
+  MIDI connection while it plays, but adds no audio or MIDI port. A track
+  added live runs after the master, so read from source it is one 64-sample
+  chunk late in the mix until a restart.
+- The master is recorded from its own output, so a master-only recording
+  needs no output of its own.
+
+Sonny's notes of 24 Dec are options in the page: a recording panel, a live
+mode with no stems, and one recording of everything. The page recommends
+stems chosen by how a rig records, then live add for synth channels after a
+probe, and no rebuild for now. `docs/adr/` is new: what an ADR is here, the
+template, the statuses and an index. ADR-0001 (recording decisions as ADRs)
+is Accepted by Sonny. ADR-0002 (many channels) is Proposed, its decision
+left open for him. The diagrams are Mermaid in the Markdown, and each was
+rendered with mermaid-cli (`tool/spikes/channels/render_mermaid.py`, kept
+with a README). Mermaid's C4 diagrams parsed but rendered with labels over
+boxes, so the C4 views are flowcharts in C4's style; the design index says
+how diagrams are kept. **Not measured:** CPU and live adds. The Sushi
+AppImage could not be fetched into this container (the download was refused
+with HTTP 403), so the CPU figures are earlier measurements, the totals are
+estimates, and no live add was run. No code, rig file or machine file
+changed. *(2026-12-24)*
+
+**ADR-0002 accepted (#400).** *Before:* ADR-0002 (many channels) was
+Proposed, with three questions open for Sonny. *Now:* it is Accepted,
+decided by Sonny on 24 Dec: B (recording decides the stems), then C1 (a
+channel added live, as a new track, for synth channels first), not A. His
+decisions are listed in it: three separate stems in one take is enough; a
+live-added channel may sit out of the rig file's order until the next
+restart; live mode is a switch on the desk that turns recording off for
+the night, while each rig's recording groups stay a setting of the rig;
+three recording groups, A, B and C, that each rig names and fills;
+channels named by input and amp. The input layout, the tuner and the amps
+are referred to ADR-0003, and the set-up screen to #408. A new table says
+which of the ADR's facts are measured and which are still read from
+source. The live-add facts are measured by the live-add probe
+(`tests/test_live_add_sushi.py`, not merged here), run on Sushi 1.3.0 in a
+container on 24 Dec but not yet in CI's image: clean, one chunk late, and
+clean only in the right order (a send pointed, bypassed and its ramp run
+out before its source is connected), which the ADR now says. In `docs/design/channels.md`, the person in
+the diagrams is now the user, the live-mode diagram is the desk's switch,
+and the page points to the ADR as the later word. Every diagram was
+rendered again with mermaid-cli and parses. *(2026-12-24)*

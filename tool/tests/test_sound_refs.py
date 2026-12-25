@@ -210,7 +210,9 @@ def test_what_the_hash_keeps_does_reach_the_render():
     for change in (lambda r: r["channels"][0].update(level=-3.0), lambda r: r["master"].update(level=-2.0),
                    lambda r: r.update(host={"samplerate": 44100}),
                    lambda r: r["channels"][0]["chain"].pop(),
-                   lambda r: r["channels"][0].update(pan=50), lambda r: r["channels"][0].update(mute=True)):
+                   lambda r: r["channels"][0].update(pan=50), lambda r: r["channels"][0].update(mute=True),
+                   # Recording groups (#400): the channel's render goes through its group's track.
+                   lambda r: (r.update(recording={"groups": ["a"]}), r["channels"][0].update(group="a"))):
         changed = copy.deepcopy(raw)
         change(changed)
         assert rig_hash(changed) != rig_hash(raw)

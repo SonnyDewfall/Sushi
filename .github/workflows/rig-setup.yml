@@ -177,12 +177,6 @@ jobs:
           docker run --rm -w /rig -v "$PWD/stale-candidates:/candidates" sushi-rig-ci \
               sushi-rig nulltest --all --only committed --sushi ./sushi --candidates /candidates 2>&1 \
               | tee nulltest.log || status=$?
-          # nulltest's summary prints one `RETRIED-NAN:` line per retry, and
-          # only the summary does; the lines beside each channel are not counted.
-          retries="$(grep -c '^RETRIED-NAN: ' nulltest.log || true)"
-          if [ "$retries" -gt 0 ]; then
-            echo "::warning title=nulltest: ${retries} render(s) retried after a NaN::$(grep '^RETRIED-NAN: ' nulltest.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
-          fi
           # The warnings, each a line of the summary alone (`nulltest.STALE_PREFIX`,
           # `ORPHAN_PREFIX`). A STALE one names the channel, says why, and
           # carries the candidate to commit as config/sound/<name>.yaml: in
