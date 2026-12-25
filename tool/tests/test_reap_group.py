@@ -1,0 +1,239 @@
+"""Reaping a process group being stopped (#439's review of its `down` fix).
+
+A zombie is a member of its group until its parent waits for it, so a stop
+that leaves one ends in "survived SIGKILL". Two Lows:
+
+- L1: a child the caller knows (a `subprocess.Popen` it holds) that exits
+  between its own `poll` and the look at the rest of the group was reaped
+  by the group wait, so its Popen read 0 and the exit's status was lost.
+  `procs.reap_group` finds exited children with `waitid(WNOWAIT)` and
+  leaves a known one to its Popen.
+- L2: a stop with no `poll` (`rig.down` for a rig the agent does not hold,
+  `rig._kill_group_of`, `verify`'s stop) left the orphans of a group's
+  members alone, which are the caller's children where it is a reaper: pid 1,
+  as pytest is in CI's container, or a subreaper. `stop_group` now reaps the
+  group itself there.
+
+The reaper is this test process, made a subreaper with prctl(2) for the test
+alone, as #439's down fix was reproduced; the orphan is a real one, a
+grandchild whose parent has exited. Linux only, as the rig is.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import io
+import os
+import signal
+import subprocess
+import sys
+import time
+
+import pytest
+
+from sushi_rig import rig, verify
+from sushi_rig.procs import is_reaper, pgid_alive, reap_group, stop_group
+from sushi_rig.supervisor import exit_record, how_it_ended
+
+PR_SET_CHILD_SUBREAPER = 36
+QUICK = ((signal.SIGINT, 1.0), (signal.SIGKILL, 1.0))
+
+
+def _set_subreaper(on: bool) -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    assert libc.prctl(PR_SET_CHILD_SUBREAPER, int(on), 0, 0, 0) == 0, ctypes.get_errno()
+
+
+@pytest.fixture
+def subreaper():
+    """This process a subreaper for the test, and not after it (unless it is
+    pid 1, which is a reaper whatever the flag says)."""
+    was = is_reaper()
+    _set_subreaper(True)
+    assert is_reaper()
+    yield
+    _set_subreaper(was and os.getpid() != 1)
+
+
+def _state(pid: int) -> str | None:
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            stat = f.read()
+    except OSError:
+        return None
+    return stat[stat.rindex(")") + 2:].split()[0]
+
+
+def _until(check, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.01)
+    return check()
+
+
+# A group leader that forks a child in its own group and, when told, exits:
+# the child is then an orphan, adopted by this process where it is a reaper.
+LEADER = """
+import os, sys, time
+pid = os.fork()
+if pid == 0:
+    time.sleep(60)
+    os._exit(0)
+print(pid, flush=True)
+sys.stdin.readline()
+os._exit(0)
+"""
+
+
+class Orphaning:
+    """A leader (a Popen, its own group) and its forked child, which is
+    orphaned once `orphan()` lets the leader exit."""
+
+    def __init__(self):
+        self.leader = subprocess.Popen([sys.executable, "-c", LEADER], stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, text=True, start_new_session=True)
+        self.pgid = self.leader.pid
+        self.child = int(self.leader.stdout.readline())
+        assert os.getpgid(self.child) == self.pgid
+
+    def orphan(self, *, wait_leader: bool = True) -> None:
+        self.leader.stdin.write("\n")
+        self.leader.stdin.flush()
+        if wait_leader:
+            self.leader.wait(timeout=5)
+        else:
+            assert _until(lambda: _state(self.leader.pid) == "Z")
+        # Adopted: this process is the orphan's parent now.
+        assert _until(lambda: _ppid(self.child) == os.getpid()), _ppid(self.child)
+
+    def clean(self) -> None:
+        try:
+            os.killpg(self.pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        for pid in (self.child,):
+            try:
+                os.waitpid(pid, 0)
+            except ChildProcessError:
+                pass
+        if self.leader.poll() is None:
+            self.leader.kill()
+        self.leader.wait(timeout=5)
+        self.leader.stdin.close()
+        self.leader.stdout.close()
+
+
+def _ppid(pid: int) -> int | None:
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            stat = f.read()
+    except OSError:
+        return None
+    return int(stat[stat.rindex(")") + 2:].split()[1])
+
+
+@pytest.fixture
+def orphaning(subreaper):
+    made: list[Orphaning] = []
+
+    def make() -> Orphaning:
+        made.append(Orphaning())
+        return made[-1]
+
+    yield make
+    for group in made:
+        group.clean()
+
+
+# --- L1: a known child keeps its exit status ------------------------------------
+
+class ExitsAfterItsPoll(subprocess.Popen):
+    """A child whose first `poll` finds it running and which is killed the
+    moment after: the window between the known children's polls and the
+    look at the rest of the group."""
+
+    first = True
+
+    def poll(self):
+        if self.first:
+            self.first = False
+            os.kill(self.pid, signal.SIGKILL)
+            assert _until(lambda: _state(self.pid) == "Z")
+            return None
+        return super().poll()
+
+
+def test_a_known_child_that_exits_between_its_poll_and_the_group_wait_keeps_killed():
+    proc = ExitsAfterItsPoll([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    try:
+        reap_group(proc.pid, [proc])
+        assert proc.returncode == -signal.SIGKILL, proc.returncode
+        record = exit_record("carla", proc.pid, proc.returncode, at="now", phase="running",
+                             config_name="t", log=None)
+        assert record["signal"] == "SIGKILL"
+        assert how_it_ended(record) == "was killed by SIGKILL"
+        assert not pgid_alive(proc.pid)
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_a_child_the_caller_does_not_know_is_reaped_and_one_still_running_is_left(subreaper):
+    """The rest of the group: an exited child no Popen holds is waited for;
+    one running is left running."""
+    stray = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], process_group=0)
+    alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], process_group=stray.pid)
+    try:
+        os.kill(stray.pid, signal.SIGKILL)
+        assert _until(lambda: _state(stray.pid) == "Z")
+        reap_group(stray.pid, [alive])
+        assert _state(stray.pid) is None, "the stray's zombie was waited for"
+        assert alive.poll() is None
+    finally:
+        alive.kill()
+        alive.wait(timeout=5)
+        try:
+            os.waitpid(stray.pid, 0)
+        except ChildProcessError:
+            pass
+
+
+# --- L2: a stop with no poll, under a reaper ---------------------------------------
+
+def test_stop_group_with_no_poll_reaps_an_orphan_where_this_process_is_a_subreaper(orphaning):
+    group = orphaning()
+    group.orphan()
+    assert stop_group(group.pgid, QUICK)
+    assert not pgid_alive(group.pgid)
+
+
+def test_rig_down_stops_a_group_whose_orphan_is_this_process_child(orphaning, runtime):
+    """A rig the agent does not hold: the state file's group, its supervisor
+    gone (`orphaned`), and a member that is this process's adopted child."""
+    group = orphaning()
+    group.orphan()
+    state = {"supervisor_pid": group.pgid, "pgid": group.pgid, "config_name": "t"}
+    out, err = io.StringIO(), io.StringIO()
+    assert rig.down(force=True, out=out, err=err, state=state) == 0, out.getvalue() + err.getvalue()
+    assert not pgid_alive(group.pgid)
+
+
+def test_kill_group_of_stops_a_supervisor_group_whose_orphan_is_this_process_child(orphaning):
+    """A failed start's teardown: the supervisor, our child, has exited and
+    is a zombie, and its child is orphaned to us."""
+    group = orphaning()
+    group.orphan(wait_leader=False)
+    assert rig._kill_group_of(group.leader.pid) is None
+    assert not pgid_alive(group.pgid)
+
+
+def test_verifys_stop_reaps_sushis_orphans_and_keeps_its_own_status(orphaning):
+    group = orphaning()
+    group.orphan(wait_leader=False)
+    verify._stop(group.leader)
+    assert not pgid_alive(group.pgid)
+    assert group.leader.returncode == 0, "the leader's own exit, kept by its Popen"
+

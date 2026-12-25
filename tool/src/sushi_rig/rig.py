@@ -46,7 +46,8 @@ from typing import Any, Callable, Sequence
 
 from .paths import checkout_root, log_dir, recorder_socket, runtime_dir, state_path
 from .procs import (
-    HUNG_STEPS, SHUTDOWN_STEPS, pgid_alive, pid_alive, port_is_open, stop_group, stop_signals_preexec, wait_for_grpc,
+    HUNG_STEPS, SHUTDOWN_STEPS, is_reaper, pgid_alive, pid_alive, port_is_open, reap_group, stop_group,
+    stop_signals_preexec, wait_for_grpc,
 )
 from .qpwgraph import QPWGRAPH_ATTEMPTS, QPWGRAPH_SETTLE, keep_qpwgraph, launch_qpwgraph, patchbay_argument
 from .state import RETIRED_CHILDREN, clear_state, is_real_id, liveness, read_state, write_state
@@ -1908,7 +1909,12 @@ def _kill_group_of(pid: int) -> int | None:
             os.waitpid(pid, os.WNOHANG)
         except ChildProcessError:
             pass
+        if reaper:
+            # Under pid 1 or a subreaper, the supervisor's orphans in its
+            # group are ours as well, and zombies until waited for (L2).
+            reap_group(pgid)
 
+    reaper = is_reaper()
     try:
         pgid = os.getpgid(pid)
     except ProcessLookupError:
@@ -1960,7 +1966,9 @@ def down(
 
     `poll` is `stop_group`'s, called on every tick: for a caller some of
     whose children are in the group, which are zombies, and members of it,
-    until it waits for them (the agent's, `Supervisor._reap`).
+    until it waits for them (the agent's, `Supervisor._reap`). With none,
+    `stop_group` reaps the group itself where this process is a reaper (pid
+    1, or a subreaper), whose orphans in it are this process's children.
     """
     out = out or sys.stdout
     err = err or sys.stderr
