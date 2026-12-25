@@ -466,7 +466,7 @@ def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
     world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
     def slow_ready(alive):
-        time.sleep(0.3)  # long enough for qpwgraph to have gone
+        _gone(world, "qpwgraph")  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -525,7 +525,7 @@ def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machin
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
     def slow_ready(alive):
-        time.sleep(0.3)  # long enough for the lock to have gone
+        _gone(world, "systemd-inhibit")  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -621,7 +621,7 @@ def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(worl
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
     def never(alive):
-        time.sleep(0.3)  # the lock has gone by now
+        _gone(world, "systemd-inhibit")  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
@@ -710,6 +710,29 @@ def _with_power_hold(world, base: str = "power-saver", *, daemon: bool = True) -
     return folder
 
 
+def _gone(world, *command: str, timeout: float = 10.0) -> None:
+    """Block until the stand-in started last for `command` (the first words
+    of what was asked, e.g. "pw-jack", "carla") has exited, for a step that
+    must come after it, in place of a sleep long enough for it to have gone.
+    Never reaped here (`WNOWAIT`), so the agent sees the exit as its own; the
+    agent's watch may have reaped it already, and then its Popen has the code
+    (or will have, a moment after `waitid` says there is no such child). One
+    that never exits is left to the test's own assertions, after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        procs = [proc for (asked, _), proc in zip(world.spawner.asked, world.spawner.started)
+                 if asked[:len(command)] == list(command)]
+        if procs:
+            if procs[-1].returncode is not None:
+                return  # the agent reaped it
+            try:
+                if os.waitid(os.P_PID, procs[-1].pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
+                    return
+            except ChildProcessError:
+                pass  # being reaped by the agent this moment: its code comes next
+        time.sleep(0.01)
+
+
 async def _held_until(what, timeout: float = 5.0):
     """`what()` once it is truthy, or its last answer after `timeout`."""
     deadline = time.monotonic() + timeout
@@ -795,7 +818,10 @@ def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_
     (daemon / "refuse").write_text("")
 
     def slow_ready(alive):
-        time.sleep(0.3)  # long enough for the hold to have gone
+        # Ready once the hold has gone, so that it went during startup: a
+        # 0.3 s sleep was not always long enough on a loaded machine, and
+        # the exit then came after.
+        _gone(world, "powerprofilesctl")
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -829,7 +855,7 @@ def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
     _with_power_hold(world, daemon=False)
 
     def slow_ready(alive):
-        time.sleep(0.3)
+        _gone(world, "powerprofilesctl")  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -904,7 +930,7 @@ def test_a_failed_start_does_not_list_the_power_holds_exit_beside_its_cause(worl
     (daemon / "refuse").write_text("")
 
     def never(alive):
-        time.sleep(0.3)  # the hold has gone by now
+        _gone(world, "powerprofilesctl")  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
@@ -2018,7 +2044,7 @@ def test_a_child_that_exits_during_a_failed_start_is_the_failures_not_a_crash(wo
     world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
     def never(alive):
-        time.sleep(0.3)  # qpwgraph has gone by now
+        _gone(world, "qpwgraph")  # gone while starting, however slow the machine
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
@@ -2720,7 +2746,8 @@ def test_a_carla_that_exits_on_its_new_model_is_said_and_the_previous_one_comes_
 
     def slow_replay(values):
         world.replays.append(dict(values))
-        time.sleep(0.3)  # long enough for the stand-in to have exited
+        if len(world.spawner.carla_starts()) == 2:
+            _gone(world, "pw-jack", "carla")  # the new model's Carla has exited, however slow the machine
 
     world.world = dataclasses.replace(world.world, replay_amp=slow_replay)
     supervisor = Supervisor(world.world, say=lambda m: None)
