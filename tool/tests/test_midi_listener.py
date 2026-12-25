@@ -2022,7 +2022,13 @@ def test_a_hold_is_not_the_next_ports_though_it_has_the_last_ones_address(monkey
     the next port the one that saw the link go. Each port has its own
     token: the first gone, the next links the pedal. With the pid known
     when the link went, a client-info read failing at the next look comes
-    to the same comparison."""
+    to the same comparison.
+
+    "Often" is not always (#424's CI, once): every other re-plan here makes
+    the next port in the last one's own memory, by opening it again on the
+    same object, so a port at the last one's address is there every run,
+    not when the allocator obliges. The others are new objects, as a
+    re-plan's are."""
     import gc
 
     alsa = fake_alsa(monkeypatch)
@@ -2030,18 +2036,21 @@ def test_a_hold_is_not_the_next_ports_though_it_has_the_last_ones_address(monkey
         alsa.pids[129] = pid
     port = ml.AlsaPort(FBV_NAME, sushi_port=0)
     reused = 0
-    for _ in range(20):
+    for replan in range(20):
         _taken_down_by_hand(alsa, port)
         port.close()
         gone = id(port)
-        del port
-        gc.collect()
         if pid is not None:
             alsa.info_fails = 1
-        port = ml.AlsaPort(FBV_NAME, sushi_port=0)
+        if replan % 2 == 0:
+            port.__init__(FBV_NAME, sushi_port=0)  # the next port, at the last one's address
+        else:
+            del port
+            gc.collect()
+            port = ml.AlsaPort(FBV_NAME, sushi_port=0)
         reused += id(port) == gone
         assert port.linked is True and alsa.links == [((20, 0), (129, 0))], port.link_reason
-    assert reused, "no port came at the last one's address, so this showed nothing"
+    assert reused >= 10, "a port at the last one's address every other re-plan"
 
 
 def test_a_hold_whose_sushis_pid_cannot_be_read_now_is_lifted(monkeypatch):

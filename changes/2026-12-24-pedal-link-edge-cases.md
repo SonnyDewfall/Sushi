@@ -26,7 +26,9 @@ that Sushi; with a pid not known either side it is only the port's that
 saw it, as before, so it lifts in doubt; a listener's thread left reading
 past its stop records none (`retire_ports`), and after the re-review
 makes and takes down no link either; the port that saw a link go is known
-by a token of its own, not `id()`, which CPython gives the next port; a
+by a token of its own, not `id()`, which CPython gives the next port (its
+test opens every other next port on the last one's own object, so one is
+at that address every run: CPython did not oblige once on #424's CI); a
 hold goes once the pedal is linked to another input; and an `up` or
 restart that changed nothing keeps the holds. The undo also leaves a
 mapping alone where Sushi lists one on its CC, input and channel that it
