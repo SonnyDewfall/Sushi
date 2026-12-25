@@ -144,6 +144,8 @@ def _each_test_has_its_own_shared_pw_dump(monkeypatch):
     from sushi_rig import patchbay
 
     monkeypatch.setattr(patchbay, "SHARED", patchbay.SharedDump())
+    # And the `pw-link -l` the looks at links share.
+    monkeypatch.setattr(patchbay, "SHARED_LINKS", patchbay.shared_links())
 
 
 @pytest.fixture(autouse=True)

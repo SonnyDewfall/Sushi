@@ -1143,11 +1143,18 @@ class SharedDump:
     A look that comes round less often names a longer `max_age`: the iD14's,
     once a minute, can take the dump of the 10 s looks while a rig plays and
     reads its own when none does (`take("id14", 60.0)`). What a decision
-    rests on reads afresh, past this altogether (`read_afresh`)."""
+    rests on reads afresh, past this altogether (`read_afresh`).
 
-    def __init__(self, read: Any = None, clock: Any = None) -> None:
+    The same for `pw-link -l` (`SHARED_LINKS`, with `read` and `keep`
+    given): "dump" here is then a listing."""
+
+    def __init__(self, read: Any = None, clock: Any = None, keep: Any = None) -> None:
         self._read = read
         self._clock = clock or time.monotonic
+        # Whether an answer that came back is one to hand on: every dump
+        # that did not raise is; a `pw-link -l` only when it exited 0
+        # (`SHARED_LINKS`). One that is not is still the asker's to say.
+        self._keep = keep or (lambda answer: True)
         self._lock = threading.Lock()
         self._kept: tuple[float, float, str] | None = None  # (began, how long it took, dump)
         self._seen: dict[str, float] = {}  # looker -> when the dump it last had began
@@ -1166,6 +1173,8 @@ class SharedDump:
         dump = (self._read or read_pw_dump)(timeout)
         with self._lock:
             self.reads += 1
+            if not self._keep(dump):
+                return dump
             if self._kept is None or self._kept[0] <= began:
                 self._kept = (began, self._clock() - began, dump)
             self._seen[looker] = max(began, self._seen.get(looker, began))
@@ -1184,7 +1193,8 @@ def read_afresh():
     itself and leaves `SHARED` alone: for a look a decision rests on (the
     amp's switch or restart, `Agent._amp_wiring_decided`), which must be of
     the graph since it was asked (#419's review, M2: a read already under
-    way when it was asked could otherwise hand it one begun before)."""
+    way when it was asked could otherwise hand it one begun before). The
+    same for `pw-link -l` (`shared_pw_links`)."""
     before = getattr(_AFRESH, "on", False)
     _AFRESH.on = True
     try:
@@ -1201,3 +1211,38 @@ def shared_pw_dump(looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT
     if getattr(_AFRESH, "on", False):
         return read_pw_dump(timeout)
     return SHARED.take(looker, max_age, timeout, gap)
+
+
+# --- and one `pw-link -l` for the two looks at links ----------------------------
+#
+# The supervisor's look at the patchbay's links and the agent's at the amp's
+# each ran a `pw-link -l` of their own too, every 10 s: about 0.2 a second
+# between them, 0.1 now, by the dump's rules (`SharedDump`). What waits for
+# links to be made, and the dry links' recheck, list afresh.
+
+
+def read_pw_links(timeout: float) -> subprocess.CompletedProcess:
+    """`pw-link -l` run once, its answer as `subprocess.run` gives it, for
+    the caller to read as it always has (a non-zero exit is each caller's
+    to say in its own words). Raises `OSError` and `TimeoutExpired` as
+    `subprocess.run` does. Blocking."""
+    return subprocess.run(["pw-link", "-l"], capture_output=True, text=True, check=False, timeout=timeout)
+
+
+def shared_links(clock: Any = None) -> SharedDump:
+    """A `SharedDump` of `pw-link -l` (`read_pw_links`, looked up at each
+    read): only a listing that exited 0 is handed on, a failed one is the
+    asker's."""
+    return SharedDump(read=lambda timeout: read_pw_links(timeout), clock=clock,
+                      keep=lambda done: done.returncode == 0)
+
+
+SHARED_LINKS = shared_links()
+
+
+def shared_pw_links(looker: str, max_age: float, timeout: float, gap: float = 0.0) -> subprocess.CompletedProcess:
+    """`SHARED_LINKS.take`, as `shared_pw_dump` is `SHARED`'s: within
+    `read_afresh`, a listing of its own."""
+    if getattr(_AFRESH, "on", False):
+        return read_pw_links(timeout)
+    return SHARED_LINKS.take(looker, max_age, timeout, gap)
