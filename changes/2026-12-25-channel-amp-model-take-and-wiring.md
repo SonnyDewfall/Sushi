@@ -19,6 +19,8 @@ as they played. Nothing said whether a channel amp's links were made.
 - Undo's history (`POST /undo`) now has a channel amp's knob and model
   changes as steps.
 
-Not run on the rig: a real Carla restarted on a new model, a take of channel
+A previous model's Carla, put back after a new model failed, that exits
+before its links are looked at is not said to be brought back: the channel is
+linked dry, and its pid is not signalled again. Not run on the rig: a real Carla restarted on a new model, a take of channel
 amps, and the links read through pw-link. The desk has no control for any of
 this yet. *(2026-12-25)*

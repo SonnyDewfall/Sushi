@@ -499,6 +499,14 @@ def running(pid: int) -> bool:
         return pid_alive(pid)
 
 
+def _exited_before_its_links(child: Any) -> str:
+    """A restarted Carla that exited before its links were looked at, in
+    words: what `_amp_unwired` and `_channel_amp_unwired` answer for it."""
+    code = child.proc.poll()
+    return (f"it exited (status {code}) before its links could be looked at"
+            + (f": see {child.log}" if getattr(child, "log", None) else ""))
+
+
 def stop_child(proc: subprocess.Popen, steps: tuple) -> list[int]:
     """Stop one child of the rig, and what it started, by pid, through the
     shutdown escalation `steps`: the pids still alive afterwards, empty when
@@ -1042,8 +1050,13 @@ class Supervisor:
         if hung:
             print("Sushi is not answering, so it is not waited for: SIGKILL after half a second.", file=out)
         try:
+            # The children of the agent's own in the group are reaped as it
+            # is polled (`_reap`): a zombie still counts as a member, so one the
+            # watch does not know made the stop fail as "survived SIGKILL", and
+            # the rig and its dry links stayed held (#439's CI).
             code = await asyncio.to_thread(lambda: rig_module.down(
-                force, out=out, err=err, state=state, **({"hung": True} if hung else {})))
+                force, out=out, err=err, state=state, **({"hung": True} if hung else {}),
+                **({"poll": lambda: self._reap(held)} if held is not None else {})))
         finally:
             # A stop that failed, or was abandoned at LIFECYCLE_TIMEOUT (the
             # await is cancelled, so nothing after it runs), leaves the rig
@@ -1222,12 +1235,20 @@ class Supervisor:
         the links: one look with no wait (`World.amp_links_now`), and a look
         that fails, or a patchbay file that cannot be read, is taken as
         unlinked too, since nothing would have linked it (B5's review: Carla restarted with qpwgraph dead was healed, the
-        dry links gone, the guitar silent)."""
+        dry links gone, the guitar silent).
+
+        A Carla that has exited by then is a failure too (#128 part 4's
+        review, L3): it was once read as "nothing to look at", and the
+        restart answered ok with no amp playing."""
         amp = held.children.get("amp")
         running = {name for name, child in list(held.children.items())
                    if child.exit is None and child.proc.poll() is None}
-        if amp is None or "amp" not in running:
+        if amp is None:
             return None
+        if "amp" not in running:
+            # Gone before its links were looked at (#128 part 4's review, L3):
+            # nothing plays through it, so it is no success.
+            return [_exited_before_its_links(amp)]
         patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
         if "qpwgraph" not in running:
             self.doing = "looking at the new Carla's links (no qpwgraph runs to make them)"
@@ -1266,8 +1287,11 @@ class Supervisor:
         stop and still runs (#334's review). Called inside `restart_amp`, so
         the stop is the restart's and not a crash."""
         child = held.children["amp"]
-        self.doing = f"stopping the unlinked Carla (pid {child.proc.pid})"
-        left = await asyncio.to_thread(stop_child, child.proc, self.world.shutdown_steps)
+        gone = child.proc.poll() is not None  # exited of itself: its pid is not signalled again
+        left = []
+        if not gone:
+            self.doing = f"stopping the unlinked Carla (pid {child.proc.pid})"
+            left = await asyncio.to_thread(stop_child, child.proc, self.world.shutdown_steps)
         if left:
             # A Carla that would not stop is not linked dry beside: anything
             # that links it later would double the guitar (#330's
@@ -1278,8 +1302,8 @@ class Supervisor:
         else:
             await self._go_dry(held, None)
             dry = bool((self.dry or {}).get("links"))
-            said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), so it was "
-                    "stopped again and the guitar "
+            said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), so "
+                    + ("" if gone else "it was stopped again and ") + "the guitar "
                     + ("is linked dry again, straight into Sushi" if dry else "is SILENT (it could not be linked dry)")
                     + ": POST /amp/restart tries again, POST /rig/restart restarts the rig")
         self._say(said)
@@ -1513,8 +1537,10 @@ class Supervisor:
                     return AmpRestart(True, pid=held.children[name].proc.pid, problems=tuple(problems))
                 failure = "its Carla started, but its links were not made (" + "; ".join(unwired) + ")"
                 new = held.children[name]
-                self.doing = f"stopping channel {channel}'s unlinked Carla (pid {new.proc.pid})"
-                left = await asyncio.to_thread(stop_child, new.proc, world.shutdown_steps)
+                left = []
+                if new.proc.poll() is None:  # one that exited of itself is not signalled again
+                    self.doing = f"stopping channel {channel}'s unlinked Carla (pid {new.proc.pid})"
+                    left = await asyncio.to_thread(stop_child, new.proc, world.shutdown_steps)
                 if left:
                     said = (f"{failure}, and it would not stop: pid(s) {', '.join(map(str, left))} are still "
                             f"running, so channel {channel} was not linked dry beside it and is SILENT. "
@@ -1602,11 +1628,13 @@ class Supervisor:
         had its settle (`World.amp_wired` for `client`), as `_amp_unwired`
         for the shared amp: None when wired or when a look fails; with no
         qpwgraph running, one look and no wait, unlinked unless it says
-        wired."""
+        wired. A Carla that has exited by then is said as such, a failure:
+        the channel is linked dry and the restart answers not-ok."""
         running = {n for n, child in list(held.children.items())
                    if child.exit is None and child.proc.poll() is None}
         if name not in running:
-            return None
+            # Gone before its links were looked at (#128 part 4's review, L3).
+            return [_exited_before_its_links(held.children[name])] if name in held.children else None
         patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
         if "qpwgraph" not in running:
             try:
@@ -1677,7 +1705,9 @@ class Supervisor:
         await self._amp_links(held, leave=name)
         await self._record_channel_amp(held, recorded, name)
         if await self._channel_amp_unwired(held, name, client) is not None:
-            await asyncio.to_thread(stop_child, held.children[name].proc, self.world.shutdown_steps)
+            proc = held.children[name].proc
+            if proc.poll() is None:  # one that exited of itself is not signalled again
+                await asyncio.to_thread(stop_child, proc, self.world.shutdown_steps)
             self._sweep(held)
             return None
         self._healed(held, name)
@@ -2029,34 +2059,36 @@ class Supervisor:
                 task.cancel()
             self.held = None
 
+    @staticmethod
+    def _reap(held: Held) -> None:
+        """Wait for every child of the agent's own in `held`'s group that has
+        exited, for a stop of the group (`down`, `_tear_down`): a zombie still
+        counts as a member of its group. The children it knows are polled
+        first, so each one's exit status is its Popen's. Then any other: one a
+        start abandoned mid-step had just started (qpwgraph, before
+        `keep_qpwgraph` kept it or after it started it again), or one
+        orphaned in the group, which is the agent's to wait for when the
+        agent is a reaper (pid 1 in a container, or a subreaper): a Carla
+        that crashed leaves its own children so. Run in the stop's thread."""
+        for proc in [held.holder, *(child.proc for child in list(held.children.values()))]:
+            proc.poll()
+        while True:
+            try:
+                pid, _ = os.waitpid(-held.pgid, os.WNOHANG)
+            except ChildProcessError:
+                return
+            if pid == 0:
+                return
+
     async def _tear_down(self, held: Held) -> str:
         """Stop a start that failed: everything it started, at once. What to
         say about it: nothing when the group is gone; otherwise which pids are
         left, which is also kept in /health with the group still held."""
         held.stopping = True
         self.doing = f"stopping what the start had started (process group {held.pgid})"
-
-        def reap() -> None:
-            # A zombie still counts as a member of its group. The watch reaps
-            # the children it knows; a start abandoned mid-step may have just
-            # started one it does not (qpwgraph, before `keep_qpwgraph` kept
-            # it or after it started it again), so any child
-            # of ours in the group is reaped too.
-            # Its exit status is lost to its Popen, which is a teardown's
-            # to lose: these exits are the stop's.
-            for proc in [held.holder, *(child.proc for child in list(held.children.values()))]:
-                proc.poll()
-            while True:
-                try:
-                    pid, _ = os.waitpid(-held.pgid, os.WNOHANG)
-                except ChildProcessError:
-                    return
-                if pid == 0:
-                    return
-
         try:
             gone = await asyncio.to_thread(
-                self.world.stop_group, held.pgid, self.world.shutdown_steps, poll=reap)
+                self.world.stop_group, held.pgid, self.world.shutdown_steps, poll=lambda: self._reap(held))
         except PermissionError:
             gone = False
         await self._settle(held)

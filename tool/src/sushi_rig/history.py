@@ -94,6 +94,9 @@ PAGE: contextvars.ContextVar[str | None] = contextvars.ContextVar("sushi_rig_und
 # drag sends many of (a plugin dragged to a new place is a run of moves).
 # The rest (a save, a switch, a take, an undo, a skip's marker) are not
 # entries here.
+# `channel_amp` is a knob of a channel's own amp (#128 part 4): without it
+# here, a change to one was in the live log but no step, so the page's Undo
+# could not see it, and the step before it was given up on as too old.
 LIVE_OPS = ("parameter", "parameters", "bypass", "move", "add", "remove", "amp", "amp_model",
             "level", "pan", "mute", "channel_amp", "channel_amp_model")
 DRAGGED = ("parameter", "parameters", "amp", "move", "level", "pan", "channel_amp")
@@ -153,7 +156,7 @@ def _target(entry: dict[str, Any]) -> tuple | None:
         return (op, args.get("processor"), tuple(sorted(args.get("parameters") or {})))
     if op == "amp":
         return (op, args.get("name"))
-    if op == "channel_amp":
+    if op == "channel_amp":  # the same knob of another channel's amp is another control
         return (op, args.get("channel"), args.get("name"))
     if op in ("level", "pan"):
         return (op, args.get("channel"))

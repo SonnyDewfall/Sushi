@@ -9447,9 +9447,12 @@ class Agent:
                 state = await asyncio.to_thread(self.switching.read_state) or {}
                 config = (await asyncio.to_thread(self._read_running_config, state)
                           if state.get("amp_requested") is not False else None)
-                if (config or {}).get(amp_module.AMPS_KEY):
+                if (config or {}).get(amp_module.AMPS_KEY) and not (config or {}).get(amp_module.CONFIG_KEY):
                     # Its channels' own amps (#128 part 4): `channel_amps`
-                    # says what was saved of each.
+                    # says what was saved of each. Said from the rig as
+                    # compiled, not from the Carla that is not running: a
+                    # rig with a shared amp whose Carla did not start has
+                    # one (#128 part 4's review, L4).
                     return None, None, {"saved": False, "why": "the rig has no shared amp: its channels have "
                                                                "amps of their own (channel_amps)"}
                 return None, None, {"saved": False, "why": f"{exc}, so the file's amp was left as it was"}
@@ -15869,6 +15872,8 @@ def describe_change(entry: dict[str, Any]) -> str:
         return f"amp {args.get('name')}"
     if op == "amp_model":
         return "the amp's model"
+    if op == "channel_amp":  # a channel's own amp (#128)
+        return f"channel {args.get('channel')}'s amp {args.get('name')}"
     if op == "undo":
         return "an undo"
     return str(op)

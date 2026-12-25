@@ -506,3 +506,136 @@ def agent_module_warned_run(described):
     from sushi_rig.agent import _warned_run
 
     return _warned_run(described)
+
+
+class HeldSupervisor(FakeSupervisor):
+    """A channel amp's restart that waits on `release`, with `entered` set
+    once it is under way."""
+
+    def __init__(self, result=None):
+        super().__init__(result)
+        self.entered, self.release = asyncio.Event(), asyncio.Event()
+
+    async def restart_channel_amp(self, channel, values):
+        self.calls.append((channel, values))
+        self.entered.set()
+        await self.release.wait()
+        return self.result
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("POST", "/channels/in2-amp/amp/restart", None),
+    ("POST", "/channels/in1-amp/amp/parameter", {"name": "Output Lvl", "value": 0.0}),
+    ("POST", "/channels/in2-amp/amp/parameter", {"name": "Output Lvl", "value": 0.0}),
+    ("POST", "/rig/switch", {"config_name": "other"}),
+])
+def test_while_a_channel_amp_restarts_another_restart_a_knob_or_a_switch_is_busy(tmp_path, method, path, body):
+    """#128 part 4's review, L2: the restart holds the agent's lifecycle
+    (`busy` `amp_restart`), so nothing else reaches a Carla, or the rig,
+    until it is done; refused, not queued behind it."""
+    for name in ("in1-amp",):
+        (tmp_path / "amp" / "models").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "amp" / "models" / f"{name}.nam").write_text("{}")
+    world = World()
+    supervisor = HeldSupervisor()
+    agent = Agent(root=tmp_path, describe=world.described, switching=world.switching(),
+                  carla=FakeCarla().carla(), channel_carla=world.channel_carla, run=_runner, supervisor=supervisor)
+
+    async def go():
+        async with TestClient(TestServer(agent.app())) as client:
+            restart = asyncio.ensure_future(client.post("/channels/in1-amp/amp/restart"))
+            await asyncio.wait_for(supervisor.entered.wait(), 10)
+            try:
+                # A deadline: a request that queued behind the restart, not
+                # refused, would wait on its lock for ever.
+                response = await asyncio.wait_for(
+                    client.request(method, path, **({"json": body} if body is not None else {})), 5)
+                during = (response.status, await response.json())
+            except asyncio.TimeoutError:
+                during = (None, {"code": "queued behind the restart, not refused"})
+            supervisor.release.set()
+            done = await restart
+            return during, (done.status, await done.json())
+
+    (status, said), (done, _) = asyncio.run(go())
+    assert (status, said.get("code")) == (409, "busy"), said
+    assert done == 200
+    assert supervisor.calls == [("in1-amp", {"Input Lvl": -2.0, "Output Lvl": 6.0})], "nothing else was restarted"
+    assert world.carlas == {}, "no knob reached a Carla"
+    assert call(agent, "GET", "/live/log")[1]["log"] == []
+
+
+def test_a_channel_amp_send_that_fails_is_502_nothing_recorded_and_the_next_send_asks_again(tmp_path):
+    """L2: a send that raises OSError is said as Carla not answering, the
+    value not taken as sent, and the probe forgotten, so the next write asks
+    the port whether it answers before it sends."""
+    agent, world = channel_agent(tmp_path)
+    carla = world.carlas[22760] = FakeCarla()
+    assert call(agent, "POST", "/channels/in1-amp/amp/parameter", json={"name": "Output Lvl", "value": 1.0})[0] == 200
+    asked, forgotten = carla.asked, carla.forgotten
+    carla.fail = ConnectionRefusedError(111, "Connection refused")
+    status, body = call(agent, "POST", "/channels/in1-amp/amp/parameter", json={"name": "Output Lvl", "value": 2.0})
+    assert (status, body["code"]) == (502, "carla_not_answering"), body
+    assert "sending Output Lvl to channel in1-amp's Carla failed: ConnectionRefusedError" in body["reason"]
+    assert carla.forgotten == forgotten + 1, "the connection is let go"
+    _, view = call(agent, "GET", "/channels/in1-amp/amp")
+    assert (by_name(view)["Output Lvl"]["value"], by_name(view)["Output Lvl"]["source"]) == (1.0, "sent")
+    assert [e["args"]["value"] for e in call(agent, "GET", "/live/log")[1]["log"]] == [1.0]
+    carla.fail = None
+    assert call(agent, "POST", "/channels/in1-amp/amp/parameter", json={"name": "Output Lvl", "value": 3.0})[0] == 200
+    assert carla.asked == asked + 1, "asked again whether it answers"
+
+
+# --- the page's one Undo (#128 part 4's review, M1) -----------------------------
+
+def test_a_channel_amps_knob_is_a_step_of_the_history_and_a_drag_of_one_knob_is_one():
+    from sushi_rig.history import History
+
+    clock = [0.0]
+    history = History(clock=lambda: clock[0])
+    pushed = [("in1-amp", "Output Lvl", 1.0), ("in1-amp", "Output Lvl", 2.0),
+              ("in2-amp", "Output Lvl", 2.0), ("in2-amp", "Input Lvl", 2.0)]
+    for index, (channel, name, value) in enumerate(pushed):
+        history.push_live(index, {"op": "channel_amp", "args": {"channel": channel, "name": name, "value": value}})
+    assert [(e["label"], e["indices"]) for e in history.entries] == [
+        ("in1-amp amp Output Lvl", [0, 1]), ("in2-amp amp Output Lvl", [2]), ("in2-amp amp Input Lvl", [3])]
+
+
+def test_get_undo_offers_a_channel_amps_knob_and_post_undo_puts_it_back(tmp_path):
+    agent, world = channel_agent(tmp_path)
+    out = calls(agent, ("POST", "/channels/in1-amp/amp/parameter", {"json": {"name": "Output Lvl", "value": 3.0}}),
+                ("GET", "/undo", {}), ("POST", "/undo", {}), ("GET", "/undo", {}))
+    assert [s for s, _ in out] == [200] * 4, out
+    assert out[1][1]["next"]["label"] == "in1-amp amp Output Lvl", out[1][1]
+    assert out[2][1]["said"] == "Undone: in1-amp amp Output Lvl", out[2][1]
+    assert [p for _, p in world.carlas[22760].sent] == [[1, 3.0], [1, 6.0]]
+    assert out[3][1]["next"] is None, "nothing is left to undo"
+
+
+SHARED_TOO = {**CONFIG, "_amp": {"plugin": "nam", "model": "amp/models/x.nam", "parameters": {"Output Lvl": 0.0}}}
+
+
+def test_a_live_step_before_a_channel_amps_knob_is_not_given_up_on_as_too_old(tmp_path):
+    """The review's case: a change of the shared amp, then a channel amp's
+    knob. With the knob no step, the page's Undo offered the shared amp's
+    change, found the live log's newest was not it, and said too old."""
+    world = World(config=SHARED_TOO, children={"sushi": 11, "amp": 14, "amp-in1-amp": 12, "amp-in2-amp": 13})
+    shared = FakeCarla()
+    agent = Agent(root=tmp_path, describe=world.described, switching=world.switching(),
+                  carla=shared.carla(), channel_carla=world.channel_carla, run=_runner)
+    out = calls(agent, ("POST", "/amp/parameter", {"json": {"name": "Output Lvl", "value": -4.0}}),
+                ("POST", "/channels/in1-amp/amp/parameter", {"json": {"name": "Output Lvl", "value": 3.0}}),
+                ("POST", "/undo", {}), ("GET", "/undo", {}), ("POST", "/undo", {}))
+    assert [s for s, _ in out] == [200] * 5, out
+    assert out[2][1]["said"] == "Undone: in1-amp amp Output Lvl"
+    assert out[3][1]["next"]["label"] == "amp Output Lvl", "the shared amp's change is still offered"
+    assert out[4][1]["said"] == "Undone: amp Output Lvl", out[4][1]
+    assert [p for _, p in world.carlas[22760].sent] == [[1, 3.0], [1, 6.0]]
+    assert [p for _, p in shared.sent] == [[1, -4.0], [1, 0.0]]
+
+
+def test_a_refusal_for_unsaved_changes_names_a_channel_amps_knob_in_words():
+    from sushi_rig.agent import describe_change
+
+    said = describe_change({"op": "channel_amp", "args": {"channel": "in1-amp", "name": "Output Lvl", "value": 1.0}})
+    assert said == "channel in1-amp's amp Output Lvl"

@@ -875,3 +875,26 @@ def test_each_channel_amp_saved_is_what_the_agent_last_sent_its_carla(root):
     assert saved["channel_amps"]["board"]["parameters"] == {"Input Lvl": -2.0, "Output Lvl": 3.5}
     assert saved["amp"]["saved"] is False and "amps of their own" in saved["amp"]["why"]
     assert saved["entry"]["args"]["channel_amps"] == ["board"]
+
+
+def test_a_rig_with_a_shared_amp_whose_carla_did_not_start_is_not_said_to_have_none(root):
+    """#128 part 4's review, L4: a rig with a shared amp and a channel amp of
+    its own, the shared amp's Carla not running. Its amp is not saved, and
+    why is that Carla, not "the rig has no shared amp"."""
+    own = {"plugin": "nam", "model": "amp/models/First.nam", "parameters": {"Output Lvl": 6.0}}
+    config = {"tracks": [{"name": "board"}, {"name": "vocal"}],
+              "_amp": {"plugin": "nam", "model": "amp/models/Shared.nam", "parameters": {}},
+              "_amps": [{"channel": "vocal", **own, "engine": "Carla-vocal", "client": "NAM-vocal",
+                         "osc_port": 22760}]}
+    world = World(root, amp=False)
+    world.state["amp_requested"] = True
+    world.state["children"] = {"sushi": 11, "amp-vocal": 13}
+    world.switching = lambda: Switching(read_state=world.read_state, read_config=lambda path: copy.deepcopy(config),
+                                        write_state=world.write_state, compile=world.compile,
+                                        write_config=world.write_config)
+    agent, _, _ = save_agent(root, world)
+    status, saved = calls(agent, ("POST", "/rig/save", {}))[0]
+    assert status == 200, saved
+    assert saved["amp"]["saved"] is False, saved["amp"]
+    assert "no shared amp" not in saved["amp"]["why"], saved["amp"]["why"]
+    assert "the file's amp was left as it was" in saved["amp"]["why"]
