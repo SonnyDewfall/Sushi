@@ -143,8 +143,9 @@ def fingerprint(
     The delay is the earliest path through the chain (`estimate_latency`),
     not the strongest. Until 2026-11-24 it was the strongest, and two
     references held it to the delay pedal's echo or the octave pair's (the
-    gx_detune_ units), where the dry signal was the weaker by 2 and 7 dB:
-    either would have failed on delay alone had the two traded places (#143).
+    gx_detune_ units, which the compiler refuses since #423), where the dry
+    signal was the weaker by 2 and 7 dB: either would have failed on delay
+    alone had the two traded places (#143).
     """
     np = require_numpy()
     arr = np.asarray(rendered)
@@ -565,7 +566,7 @@ NOT_RENDERED = {
 
 # What starts each line of `nulltest`'s summary that reports a warning, and
 # only those lines: the container job counts them and makes its annotation of
-# them (.github/workflows/rig-container.yml), as it does `render.RETRIED_PREFIX`.
+# them (.github/workflows/rig-container.yml).
 STALE_PREFIX = "STALE-REFERENCE:"
 ORPHAN_PREFIX = "ORPHANED-REFERENCE:"
 
