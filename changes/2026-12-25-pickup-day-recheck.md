@@ -29,12 +29,16 @@ session:
   - probe and lv2ls run with the rig's LV2_PATH, and Part 6 points at
     supervisor.py for it;
   - latency.py allows for the dry stems' unmeasured 5 ms;
-  - latency is measured only on a rig that was started, not one a channel
-    was added to live (#428);
-  - pickup-day rigs have no recording groups (#416);
+  - once #428 lands, latency is measured only on a rig that was started,
+    not one a channel was added to live;
+  - once #416 lands, pickup-day rigs have no recording groups;
   - a rig's `midi:` map leaves C and D, which have jobs;
   - an optional `label:` on the pickup;
-  - each rig is checked with `POST /layout/check` before it is shown.
+  - each rig is checked with `POST /layout/check` before it is shown, with
+    the agent started first, once, before any rig is up.
+
+Step 1 also checks for midi-rig.md's "Which synth: the #289 findings", the
+second prerequisite.
 
 `docs/guide/recording.md` now says that nothing records in live mode, and
 how to turn it off until the desk has its switch. The prompt's
