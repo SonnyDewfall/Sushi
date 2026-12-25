@@ -124,6 +124,19 @@ def _no_supervisor_asks_this_machines_pipewire(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_switch_asks_this_machines_pipewire(monkeypatch):
+    """A switch decided as a restart checks the next rig against the live
+    graph first (`Switching.check_restart`, `rig.check_rig`, #426's review).
+    No test's switch reads this machine's PipeWire, where what is plugged
+    in would decide the test: the check passes. A test of it puts
+    `agent._restart_switch_check` back and gives `patchbay.read_pw_dump` a
+    graph of its own (test_agent_switch_wiring.py)."""
+    from sushi_rig import agent
+
+    monkeypatch.setattr(agent, "_restart_switch_check", lambda name, root, machine: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_agent_asks_logind_what_the_lid_does(monkeypatch):
     """/health carries doctor's `lid` check, looked at on a thread of the
     agent's own (`Agent.lid_status`, B6): up to four `busctl` calls to the
@@ -150,6 +163,34 @@ def _no_test_asks_the_power_profiles_daemon(monkeypatch):
 
     held = power.Look(power.PERFORMANCE, (power.Hold(power.HOLD_APP, power.PERFORMANCE, power.HOLD_REASON),))
     monkeypatch.setattr(power, "look", lambda: held)
+
+
+@pytest.fixture(autouse=True)
+def _no_test_agent_looks_at_the_id14(monkeypatch):
+    """/health looks at the iD14's volume fix (`Agent.id14_check`,
+    `doctor.id14_now`): the machine file, `pw-dump` and `amixer`. No test's
+    agent does: what they said would depend on the machine, and the machine
+    file is Sonny's. The stand-in says no iD14 is attached, which warns of
+    nothing; a test of it gives its agent its own `id14_check`."""
+    from sushi_rig import doctor
+    from sushi_rig.agent import Agent
+
+    said = doctor.Check("id14-volume", doctor.UNCHECKED, "a test's agent does not look at the iD14")
+    monkeypatch.setattr(Agent, "id14_check", staticmethod(lambda: said))
+
+
+@pytest.fixture(autouse=True)
+def _no_test_reads_the_machines_id14(monkeypatch):
+    """Doctor's iD14 check reads the card's control with `amixer` and looks
+    for the WirePlumber rule in the user's and the system's folders
+    (`doctor._id14_amixer`, `doctor._id14_rule_file`). No test does: on the
+    laptop that is Sonny's card and his ~/.config. The stand-ins say amixer
+    was not run and no rule was found; a test of either gives its own, or
+    the real one back (test_doctor_id14.py keeps them)."""
+    from sushi_rig import doctor
+
+    monkeypatch.setattr(doctor, "_id14_amixer", lambda card: (None, "amixer is not run under the tests"))
+    monkeypatch.setattr(doctor, "_id14_rule_file", lambda: None)
 
 
 @pytest.fixture(scope="session")

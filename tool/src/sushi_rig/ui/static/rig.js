@@ -838,6 +838,18 @@ export function switchesSeen(seen, log, agent = null) {
 // recorder's dry tap both key off the channel that takes it.
 export const GUITAR_ROLE = "guitar-in";
 
+// Where the shared amp sits, from GET /amp's answer (#128's review, M3):
+// `role`, the rig amp's `input:` (the guitar's when it names none), and
+// `dry`, the channels on it with `amp: none`, which it is not in front of.
+// The guitar's and none while the answer does not say.
+export function ampPlace(answer) {
+  const b = (answer && answer.body) || {};
+  return {
+    role: typeof b.role === "string" && b.role ? b.role : GUITAR_ROLE,
+    dry: Array.isArray(b.dry) ? b.dry.filter((n) => typeof n === "string") : [],
+  };
+}
+
 // The tabs: one per channel in the rig's order, then the master's, labelled
 // Master. A rig of one channel has two, so the layout is the same on every
 // rig of channels; a v1 run has its tracks and no Master, having no master.
@@ -896,21 +908,24 @@ export function tabKey(tabs, current, key) {
 // channel. Null while an answer it needs is still to come: app.js then
 // waits, a bounded while, rather than draw the card in one tab and then
 // move it to another.
-export function ampTab(tabs, rolesAnswer, channelsAnswer, filed) {
+export function ampTab(tabs, rolesAnswer, channelsAnswer, filed, place = ampPlace(null)) {
   const channels = tabs.filter((t) => !t.master);
   if (!tabs.length) return null;
   const first = (channels[0] || tabs[0]).id;
   if (!filed) return first;
   if (!rolesAnswer) return null;
+  // The amp's own role, and not a channel on it with `amp: none` (`ampPlace`).
+  const behind = (name) => !place.dry.includes(name);
   const said = rolesAnswer.ok && rolesAnswer.body.running && !rolesAnswer.body.wiring_note;
-  const role = said ? (rolesAnswer.body.roles || []).find((r) => r && r.name === GUITAR_ROLE) : null;
+  const role = said ? (rolesAnswer.body.roles || []).find((r) => r && r.name === place.role) : null;
   if (role) {
-    const fed = channels.find((t) => (role.used_by || []).includes(t.id));
+    const fed = channels.find((t) => (role.used_by || []).includes(t.id) && behind(t.id));
     return fed ? fed.id : first;
   }
   if (!channelsAnswer) return null;
   const inFile = channelsAnswer.ok ? channelsAnswer.body.channels || [] : [];
-  const fed = inFile.find((c) => c.input === GUITAR_ROLE && channels.some((t) => t.id === c.name));
+  const fed = inFile.find((c) => c.input === place.role && c.amp !== "none" && behind(c.name)
+    && channels.some((t) => t.id === c.name));
   return fed ? fed.name : first;
 }
 
@@ -1773,6 +1788,9 @@ const UNLINKED = /link\(s\) in .* were not made/;
 // hold runs (/health's `agent.power.warning`, Sonny's crackle of 22 Dec): a
 // profile changed by hand, or a power-saver hold that outranks the rig's.
 const POWER = /^the laptop is in \S+, not performance/;
+// Doctor's `id14-volume` fault (#136, `doctor.ID14_HEARD`): the iD14's volume
+// fix is missing, so its right side plays quiet.
+const ID14 = /^the iD14's right side will be quiet or silent/;
 
 // The warnings that are a box for the whole run (#246's review, #245's
 // scrolling): the amp's, and links not made, which are a channel or the amp
@@ -1782,7 +1800,7 @@ const POWER = /^the laptop is in \S+, not performance/;
 // `agent.warnings`.
 export function boxedWarnings(lines) {
   return (Array.isArray(lines) ? lines : []).filter((l) => typeof l === "string"
-    && (NO_AMP.test(l) || UNWIRED.test(l) || UNLINKED.test(l) || POWER.test(l)));
+    && (NO_AMP.test(l) || UNWIRED.test(l) || UNLINKED.test(l) || POWER.test(l) || ID14.test(l)));
 }
 
 export function warningsTag(lines) {
@@ -1792,7 +1810,8 @@ export function warningsTag(lines) {
   const noAmp = list.some((l) => NO_AMP.test(l));
   const unwired = list.some((l) => UNWIRED.test(l));
   const text = noAmp ? "No amp" : unwired ? "Amp not wired" : list.every((l) => UNLINKED.test(l)) ? "Links not made"
-    : list.every((l) => POWER.test(l)) ? "Not in Performance" : list.length === 1 ? "1 warning" : `${list.length} warnings`;
+    : list.every((l) => POWER.test(l)) ? "Not in Performance" : list.every((l) => ID14.test(l)) ? "Right side quiet"
+    : list.length === 1 ? "1 warning" : `${list.length} warnings`;
   return { text, title: said };
 }
 
@@ -3123,7 +3142,9 @@ export function brokenView(health, live, dismissed = null) {
     // a power-saver hold outranks the rig's, and `powerprofilesctl set
     // performance` fixes a hold dropped by hand without a gap. The sound
     // goes last; the problem box says it (`agentProblems`).
-    const warned = warningsTag(boxedWarnings(agent.warnings).filter((l) => !POWER.test(l)));
+    // Nor the iD14's volume fix (#136): it is the laptop's, and a restart
+    // leaves it as it was.
+    const warned = warningsTag(boxedWarnings(agent.warnings).filter((l) => !POWER.test(l) && !ID14.test(l)));
     const tagKey = (tag) => problemKey({ title: tag.text, reason: tag.title, at: null });
     if (unwired) faults.push({ rank: 2, word: unwired.text, detail: unwired.title, key: tagKey(unwired), from: "agent" });
     if (warned && !(unwired && warned.text === unwired.text)) {
@@ -5581,6 +5602,8 @@ function deskRead(health, live = null, record = null) {
     else if (UNLINKED.test(line)) fault("links", "not made", line);
     // The sound's: the engine runs slow, and crackles.
     else if (POWER.test(line)) fault("engine", "not in Performance", line);
+    // The interface's: its right side plays quiet until the fix is back.
+    else if (ID14.test(line)) fault("engine", "right side quiet", line);
   }
   const midi = agent.midi || {};
   if (midi.state === "failed") fault("pedals", "failed", midi.problem || "the MIDI listener failed");
@@ -6514,9 +6537,11 @@ export function deskAmpPanel(card, opts = {}) {
 // (`filed`, its channels): the first fed from the guitar's input, else the
 // first. Where a rig with no amp is offered one (`deskAmpOffer`), it is
 // offered in that channel's panel. Null with no file read.
-export function deskAmpChannel(filed) {
+export function deskAmpChannel(filed, place = ampPlace(null)) {
   const all = Array.isArray(filed) ? filed : [];
-  const c = all.find((x) => x && x.input === GUITAR_ROLE) || all[0] || null;
+  // On the amp's role (`ampPlace`), and not `amp: none` there (#128's review, M3).
+  const c = all.find((x) => x && x.input === place.role && x.amp !== "none" && !place.dry.includes(x.name))
+    || all[0] || null;
   return c ? c.name : null;
 }
 

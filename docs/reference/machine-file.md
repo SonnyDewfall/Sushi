@@ -42,10 +42,39 @@ Ports are written as qpwgraph shows them, `<client>:<port>`; the device's ALSA
 `machines/example.yaml` is a pattern to copy for a new machine (its port names
 were written without the rig and want checking against a live graph), and
 `machines/loopback-test.yaml` is for the loopback test in
-`tool/spikes/live_rig/`. The web UI reads the roles for its input pickers and
-**never writes this file**: a role a rig needs and the file lacks is said with
-the lines to add ([the agent](agent.md#new-rigs-and-channel-edits)). A
+`tool/spikes/live_rig/`. The web UI reads the roles for its input pickers; a
+role a rig needs and the file lacks is said with the lines to add
+([the agent](agent.md#new-rigs-and-channel-edits)). One route writes this
+file, `POST /machine`, the set-up screen's Save (#408), and only when the
+user presses it: it keeps the file's comments and every key it does not
+edit, and refuses a file changed since it was read or a role a rig still
+uses ([the agent](agent.md#setting-up-inputs-and-devices-408)). A
 controller is described under `controllers:`; see [MIDI](midi.md).
+
+## Labels and kinds (#408)
+
+A role written in the long form may also say what the screens show for it
+and what it is; a controller, the pickup's instrument entry included, may
+carry a label:
+
+```yaml
+roles:
+  guitar-in:
+    ports: ["Audient iD14:capture_AUX0"]
+    mono_to_stereo: true
+    label: iD14 input 1     # shown wherever the role is picked; absent, the key is shown
+    kind: instrument        # instrument or mic (a role read from), output (one written to)
+controllers:
+  fbv:
+    label: FBV
+    # ...as before
+```
+
+Both are optional, and the compiler and the patchbay never read them.
+`machine check` refuses a label that is blank, more than one line or over
+40 characters, and a kind other than the three. Without a kind, a role is
+an instrument or an output by its ports' direction in the live graph, or
+else by its name (`-in`, `-out`).
 
 ## Controllers
 

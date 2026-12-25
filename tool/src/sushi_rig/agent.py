@@ -74,6 +74,13 @@ its listener are retired (#139, #218); the page is the control surface.
                         `?download=1` to save it
     POST /takes/open    {} -- open the takes folder in this machine's file manager; loopback peers only (#189)
     GET  /machine/roles the machine file's roles: ports, widths each can feed, which tracks use each
+    GET  /devices       this machine's devices and ports from one pw-dump, which roles and controllers name
+                        each, and a warning for each that is not plugged in (#408)
+    GET  /machine       the machine file as data, and the hash a save sends back (#408)
+    POST /layout/check  {"machine"?: {"roles"?, "controllers"?}, "rig"?} -- whether the edit and the rig fit
+                        Sushi's 8 inputs, 8 outputs and 32 tracks, in the compiler's words; writes nothing
+    POST /machine       {"roles"?, "controllers"?, "hash"} -- the machine file edited, on the user's Save
+                        only: comments kept, refused if it changed since read or a rig uses a role it takes away
     POST /visualiser/tap  {"page"} -- start, or renew this page's lease on, the visualiser's tap on the
                         rig's output (#195); 200 once linked and realtime, else 409 and the page falls back.
                         Loopback peers only
@@ -604,6 +611,7 @@ from . import live as live_module
 from . import midi_listener
 from . import top as top_module  # GET /rig/load (#111)
 from . import amp_live  # the amp: GET /amp, POST /amp/parameter and /amp/model
+from . import amp as amp_module  # where the shared amp sits (#128)
 from . import stereo  # the compiler's copy to stereo after a mono plugin
 from . import ramp  # the master's dip around a live structural edit (#137)
 from . import history as history_module  # One Undo (#209): the history POST /undo steps back through
@@ -2674,6 +2682,7 @@ class Agent:
         self._save_routes(app)  # saving the running rig (S4): see its block
         self._record_routes(app)  # recording from the web UI (S7): see its block
         self._rigfile_routes(app)  # the New rig screen's rig files: see its block
+        self._setup_routes(app)  # setting up inputs, amps and recording (#408): see its block
         self._revert_routes(app)  # revert to a previous save: see its block
         self._bin_routes(app)  # deleting a rig file into the bin, and Undo (#129): see its block
         self._setlist_routes(app)  # setlists, and the songs C steps through (#224): see its block
@@ -2733,7 +2742,8 @@ class Agent:
                 # And the power profile, when a rig is up, its power hold
                 # runs, and the profile is not performance (`power_status`).
                 "warnings": self._run_warnings(rig, wiring := await self._amp_wiring(rig, wait=False))
-                + ([power["warning"]] if (power := self.power_status(rig)).get("warning") else []),
+                + ([power["warning"]] if (power := self.power_status(rig)).get("warning") else [])
+                + ([id14["warning"]] if (id14 := self.id14_status()).get("warning") else []),
                 # The last look, without waiting on a new one (`wait`).
                 "amp_wiring": wiring,
                 # The rig this agent holds, and its children that exited with
@@ -2749,6 +2759,14 @@ class Agent:
                 # Doctor's `power-profile` check, and what to say of it while
                 # a rig is up (Sonny's crackle of 22 Dec): the last look.
                 "power": power,
+                # Doctor's `id14-volume` check (#136): whether the iD14's
+                # volume fix is in place, the last look. A fault is a line in
+                # `warnings` too, with the commands that fix it.
+                "id14": id14,
+                # Whether the elkpy installed is the one the tool's seam into
+                # it was read against (`live.elkpy_fit`, #403's review): None
+                # before this process's first connection, empty when it is.
+                "elkpy": live_module.elkpy_fit(),
                 # The takes folder, for the rack's line naming it (#189), and
                 # whether this request came from this machine, the one peer
                 # POST /takes/open serves: only then is Open folder offered.
@@ -2898,6 +2916,60 @@ class Agent:
             said = {"name": "power-profile", "state": UNCHECKED, "remedy": "", "warning": None,
                     "message": f"the power profile could not be read: {type(exc).__name__}: {exc}"}
         self._power_seen = (time.monotonic(), key, said)
+
+    # Doctor's `id14-volume` check for /health (#136), looked at as the power
+    # profile is: the last look, never waited on, a new one on its own thread
+    # on the first /health ID14_REFRESH seconds after the last. A look is a
+    # `pw-dump` and an `amixer`, each allowed 5 s by doctor; a replug, or a
+    # system update, is what changes it, so a minute is soon enough.
+    # `id14_check` is what looks (`doctor.id14_now` on this machine's file
+    # when None); the tests' stand-in for the interface.
+    ID14_REFRESH = 60.0
+    _id14_seen: tuple[float, dict] | None = None
+    _id14_looking: threading.Thread | None = None
+    id14_check: Callable[[], Any] | None = None
+
+    def id14_status(self) -> dict:
+        """`{name, state, message, remedy, warning}`: doctor's `id14-volume`
+        check as last looked at, and its /health line (`doctor.id14_warning`,
+        None unless it is a fault). Never blocks and never raises."""
+        from .doctor import UNCHECKED
+
+        seen = self._id14_seen
+        stale = seen is None or time.monotonic() - seen[0] >= self.ID14_REFRESH
+        looking = self._id14_looking
+        if stale and (looking is None or not looking.is_alive()):
+            self._id14_looking = threading.Thread(target=self._id14_look, name="sushi-rig id14 look", daemon=True)
+            self._id14_looking.start()
+        if seen is None:
+            return {"name": "id14-volume", "state": UNCHECKED, "message": "looking at the iD14's volume fix",
+                    "remedy": "", "warning": None}
+        return seen[1]
+
+    def _id14_now(self) -> Any:
+        """`doctor.id14_now` for this machine's file, as doctor finds it."""
+        from .doctor import id14_now
+        from .machine import MachineError, MachineSpec, machine_path
+        from .paths import checkout_root
+
+        root = self.root or checkout_root()
+        try:
+            spec = MachineSpec.load(machine_path(root))
+        except MachineError:
+            spec = None  # doctor's `machine-file` says why; this has nothing to look at
+        return id14_now(spec, None, root=root)
+
+    def _id14_look(self) -> None:
+        """One look at the iD14's volume fix, on its own thread (`id14_status`)."""
+        from .doctor import UNCHECKED, id14_warning
+
+        try:
+            check = (self.id14_check or self._id14_now)()
+            said = {**check.as_dict(), "warning": id14_warning(check)}
+        except Exception as exc:  # noqa: BLE001 -- the rest of /health is still worth answering
+            said = {"name": "id14-volume", "state": UNCHECKED, "remedy": "", "warning": None,
+                    "message": f"the iD14's volume fix could not be looked at: {type(exc).__name__}: {exc}"}
+        self._id14_seen = (time.monotonic(), said)
 
     async def rig(self, request):
         return web.json_response(await self._rig_answer())
@@ -3070,6 +3142,10 @@ class Agent:
                     # already running, a restart that failed before taking
                     # the rig down) leaves the run, and them, as they were.
                     self.history.drop_live()
+                    # So too a link taken down by hand: the next run makes it
+                    # again (#233), and a command that did nothing leaves it
+                    # down (#424's re-review). The stop has retired the ports.
+                    midi_listener.clear_by_hand()
                 await self._midi_sync()
         return outcome, args, take
 
@@ -6027,6 +6103,8 @@ class Agent:
         let go of the ports; a thread stuck in ALSA past that is said and left,
         as a daemon, rather than holding up a `down`."""
         self._midi_generation += 1
+        # A listener's thread left reading past its stop records no hold (#424's review).
+        midi_listener.retire_ports()
         self._midi_switches = {}
         self._midi_pedal = {}
         self._midi_silenced = set()
@@ -7216,7 +7294,9 @@ class Agent:
         done is undone as far as Sushi lets it, the call that was in flight
         when it failed (a connect Sushi may have made before it timed out or
         refused to say) is taken back too, best effort, and the list is read
-        once more. `unknown` is None when Sushi then holds what `was` says,
+        once more. A disconnect in flight is taken back, connected again,
+        only where Sushi's list says it took the mapping off: Sushi 1.3.0
+        connects a second of one it has (#233). `unknown` is None when Sushi then holds what `was` says,
         else why its mappings are not known, for the caller to mark the
         running config with (`rigfile.MIDI_UNCONFIRMED`), so the next switch
         restarts rather than trust it. A call that timed out leaves them not
@@ -7260,8 +7340,28 @@ class Agent:
                                             + "; ".join(wrong) + ")")
                     except BaseException:
                         back = list(reversed(done))
-                        if flight is not None:
-                            back.insert(0, ("added" if flight[0] == "adding" else "removed", flight[1]))
+                        if flight is not None and flight[0] == "adding":
+                            back.insert(0, ("added", flight[1]))
+                        elif flight is not None:
+                            # A disconnect that failed may have taken nothing off, and
+                            # Sushi 1.3.0 connects a second of a mapping it already
+                            # has (#233): connected again only once its list says the
+                            # mapping is gone.
+                            try:
+                                listed = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
+                            except Exception as again:  # noqa: BLE001 -- not known, and said so
+                                unknown.append(f"whether {said(flight[1])} came off is not known "
+                                               f"(Sushi's list could not be read: {again})")
+                            else:
+                                unnamed = [h for h in listed or [] if cc_unnamed_alike(flight[1], h)]
+                                if unnamed:
+                                    # Sushi lists one on that CC it cannot name
+                                    # (`read_live_cc`): it may be this one (#424's review).
+                                    unknown.append(f"whether {said(flight[1])} came off is not known (Sushi "
+                                                   f"lists {unnamed[0].get('plugin_name')}'s "
+                                                   f"{unnamed[0].get('parameter_name')} on its CC)")
+                                elif not any(cc_held_as(flight[1], h) for h in listed or []):
+                                    back.insert(0, ("removed", flight[1]))
                         for what, mapping in back:
                             undo = self.live.connect_cc if what == "removed" else self.live.disconnect_cc
                             try:
@@ -7498,9 +7598,26 @@ class Agent:
             decided = rigfile.NeedsRestart(tuple(blockers) + (
                 decided.reasons if isinstance(decided, rigfile.NeedsRestart) else ()))
 
+        if isinstance(decided, rigfile.NeedsRestart):
+            # A restart takes the running rig down for an `up` of the next:
+            # asked first whether that `up` would refuse it, before anything
+            # is touched, against the graph as it is now (a device unplugged
+            # is `up`'s refusal too). Not for a live switch, which wires
+            # nothing: a hand edit of the machine file since the rig started
+            # does not hold up a pedal's Next (#426's review, M1).
+            try:
+                await asyncio.to_thread(world.check_restart, name, root, state.get("machine"))
+            except Exception as exc:  # noqa: BLE001 -- every failure to check is a refusal, said
+                why = str(exc) if isinstance(exc, RigError) else f"{type(exc).__name__}: {exc}"
+                reason = " ".join(f"not switched to {name}, which would not come up: {_unrepeated(why)}. "
+                                  f"Nothing was stopped: {previous or 'the rig'} plays on".split())
+                self._remember(["switch", name], reason, kind="lifecycle")
+                raise SwitchRefused(reason, "rig_problem") from exc
+
         # Decided on, so a take recording from the web UI is finished before
         # the rig under it changes, live or by restart (`_finish_take`).
         take = await self._finish_take(origin, "switch")
+        midi_listener.clear_by_hand()  # the switched-to rig links its pedal again (#233)
         await self._midi_stop("stopped while a rig switch runs")
         answer: dict[str, Any] = {"rig": name, "previous": previous}
         if dropped is not None:
@@ -7775,6 +7892,8 @@ class Agent:
         # GET /amp's model view for one (run, model): polled every second by
         # every page, it is read once per run and model, not per poll.
         self._amp_model_view: tuple[tuple, Any] | None = None
+        # `(run, amp_live.role_view)`: the running config's, read once a run.
+        self._amp_role_view: tuple[Any, dict[str, Any]] | None = None
         # The last look at the amp's links (#246, `_amp_wiring`): (the run
         # and Carla's pid, clock, `amp_live.wiring_said`'s answer).
         self._amp_wiring_seen: tuple[tuple, float, dict[str, Any]] | None = None
@@ -7914,6 +8033,12 @@ class Agent:
             model = await asyncio.to_thread(amp_live.model_view, amp.model, self._amp_root(), self._amp_shelf)
             self._amp_model_view = (key, model)
         view = amp_live.amp_view(amp, state, self._amp_model_view[1])
+        if self._amp_role_view is None or self._amp_role_view[0] != amp.run:
+            config = await asyncio.to_thread(self._read_running_config, state)
+            self._amp_role_view = (amp.run, amp_live.role_view(config))
+        # Where the amp sits (#128's review, M3): the page places its card
+        # and the desk its offer by this, not by guitar-in.
+        view.update(self._amp_role_view[1])
         view["carla"] = (described.get("children") or {}).get("amp")
         view["held"] = self._amp_held()
         view["wiring"] = await self._amp_wiring(described)
@@ -7940,7 +8065,10 @@ class Agent:
             config = await asyncio.to_thread(self._read_running_config, state)
             has = bool(((config or {}).get("_amp") or {}).get("model"))
         rig = switching_from(state, self.describe()) if has or add else None
-        return {"amp_on": has, "add_amp": add, "rig": rig}
+        # Where Amp on would put it (#128's review, M3): the role of the
+        # config's amp; Add amp's is the guitar's, as `with_amp` writes none.
+        return {"amp_on": has, "add_amp": add, "rig": rig,
+                **amp_live.role_view(config if has else None)}
 
     def _amp_addable(self, state: dict[str, Any], described: dict[str, Any]) -> bool:
         """Whether the running rig's file has no `amp:` and is one `POST
@@ -9491,6 +9619,253 @@ class Agent:
 
     # ======================================================================= #
     # (end of the rig files)
+    # ======================================================================= #
+
+    # ======================================================================= #
+    # Setting up inputs, amps and recording (#408): GET /devices, GET /machine,
+    # POST /layout/check, POST /machine
+    # ======================================================================= #
+    #
+    # The set-up screens' routes (docs/design/io-setup.md). The decisions are
+    # iosetup.py's; what a rig may be is the compiler's, asked through
+    # `rig.compile_rig_draft` as the rig files block asks it. The machine file
+    # is the run's (`_rigfile_run`): the running rig's, or this machine's.
+    #
+    # Only POST /machine writes, and only the machine file, under the
+    # lifecycle lock (`busy: "machine file edit"`) as a rig file edit takes
+    # it, with the hash of the file the screen read: a file changed since
+    # (by hand, or by another page) is refused, never overwritten. A running
+    # rig is not restarted: what it was wired with stays until it is next
+    # started, reloaded or switched (each of which compiles against the
+    # machine file as it then stands).
+    #
+    # An edit that takes a role away or rewires one (its ports,
+    # `mono_to_stereo`, `kind`) compiles and wires every rig of config/rigs/
+    # that names it against the edited file, and is refused naming any that
+    # would not come up (`iosetup.machine_edit`). With a graph to read, a
+    # kind its ports' direction contradicts is refused as well.
+
+    def _setup_routes(self, app) -> None:
+        app.router.add_get("/devices", self.devices_route)
+        app.router.add_get("/machine", self.machine_route)
+        app.router.add_post("/layout/check", self.layout_check_route)
+        app.router.add_post("/machine", self.machine_save_route)
+
+    @staticmethod
+    def _graph_directions() -> dict[str, str] | None:
+        """The graph's ports and which way each goes (alias -> "out" for one
+        that sends, "in" for one that takes), for `iosetup.kind_problems`,
+        or None when there is no graph to read (offline: the kind is not
+        checked, and a warning says so). A pw-dump: `iosetup.machine_edit`
+        calls it only for a role whose kind or ports change and that has a
+        kind written (`iosetup.kind_roles`)."""
+        from . import devices as devices_module
+        from . import patchbay
+
+        try:
+            found = devices_module.from_pw_dump(patchbay.read_pw_dump(), include_monitors=True)
+        except Exception:  # noqa: BLE001 -- no graph, or one that will not read: nothing to check against
+            return None
+        return {p.alias: p.direction for d in found for p in d.ports}
+
+    async def _machine_text(self) -> tuple[Path, str]:
+        """The run's machine file and its text, or 409 `machine`."""
+        machine_file = (await self._rigfile_run(look=False))["machine"]
+        try:
+            return machine_file, await asyncio.to_thread(machine_file.read_text)
+        except OSError as exc:
+            raise _conflict(f"the machine file {self._save_shown(machine_file)} could not be read: {exc}",
+                            "machine")
+
+    async def devices_route(self, request):
+        """`GET /devices`: this machine's devices and their physical ports
+        from one `pw-dump` (`iosetup.devices_answer`), the machine file's
+        roles and controllers with whether each is plugged in, and the
+        warnings. Without a graph (no PipeWire, pw-dump failing) the roles
+        and controllers are still given, `devices` None and `graph_error`
+        why. 409 `machine` for a machine file that will not read."""
+        from . import iosetup, patchbay
+        from .machine import MachineError, MachineSpec
+
+        machine_file, text = await self._machine_text()
+        try:
+            machine = MachineSpec.from_text(text, machine_file)
+        except MachineError as exc:
+            raise _conflict(" ".join(str(exc).split()), "machine")
+
+        def read() -> tuple[str | None, str | None]:
+            try:
+                return patchbay.read_pw_dump(), None
+            except patchbay.PatchbayError as exc:
+                return None, "; ".join(exc.problems)
+
+        dump, why = await asyncio.to_thread(read)
+        try:
+            found = iosetup.devices_answer(machine, dump, why)
+        except patchbay.PatchbayError as exc:
+            found = iosetup.devices_answer(machine, None, "; ".join(exc.problems))
+        return web.json_response({"ok": True, "machine": self._save_shown(machine_file),
+                                  "problems": machine.validate(), **found})
+
+    async def machine_route(self, request):
+        """`GET /machine`: the machine file as data (`roles`, `controllers`),
+        its problems as `machine check` finds them, and `hash`, which a save
+        sends back. 409 `machine` for a file that will not read."""
+        import yaml
+
+        from . import iosetup
+
+        machine_file, text = await self._machine_text()
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise _conflict(" ".join(f"{self._save_shown(machine_file)} is not valid YAML: {exc}".split()),
+                            "machine")
+        from .machine import MachineError, MachineSpec
+
+        try:
+            problems = MachineSpec.from_text(text, machine_file).validate()
+        except MachineError as exc:
+            raise _conflict(" ".join(str(exc).split()), "machine")
+        return web.json_response({
+            "ok": True, "machine": self._save_shown(machine_file), "hash": iosetup.text_hash(text),
+            "roles": data.get("roles") or {}, "controllers": data.get("controllers") or {},
+            "problems": problems,
+        })
+
+    async def layout_check_route(self, request):
+        """`POST /layout/check {"machine"?: {"roles"?, "controllers"?},
+        "rig"?: <a rig file's data>}`: the machine file with that edit
+        (`iosetup.machine_edit`) and, given a rig, the rig on it
+        (`iosetup.check_layout`): `ok`, `refused` (every reason, in the
+        compiler's and `machine check`'s words), `machine_problems`,
+        `rig_problems`, and `layout`, which of Sushi's inputs and outputs
+        each track takes and how many tracks there are. Writes nothing; the
+        page calls it on each change. 400 for a body of the wrong shape."""
+        import tempfile
+
+        from . import iosetup
+
+        body = await self._json_body(request)
+        if not isinstance(body, dict) or any(k not in ("machine", "rig") for k in body):
+            raise web.HTTPBadRequest(reason="give {\"machine\"?: {\"roles\"?, \"controllers\"?}, \"rig\"?}")
+        try:
+            edit = iosetup.edit_request(body.get("machine") or {})
+        except iosetup.EditRequestError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        if "hash" in (body.get("machine") or {}):
+            raise web.HTTPBadRequest(reason="a check takes no hash: that is a save's")
+        rig = body.get("rig")
+        if rig is not None and not isinstance(rig, dict):
+            raise web.HTTPBadRequest(reason="rig must be a rig file's data, as an object")
+        machine_file, text = await self._machine_text()
+        root = self._midi_root()
+
+        def check() -> dict[str, Any]:
+            with tempfile.TemporaryDirectory(prefix="sushi-rig-layout-") as scratch:
+                done = iosetup.machine_edit(text, edit, root, self._save_shown(machine_file), Path(scratch),
+                                            self._graph_directions)
+                answer: dict[str, Any] = {"machine_problems": done["problems"], "rig_problems": [],
+                                          "layout": None, "warnings": done["warnings"]}
+                if rig is not None and done["text"] is not None:
+                    laid = iosetup.check_layout(rig, done["text"], root, Path(scratch))
+                    answer["rig_problems"], answer["layout"] = laid["refused"], laid["layout"]
+            answer["refused"] = answer["machine_problems"] + answer["rig_problems"]
+            if rig is not None:
+                answer["options"] = iosetup.rig_options(rig)
+            return answer
+
+        answer = await asyncio.to_thread(check)
+        return web.json_response({"ok": not answer["refused"], "machine": self._save_shown(machine_file),
+                                  **answer})
+
+    async def machine_save_route(self, request):
+        """`POST /machine {"roles"?, "controllers"?, "hash"}`: write the
+        machine file with the edit, on the user's Save and nothing else.
+        Refused, nothing written (409, with `problems`): `stale` when the file
+        is not the one read (`hash`, from `GET /machine`), `machine` when the
+        edit leaves a file `machine check` refuses, takes away a role a rig
+        of config/rigs/ uses, rewires one so a rig naming it would not come
+        up, or gives a kind the graph's ports contradict. Comments and every key the screen does not edit
+        are kept (`yamlmerge.merged`). 400 for a body of the wrong shape.
+        200 with `changed` (false when the edit changes nothing) and `hash`,
+        the file's as written. A running rig keeps what it was wired with
+        until it is next started, reloaded or switched, and the answer says
+        so."""
+        from . import iosetup
+        from .state import write_atomically
+
+        body = await self._json_body(request)
+        try:
+            edit = iosetup.edit_request(body)
+        except iosetup.EditRequestError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        seen = body.get("hash")
+        if not isinstance(seen, str) or not seen:
+            raise web.HTTPBadRequest(reason="give the hash GET /machine answered, so a file changed since "
+                                            "is not overwritten")
+        root = self._midi_root()
+        # Before the lock (#432's review): a stale hash refused at once, and
+        # the graph read here, when the edit needs it (a kind, or its role's
+        # ports, changed), so a slow pw-dump holds no start, switch or pedal
+        # up. Under the lock the hash is asked again, so the graph read is
+        # of the file the edit is made on.
+        machine_now, text_now = await self._machine_text()
+        if iosetup.text_hash(text_now) != seen:
+            raise _conflict(f"{self._save_shown(machine_now)} changed since it was read: nothing was written. "
+                            "Read it again and make the change on that", "stale")
+        directions = None
+        if await asyncio.to_thread(iosetup.graph_wanted, text_now, edit):
+            directions = await asyncio.to_thread(self._graph_directions)
+
+        async def write(run: dict[str, Any]) -> dict[str, Any]:
+            machine_file = run["machine"]
+            shown = self._save_shown(machine_file)
+
+            def edit_file() -> dict[str, Any]:
+                try:
+                    text = machine_file.read_text()
+                except OSError as exc:
+                    raise RigFileRefused(f"the machine file {shown} could not be read: {exc}", "machine") from exc
+                if iosetup.text_hash(text) != seen:
+                    raise RigFileRefused(f"{shown} changed since it was read: nothing was written. Read it "
+                                         "again and make the change on that", "stale")
+                # The graph as read before the lock, for the same file.
+                done = iosetup.machine_edit(text, edit, root, shown, graph=lambda: directions)
+                if done["problems"]:
+                    raise RigFileRefused("nothing was written: " + "; ".join(done["problems"]), "machine",
+                                         {"problems": done["problems"]})
+                changed = done["text"] != text
+                if changed:
+                    write_atomically(machine_file, done["text"])
+                return {"changed": changed, "hash": iosetup.text_hash(done["text"]), "warnings": done["warnings"]}
+
+            return await asyncio.to_thread(edit_file)
+
+        self._refuse_while_busy()
+        async with self._lock:
+            self.busy = "machine file edit"
+            try:
+                run = await self._rigfile_run(look=False)
+                try:
+                    answer = await write(run)
+                except RigFileRefused as exc:
+                    error = _conflict(" ".join(str(exc).split()), exc.code)
+                    if exc.extra:
+                        error.agent_extra = exc.extra
+                    raise error
+            finally:
+                self.busy = None
+        running = run["running"]
+        return web.json_response({
+            "ok": True, "machine": self._save_shown(run["machine"]), **answer,
+            "note": (None if running is None or not answer["changed"] else
+                     f"{running.stem} keeps what it was wired with until it is next started, reloaded or "
+                     "switched: each reads the machine file as saved"),
+        })
+
+    # ======================================================================= #
+    # (end of setting up inputs, amps and recording)
     # ======================================================================= #
 
     # ======================================================================= #
@@ -11831,7 +12206,8 @@ class Agent:
             "raw": edited, "source": source,
             "names": {e["name"]: n["name"] for e, n in zip(source.chain, entry["chain"])},
             "followed": followed, "dropped": dropped, "width": width,
-            "amp": channelcopy.amp_note(source, channel, str(old.get("input")), rig_amp),
+            "amp": channelcopy.amp_note(source, channel, str(old.get("input")), rig_amp,
+                                    amp_role=amp_module.shared_role(edited.get("amp")), own_amp=entry.get("amp")),
             "amp_copied": ({"from": source.rig, "model": copied_amp["model"],
                             "parameters": copy.deepcopy(copied_amp.get("parameters"))}
                            if copied_amp is not None else None),
@@ -13519,6 +13895,38 @@ def place_switch_add(
     )
 
 
+def _restart_switch_check(name: str, root: Path, machine: "str | None") -> None:
+    """`Switching.check_restart`: rig `name` as `up` would check it before
+    it starts, compiled and wired against the live graph, or `RigError` in
+    `up`'s words: a rig the patchbay refuses (a stereo channel on a
+    one-port role, after the machine file changed), or one whose device is
+    unplugged (no live port with the alias the machine file gives)."""
+    from .rig import check_rig
+
+    check_rig(name, root, Path(machine) if machine else None)
+
+
+_ENGINE_CHANNELS = re.compile(r"engine channel\(s\) \([0-9, ]+\)")
+
+
+def _unrepeated(why: str) -> str:
+    """`why`, a check's words a problem a line, with each problem said once:
+    one that differs from a line before it only in the engine channels it
+    names is left out. The hidden tuner track listens to the guitar's role
+    as the guitar's channel does, so the patchbay refuses a stereo channel
+    on a one-port role twice, "(0, 1)" and again "(6, 7)", and the second
+    is a track the user never made (#426's review, L1)."""
+    seen: set[str] = set()
+    kept = []
+    for line in why.split("\n"):
+        key = _ENGINE_CHANNELS.sub("engine channel(s)", line)
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def _read_compiled(path: Any) -> dict[str, Any]:
     import json
 
@@ -13550,6 +13958,16 @@ class Switching:
 
     compile: Callable[[str, Path, "str | None"], dict[str, Any]] = (
         lambda name, root, machine: compile_named_rig(name, root, Path(machine) if machine else None))
+    # A switch decided as a restart asks this of the next rig before it
+    # stops anything: `up`'s own check, compiled and wired against the live
+    # graph (`rig.check_rig`, as `restart_plugins_refusal` asks of a plain
+    # restart), or `RigError`. Every switch (the route, a pedal's Next/Back
+    # or Program Change, a setlist's song, a revert, a reload) goes through
+    # `_switch_held`, which asks it. A live switch does not: it touches no
+    # wiring. Looked up when called, so the tests' conftest can keep it off
+    # the machine's PipeWire.
+    check_restart: Callable[[str, Path, "str | None"], Any] = (
+        lambda name, root, machine: _restart_switch_check(name, root, machine))
     read_config: Callable[[Any], dict[str, Any]] = _read_compiled
     write_config: Callable[[str, dict[str, Any]], Any] = _write_compiled
     read_state: Callable[[], "dict[str, Any] | None"] = read_state
@@ -14365,6 +14783,23 @@ def cc_identity(mapping: dict[str, Any]) -> tuple:
     return (mapping.get("plugin_name"), mapping.get("parameter_name"), mapping.get("cc_number"),
             mapping.get("port", 0), channel if isinstance(channel, int) and not isinstance(channel, bool) else "all",
             "relative" if mapping.get("mode") == "relative" else "absolute")
+
+
+_UNNAMED_PROCESSOR = re.compile(r"processor \d+")
+_UNNAMED_PARAMETER = re.compile(r"parameter \d+")
+
+
+def cc_unnamed_alike(mapping: dict[str, Any], held: dict[str, Any]) -> bool:
+    """Whether `held`, an entry of Sushi's own list, is on `mapping`'s CC,
+    input and channel with a processor or parameter `live.read_live_cc`
+    could not name ("processor N", "parameter N"): it may be `mapping`, and
+    the list cannot say. Pure."""
+    def where(m: dict[str, Any]) -> tuple:
+        return cc_identity(m)[2:5]
+
+    unnamed = (_UNNAMED_PROCESSOR.fullmatch(str(held.get("plugin_name"))) is not None
+               or _UNNAMED_PARAMETER.fullmatch(str(held.get("parameter_name"))) is not None)
+    return unnamed and where(mapping) == where(held)
 
 
 def cc_same(a: dict[str, Any], b: dict[str, Any]) -> bool:

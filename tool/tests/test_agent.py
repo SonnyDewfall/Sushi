@@ -3353,6 +3353,78 @@ def test_a_switch_the_live_operations_can_make_is_made_live_and_verified():
     assert fake.one_connection_per_request_all_closed() and len(fake.opened) == 1
 
 
+def _counting_clears(monkeypatch):
+    from sushi_rig import midi_listener
+
+    cleared = []
+    real = midi_listener.clear_by_hand
+    monkeypatch.setattr(midi_listener, "clear_by_hand", lambda: (cleared.append(True), real())[1])
+    return cleared
+
+
+def test_a_switch_lifts_every_hold_on_a_link_taken_down_by_hand(monkeypatch):
+    """#424's review (M1): the switched-to rig links its pedal again, as the
+    link's reason says, so a switch lifts the holds before its listeners
+    stop (`midi_listener.clear_by_hand`)."""
+    cleared = _counting_clears(monkeypatch)
+    agent, *_ = switch_agent("electric-delay")
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "electric-octave-up"})
+    assert status == 200 and body["how"] == "live", body
+    assert cleared == [True]
+
+
+@pytest.mark.parametrize("command", ["up", "restart", "down"])
+def test_up_a_restart_and_a_down_lift_every_hold_on_a_link_taken_down_by_hand(monkeypatch, command):
+    cleared = _counting_clears(monkeypatch)
+    agent = Agent(describe=lambda: dict(UP if command != "up" else DOWN), run=FakeRunner())
+    status, body = call(agent, "POST", f"/rig/{command}", json={"config_name": "guitar_vocal"} if command == "up" else {})
+    assert status == 200, body
+    assert cleared == [True]
+
+
+@pytest.mark.parametrize("command", ["up", "restart"])
+def test_a_lifecycle_command_that_changed_nothing_keeps_the_holds(monkeypatch, command):
+    """#424's re-review (N-L1): an `up` refused for a rig already running,
+    or a restart that failed before taking the rig down, leaves the run as
+    it was, and a link taken down by hand down with it."""
+    cleared = _counting_clears(monkeypatch)
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner(Outcome(False, 1, "", "already running\n")))
+    status, body = call(agent, "POST", f"/rig/{command}", json={"config_name": "guitar_vocal"} if command == "up" else {})
+    assert cleared == [], (status, body)
+
+
+def test_every_stop_of_the_listeners_retires_their_ports(monkeypatch):
+    """A listener's thread left reading past its stop must only read
+    (`midi_listener.retire_ports`): the agent retires them at each stop."""
+    from sushi_rig import midi_listener
+
+    retired = []
+    real = midi_listener.retire_ports
+    monkeypatch.setattr(midi_listener, "retire_ports", lambda: (retired.append(True), real())[1])
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner())
+
+    async def go():
+        await agent._midi_stop("one")
+        await agent._midi_stop("two")
+
+    asyncio.run(go())
+    assert retired == [True, True]
+
+
+def test_the_listener_following_the_rig_keeps_the_holds(monkeypatch):
+    """A refresh (`_midi_sync`: a re-plan, a listener restarted) keeps a
+    link taken down by hand down: it does not lift the holds."""
+    cleared = _counting_clears(monkeypatch)
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner())
+
+    async def go():
+        await agent._midi_sync()
+        await agent._midi_stop("the test is done")
+
+    asyncio.run(go())
+    assert cleared == []
+
+
 def test_a_switch_that_removes_adds_and_moves_reaches_the_next_rigs_chains():
     """electric-chorus to electric-delay: two removed, three added (the delay
     a different plugin under the same name), two moved."""
@@ -3957,3 +4029,67 @@ def test_the_cli_on_this_machine_can_name_a_model_by_path():
     status, _ = call(agent, "POST", "/rig/up", json={"config_name": "x", "amp_model": "/m/M.nam"})
     assert status == 200, "a TestClient is a loopback peer"
     assert runner.calls == [["up", "x", "--amp-model", "/m/M.nam"]]
+
+
+def _id14_after(agent, state, timeout=5.0):
+    """/health's agent half once its `id14` state is `state`, or the last after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while True:
+        health = call(agent, "GET", "/health")[1]["agent"]
+        if health["id14"]["state"] == state or time.monotonic() > deadline:
+            return health
+        time.sleep(0.01)
+
+
+def test_health_carries_the_id14_check_and_its_fault_as_a_warning():
+    """#136: doctor's `id14-volume` check on /health, looked at off the loop
+    as the power profile is, and a fault a line in `warnings` saying the
+    right side will be quiet, with the commands. A stand-in for the
+    interface; whether a rig is up does not matter, the fix is the laptop's."""
+    from sushi_rig import doctor
+
+    answers = [doctor.check_id14_volume(True, "iD14", [127] * 4, True, "/rule")]
+    agent = Agent(describe=lambda: {"running": False})
+    agent.id14_check = lambda: answers[-1]
+    agent.ID14_REFRESH = 0.0
+    health = _id14_after(agent, OK)
+    assert health["id14"]["name"] == "id14-volume" and health["id14"]["warning"] is None
+    assert health["warnings"] == []
+
+    answers.append(doctor.check_id14_volume(True, "iD14", [83] * 4, True, "/rule"))
+    health = _id14_after(agent, FAULT)
+    [line] = health["warnings"]
+    assert line.startswith("the iD14's right side will be quiet or silent: the control reads 83,83,83,83")
+    assert "amixer -c iD14 cset name='Speaker Playback Volume' 127,127,127,127" in line and "sudo alsactl store" in line
+    assert health["id14"]["warning"] == line
+
+    # No iD14 attached: unchecked, and nothing to warn of.
+    answers.append(doctor.check_id14_volume(True, None, None, None, None))
+    health = _id14_after(agent, UNCHECKED)
+    assert health["warnings"] == [] and "no iD14 is attached" in health["id14"]["message"]
+
+
+def test_a_failed_id14_look_is_unchecked_and_health_still_answers():
+    def broken():
+        raise RuntimeError("no amixer here")
+
+    agent = Agent(describe=lambda: {"running": False})
+    agent.id14_check = broken
+    deadline = time.monotonic() + 5
+    while "could not be looked at" not in (said := call(agent, "GET", "/health")[1]["agent"]["id14"])["message"]:
+        assert time.monotonic() < deadline, said
+        time.sleep(0.01)
+    assert said["state"] == UNCHECKED and "RuntimeError: no amixer here" in said["message"]
+
+
+def test_health_says_whether_the_elkpy_installed_is_the_one_the_tool_was_read_against(monkeypatch):
+    """#403's review: `agent.elkpy` is `live.elkpy_fit`, None before the
+    process's first connection, else what of elkpy the seam does not fit."""
+    from sushi_rig import live
+
+    agent = Agent(describe=lambda: {"running": False})
+    monkeypatch.setattr(live, "_elkpy_fit", None)
+    assert call(agent, "GET", "/health")[1]["agent"]["elkpy"] is None
+    monkeypatch.setattr(live, "_elkpy_fit", ["elkpy 9.9 is installed, and the tool was read against 1.3.0 only"])
+    assert call(agent, "GET", "/health")[1]["agent"]["elkpy"] == [
+        "elkpy 9.9 is installed, and the tool was read against 1.3.0 only"]

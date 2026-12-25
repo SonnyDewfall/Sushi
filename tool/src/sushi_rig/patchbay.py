@@ -516,6 +516,7 @@ def parse_patchbay(xml: str) -> list[Link]:
 
 _NODE = "PipeWire:Interface:Node"
 _PORT = "PipeWire:Interface:Port"
+_DEVICE = "PipeWire:Interface:Device"
 
 
 def _props(obj: dict) -> dict:
@@ -533,14 +534,34 @@ def _objects(dump: str) -> list[dict]:
 
 
 def _display_name(props: dict) -> str | None:
-    # description, then nick, then name: what qpwgraph's node labels look like
-    # for the one device whose labels we have ("Audient iD14 Multichannel" reads
-    # as a description). The order is inferred from that, not read from
-    # qpwgraph's source.
+    # description, then nick, then name: qpwgraph's own order, read from
+    # `qpwgraph_registry_event_global` in its `src/qpwgraph_pipewire.cpp`
+    # (main branch, 24 Dec 2026), and matching every label the hand-made
+    # patchbay saved for a node in the capture (#62). qpwgraph's last resort,
+    # the word "node", is left out: a node with none of the three has no name.
     for key in ("node.description", "node.nick", "node.name"):
         if props.get(key):
             return props[key]
     return None
+
+
+def _node_label(props: dict) -> str | None:
+    """The label qpwgraph shows a node under, and so the `node=` a saved
+    patchbay names it by: `_display_name`, with `<application.name>/` in
+    front when the application name is set and is not that name itself
+    (qpwgraph's own rule, as `_display_name`'s comment cites it). A client
+    through PipeWire's ALSA layer is the one that needs it: the capture's
+    tuner is `PipeWire ALSA [fmit]/ALSA Capture [fmit]` (#402's review).
+
+    Two more of qpwgraph's naming rules are not composed here. #402's review
+    reported them from qpwgraph's source, which is not re-read here: a second
+    node with a label already taken is shown with `-N` after it, and some
+    names get ` [Monitor]` or ` [Control]` after them. A role on such a node
+    is written under the name without them, which qpwgraph does not show, and
+    its link is not made: untested, as no capture holds one."""
+    label = _display_name(props)
+    app = props.get("application.name")
+    return f"{app}/{label}" if label and app and app != label else label
 
 
 def _jack_node_name(props: dict) -> str | None:
@@ -575,6 +596,28 @@ def nodes_by_id(dump: str) -> dict[int, dict]:
         if obj.get("type") == _NODE and isinstance(obj.get("id"), int):
             found[obj["id"]] = _props(obj)
     return found
+
+
+def devices_by_id(dump: str) -> dict[int, dict]:
+    """Every device's properties, keyed by its PipeWire object id: an ALSA
+    card as WirePlumber made it, with what its rules set on it (the iD14's
+    `api.alsa.soft-mixer`, #136). `nodes_by_id`'s twin, here for the reason
+    it gives."""
+    return nodes_and_devices(dump)[1]
+
+
+def nodes_and_devices(dump: str) -> tuple[dict[int, dict], dict[int, dict]]:
+    """`nodes_by_id` and `devices_by_id` from one reading of `dump`, for a
+    caller that wants both (doctor's iD14 check, looked at once a minute)."""
+    nodes: dict[int, dict] = {}
+    devices: dict[int, dict] = {}
+    for obj in _objects(dump):
+        if isinstance(obj.get("id"), int):
+            if obj.get("type") == _NODE:
+                nodes[obj["id"]] = _props(obj)
+            elif obj.get("type") == _DEVICE:
+                devices[obj["id"]] = _props(obj)
+    return nodes, devices
 
 
 def live_node_names(dump: str) -> set[str]:
@@ -660,7 +703,7 @@ def live_port_nodes(dump: str) -> dict[str, list[LivePort]]:
             continue
         props = _props(obj)
         node = nodes.get(props.get("node.id"))
-        alias, owner = props.get("port.alias"), _display_name(node) if node else None
+        alias, owner = props.get("port.alias"), _node_label(node) if node else None
         if alias and owner:
             node_name, port_name = node.get("node.name"), props.get("port.name")
             name = f"{node_name}:{port_name}" if node_name and port_name else None
@@ -747,6 +790,27 @@ def live_port_names(dump: str) -> dict[str, list[str]]:
         alias: [p.name for p in ports if p.name]
         for alias, ports in live_port_nodes(dump).items()
     }
+
+
+def ports_with_nodes(dump: str) -> list[tuple[dict, dict]]:
+    """Each port's properties beside its node's, from one reading of `dump`,
+    in the dump's order. A port whose node is not in the dump is left out.
+
+    For `devices.from_pw_dump` (#408), which needs what `live_port_nodes`
+    drops: the port's format (audio or MIDI), whether it is physical or a
+    monitor, and the node's card. Here for the reason `nodes_by_id` gives:
+    this module owns the pw-dump format.
+    """
+    objects = _objects(dump)
+    nodes = {o.get("id"): _props(o) for o in objects if o.get("type") == _NODE}
+    found: list[tuple[dict, dict]] = []
+    for obj in objects:
+        if obj.get("type") == _PORT:
+            props = _props(obj)
+            node = nodes.get(props.get("node.id"))
+            if node is not None:
+                found.append((node, props))
+    return found
 
 
 def resolve_nodes(
