@@ -632,7 +632,7 @@ from . import rigfile  # the live switch (#93)
 from .rigfile import (  # the limiter, the top and the centred pan (#137)
     limiter_problem, master_gain, master_gain_problem, master_pan_problem,
 )
-from .rig import RigError, compile_named_rig, plugins_folder, plugins_refusal
+from .rig import RigError, SOUNDING_CHILDREN, compile_named_rig, nothing_stopped, plugins_folder, plugins_refusal
 from .state import read_state, write_state
 
 # The log entries the request being answered made (`_record`), for its
@@ -7577,14 +7577,11 @@ class Agent:
             # is `up`'s refusal too). Not for a live switch, which wires
             # nothing: a hand edit of the machine file since the rig started
             # does not hold up a pedal's Next (#426's review, M1).
-            try:
-                await asyncio.to_thread(world.check_restart, name, root, state.get("machine"))
-            except Exception as exc:  # noqa: BLE001 -- every failure to check is a refusal, said
-                why = str(exc) if isinstance(exc, RigError) else f"{type(exc).__name__}: {exc}"
-                reason = " ".join(f"not switched to {name}, which would not come up: {_unrepeated(why)}. "
-                                  f"Nothing was stopped: {previous or 'the rig'} plays on".split())
+            why = await self._restart_check(name, root, state)
+            if why is not None:
+                reason = _would_not_come_up(name, why, _nothing_stopped(previous, described))
                 self._remember(["switch", name], reason, kind="lifecycle")
-                raise SwitchRefused(reason, "rig_problem") from exc
+                raise SwitchRefused(reason, "rig_problem")
 
         # Decided on, so a take recording from the web UI is finished before
         # the rig under it changes, live or by restart (`_finish_take`).
@@ -7616,11 +7613,22 @@ class Agent:
 
         why = [reason.as_dict() for reason in reasons]
         said = "; ".join(f"{r.code}: {r.detail}" for r in reasons)
-        print(f"sushi-rig agent: switching to {name} by restart, not live: {said}", file=sys.stderr, flush=True)
-        steps = switch_steps(state, name)
         # The previous rig brought back, if the `up` fails, at the song it was on.
         fallback = fallback_arguments(state if setlist is KEEP_SETLIST
                                       else setlist_module.with_playing(state, was_playing))
+        if isinstance(decided, rigfile.SwitchPlan):
+            # A live switch that failed part way restarts into the next rig:
+            # asked first, as a switch decided as a restart is, whether that
+            # `up` would refuse it (#426's follow-up, L2). It would: then
+            # nothing restarts into it.
+            # With no rig to bring back (`fallback`: a state file that names
+            # none), the restart into the next rig is all there is.
+            refused = await self._restart_check(name, root, state)
+            if refused is not None and (fallback or not answer.get("plan")):
+                return await self._switch_back(name, previous, refused, reasons, answer, state, described,
+                                               fallback, program, mark, started)
+        print(f"sushi-rig agent: switching to {name} by restart, not live: {said}", file=sys.stderr, flush=True)
+        steps = switch_steps(state, name)
         outcome, args = await self._lifecycle_steps(steps, fallback)
         entry = self._record("rig", {
             "rig": name, "how": "restart", **({"program": program} if program is not None else {}),
@@ -7656,6 +7664,72 @@ class Agent:
                 print(f"sushi-rig agent: {half}", file=sys.stderr, flush=True)
                 self._remember(["switch", name], half, kind="lifecycle")
                 answer.update(reason=half, half_switched=True)
+        return answer
+
+    async def _restart_check(self, name: str, root: Path, state: dict[str, Any]) -> str | None:
+        """Why `up` would refuse rig `name` were the running rig stopped
+        for it (`Switching.check_restart`, against the graph as it is now),
+        in a problem a line said once (`_unrepeated`), or None. Every
+        failure to check is a refusal, said."""
+        try:
+            await asyncio.to_thread(self.switching.check_restart, name, root, state.get("machine"))
+        except Exception as exc:  # noqa: BLE001 -- every failure to check is a refusal, said
+            return _unrepeated(str(exc) if isinstance(exc, RigError) else f"{type(exc).__name__}: {exc}")
+        return None
+
+    async def _switch_back(self, name: str, previous: str | None, refused: str,
+                           reasons: list[rigfile.RestartReason], answer: dict[str, Any], state: dict[str, Any],
+                           described: dict[str, Any], fallback: list[str] | None, program: int | None,
+                           mark: Callable[[dict[str, Any]], None] | None, started: float) -> dict[str, Any]:
+        """A live switch into `name` failed (`reasons`), and the restart into
+        it would not come up (`refused`): not that restart (#426's
+        follow-up, L2).
+
+        - Nothing sent to Sushi (no plan: the live attempt's own reading
+          decided a restart, or no connection): the running rig is as it
+          was, so nothing is stopped, as for a switch decided as a restart
+          (`rig_problem`).
+        - Steps sent: Sushi holds part of `name` while the state file names
+          the previous rig, so the previous rig is restarted (`fallback`,
+          `up` as it ran, at the song it was on), the rig it was is what
+          plays, and the answer says so: `ok: false`, `switched_back`.
+        """
+        why = [reason.as_dict() for reason in reasons]
+        failed = "; ".join(f"{r.code}: {r.detail}" for r in reasons)
+        if not answer.get("plan"):
+            reason = _would_not_come_up(name, refused, _nothing_stopped(previous, described),
+                                        live=f"its live switch failed ({failed})")
+            self._remember(["switch", name], reason, kind="lifecycle")
+            raise SwitchRefused(reason, "rig_problem")
+        print(f"sushi-rig agent: switching to {name} failed live ({failed}), and {name} would not come up "
+              f"by restart: restarting {previous} instead", file=sys.stderr, flush=True)
+        outcome, args = await self._lifecycle_steps([["down"], fallback], None)
+        entry = self._record("rig", {
+            "rig": previous, "how": "restart", "why": [r.code for r in reasons], "not_switched_to": name,
+            **({"program": program} if program is not None else {}), **({} if outcome.ok else {"ok": False})},
+            previous)
+        if mark:
+            mark(entry)
+        half = not outcome.ok and args[:1] == ["down"]
+        if outcome.ok:
+            back = f"{previous} was restarted, and plays"
+        elif half:
+            back = (f"the rig is HALF-SWITCHED: it could not be taken down ({outcome.reason}), so Sushi still "
+                    f"holds part of {name} under {previous}'s name; restart it")
+        else:
+            back = f"restarting {previous} failed too ({outcome.reason})"
+        reason = " ".join((f"not switched to {name}: its live switch failed part way ({failed}), and {name} "
+                           f"would not come up by restart: {_sentence(refused)} So the rig it was is "
+                           f"restarted instead of {name}: {back}.").split())
+        self._remember(["switch", name], reason, kind="lifecycle")
+        answer.update({
+            "ok": False, "how": "restart", "why": why, "switched_back": True, "rig": name, "previous": previous,
+            "command": args, "output": outcome.stdout, "reason": reason, "code": "rig_problem",
+            "warnings": up_warnings(outcome.stderr) if outcome.ok else [], "entry": entry,
+            "abandoned": outcome.abandoned, "seconds": round(self.clock() - started, 3), "state": self.describe(),
+        })
+        if half:
+            answer["half_switched"] = True
         return answer
 
     async def _amp_switch_blockers(
@@ -13875,6 +13949,47 @@ def _restart_switch_check(name: str, root: Path, machine: "str | None") -> None:
     from .rig import check_rig
 
     check_rig(name, root, Path(machine) if machine else None)
+
+
+def _would_not_come_up(name: str, why: str, nothing: str, *, live: str | None = None) -> str:
+    """A switch refused because `up` would refuse rig `name`, on one line
+    (an HTTP reason carries no newline): `why`, then `nothing`
+    (`rig.nothing_stopped`'s words, as `restart_plugins_refusal` says
+    them), with no stray full stop after a `why` that ends a sentence of
+    its own ("is this its current name?", #426's follow-up, L4)."""
+    said = f"not switched to {name}, which would not come up: {_sentence(why)} {nothing}"
+    if live:
+        said = f"not switched to {name}: {live}, and it would not come up by restart: {_sentence(why)} {nothing}"
+    return " ".join(said.split())
+
+
+def _sentence(text: str) -> str:
+    """`text` ended as a sentence: a full stop added unless it ends one of
+    its own (".", "?", "!"), so "is this its current name?" takes none."""
+    text = text.rstrip()
+    return text if text.endswith((".", "?", "!")) else f"{text}."
+
+
+def _nothing_stopped(previous: str | None, described: dict[str, Any]) -> str:
+    """`rig.nothing_stopped` for the rig a refused switch leaves as it was,
+    as `restart_plugins_refusal` says it: plays on only when it does (by
+    the description the switch has: running, its sounding children alive)."""
+    return nothing_stopped(previous or "the rig", bool(described.get("running")), _not_sounding(described))
+
+
+def _not_sounding(described: dict[str, Any]) -> list[str]:
+    """What of the running rig `described` (`describe_rig`'s) is not alive
+    though the rig needs it to sound (`rig.SOUNDING_CHILDREN`), in
+    `rig.not_sounding`'s words: what `nothing_stopped` says it does not
+    play for. From the description the switch already has, so a switch
+    reads no pid of its own."""
+    children = described.get("children") if isinstance(described.get("children"), dict) else {}
+    out = []
+    for child in SOUNDING_CHILDREN:
+        said = children.get(child)
+        if isinstance(said, dict) and said.get("alive") is False:
+            out.append(f"{child} (pid {said.get('pid')}) is not running")
+    return out
 
 
 _ENGINE_CHANNELS = re.compile(r"engine channel\(s\) \([0-9, ]+\)")

@@ -125,15 +125,33 @@ def _no_supervisor_asks_this_machines_pipewire(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_switch_asks_this_machines_pipewire(monkeypatch):
-    """A switch decided as a restart checks the next rig against the live
-    graph first (`Switching.check_restart`, `rig.check_rig`, #426's review).
-    No test's switch reads this machine's PipeWire, where what is plugged
-    in would decide the test: the check passes. A test of it puts
+    """A switch that would restart checks the next rig as `up` would first
+    (`Switching.check_restart`, `rig.check_rig`, #426). No test's switch
+    reads this machine's PipeWire, where what is plugged in would decide
+    the test, so here the check wires offline instead (`patchbay_for` with
+    no graph, as `compile_rig_draft` wires): a rig of the test's own root
+    is compiled and wired as `up` would, and refused in `up`'s words where
+    its wiring is; a rig that does not compile from that root (a test whose
+    compile is a stand-in, with no rig files) passes. The root is the
+    test's: one pointed at the checkout would read its config/rigs/, which
+    the guard above fails it for. A test of the real check puts
     `agent._restart_switch_check` back and gives `patchbay.read_pw_dump` a
     graph of its own (test_agent_switch_wiring.py)."""
-    from sushi_rig import agent
+    from sushi_rig import agent, rig
 
-    monkeypatch.setattr(agent, "_restart_switch_check", lambda name, root, machine: None)
+    def offline(name, root, machine):
+        from sushi_rig.patchbay import PatchbayError, patchbay_for
+
+        try:
+            path, _, spec_machine, spec, _ = rig._compile_named_rig(name, root, Path(machine) if machine else None)
+        except rig.RigError:
+            return  # not a rig of the test's own: its own compile decides
+        try:
+            patchbay_for(spec, spec_machine, None, rig_name=path.name)
+        except PatchbayError as exc:
+            raise rig.RigError(f"{path.name} cannot be wired on this machine:\n  " + "\n  ".join(exc.problems)) from exc
+
+    monkeypatch.setattr(agent, "_restart_switch_check", offline)
 
 
 @pytest.fixture(autouse=True)
