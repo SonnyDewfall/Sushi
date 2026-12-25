@@ -3559,6 +3559,30 @@ def test_what_was_sent_a_channel_amp_before_a_live_switch_carries_into_the_next_
     assert values["Input Lvl"] == (2.0, "replayed"), "what up replayed and nothing sent since stays so"
 
 
+def test_a_switch_puts_back_a_channel_amps_knob_sent_live_that_the_next_rigs_file_states_as_running(monkeypatch):
+    """#128 part 4's second review, L2: the plan is made against what the
+    agent last sent each channel amp (`_channel_amps_sent`), not the running
+    file. A knob moved live, then a switch to a rig whose file states the
+    running file's value: the step that puts it back is in the plan, and is
+    sent to that channel's Carla."""
+    from carla_fake import FakeCarla
+
+    state = _two_amps(monkeypatch)
+    agent, fake, world, runner = switch_agent("two-amps", state=state)
+    carlas: dict = {}
+    agent._channel_carla = lambda port: carlas.setdefault(port, FakeCarla()).carla()
+    running = next(e for e in _COMPILED["two-amps"]["_amps"] if e["channel"] == "in2-amp")
+    stated = running["parameters"]["Output Lvl"]
+    status, body = call(agent, "POST", "/channels/in2-amp/amp/parameter", json={"name": "Output Lvl",
+                                                                               "value": stated + 5.0})
+    assert status == 200, body
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "two-amps-next"})
+    assert status == 200 and body["how"] == "live", body
+    assert body["plan"] == [{"op": "channel_amp", "channel": "in2-amp", "name": "Output Lvl", "value": stated}]
+    (port,) = carlas
+    assert [payload for _, payload in carlas[port].sent] == [[1, stated + 5.0], [1, stated]]
+
+
 def test_a_switch_that_changes_a_channel_amps_model_restarts_and_says_which(monkeypatch):
     state = _two_amps(monkeypatch, model="amp/models/Other.nam")
     agent, fake, world, runner = switch_agent("two-amps", state=state)

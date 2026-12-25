@@ -1208,23 +1208,34 @@ class Supervisor:
             failure = await self._start_amp(held, planned, env, path, project, values)
             if failure is None:
                 problems = await self._amp_links(held)
-                await self._record_amp(held, recorded, model=model, override=override)
                 unwired = await self._amp_unwired(held)
-                if unwired is not None:
-                    return await self._played_unlinked(held, unwired, problems, restored=None)
-                self._healed(held)
-                return AmpRestart(True, pid=held.children["amp"].proc.pid, problems=tuple(problems))
+                if unwired is not None and self._gone(held, "amp"):
+                    # Exited while its links were waited for (part 4's second
+                    # review, L1): a start that failed, not a Carla left
+                    # unlinked, and its model never recorded, so `restart`
+                    # does not bring the model that crashed back.
+                    failure = f"Carla exited once it had started on {named} ({'; '.join(unwired)})"
+                else:
+                    await self._record_amp(held, recorded, model=model, override=override)
+                    if unwired is not None:
+                        return await self._played_unlinked(held, unwired, problems, restored=None)
+                    self._healed(held)
+                    return AmpRestart(True, pid=held.children["amp"].proc.pid, problems=tuple(problems))
             self._say(f"the amp did not come up on {named}: {failure}; putting the previous model back")
             back = await self._start_amp(held, planned, env, path, previous, values)
             if back is None:
                 problems = await self._amp_links(held)
-                await self._record_amp(held, recorded, model=None, override=None)
                 unwired = await self._amp_unwired(held)
-                if unwired is not None:
-                    return await self._played_unlinked(held, unwired, problems, restored=True, failure=failure)
-                self._healed(held)
-                return AmpRestart(False, failure, pid=held.children["amp"].proc.pid, restored=True,
-                                  problems=tuple(problems), code="did_not_start")
+                if unwired is not None and self._gone(held, "amp"):
+                    back = "Carla exited once it had started on the previous model (" + "; ".join(unwired) + ")"
+                else:
+                    await self._record_amp(held, recorded, model=None, override=None)
+                    if unwired is not None:
+                        return await self._played_unlinked(held, unwired, problems, restored=True,
+                                                           failure=failure)
+                    self._healed(held)
+                    return AmpRestart(False, failure, pid=held.children["amp"].proc.pid, restored=True,
+                                      problems=tuple(problems), code="did_not_start")
             await self._go_dry(held, None)
             dry = bool((self.dry or {}).get("links"))
             said = (f"the amp did not come back on its previous model either: {back}. There is NO AMP "
@@ -1240,6 +1251,12 @@ class Supervisor:
             self._sweep(held)
             held.restarting.discard("amp")
             self.doing = None
+
+    @staticmethod
+    def _gone(held: Held, name: str) -> bool:
+        """Whether the held child `name` (a Carla just started) has exited."""
+        child = held.children.get(name)
+        return child is not None and child.proc.poll() is not None
 
     async def _amp_unwired(self, held: Held) -> "list[str] | None":
         """What of the new Carla's own links is missing once qpwgraph has had
@@ -1537,6 +1554,15 @@ class Supervisor:
                     failure = f"its new project could not be written ({exc})"
             if failure is None:
                 failure, problems = await self._start_channel_amp(held, planned, amp, env, values)
+            unwired = None
+            if failure is None:
+                problems += await self._amp_links(held, leave=name)
+                unwired = await self._channel_amp_unwired(held, name, client)
+                if unwired is not None and self._gone(held, name):
+                    # Exited while its links were waited for: a start that
+                    # failed, its model never recorded (part 4's second
+                    # review, L1), and the previous one put back.
+                    failure = "its Carla exited once it had started (" + "; ".join(unwired) + ")"
             if failure is not None and path is not None and previous is not None:
                 back = await self._channel_amp_put_back(held, planned, amp, env, values, path, previous,
                                                         recorded, client)
@@ -1547,20 +1573,16 @@ class Supervisor:
                     return AmpRestart(False, said, pid=back, restored=True, problems=tuple(problems),
                                       code="did_not_start")
             if failure is None:
-                problems += await self._amp_links(held, leave=name)
                 await self._record_channel_amp(held, recorded, name,
                                                **({"model": model, "override": override}
                                                   if project is not None else {}))
-                unwired = await self._channel_amp_unwired(held, name, client)
                 if unwired is None:
                     self._healed(held, name)
                     return AmpRestart(True, pid=held.children[name].proc.pid, problems=tuple(problems))
                 failure = "its Carla started, but its links were not made (" + "; ".join(unwired) + ")"
                 new = held.children[name]
-                left = []
-                if new.proc.poll() is None:  # one that exited of itself is not signalled again
-                    self.doing = f"stopping channel {channel}'s unlinked Carla (pid {new.proc.pid})"
-                    left = await asyncio.to_thread(stop_child, new.proc, world.shutdown_steps)
+                self.doing = f"stopping channel {channel}'s unlinked Carla (pid {new.proc.pid})"
+                left = await asyncio.to_thread(stop_child, new.proc, world.shutdown_steps)
                 if left:
                     said = (f"{failure}, and it would not stop: pid(s) {', '.join(map(str, left))} are still "
                             f"running, so channel {channel} was not linked dry beside it and is SILENT. "
@@ -1723,13 +1745,13 @@ class Supervisor:
         if failure is not None:
             return None
         await self._amp_links(held, leave=name)
-        await self._record_channel_amp(held, recorded, name)
         if await self._channel_amp_unwired(held, name, client) is not None:
             proc = held.children[name].proc
             if proc.poll() is None:  # one that exited of itself is not signalled again
                 await asyncio.to_thread(stop_child, proc, self.world.shutdown_steps)
             self._sweep(held)
             return None
+        await self._record_channel_amp(held, recorded, name)
         self._healed(held, name)
         return held.children[name].proc.pid
 

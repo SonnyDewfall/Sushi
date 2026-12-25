@@ -2225,43 +2225,69 @@ def test_the_amp_restarted_after_it_exited_takes_the_dry_links_away_first(dry_wo
     assert crashed == [] and dry is None
 
 
-def test_a_restarted_carla_that_exits_before_its_links_are_looked_at_is_no_success(dry_world):
-    """#128 part 4's review, L3: the new Carla started, and exited before
-    the look at its links; that look read "not running" as nothing to look
-    at, so the restart was ok with no amp playing. Now it is `not_linked`:
-    the guitar linked dry again, its dead pid not signalled."""
-    world = dry_world
-    supervisor = Supervisor(world.world, say=lambda m: None)
-
-    armed: list[bool] = []
+def _killing(supervisor, name, kills):
+    """A `link_problems` that, once armed, SIGKILLs the held child `name` (the
+    Carla just started) inside the restart's patchbay check, the step just
+    before its links are looked at: `kills` times, then no more. `killed`
+    is each pid it killed."""
+    left: list[int] = []
+    killed: list[int] = []
 
     def link_problems(plan, root, running, rig_run):
-        if armed:  # the restart's check, not up's
-            proc = supervisor.held.children["amp"].proc
+        if left and left[0] > 0:
+            left[0] -= 1
+            proc = supervisor.held.children[name].proc
             os.kill(proc.pid, signal.SIGKILL)
             proc.wait(timeout=5)
+            killed.append(proc.pid)
         return []
 
+    return link_problems, lambda: left.append(kills), killed
+
+
+@pytest.mark.parametrize("kills", [1, 2])
+def test_a_new_model_whose_carla_exits_while_its_links_are_waited_for_is_not_kept(dry_world, kills):
+    """#128 part 4's second review, L1: Carla started on the new model and
+    exited before its links were looked at. Its model was recorded first,
+    so `restart` brought the model that crashed back. Now it is a start that
+    failed (`did_not_start`, not `not_linked`: nothing was left unlinked):
+    the previous model is put back, and the state file never names the new
+    one. Both exiting: neither came back, the guitar linked dry, and no dead
+    pid signalled."""
+    world = dry_world
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    link_problems, arm, killed = _killing(supervisor, "amp", kills)
     world.world = dataclasses.replace(world.world, link_problems=link_problems)
     supervisor.world = world.world
 
     async def go():
         assert (await supervisor.up("t")).ok
-        await crash_the_amp(supervisor)
         world.events.clear()
-        armed.append(True)
-        result = await supervisor.restart_amp("<old project/>", {}, model=None, override=None)
-        out = (result, supervisor.dry, [r["name"] for r in supervisor.crashed])
+        arm()
+        result = await supervisor.restart_amp("<new project/>", {}, model="amp/models/New.nam",
+                                              override="New.nam")
+        out = (result, supervisor.dry, state_file.read_state(), world.project.read_text(),
+               supervisor.held.children["amp"].proc.poll(), supervisor.held.launch.amp_model)
         await supervisor.down()
         return out
 
-    result, dry, crashed = run(go())
-    assert (result.ok, result.code, result.pid) == (False, "not_linked", None), result
-    assert "exited (status -9) before its links could be looked at" in result.reason, result.reason
-    assert "stopped again" not in result.reason
-    assert [e[0] for e in world.events] == ["unlink", "carla", "link"], "linked dry, the dead Carla not stopped"
-    assert dry["links"] == [list(GUITAR_DRY)]
-    assert "amp" in crashed, "not healed"
+    result, dry, recorded, project, code, launched = run(go())
+    assert (result.ok, result.code) == (False, "did_not_start"), result
+    assert "Carla exited once it had started on amp/models/New.nam" in result.reason, result.reason
+    assert "exited (status -9) before its links could be looked at" in result.reason
+    assert recorded["amp_model"] == "amp/models/Old.nam", "the model that crashed is not recorded"
+    assert recorded.get("amp_model_requested") is None and launched == "amp/models/Old.nam"
+    assert len(killed) == kills
+    assert project == "<old project/>", "the previous model's project, back"
+    assert not {e[1] for e in world.events if e[0] == "stop"} & set(killed), "no Carla that had exited signalled"
+    if kills == 1:
+        assert result.restored is True and code is None and result.pid is not None
+        assert dry is None and [e[0] for e in world.events] == ["stop", "carla", "carla"]
+    else:
+        assert result.restored is False and "previous model either" in result.reason
+        assert dry["links"] == [list(GUITAR_DRY)]
+        assert [e[0] for e in world.events] == ["stop", "carla", "carla", "link"]
+
 
 
 def test_an_amp_restart_that_brings_no_amp_back_links_the_guitar_dry_again(dry_world):
@@ -4946,45 +4972,54 @@ def test_a_channel_amp_restart_that_could_not_be_recorded_is_refused_with_its_ca
     assert same and started == 0, "its Carla was not touched"
 
 
-def test_a_restarted_channel_carla_that_exits_before_its_links_are_looked_at_is_no_success(channel_amp_world):
-    """L3, for a channel's own amp: the new Carla gone before the look at
-    its links is `not_linked`, the channel linked dry, and not stopped again."""
+@pytest.mark.parametrize("model, kills", [(False, 1), (True, 1), (True, 2)])
+def test_a_channel_carla_that_exits_while_its_links_are_waited_for_is_a_start_that_failed(
+        channel_amp_world, model, kills):
+    """L1 of part 4's second review, for a channel's own amp: its Carla gone
+    before the look at its links is `did_not_start`, not `not_linked`, and
+    is not signalled again. On a model change, the previous model is put
+    back and the state file never names the new one; both gone, the
+    channel is linked dry."""
     world = _restartable(channel_amp_world)
     supervisor = Supervisor(world.world, say=lambda line: None)
-    stopped: list[int] = []
-
-    armed: list[bool] = []
-
-    def link_problems(plan, root, running, rig_run):
-        if armed:  # the restart's check, not up's
-            proc = supervisor.held.children["amp-in1-amp"].proc
-            os.kill(proc.pid, signal.SIGKILL)
-            proc.wait(timeout=5)
-        return []
-
+    link_problems, arm, killed = _killing(supervisor, "amp-in1-amp", kills)
     world.world = dataclasses.replace(world.world, link_problems=link_problems)
     supervisor.world = world.world
+    stopped: list[int] = []
+    project = world.amps[0]["project"]
 
     async def go():
         assert (await supervisor.up("t")).ok
         real = supervisor_module.stop_child
         supervisor_module.stop_child = lambda proc, steps: stopped.append(proc.pid) or real(proc, steps)
         try:
-            armed.append(True)
-            result = await supervisor.restart_channel_amp("in1-amp", {})
+            arm()
+            result = await supervisor.restart_channel_amp(
+                "in1-amp", {}, **({"project": "<new/>", "model": "amp/models/New.nam", "override": "New.nam"}
+                                  if model else {}))
         finally:
             supervisor_module.stop_child = real
-        new = supervisor.held.children["amp-in1-amp"].proc.pid
-        out = (result, dict(supervisor.dry_channels), new)
+        new = supervisor.held.children["amp-in1-amp"].proc
+        out = (result, dict(supervisor.dry_channels), state_file.read_state(), project.read_text(),
+               new.pid, new.poll())
         await supervisor.down()
         return out
 
-    result, dry, new = run(go())
-    assert (result.ok, result.code, result.refused) == (False, "not_linked", False), result
+    result, dry, recorded, text, pid, code = run(go())
+    assert (result.ok, result.code, result.refused) == (False, "did_not_start", False), result
     assert "exited (status -9) before its links could be looked at" in result.reason, result.reason
-    assert new not in stopped, "the dead Carla's pid was not signalled"
-    assert world.looked == [], "nothing to wait for"
-    assert dry["in1-amp"]["links"], "the channel is linked dry"
+    assert len(killed) == kills and not set(killed) & set(stopped), "no Carla that had exited was signalled"
+    assert world.looked == (["NAM-in1-amp"] if model and kills == 1 else []), \
+        "no wait for a Carla that had exited; the put-back one's links waited for"
+    assert recorded["channel_amp_models"]["in1-amp"] == "amp/models/M.nam", "the model that crashed is not recorded"
+    assert "channel_amp_models_requested" not in recorded
+    if model and kills == 1:
+        assert result.restored is True and result.pid == pid and code is None
+        assert "previous model was brought back" in result.reason and text == "<project/>"
+        assert "in1-amp" not in dry
+    else:
+        assert result.restored is False and dry["in1-amp"]["links"], "the channel is linked dry"
+
 
 
 def test_a_down_that_lands_while_a_channel_is_being_linked_dry_leaves_no_dry_record(channel_amp_world):
