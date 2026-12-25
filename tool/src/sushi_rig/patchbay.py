@@ -14,15 +14,19 @@ here (issue #54):
   graph (returning a `NodeCheck`: `missing` and `not_running`), which is the
   cheap half and needs no machine file at all.
 
-Everything is pure except `read_pw_dump`. A role resolving to a live port is
+Everything is pure except `read_pw_dump` (and `SHARED`, the one dump the
+looks of a playing rig share). A role resolving to a live port is
 likewise a decision (`resolve_nodes`) over data that function fetched, so it can
 be tested without PipeWire (quality principle 1).
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
+import threading
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Any, Collection, Mapping
@@ -1034,3 +1038,102 @@ def read_pw_dump(timeout: float = PW_DUMP_TIMEOUT) -> str:
             [f"pw-dump failed (exit {result.returncode}): {result.stderr.strip() or 'no message'}"]
         )
     return result.stdout
+
+
+# --- one pw-dump for the looks that run while a rig plays ----------------------
+#
+# Every look at the live graph made its own `pw-dump`: the supervisor's at
+# Sushi's place in the graph (every 5 s) and at the patchbay's links (every
+# 10 s), and the agent's at the amp's wiring (every 10 s while a page polls
+# /health): about 0.4 a second, each a process and a full listing of the graph
+# on the machine running the audio, and on the rig a `pw-dump` was among the
+# busiest processes while it crackled (Sonny's capture of 22 Dec). They share
+# one now, `SHARED`, about 0.1 a second. Only the looks that come round on
+# their own: what waits for links to be made (`up`, a restart, the amp's
+# start) reads afresh, as doctor and the CLI do.
+
+
+class SharedDump:
+    """The last `pw-dump` one of the looks took, handed to the next look
+    that asks within `max_age` seconds of when it began, and only to one
+    that would have had it from a read of its own:
+
+    - **in its time:** a dump is handed only to an asker whose timeout it
+      was read within (#419's review, M1). The graph's look gives a `pw-dump`
+      2 s; one the links' look waited 3 s for, with its 5 s, is not the
+      graph's to have, or a PipeWire slow to answer but answering would
+      never be said slow;
+    - **newer than its last:** never the dump a looker had before, nor one
+      begun before it, nor within `gap` seconds after it began (#419's
+      review, L2): a look made again to be sure (the links' settle, 2 s
+      on) sees the graph as it is then, not as it was a moment after its
+      own last.
+
+    A failed read is the asker's to say and is not kept, so each looker
+    meets a PipeWire that does not answer itself, with its own timeout. A
+    dump that finishes after a newer one began does not replace it.
+    Thread-safe; two that ask at the same moment may both read, which costs
+    a dump and nothing else. Its own clock, not any caller's: a test's
+    stand-in clock counts its ticks.
+
+    A look that comes round less often names a longer `max_age`: the iD14's,
+    once a minute, can take the dump of the 10 s looks while a rig plays and
+    reads its own when none does (`take("id14", 60.0)`). What a decision
+    rests on reads afresh, past this altogether (`read_afresh`)."""
+
+    def __init__(self, read: Any = None, clock: Any = None) -> None:
+        self._read = read
+        self._clock = clock or time.monotonic
+        self._lock = threading.Lock()
+        self._kept: tuple[float, float, str] | None = None  # (began, how long it took, dump)
+        self._seen: dict[str, float] = {}  # looker -> when the dump it last had began
+        self.reads = 0  # how many pw-dumps were run, for the tests and the curious
+
+    def take(self, looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT, gap: float = 0.0) -> str:
+        """The graph as `read_pw_dump` prints it, shared (see the class).
+        Raises `PatchbayError` as `read_pw_dump` does. Blocking."""
+        with self._lock:
+            kept, last, began = self._kept, self._seen.get(looker), self._clock()
+            if (kept is not None and began - kept[0] < max_age and kept[1] <= timeout
+                    and (last is None or (kept[0] > last and kept[0] - last >= gap))):
+                self._seen[looker] = kept[0]
+                return kept[2]
+        # Looked up now, so a test that stands in for `read_pw_dump` has it here too.
+        dump = (self._read or read_pw_dump)(timeout)
+        with self._lock:
+            self.reads += 1
+            if self._kept is None or self._kept[0] <= began:
+                self._kept = (began, self._clock() - began, dump)
+            self._seen[looker] = max(began, self._seen.get(looker, began))
+        return dump
+
+
+SHARED = SharedDump()
+
+
+_AFRESH = threading.local()
+
+
+@contextlib.contextmanager
+def read_afresh():
+    """Within it, on this thread, `shared_pw_dump` runs `read_pw_dump`
+    itself and leaves `SHARED` alone: for a look a decision rests on (the
+    amp's switch or restart, `Agent._amp_wiring_decided`), which must be of
+    the graph since it was asked (#419's review, M2: a read already under
+    way when it was asked could otherwise hand it one begun before)."""
+    before = getattr(_AFRESH, "on", False)
+    _AFRESH.on = True
+    try:
+        yield
+    finally:
+        _AFRESH.on = before
+
+
+def shared_pw_dump(looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT, gap: float = 0.0) -> str:
+    """`SHARED.take`: the one `pw-dump` of the looks that run while a rig
+    plays (see `SharedDump`), or a read of its own within `read_afresh`.
+    Through the module's names, so a test's fresh `SHARED` and its stand-in
+    `read_pw_dump` are the ones used."""
+    if getattr(_AFRESH, "on", False):
+        return read_pw_dump(timeout)
+    return SHARED.take(looker, max_age, timeout, gap)

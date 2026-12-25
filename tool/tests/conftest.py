@@ -137,6 +137,16 @@ def _no_switch_asks_this_machines_pipewire(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _each_test_has_its_own_shared_pw_dump(monkeypatch):
+    """The looks of a playing rig share one `pw-dump` (`patchbay.SHARED`),
+    kept between them for up to a look's interval: each test has its own,
+    so no test is handed a dump another test's stand-in printed."""
+    from sushi_rig import patchbay
+
+    monkeypatch.setattr(patchbay, "SHARED", patchbay.SharedDump())
+
+
+@pytest.fixture(autouse=True)
 def _no_agent_asks_logind_what_the_lid_does(monkeypatch):
     """/health carries doctor's `lid` check, looked at on a thread of the
     agent's own (`Agent.lid_status`, B6): up to four `busctl` calls to the
