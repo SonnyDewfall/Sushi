@@ -40,6 +40,27 @@ from .spec import PROBE_TRACK
 DEFAULT_GRPC_ADDRESS = "localhost:51051"
 
 
+class _Unnamed(str):
+    """The default address, told apart from the same address named."""
+
+
+# The default of the reads that may read Sushi's session again
+# (`_session_without_osc`): it is `DEFAULT_GRPC_ADDRESS` wherever it is used,
+# but a caller that passed its own controller and no address is known, by
+# this, not to have said where its Sushi is (`_reread_at`).
+UNNAMED_ADDRESS = _Unnamed(DEFAULT_GRPC_ADDRESS)
+
+
+def _reread_at(address: str, controller: Any) -> str | None:
+    """Where the session may be asked for again: the address the caller
+    named, or the default when this call connected there itself. None for a
+    controller of the caller's with no address named, which may be another
+    Sushi's: then the session's first failure is raised as it was."""
+    if controller is not None and isinstance(address, _Unnamed):
+        return None
+    return address
+
+
 class LiveError(Exception):
     """A live call that Sushi did not carry out: it reported an error, or did
     not confirm in time. The change may or may not have been applied."""
@@ -1050,7 +1071,8 @@ def read_live_parameter(
     the rig's parameters:
 
         {"chains": {track: [processors]},
-         "parameters": {name: {"automatable": bool}} | None,
+         "ids": {processor: id},
+         "parameters": {name: {"automatable": bool, "min": float, "max": float}} | None,
          "value": float | None}
 
     `parameters` is that one processor's (a track counts: it has gain and pan)
@@ -1058,19 +1080,27 @@ def read_live_parameter(
     parameter's current normalised value, and is None unless it exists and is
     automatable. The cost is the tracks, the processor's parameter listing and
     one value, not every value of every processor as `get_live_parameter_info`.
+    `ids` (the walk's) and each parameter's `min` and `max` (its range, which
+    Sushi normalises over; left out where Sushi gives none) cost nothing more:
+    they are what the agent holds a profile's limit with (#178, limits.py).
     """
     with _connection(address, controller) as c:
         chains, ids = _walk_chains(c)
-        reading: dict[str, Any] = {"chains": chains, "parameters": None, "value": None}
+        reading: dict[str, Any] = {"chains": chains, "ids": dict(ids), "parameters": None, "value": None}
         if processor in ids:
             infos = {
                 info.name: info
                 for info in c.parameters.get_processor_parameters(ids[processor])
             }
-            reading["parameters"] = {
-                name: {"automatable": bool(getattr(info, "automatable", True))}
-                for name, info in infos.items()
-            }
+
+            def described(info: Any) -> dict[str, Any]:
+                out: dict[str, Any] = {"automatable": bool(getattr(info, "automatable", True))}
+                lo, hi = getattr(info, "min_domain_value", None), getattr(info, "max_domain_value", None)
+                if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lo, hi)):
+                    out.update(min=float(lo), max=float(hi))
+                return out
+
+            reading["parameters"] = {name: described(info) for name, info in infos.items()}
             info = infos.get(parameter)
             if info is not None and reading["parameters"][parameter]["automatable"]:
                 reading["value"] = c.parameters.get_parameter_value(ids[processor], info.id)
@@ -1291,7 +1321,7 @@ def decide_move(
 
 def plan_live_move(
     processor: str, direction: int,
-    address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None, uids: bool = False,
+    address: str = UNNAMED_ADDRESS, controller: Any = None, uids: bool = False,
 ) -> Move:
     """Walk the tracks once and decide (`decide_move`); sends nothing. A "planned"
     move is handed to `send_live_move` as it is, so the command sent is the one
@@ -1303,7 +1333,7 @@ def plan_live_move(
     """
     with _connection(address, controller) as c:
         chains, ids = _walk_chains(c)
-        known = session_uids(c) if uids else None
+        known = session_uids(c, _reread_at(address, controller)) if uids else None
         return decide_move(chains, ids, processor, direction, known)
 
 
@@ -1370,7 +1400,7 @@ def send_live_move(
 
 def move_live_processor(
     processor: str, direction: int,
-    address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+    address: str = UNNAMED_ADDRESS, controller: Any = None,
 ) -> Move:
     """Move `processor` one step earlier (direction < 0) or later through its
     track's chain, and say what happened as a `Move`: one walk of the tracks,
@@ -1765,7 +1795,7 @@ def is_tail(track: str, processor: str, uid: str | None = None) -> bool:
 
 
 def read_live_chains(
-    address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None, uids: bool = False,
+    address: str = UNNAMED_ADDRESS, controller: Any = None, uids: bool = False,
 ) -> dict[str, Any]:
     """`{"chains": {track: [processor names]}, "ids": {name: id}}`, from one
     walk of the tracks (`_walk_chains`), and with `uids` `"uids": {name: uid}`
@@ -1776,16 +1806,147 @@ def read_live_chains(
         chains, ids = _walk_chains(c)
         reading: dict[str, Any] = {"chains": chains, "ids": ids}
         if uids:
-            reading["uids"] = session_uids(c)
+            reading["uids"] = session_uids(c, _reread_at(address, controller))
         return reading
 
 
-def session_uids(controller) -> dict[str, str | None]:
-    """`{processor name: uid or None}` for everything Sushi's session lists."""
-    return {name: plugin["uid"] for name, plugin in _session_plugins(controller).items()}
+# Sushi 1.3.0 without its OSC frontend (`-d`, the dummy frontend, or
+# `--no-osc`) answers SaveSession with an OSC state whose one bool,
+# `enable_all_processor_outputs`, it never set: `SessionController::
+# _save_osc_state` returns a `control::OscState` it did not initialise when
+# there is no OSC frontend (src/engine/controller/session_controller.cpp,
+# include/sushi/control_interface.h). Whatever byte was there is sent as the
+# bool, and one of 0x80 or more is not a varint that ends: Python's protobuf
+# refuses the whole reply ("Wire format was corrupt", gRPC INTERNAL
+# "Exception deserializing response!"). Seen here on the test Sushi, one run
+# in forty and then every run after a restart of the machine. The rig runs
+# Sushi on JACK with OSC (`rig.py`), where the bool is set; this is for a
+# Sushi run without it, as the tests and `verify` run one. Nothing here reads
+# the OSC state, so the reply is decoded again without field 3.
+SAVE_SESSION = "/sushi_rpc.SessionController/SaveSession"
+SESSION_OSC_STATE = 3  # `SessionState.osc_state`, elkpy's sushi_rpc.proto
+SESSION_READ_DEADLINE = 10.0
 
 
-def _session_plugins(controller) -> dict[str, dict[str, Any]]:
+def _undecodable(exc: BaseException) -> bool:
+    """Whether `exc` is gRPC's for a reply it could not decode."""
+    code = getattr(exc, "code", None)
+    details = getattr(exc, "details", None)
+    if not callable(code) or not callable(details):
+        return False
+    try:
+        import grpc
+    except ImportError:
+        return False
+    try:
+        return code() == grpc.StatusCode.INTERNAL and "deserializ" in str(details() or "")
+    except Exception:  # noqa: BLE001 -- an error that will not say is not this one
+        return False
+
+
+def _varint(raw: bytes, at: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        if at >= len(raw) or shift > 63:
+            raise ValueError("a varint that does not end")
+        byte = raw[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return value, at
+
+
+def without_field(raw: bytes, number: int) -> bytes:
+    """`raw`, a serialised message, with every top-level field `number` taken
+    out, whatever is inside it. ValueError if `raw` is not one."""
+    return _split_field(raw, number)[0]
+
+
+def _split_field(raw: bytes, number: int) -> tuple[bytes, list[bytes]]:
+    """`(raw without field number, [each such field's own bytes])`: for a
+    length-delimited field its contents, for any other its value as sent."""
+    kept = bytearray()
+    taken: list[bytes] = []
+    at = 0
+    while at < len(raw):
+        start = at
+        key, at = _varint(raw, at)
+        wire = key & 7
+        body = at
+        if wire == 0:
+            _, at = _varint(raw, at)
+        elif wire == 1:
+            at += 8
+        elif wire == 2:
+            size, body = _varint(raw, at)
+            at = body + size
+        elif wire == 5:
+            at += 4
+        else:
+            raise ValueError(f"wire type {wire}")
+        if at > len(raw):
+            raise ValueError("a field past the end")
+        if key >> 3 != number:
+            kept += raw[start:at]
+        else:
+            taken.append(bytes(raw[body:at]))
+    return bytes(kept), taken
+
+
+# Each OSC state dropped is said once per process, on stderr, for each value
+# it came with: a rig's Sushi sending one would show in the agent's log.
+_OSC_SAID: set[bytes] = set()
+
+
+def _session_without_osc(address: str, read: Callable[[str], bytes] | None = None) -> Any:
+    """Sushi's session, asked for again and decoded without its OSC state
+    (`SESSION_OSC_STATE`). `read(address)` gives the reply's bytes (a call by
+    name, with a deadline, as `GET_SUSHI_VERSION` is); the message class is
+    the one elkpy registered, so this works whichever elkpy is installed.
+    A reply still not decodable without it is `LiveError`, in plain words.
+    Each OSC state dropped is said on stderr, once a process for each value
+    (`_OSC_SAID`)."""
+    from google.protobuf import descriptor_pool, message_factory
+    from google.protobuf.message import DecodeError
+
+    raw = (read or _raw_session)(address)
+    kind = message_factory.GetMessageClass(descriptor_pool.Default().FindMessageTypeByName("sushi_rpc.SessionState"))
+    try:
+        kept, taken = _split_field(raw, SESSION_OSC_STATE)
+        session = kind.FromString(kept)
+    except (ValueError, DecodeError) as exc:
+        raise LiveError(
+            "Sushi's session could not be read: its reply cannot be decoded, "
+            f"even without its OSC state ({exc})"
+        ) from exc
+    for value in taken:
+        if value not in _OSC_SAID:
+            _OSC_SAID.add(value)
+            shown = value.hex(" ") or "empty"
+            print(f"sushi-rig: Sushi's session came with an OSC state that cannot be decoded ({shown}); "
+                  "read without it (live.SESSION_OSC_STATE)", file=sys.stderr, flush=True)
+    return session
+
+
+def _raw_session(address: str) -> bytes:
+    import grpc
+
+    channel = grpc.insecure_channel(address)
+    try:
+        ask = channel.unary_unary(SAVE_SESSION, request_serializer=lambda _: b"", response_deserializer=lambda raw: raw)
+        return ask(None, timeout=SESSION_READ_DEADLINE)
+    finally:
+        channel.close()
+
+
+def session_uids(controller, address: str | None = None) -> dict[str, str | None]:
+    """`{processor name: uid or None}` for everything Sushi's session lists
+    (`_session_plugins`, `address` as there)."""
+    return {name: plugin["uid"] for name, plugin in _session_plugins(controller, address).items()}
+
+
+def _session_plugins(controller, address: str | None = None) -> dict[str, dict[str, Any]]:
     """`{processor name: {"track", "uri", "uid", "type"}}` from Sushi's session,
     for every processor on a chain: the one walk of it, for the add, the
     remove and the web UI.
@@ -1801,11 +1962,19 @@ def _session_plugins(controller) -> dict[str, dict[str, Any]]:
     change, never by a fader's stream of parameter changes. If Sushi 1.3.0
     does not answer SaveSession (unverified), those fail loudly (502) rather
     than fall back to names alone.
+
+    A session whose OSC state cannot be decoded is read again without it,
+    from `address` (`_session_without_osc`): see `SESSION_OSC_STATE`.
     """
     from elkpy import sushi_info_types as info
 
     plugins: dict[str, dict[str, Any]] = {}
-    session = controller.session.get_session()
+    try:
+        session = controller.session.get_session()
+    except Exception as exc:
+        if address is None or not _undecodable(exc):
+            raise
+        session = _session_without_osc(address)
     for track in getattr(session, "tracks", None) or []:
         for plugin in getattr(track, "processors", None) or []:
             try:
@@ -1819,17 +1988,17 @@ def _session_plugins(controller) -> dict[str, dict[str, Any]]:
     return plugins
 
 
-def read_live_plugins(address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None) -> dict[str, dict[str, Any]]:
+def read_live_plugins(address: str = UNNAMED_ADDRESS, controller: Any = None) -> dict[str, dict[str, Any]]:
     """`_session_plugins` on a connection: which plugin each processor is, so
     the web UI (#31) can show it with its profile. The UI asks when the
     processors or the rig change, not on every poll. Not run against a live
     Sushi, as for the add and the remove."""
     with _connection(address, controller) as c:
-        return _session_plugins(c)
+        return _session_plugins(c, _reread_at(address, controller))
 
 
 def read_live_removal(
-    processor: str, address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+    processor: str, address: str = UNNAMED_ADDRESS, controller: Any = None,
 ) -> dict[str, Any]:
     """`{"chains", "ids", "uids", "plugin"}`: a walk, and for a processor found
     on a chain Sushi's session (`_session_plugins`): every processor's uid and
@@ -1839,7 +2008,7 @@ def read_live_removal(
     with _connection(address, controller) as c:
         chains, ids = _walk_chains(c)
         on_a_chain = any(processor in chain for chain in chains.values())
-        plugins = _session_plugins(c) if on_a_chain else {}
+        plugins = _session_plugins(c, _reread_at(address, controller)) if on_a_chain else {}
         return {
             "chains": chains, "ids": ids,
             "uids": {name: plugin["uid"] for name, plugin in plugins.items()},

@@ -173,6 +173,11 @@ MIDI_CONTROLLER = "midi_controller"
 # config's `_meta` as the warnings `up` says (`ignored_warnings`): a job
 # always wins, so those lines are not compiled. Only where there are some.
 MIDI_IGNORED = "midi_ignored"
+# The rig file's values, and its pedals' ranges, a profile's limit holds
+# (#178, limits.py), kept in `_meta` as warnings `up` says
+# (`compile_warnings`): the rig plays at the limit, and says so. Only where
+# there are some.
+LIMITED = "limited"
 # The MIDI instruments a rig's synth channels play from (#286), kept in the
 # compiled config's `_meta` as `{device: Sushi's MIDI input}`: what the
 # listener links each one's port to (`midi_listener.plan_for`), and says
@@ -2233,15 +2238,25 @@ def ignored_controls(rig: Rig, controller: dict[str, Any] | None) -> list[dict[s
     return found
 
 
-def ignored_warnings(config: Any) -> list[str]:
+def ignored_warnings(config: Any, key: str = MIDI_IGNORED) -> list[str]:
     """The warnings a compiled config carries for its rig file's lines on a
     switch with a job (#266, `MIDI_IGNORED`), for `up` to say. Pure."""
     meta = config.get("_meta") if isinstance(config, dict) else None
-    said = meta.get(MIDI_IGNORED) if isinstance(meta, dict) else None
+    said = meta.get(key) if isinstance(meta, dict) else None
     return [w for w in said if isinstance(w, str)] if isinstance(said, list) else []
 
 
-def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def compile_warnings(config: Any) -> list[str]:
+    """Every warning a compiled config carries for `up` to say: its map's
+    lines a switch's job wins over (#266), then its values a profile's limit
+    holds (#178, `LIMITED`). Pure."""
+    return ignored_warnings(config) + ignored_warnings(config, LIMITED)
+
+
+def compile_midi(
+    rig: Rig, controller: dict[str, Any], limits: dict[str, Any] | None = None,
+    limited: list[str] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Sushi's `midi` section for the rig's map on `controller`, and the
     bindings Sushi cannot hold, which are the agent's.
 
@@ -2324,6 +2339,11 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     A note cannot sweep, so a control that sends a note may only bypass, or
     mute as a switch through the agent. `RigFileError` for a control the
     controller does not have, or a note bound to a sweep.
+
+    `limits` is the profiles' limits by plugin URI (#178, limits.py): a
+    parameter's mapping whose range goes past its plugin's limit is held to
+    it, since Sushi moves the parameter with no agent in the path, and a
+    line saying so is added to `limited`.
     """
     sends = controller["controls"]
     model = controller.get("model") or {}
@@ -2334,6 +2354,7 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     mappings: list[dict[str, Any]] = []
     agent: list[dict[str, Any]] = []
     jobs = job_controls(controller)
+    uris = {p.name: p.uri for c in rig.channels for p in c.chain} | {p.name: p.uri for p in rig.master.chain}
     # The map's targets and drivers, for the lines that are used (#266): a
     # line on a switch with a job is left out, whatever it names.
     problems: list[str] = map_problems(rig, jobs)
@@ -2384,7 +2405,19 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
             continue
         if control.binding == "parameter":
             _, plugin, parameter = control.target.split("/", 2)
-            mappings.append(mapping(plugin, parameter, *control.range, number))
+            low, high = control.range
+            held = (limits or {}).get(uris.get(plugin) or "", {}).get(parameter)
+            if held is not None:
+                to = [held.held(end) for end in (low, high)]
+                if any(t is not None for t in to):
+                    was = (low, high)
+                    low, high = (t if t is not None else end for t, end in zip(to, (low, high)))
+                    if limited is not None:
+                        limited.append(
+                            f"midi: {control.control} sweeps {plugin} {parameter} over {was[0]:.6g} to "
+                            f"{was[1]:.6g} (normalised); {held.held_to()}, so it sweeps "
+                            f"{low:.6g} to {high:.6g}")
+            mappings.append(mapping(plugin, parameter, low, high, number))
         elif control.binding == "volume":
             heel = (typed.get("range") or [0])[0] if typed else 0
             pan = pans[control.target]
@@ -2557,7 +2590,7 @@ def _stereo_chain(where: str, chain: tuple[PluginSpec, ...], ports: dict[str, An
 
 def compile_rig(
     rig: Rig, controller: dict[str, Any] | None = None, ports: dict[str, Any] | None = None,
-    *, routing_only: bool = False,
+    *, routing_only: bool = False, limits: dict[str, Any] | None = None,
 ) -> tuple[RigSpec, dict[str, Any]]:
     """The `RigSpec` that runs `rig`, and the state its sends need.
 
@@ -2585,6 +2618,13 @@ def compile_rig(
     reads only tracks and roles and never loads the chains (the patchbay,
     SAVE's source check, `spec_of(routing_only=True)`): the chains are
     compiled as written, without the copies, and need no table.
+
+    `limits` is the profiles' limits by plugin URI (#178, `limits.by_uri`),
+    the checkout's profiles' unless given (`limits.checkout`), and none for
+    `routing_only`, which sets nothing. A value of the file's, or a pedal's
+    range, past its plugin's limit is held to it, and said in `"limited"`
+    beside the state, which `emit_compiled` keeps in `_meta` (`LIMITED`):
+    the rig comes up at the limit, saying so, rather than not at all.
     """
     problems = check_rig(rig)
     if problems:
@@ -2620,8 +2660,15 @@ def compile_rig(
     agent_bindings: list[dict[str, Any]] = []
     ignored: list[dict[str, Any]] = []
     host = dict(rig.host or {"samplerate": 48000})
+    limited: list[str] = []
+    if routing_only:
+        limits = {}
+    elif limits is None:
+        from .limits import checkout
+
+        limits = checkout()
     if rig.midi is not None and controller is not None:
-        midi_section, agent_bindings = compile_midi(rig, controller)
+        midi_section, agent_bindings = compile_midi(rig, controller, limits, limited)
         ignored = ignored_controls(rig, controller)
         # Sushi opens `midi_inputs` ports and refuses a mapping on one it did
         # not open, so the host asks for enough to hold the map's port.
@@ -2635,6 +2682,15 @@ def compile_rig(
         host["midi_inputs"] = max(host.get("midi_inputs") or 0, max(instruments.values()) + 1)
     tracks = []
     processors: dict[str, Any] = copy.deepcopy(rig.settings)
+    if limits:
+        from .limits import hold
+
+        uris = {p.name: p.uri for c in rig.channels for p in c.chain} | {p.name: p.uri for p in rig.master.chain}
+        for name, settings in processors.items():
+            held = limits.get(uris.get(name) or "")
+            if held and isinstance(settings.get("parameters"), dict):
+                settings["parameters"], said = hold(name, held, settings["parameters"])
+                limited += [f"the rig file sets {line}" for line in said]
     # Each send's channel, by the compiler's own names (#141's review): a
     # name's suffix cannot say it, since a plugin or a channel may itself
     # end in `_send_r`.
@@ -2745,6 +2801,8 @@ def compile_rig(
         # `emit_compiled` keeps the warnings in `_meta`, and leaves the lines
         # out of the channels a pedal drives (#266).
         fixed["ignored"] = ignored
+    if limited:
+        fixed["limited"] = limited  # #178: `emit_compiled` keeps them in `_meta`
     if instruments:
         # `emit_compiled` keeps them in `_meta` for the listener (#286).
         fixed["instruments"] = instruments
@@ -3399,6 +3457,11 @@ def emit_compiled(
         config["_meta"] = {**meta, MIDI_CONTROLLER: rig.midi.controller,
                            **({MIDI_IGNORED: [i["warning"] for i in fixed["ignored"]]}
                               if fixed.get("ignored") else {})}
+    if fixed.get("limited"):
+        # Only where a limit held something (#178), so every rig inside its
+        # limits compiles exactly as before.
+        meta = config.get("_meta") if isinstance(config.get("_meta"), dict) else {}
+        config["_meta"] = {**meta, LIMITED: list(fixed["limited"])}
     if fixed.get("instruments"):
         # Which of Sushi's MIDI inputs each synth channel's instrument is on
         # (#286), for the listener to link it and say it missing.
