@@ -1543,6 +1543,13 @@ _PORT_TOKENS = itertools.count(1)
 # makes and takes down no link, since `_MADE` is the process's and two
 # ports at once would undo each other's.
 _ERA = 0
+# The era a `Listener` was made in, for the ports its thread opens: one
+# opened after `retire_ports` by a listener already stopped (its thread in
+# the open as the stop came) is that listener's, and retired, not the
+# current era's (#424's review). Kept for the thread rather than passed to
+# the opener, whose `open_port(name[, link])` the agent's world and every
+# stand-in share; a port opened on any other thread is the current era's.
+_OPENING = threading.local()
 
 
 def clear_by_hand() -> None:
@@ -1650,7 +1657,12 @@ class AlsaPort:
         self.absence: str | None = None
         self._sushi_port = sushi_port
         self._linked_to: tuple[int, int] | None = None  # the input asked for, while seen linked
-        self._era = _ERA  # links are changed only while this is the current one (`retire_ports`)
+        # Links are changed only while this is the current one (`retire_ports`):
+        # the era of the listener opening it, on its thread (`_OPENING`).
+        self._era = getattr(_OPENING, "era", None)
+        if self._era is None:
+            with _MADE_LOCK:
+                self._era = _ERA
         self._token = next(_PORT_TOKENS)  # which port saw a link go (`_BY_HAND`)
         self.linked: bool = False
         self.link_reason: str = "not linked yet: opening the port"
@@ -1930,6 +1942,8 @@ class Listener:
         self.clock = clock
         self.heard = 0
         self._stop = threading.Event()
+        with _MADE_LOCK:
+            self.era = _ERA  # its ports' (`_OPENING`): a stop's `retire_ports` after this retires them
         self.thread = threading.Thread(target=self._run, name="midi-listener", daemon=True)
 
     def start(self) -> None:
@@ -1972,6 +1986,9 @@ class Listener:
         return self.open_port(self.port_name) if self.link is None else self.open_port(self.port_name, self.link)
 
     def _run(self) -> None:
+        _OPENING.era = self.era
+        if self._stop.is_set():
+            return  # stopped before it began: nothing opened
         try:
             port = self._open()
         except Exception as exc:  # noqa: BLE001 -- reported, never raised into a dead thread
