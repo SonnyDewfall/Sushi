@@ -7630,8 +7630,9 @@ class Agent:
         # stems (`live.move_live_sends`), and finishing the take for it, or
         # restarting, would end the take: refused while one records (#400),
         # with nothing changed. Asked here, before the take is touched.
+        keep_cut = False
         if isinstance(decided, rigfile.SwitchPlan) and any(s.op == "move_group" for s in decided.steps):
-            recording = await self._take_recording()
+            recording, keep_cut = await self._take_now()
             if recording is not None:
                 reason = ("a take is recording; move the channel after it stops, or stop the take "
                           f"({recording})")
@@ -7651,6 +7652,11 @@ class Agent:
                                             setlist)
             failure = tried.pop("failed", None)  # a RestartReason, said under `why` below
             answer.update(tried)
+            if tried["ok"] and keep_cut:
+                # A keep buffer of every stem goes on through a live move
+                # (#400's review, L2): said, since nothing else shows the
+                # cut. Only of a move made live: a restart is no cut.
+                answer["notes"] = [KEEP_CUT_NOTE]
             if tried["ok"]:
                 entry = self._record("rig", {
                     "rig": name, "how": "live", **({"program": program} if program is not None else {}),
@@ -7873,14 +7879,27 @@ class Agent:
             if move is None:
                 raise AgentError("this agent's Sushi link cannot point a send at another return, so a channel "
                                  "moved between recording groups needs a restart")
-            track, sends = args["track"], list(args["sends"])
-            reading = await self._sushi(origin, self.live.walk, controller, reading=True)
+            track, sends, destination = args["track"], list(args["sends"]), args["destination"]
+            reading = await self._sushi(origin, self.live.walk, controller, True, reading=True)
             chain = ((reading or {}).get("chains") or {}).get(track) or []
             missing = [send for send in sends if send not in chain]
             if missing:
                 raise Unconfirmed(f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} not on {track!r}, "
                                   "so the rig is not the one the plan was made from")
-            await self._sushi(origin, move, controller, sends, args["destination"], reading=False)
+            # The return must be Sushi's, by uid in its session, before the
+            # sends are pointed: Sushi stores a destination's name whether
+            # or not it finds a return of that name (`SendPlugin::
+            # _change_return_destination` only warns), so the property read
+            # back after shows the change ran, not that the send moved
+            # (#400's review, L1). A return the session holds by that name
+            # is one Sushi's lookup (`SendReturnFactory::lookup_return_plugin`,
+            # by name over every return made) finds.
+            uid = ((reading or {}).get("uids") or {}).get(destination)
+            if uid != rigfile.RETURN_UID:
+                raise Unconfirmed(f"{destination!r} is not a return on the rig (Sushi's session gives it "
+                                  f"{'no processor' if uid is None else 'uid ' + repr(uid)}), so the sends are "
+                                  "not pointed at it")
+            await self._sushi(origin, move, controller, sends, destination, reading=False)
         elif step.op == "amp":
             # The call POST /amp/parameter makes, with its checks: Carla must
             # answer, or the step fails and the switch restarts.
@@ -13386,29 +13405,45 @@ class Agent:
             self._remember([origin.method, origin.path], " ".join(str(answer.get("reason")).split()), kind="live")
         return {**answer, "entry": entry}
 
-    async def _take_recording(self) -> str | None:
-        """Whether a take of the agent's may be recording, said for a
-        refusal (`take_running`), or None when none is: no take can be made
+    async def _take_now(self) -> tuple[str | None, bool]:
+        """`(recording, keep_stems)` for a live move between recording groups
+        (#400), from one status of the recorder's.
+
+        `recording`: whether a take of the agent's may be recording, said for
+        a refusal (`take_running`), or None when none is: no take can be made
         from here, no recorder answers, or the recorder says it is idle. A
         recorder that does not answer in time, or refuses the question, may
         be recording, and is said so: what is refused for a take is then
-        refused, rather than risked."""
+        refused, rather than risked.
+
+        A run no take can be made from (`record_refusal`: one started with
+        the panel or `up --direct`, or before the recorder existed) is taken
+        as recording nothing, though a take may be running in a recorder
+        the agent did not start: this agent cannot ask it, and refusing every
+        move on such a run would refuse them for good (#400's review, L3).
+
+        `keep_stems`: the keep buffer (#225) is armed for every stem
+        (`recorder: keep: stems`), so a "keep that" after the move holds the
+        cut in each group's stem; it is no take, so the move goes ahead, and
+        the switch's answer says so."""
         async with self._record_lock:
             state, _, refused = await self._record_state()
             if refused is not None:
-                return None
+                return None, False
             run = recorder_run(state, self._midi_root(), self.takes_dir)
             try:
                 answer = await self._ask_recorder({"op": "status", "run": run}, STATUS_TIMEOUT)
             except RecorderDown:
-                return None
+                return None, False
             except RecorderTimeout as exc:
-                return f"the recorder did not say whether one is: {exc}"
+                return f"the recorder did not say whether one is: {exc}", False
         if not answer.get("ok"):
-            return f"the recorder would not say whether one is: {answer.get('reason') or answer.get('code')}"
+            return f"the recorder would not say whether one is: {answer.get('reason') or answer.get('code')}", False
+        keep = answer.get("keep") if isinstance(answer.get("keep"), dict) else {}
+        keep_stems = keep.get("mode") == "stems" and keep.get("state") in ("filling", "ready")
         if answer.get("state") == "recording":
-            return f"take {answer.get('name')!r} is recording"
-        return None
+            return f"take {answer.get('name')!r} is recording", keep_stems
+        return None, keep_stems
 
     async def _finish_take(self, origin, why: str) -> dict[str, Any] | None:
         """Before `why` (a stop, restart, switch or model change) changes the
@@ -13757,6 +13792,11 @@ def _absolute_machine(machine: Any) -> str | None:
 # =========================================================================== #
 # Switching rigs live (#93): the decisions, pure, and the world they reach
 # =========================================================================== #
+
+# What a live switch that moved a channel between recording groups says
+# while the keep buffer holds every stem (#400's review, L2).
+KEEP_CUT_NOTE = "the keep buffer's group stems have a cut at the move"
+
 
 class SwitchRefused(AgentError):
     """A switch not made, with the running rig left as it was: answered 409

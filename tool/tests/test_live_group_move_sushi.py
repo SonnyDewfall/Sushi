@@ -101,12 +101,15 @@ RIG = {
 }
 
 
-def config_with(group: str) -> dict:
-    """The compiled rig with `moves` in `group`."""
+def config_with(group: str, pan: int = 0) -> dict:
+    """The compiled rig with `moves` in `group`, panned by `pan` (two sends
+    where it is not 0)."""
     from sushi_rig import rigfile
 
     raw = copy.deepcopy(RIG)
     raw["channels"][0]["group"] = group
+    if pan:
+        raw["channels"][0]["pan"] = pan
     rig = rigfile.parse_rig(raw)
     return rigfile.emit_compiled(rig, *rigfile.compile_rig(rig))
 
@@ -165,13 +168,14 @@ def worst(residual, start: int, stop: int) -> float:
     return float(part.max()) if len(part) else 0.0
 
 
-def analyse(columns: dict, moves: list[dict], baseline_end: int, xruns: list[int]) -> tuple[list[str], str]:
-    """The problems the recording shows, and the numbers. Each of `moves`
-    has `from` and `to` ("a" or "b") and the frames `start` and `end` the
-    move's call began and returned at."""
+def analyse(columns: dict, moves: list[dict], baseline_end: int, xruns: list[int],
+            side: str = "l") -> tuple[list[str], str]:
+    """The problems the recording shows on `side` ("l" or "r"), and the
+    numbers. Each of `moves` has `from` and `to` ("a" or "b") and the frames
+    `start` and `end` the move's call began and returned at."""
     in0, in1 = columns["in0"], columns["in1"]
-    stems = {"a": columns["a_l"], "b": columns["b_l"]}
-    master = columns["master_l"]
+    stems = {"a": columns[f"a_{side}"], "b": columns[f"b_{side}"]}
+    master = columns[f"master_{side}"]
     fitted = slice(int(0.25 * SR), baseline_end)
     d_g, g_g = fit(in0[fitted], stems["a"][fitted], MAX_LAG)
     d_s, g_s = fit(in1[fitted], stems["b"][fitted], MAX_LAG)
@@ -216,7 +220,7 @@ def analyse(columns: dict, moves: list[dict], baseline_end: int, xruns: list[int
         cut = largest_step(envelope(parts[move["from"]], moving, *span))
         rows.append(f"{where}: took {move['took'] * 1000:.0f} ms; the stems cut by {cut:.2f} in 2 ms")
         quiet_from = settled
-    summary = (f"live group move on JACK ({PERIOD}-frame period): input 0 to a group {d_g} frames at "
+    summary = (f"live group move on JACK ({PERIOD}-frame period), {'left' if side == 'l' else 'right'}: input 0 to a group {d_g} frames at "
                f"{g_g:.4f}, to the master {d_m0} at {g_m0:.4f}; input 1 to group b {d_s} at {g_s:.4f}; "
                f"the master {off:.1e} off at worst; xruns {len(xruns)}; {len(master) / SR:.1f} s recorded\n  "
                + "\n  ".join(rows))
@@ -249,7 +253,7 @@ def _simulated(*, ramped: bool = False, late_after: int = 0, moves: int = 4):
     src = shifted(in0, PERIOD)
     a = src * gains["a"]
     b = shifted(src * gains["b"], late_after) + shifted(in1, PERIOD)
-    columns = {"in0": in0, "in1": in1, "a_l": a, "b_l": b, "master_l": a + b}
+    columns = {"in0": in0, "in1": in1, "a_l": a, "b_l": b, "master_l": a + b, "a_r": a, "b_r": b, "master_r": a + b}
     return columns, plan, int(BASELINE_S * SR)
 
 
@@ -396,8 +400,9 @@ def _stop(proc: subprocess.Popen) -> str:
 
 
 @pytest.fixture
-def rig_on_jack(tmp_path):
-    """jackd on its dummy driver, Sushi on it with `moves` in group a, and the
+def rig_on_jack(tmp_path, request):
+    """jackd on its dummy driver, Sushi on it with `moves` in group a (panned
+    by the test's parameter, if it gives one), and the
     recorder linked to both; each stopped by its own handle."""
     import jack
 
@@ -424,7 +429,7 @@ def rig_on_jack(tmp_path):
                 assert time.monotonic() < deadline, "jackd never answered"
                 time.sleep(0.1)
         config = tmp_path / "rig.json"
-        config.write_text(json.dumps(config_with("a")))
+        config.write_text(json.dumps(config_with("a", getattr(request, "param", 0))))
         port = _free_port()
         address = f"localhost:{port}"
         env = sushi_env(ROOT)
@@ -475,14 +480,18 @@ def rig_on_jack(tmp_path):
 
 @needs_rig_on_jack
 @pytest.mark.slow
-def test_a_playing_channel_moves_between_groups_and_the_master_is_exact_ten_times(rig_on_jack):
+@pytest.mark.parametrize("rig_on_jack", [0, -30], indirect=True, ids=["centred", "panned"])
+def test_a_playing_channel_moves_between_groups_and_the_master_is_exact_ten_times(rig_on_jack, request):
+    """Centred, one send; panned (#141), two, pointed a call apart, each
+    side measured on its own."""
     pytest.importorskip("elkpy")
     pytest.importorskip("jack")
     from sushi_rig import live, rigfile
     from sushi_rig.agent import connect_quietly
 
     address, recorder, sushi = rig_on_jack
-    configs = {group: config_with(group) for group in ("a", "b")}
+    pan = request.node.callspec.params["rig_on_jack"]
+    configs = {group: config_with(group, pan) for group in ("a", "b")}
     time.sleep(BASELINE_S)
     baseline_end = recorder.now()
     moves, where = [], "a"
@@ -507,10 +516,17 @@ def test_a_playing_channel_moves_between_groups_and_the_master_is_exact_ten_time
     alive = sushi.poll() is None
 
     assert not recorder.full, f"the recording ran out at {RECORD_S} s: raise RECORD_S"
-    assert (held["processors"]["moves_send"].get("properties") or {}).get("destination_name") == \
-        rigfile.group_return(where)
-    problems, summary = analyse({name: recorder.column(name) for name in Recorder.COLUMNS},
-                                moves, baseline_end, recorder.xruns)
+    sends = rigfile.channel_sends("moves", pan != 0)
+    assert len(step.args["sends"]) == len(sends) == (2 if pan else 1)
+    for send in sends:
+        assert (held["processors"][send].get("properties") or {}).get("destination_name") == \
+            rigfile.group_return(where), send
+    columns = {name: recorder.column(name) for name in Recorder.COLUMNS}
+    problems, summary = analyse(columns, moves, baseline_end, recorder.xruns)
+    if pan:
+        right, said = analyse(columns, moves, baseline_end, [], side="r")
+        problems += [f"right: {p}" for p in right]
+        summary += "\n" + said
     if not alive:
         problems.insert(0, f"Sushi exited ({sushi.returncode})")
     warnings.warn(summary)

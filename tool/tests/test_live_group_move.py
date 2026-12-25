@@ -140,6 +140,44 @@ def test_a_send_with_another_property_changed_too_is_a_restart():
     assert isinstance(decided, rigfile.NeedsRestart) and decided.codes == ["properties"]
 
 
+def test_a_send_by_uid_that_is_not_the_channels_own_is_not_moved():
+    """A send of Sushi's uid on a channel's track under another name: not one
+    of the channel's sends (`channel_sends`), so not a move."""
+    def extra(config: dict, destination: str) -> dict:
+        config = copy.deepcopy(config)
+        track = next(t for t in config["tracks"] if t["name"] == "in1_nam")
+        track["plugins"].insert(0, {"name": "in1_nam_extra", "uid": rigfile.SEND_UID, "type": "internal"})
+        config["initial_state"].append({"processor": "in1_nam_extra",
+                                        "properties": {"destination_name": destination}})
+        return config
+
+    running = extra(compiled(RIG), "group_a_return")
+    decided = rigfile.diff(running, extra(compiled(RIG), "group_b_return"))
+    assert isinstance(decided, rigfile.NeedsRestart) and "properties" in decided.codes, decided
+
+
+def test_a_send_that_left_from_no_return_is_not_moved():
+    running = _with_destination(compiled(RIG), "in1_nam_send", "in2_nam")
+    decided = rigfile.diff(running, compiled(with_group(RIG, "in1_nam", "b")))
+    assert isinstance(decided, rigfile.NeedsRestart) and decided.codes == ["properties"], decided
+
+
+def test_a_return_in_the_next_rig_alone_is_not_moved_to():
+    """`group_c`'s return renamed in the next rig, its track the same: the
+    rename is a restart of its own (`protected`), and the send pointed at
+    the new name is no move either (`properties`)."""
+    upcoming = copy.deepcopy(compiled(with_group(RIG, "in1_nam", "c")))
+    track = next(t for t in upcoming["tracks"] if t["name"] == "group_c")
+    track["plugins"][0]["name"] = "group_c_return2"
+    upcoming = _with_destination(upcoming, "in1_nam_send", "group_c_return2")
+    upcoming = _with_destination(upcoming, "mic_send", "group_c_return2")
+    decided = rigfile.diff(compiled(RIG), upcoming)
+    assert isinstance(decided, rigfile.NeedsRestart), decided
+    assert "track_added" not in decided.codes and "track_removed" not in decided.codes
+    said = [r.detail for r in decided.reasons if r.code == "properties"]
+    assert any("'in1_nam_send'" in d for d in said) and any("'mic_send'" in d for d in said), decided
+
+
 def test_a_move_the_rig_did_not_take_is_unapplied():
     decided = plan(RIG, with_group(RIG, "in1_dry", "b"))
     reading = {"processors": {"in1_dry_send": {"properties": {"destination_name": "group_b_return"}},
@@ -300,12 +338,12 @@ def test_a_switch_that_would_move_a_channel_while_a_take_records_is_refused_and_
     finished = []
 
     async def recording():
-        return "take 'riff' is recording"
+        return "take 'riff' is recording", False
 
     async def finish(origin, why):
         finished.append(why)
 
-    monkeypatch.setattr(agent, "_take_recording", recording)
+    monkeypatch.setattr(agent, "_take_now", recording)
     monkeypatch.setattr(agent, "_finish_take", finish)
     status, body = t.call(agent, "POST", "/rig/switch", json={"config_name": "grouped-moved"})
     assert (status, body["code"]) == (409, "take_running"), body
@@ -323,10 +361,67 @@ def test_a_switch_with_no_group_move_does_not_ask_about_a_take(grouped_rigs, mon
 
     async def recording():
         asked.append(1)
-        return "take 'riff' is recording"
+        return "take 'riff' is recording", True
 
-    monkeypatch.setattr(agent, "_take_recording", recording)
+    monkeypatch.setattr(agent, "_take_now", recording)
     status, body = t.call(agent, "POST", "/rig/switch", json={"config_name": "grouped-louder"})
     assert status == 200 and body["how"] == "live", body
-    assert asked == []
+    assert asked == [] and "notes" not in body
 
+
+
+@pytest.mark.parametrize("keep_stems", [True, False])
+def test_a_move_with_a_keep_buffer_of_every_stem_goes_ahead_and_says_the_cut(grouped_rigs, monkeypatch, keep_stems):
+    t = grouped_rigs
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+
+    async def idle():
+        return None, keep_stems
+
+    monkeypatch.setattr(agent, "_take_now", idle)
+    status, body = t.call(agent, "POST", "/rig/switch", json={"config_name": "grouped-moved"})
+    assert status == 200 and body["how"] == "live", body
+    assert body.get("notes") == (["the keep buffer's group stems have a cut at the move"] if keep_stems else None)
+
+
+def test_a_move_by_restart_says_no_cut(grouped_rigs, monkeypatch):
+    t = grouped_rigs
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+    fake.move_group = None  # the step fails, and the switch restarts
+
+    async def idle():
+        return None, True
+
+    monkeypatch.setattr(agent, "_take_now", idle)
+    status, body = t.call(agent, "POST", "/rig/switch", json={"config_name": "grouped-moved"})
+    assert body["how"] == "restart" and "notes" not in body, body
+
+
+def test_a_send_that_is_not_on_its_track_when_the_step_comes_fails_it(grouped_rigs):
+    t = grouped_rigs
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+    walk = fake.walk
+
+    def walk_without(connection, uids=False):
+        reading = walk(connection, uids)
+        reading["chains"]["in1_dry"] = [p for p in reading["chains"]["in1_dry"] if p != "in1_dry_send_r"]
+        return reading
+
+    fake.walk = walk_without
+    status, body = t.call(agent, "POST", "/rig/switch", json={"config_name": "grouped-moved"})
+    assert body["how"] == "restart", body
+    assert "in1_dry_send_r is not on 'in1_dry'" in str(body), body
+    assert not [c for c in fake.calls if c[0] == "move_group"]
+
+
+def test_a_destination_sushi_holds_no_return_of_is_not_pointed_at(grouped_rigs):
+    """Sushi stores a destination's name whether or not a return of that name
+    exists, so the agent asks its session first (#400's review, L1)."""
+    t = grouped_rigs
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+    fake.plugins["group_b_return"]["uid"] = "sushi.testing.other"
+    status, body = t.call(agent, "POST", "/rig/switch", json={"config_name": "grouped-moved"})
+    assert body["how"] == "restart", body
+    assert "'group_b_return' is not a return on the rig (Sushi's session gives it uid 'sushi.testing.other')" \
+        in str(body), body
+    assert not [c for c in fake.calls if c[0] == "move_group"]

@@ -2000,6 +2000,14 @@ def move_live_sends(
     connection, as they play. A send already there is left; a muted one is
     pointed and stays muted.
 
+    The read-back shows that Sushi ran the change, not that the send moved:
+    `SendPlugin::set_property_value` stores the name whatever
+    `_change_return_destination` found, and a name no return has leaves the
+    send where it was with only a warning in Sushi's log (#400's review).
+    Nothing over gRPC says which return a send writes into. So the caller
+    makes sure `destination` is a return first (the agent's `move_group`
+    step reads Sushi's session for its uid).
+
     What Sushi 1.3.0 does with it, from its source (elk-audio/sushi at the
     1.3.0 tag): gRPC's `ParameterControlService::SetPropertyValue` calls
     `ParameterController::set_property_value`, which posts a

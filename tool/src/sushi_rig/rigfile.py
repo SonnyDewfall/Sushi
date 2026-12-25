@@ -3944,7 +3944,11 @@ def unapplied(plan: SwitchPlan, reading: dict[str, Any]) -> list[str]:
     checked against the plan's own targets too: each parameter's last value,
     each processor's last bypass, since an added processor is bypassed
     and then brought in, and where each send a `move_group` moved points
-    (which `diff_state` checks too, from the next config). Not the `amp` steps: Carla cannot be read back, so
+    (which `diff_state` checks too, from the next config). That is the name
+    Sushi holds, which it stores whether or not a return of that name was
+    found (`live.move_live_sends`): it shows the change ran, not that the
+    send moved, which the agent checks before it points (the return's uid
+    in Sushi's session). Not the `amp` steps: Carla cannot be read back, so
     a step it took is one it answered for (see `agent._amp_send`), and that
     is all a switch can check of it."""
     want_values: dict[tuple[str, str], float] = {}
