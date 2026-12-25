@@ -769,11 +769,19 @@ def test_a_live_add_onto_the_tuners_track_or_under_its_names_is_refused():
                                       "name": name}, library)
 
 
-def test_a_save_or_any_command_but_a_start_stop_or_switch_leaves_the_reader_reading(fast):
+def test_a_save_or_any_command_but_a_start_stop_or_switch_leaves_the_reader_reading(fast, monkeypatch):
     """The lifecycle lock is held by saves, rig file and setlist edits, an
     amp change, an undo and the MIDI follow-up too: none of them changes
     Sushi, so none greys the tuner or drops its connection. Only a start,
     a stop, a restart or a switch does (`_changes_sushi`). Review of PR #277."""
+    # A lease no stall of the test's process runs out. `fast`'s 0.4 s, asked
+    # every 0.1 s, left 0.3 s: a runner that paused the process that long,
+    # anywhere from the first read to the save's last, had the reader let go
+    # for want of an ask and open a second connection (CI, #461: [1, 2] after
+    # 9 reads; a 0.45 s pause in the save gives exactly that). The lease is
+    # not what this test holds; this one is:
+    # test_get_tuner_reads_on_a_lease_and_live_never_shows_it.
+    monkeypatch.setattr(tuner, "TUNER_LEASE_S", 30.0)
     fake = LiveWithTuner()
     agent = served(fake)
     held = asyncio.Event()
