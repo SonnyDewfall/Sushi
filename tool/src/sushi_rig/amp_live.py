@@ -582,7 +582,7 @@ def read_links(patchbay: Path, dump: Any = None, listing: Any = None) -> dict[st
         return wiring_said(None, checked=False, why=f"the amp's links could not be looked at: {exc}")
 
 
-def link_dry(patchbay: Path) -> dict[str, Any]:
+def link_dry(patchbay: Path, client: str | None = None) -> dict[str, Any]:
     """Link the guitar straight into the Sushi inputs the amp fed
     (`amp.dry_ports` of the run's amp patchbay), with `pw-link`: what the
     supervisor does when Carla exits, so the guitar plays dry rather than
@@ -597,7 +597,8 @@ def link_dry(patchbay: Path) -> dict[str, Any]:
     from .patchbay import live_port_names, read_pw_dump
     from .qpwgraph import PATCHBAY_TIMEOUT
 
-    guitars, inputs = dry_ports(patchbay.read_text())
+    # `client`: a channel's own amp (#128), `NAM-<channel>`; None, the shared amp.
+    guitars, inputs = dry_ports(patchbay.read_text(), *([client] if client else []))
     if not guitars or not inputs:
         return {"links": [], "problems": [
             f"{patchbay.name} links nothing {'into the amp' if not guitars else 'out of the amp'}, so there is "

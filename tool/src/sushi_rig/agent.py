@@ -13701,6 +13701,15 @@ class Agent:
             amp, _, _ = await self._amp_now(writing=False)
         except amp_live.AmpRefused as exc:
             if exc.code == "no_amp":
+                state = await asyncio.to_thread(self.switching.read_state) or {}
+                config = (await asyncio.to_thread(self._read_running_config, state)
+                          if state.get("amp_requested") is not False else None)
+                if (config or {}).get(amp_module.AMPS_KEY):
+                    # Its channels' own amps run (#128), which the agent
+                    # keeps no record of yet: the take keeps them as
+                    # compiled, not `{"model": None}`, which says no amp ran.
+                    return None, {"saved": False, "why": "the rig's channels have amps of their own, so the take "
+                                                         "carries them as the rig was compiled with them"}
                 return {"model": None, "parameters": {}}, {
                     "saved": False, "why": f"{exc}, so the take carries no amp"}
             raise self._amp_http(exc)

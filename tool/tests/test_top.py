@@ -117,6 +117,33 @@ def test_the_visualiser_taps_nodes_are_the_rigs_so_its_load_and_xruns_are_counte
     assert not any(n["name"] in vistap.NODES for n in without["nodes"]), "only a rig with a tap shows one"
 
 
+def test_each_channel_amp_is_shown_as_its_own_nodes_in_front_of_sushi():
+    """#128 part 4: a channel's own amp, child `amp-<channel>`, is its own
+    Carla, so its plugin's and engine's nodes (NAM-<channel>, Carla-<channel>)
+    are shown in front of Sushi, owned by that child, and missing when that
+    child's nodes are not there. The names are Carla's JACK clients; that
+    PipeWire shows them so under pw-jack is not yet seen on the rig."""
+    sample = PW_TOP.replace("+ Carla\n", "+ Carla-in1-amp\n").replace("+ NAM\n", "+ NAM-in1-amp\n")
+    children = {"sushi": 4, "amp-in1-amp": 5, "amp-in2-amp": 6}
+    report = load_report(parse_pw_top(sample), children)
+    assert [n["name"] for n in report["nodes"]] == ["NAM-in1-amp", "Carla-in1-amp", "sushi"]
+    assert {n["name"]: n["child"] for n in report["nodes"]}["NAM-in1-amp"] == "amp-in1-amp"
+    assert report["missing"] == ["NAM-in2-amp", "Carla-in2-amp"]
+    assert report["total_load"] == 0.26, "both amps' load is the rig's"
+
+
+def test_sushi_rig_top_shows_a_row_for_each_channel_amp_in_its_own_columns():
+    """#128 part 3's review, M1: `sushi-rig top` is where two amps' CPU is
+    to be measured, so each channel amp is a row of its own, its name whole
+    and the columns lined up under it."""
+    sample = PW_TOP.replace("+ Carla\n", "+ Carla-in1-amp\n").replace("+ NAM\n", "+ NAM-in1-amp\n")
+    nodes = rig_nodes(parse_pw_top(sample), {"sushi": 4, "amp-in1-amp": 5})
+    text = format_sample(nodes, {}, "rig")
+    rows = [line for line in text.splitlines() if line.startswith("  NAM-in1-amp") or line.startswith("  sushi")]
+    assert [row.split()[0] for row in rows] == ["NAM-in1-amp", "sushi"]
+    assert len({row.index("%") for row in rows}) == 1, "the load column lines up"
+
+
 def test_a_rig_with_no_amp_shows_no_amp():
     names = [n["name"] for n in rig_nodes(parse_pw_top(PW_TOP), {"sushi": 1})]
     assert "NAM" not in names and "Carla" not in names

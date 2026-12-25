@@ -135,7 +135,7 @@ class AmpError(Exception):
     """Something about the amp the user needs to fix."""
 
 
-def carla_project(model_path: Path | str) -> str:
+def carla_project(model_path: Path | str, name: str = "NAM") -> str:
     """A Carla project loading NAM with `model_path` already selected.
 
     The model lives in a `CustomData` entry typed `atom:Path`, which is how
@@ -144,6 +144,12 @@ def carla_project(model_path: Path | str) -> str:
 
     The path is written absolute: Carla resolves it at load time with no
     reference to where the project file sits.
+
+    `name` is the plugin's, which is its JACK client's name with Carla's
+    process mode of one client per plugin: `NAM` for the shared amp (`AMP_NODE`),
+    `NAM-<channel>` for a channel's own (#128, `client_name`). Two Carlas whose
+    plugins share a name each register a client called it, and JACK renames
+    the second `Carla.01/NAM` without a word (measured, ADR-0003).
     """
     return (
         "<?xml version='1.0' encoding='UTF-8'?>\n"
@@ -152,7 +158,7 @@ def carla_project(model_path: Path | str) -> str:
         " <Plugin>\n"
         "  <Info>\n"
         "   <Type>LV2</Type>\n"
-        "   <Name>NAM</Name>\n"
+        f"   <Name>{escape(name)}</Name>\n"
         f"   <URI>{NAM_URI}</URI>\n"
         "  </Info>\n"
         "  <Data>\n"
@@ -379,16 +385,20 @@ def clamp(name: str, value: float) -> float:
     return max(low, min(high, value))
 
 
-def parameter_message(name: str, value: float) -> tuple[str, list[Any]]:
+def parameter_message(name: str, value: float, engine: str = "Carla") -> tuple[str, list[Any]]:
     """The Carla OSC message that sets `name`, ready to send.
 
     Pure, so the index mapping and the argument shape are pinned by a test
     rather than discovered by ear against a running amp.
+
+    `engine` is the Carla's engine name: Carla answers only a path that
+    starts with it (`osc_prefix`), so a channel's own amp (#128) is
+    `Carla-<channel>` and the shared amp `Carla`, today's path.
     """
     if name not in PARAMETER_INDEX:
         raise AmpError(f"unknown amp parameter {name!r}")
     return (
-        f"/Carla/{CARLA_PLUGIN_ID}/set_parameter_value",
+        f"{osc_prefix(engine)}/{CARLA_PLUGIN_ID}/set_parameter_value",
         [PARAMETER_INDEX[name], clamp(name, value)],
     )
 
@@ -417,6 +427,36 @@ def amp_from_config_file(config_path: Path) -> dict[str, Any] | None:
 AMP_NODE = "NAM"
 AMP_INPUT = "NAM:Input"
 AMP_OUTPUT = "NAM:Output"
+# The rig's child that runs the shared amp, and the prefix of each channel
+# amp's (#128): `amp-<channel>`, one Carla each, in the rig's process group.
+AMP_CHILD = "amp"
+CHANNEL_CHILD_PREFIX = "amp-"
+
+
+def amp_child(channel: str | None) -> str:
+    """The rig child that runs `channel`'s own amp, or the shared one (None)."""
+    return AMP_CHILD if channel is None else CHANNEL_CHILD_PREFIX + channel
+
+
+def is_amp_child(name: Any) -> bool:
+    """Whether a rig child's name is an amp's: the shared amp or a channel's."""
+    return isinstance(name, str) and (name == AMP_CHILD or (
+        name.startswith(CHANNEL_CHILD_PREFIX) and len(name) > len(CHANNEL_CHILD_PREFIX)))
+
+
+def amp_ports(client: str = AMP_NODE) -> tuple[str, str]:
+    """`(input, output)`: the JACK ports of the amp whose client is `client`."""
+    return f"{client}:Input", f"{client}:Output"
+
+
+def amp_child_of_node(node: str) -> str | None:
+    """The channel amp's child (`amp-<channel>`) that a node of a channel's
+    own amp belongs to: its plugin's client `NAM-<channel>` or its engine's
+    `Carla-<channel>`. None for anything else, the shared amp's included."""
+    for prefix in (CLIENT_PREFIX, ENGINE_PREFIX):
+        if isinstance(node, str) and node.startswith(prefix) and len(node) > len(prefix):
+            return CHANNEL_CHILD_PREFIX + node[len(prefix):]
+    return None
 
 _PATCHBAY_ITEM = (
     '  <item node-type="pipewire" port-type="pipewire-audio">\n'
@@ -565,7 +605,7 @@ def dry_inputs_of(config: dict[str, Any], sushi_node: str = "sushi") -> list[str
     ]
 
 
-def dry_ports(patchbay_xml: str) -> tuple[list[str], list[str]]:
+def dry_ports(patchbay_xml: str, client: str = AMP_NODE) -> tuple[list[str], list[str]]:
     """`(guitar ports, Sushi inputs)` of an amp patchbay (`amp_patchbay`'s):
     the ports that feed `NAM:Input` (the guitar's, once per profile it is
     saved under) and the inputs `NAM:Output` feeds. Linking the one to the
@@ -574,17 +614,18 @@ def dry_ports(patchbay_xml: str) -> tuple[list[str], list[str]]:
     Pure; each list in file order, without repeats."""
     from .patchbay import parse_patchbay
 
+    into, out_of = amp_ports(client)
     guitars: list[str] = []
     inputs: list[str] = []
     for link in parse_patchbay(patchbay_xml):
-        if link.in_port == AMP_INPUT and link.out_port not in guitars:
+        if link.in_port == into and link.out_port not in guitars:
             guitars.append(link.out_port)
-        if link.out_port == AMP_OUTPUT and link.in_port not in inputs:
+        if link.out_port == out_of and link.in_port not in inputs:
             inputs.append(link.in_port)
     return guitars, inputs
 
 
-def unwired_amp(patchbay_xml: str) -> list[str]:
+def unwired_amp(patchbay_xml: str, client: str = AMP_NODE) -> list[str]:
     """Which of the amp's two sides a patchbay leaves unlinked: `[]` when it
     is wired, else `into NAM:Input`, `out of NAM:Output` or both.
 
@@ -601,12 +642,145 @@ def unwired_amp(patchbay_xml: str) -> list[str]:
         r'<output node="[^"]*" port="([^"]*)"/>\s*<input node="[^"]*" port="([^"]*)"/>',
         patchbay_xml,
     )
+    into, out_of = amp_ports(client)
     missing = []
-    if not any(in_port == AMP_INPUT for _out, in_port in ports):
-        missing.append(f"into {AMP_INPUT}")
-    if not any(out_port == AMP_OUTPUT for out_port, _in in ports):
-        missing.append(f"out of {AMP_OUTPUT}")
+    if not any(in_port == into for _out, in_port in ports):
+        missing.append(f"into {into}")
+    if not any(out_port == out_of for out_port, _in in ports):
+        missing.append(f"out of {out_of}")
     return missing
+
+
+def channel_inputs_of(config: dict[str, Any], channel: str, sushi_node: str = "sushi") -> list[str]:
+    """The Sushi inputs of a compiled config's track `channel`, in order and
+    without repeats (a mono channel names its one input for both halves of
+    its bus). Pure; [] for a track the config lacks."""
+    tracks = config.get("tracks") if isinstance(config, dict) else None
+    ports: list[str] = []
+    for track in tracks if isinstance(tracks, list) else []:
+        if isinstance(track, dict) and track.get("name") == channel:
+            for entry in track.get("inputs") or []:
+                if isinstance(entry, dict) and type(entry.get("engine_channel")) is int:
+                    port = f"{sushi_node}:audio_input_{entry['engine_channel']}"
+                    if port not in ports:
+                        ports.append(port)
+    return ports
+
+
+def channel_amps_patchbay(base_xml: str, amps: list[tuple]) -> str:
+    """The base patchbay with each channel's own amp (#128) in front of that
+    channel alone: `amps` is `(client, the channel's Sushi inputs)` for each,
+    or `(client, inputs, port)` where the machine file gives the channel's
+    role its one port: then only that port's links go through the amp, so
+    no second source is summed into a NAM.
+
+    Every link into one of the channel's inputs comes from the amp's output
+    instead, and whatever fed it (the socket, once per profile it is saved
+    under) feeds the amp's input. Every other link is left as the base has
+    it: another channel on the same socket, dry or behind an amp of its own,
+    and the tuner, which hears the string before any amp. So one socket can
+    feed a NAM and Sushi at once, and two NAMs, one channel each.
+
+    Keyed on the channel's own inputs, not on a role's port as
+    `amp_patchbay` is: the compiled config says which inputs are the
+    channel's, and the machine file's ports are already the base's. An amp
+    whose channel no link feeds is left unwired, which `prepare` says
+    (`unwired_amp`). Pure."""
+    import re
+
+    item_re = re.compile(
+        r'[ \t]*<item[^>]*>\s*'
+        r'<output node="([^"]*)" port="([^"]*)"/>\s*'
+        r'<input node="([^"]*)" port="([^"]*)"/>\s*'
+        r'</item>\s*',
+        re.S,
+    )
+    owner = {port: amp[0] for amp in amps for port in amp[1]}
+    source = {amp[0]: (amp[2] if len(amp) > 2 else None) for amp in amps}
+    feeds: dict[str, list[tuple[str, str]]] = {amp[0]: [] for amp in amps}
+
+    def redirect(match: re.Match) -> str:
+        out_node, out_port, in_node, in_port = match.groups()
+        client = owner.get(in_port)
+        if client is None or source[client] not in (None, out_port):
+            return match.group(0)
+        if (out_node, out_port) not in feeds[client]:
+            feeds[client].append((out_node, out_port))
+        return _PATCHBAY_ITEM.format(out_node=client, out_port=amp_ports(client)[1],
+                                     in_node=in_node, in_port=in_port)
+
+    rewired = item_re.sub(redirect, base_xml)
+    feed = "".join(
+        _PATCHBAY_ITEM.format(out_node=node, out_port=port, in_node=client, in_port=amp_ports(client)[0])
+        for client in feeds for node, port in feeds[client]
+    )
+    return rewired.replace("</items>", feed + "</items>", 1)
+
+
+def _prepare_channel_amps(
+    config: dict[str, Any], root: Path, runtime: Path, base: Path, machine_file: Path | None = None,
+) -> dict[str, Any]:
+    """`prepare` for a rig whose channels have amps of their own (#128): a
+    Carla project for each (`amp-<channel>.carxp`, its plugin named
+    `NAM-<channel>`), and one amp patchbay wiring each in front of its own
+    channel (`channel_amps_patchbay`). `{"amps": [...], "patchbay",
+    "warnings"}`, each amp `read_amps`' entry with its `child`, `model`,
+    `values` and `project`.
+
+    A channel whose model is not there gets no amp and plays dry, said
+    loudly, as the shared amp's does: the others start. So does one whose
+    role the machine file (`machine_file`, the run's) gives other than one
+    port, since NAM has one input (#417's review, L6, `role_port`); with no
+    machine file to read, the amp is wired from whatever feeds its channel's
+    inputs, as the base patchbay has them. With none left,
+    `{"warnings"}` alone, and the base patchbay plays every channel dry."""
+    warnings: list[str] = []
+    amps: list[dict[str, Any]] = []
+    for entry in read_amps(config):
+        channel = entry.get("channel")
+        try:
+            resolved = resolve_model(entry["model"], root)
+        except AmpError as exc:
+            warnings.append(
+                f"NO AMP on channel {channel}: it plays DRY (straight into Sushi), because "
+                f"{str(exc).splitlines()[0]}. Put the model back, or point the channel's amp at "
+                "another, then restart the rig")
+            continue
+        # The channel's role, as the compiled config's `_wiring` says it.
+        wiring = (config.get("_wiring") or {}).get(channel) if isinstance(config.get("_wiring"), dict) else None
+        role = wiring.get("source") if isinstance(wiring, dict) else None
+        port, why = role_port(root, machine_file, role) if role else (None, None)
+        if port is None and why and NOT_ONE_PORT in why:
+            warnings.append(
+                f"NO AMP on channel {channel}: it plays DRY (straight into Sushi), because {why}. Put the "
+                "channel on a role of one port, or take its amp: out")
+            continue
+        runtime.mkdir(parents=True, exist_ok=True)
+        project = runtime / f"{amp_child(channel)}.carxp"
+        project.write_text(carla_project(resolved, entry["client"]))
+        amps.append({**entry, "child": amp_child(channel), "values": dict(entry.get("parameters") or {}),
+                     "project": project, "port": port})
+    if not amps:
+        return {"warnings": warnings}
+    patchbay = None
+    if base.is_file():
+        patchbay = runtime / "rig-amp.qpwgraph"
+        wired = channel_amps_patchbay(
+            base.read_text(), [(a["client"], channel_inputs_of(config, a["channel"]), a["port"]) for a in amps])
+        patchbay.write_text(wired)
+        for a in amps:
+            missing = unwired_amp(wired, a["client"])
+            if missing:
+                warnings.append(
+                    f"THE AMP OF CHANNEL {a['channel']} IS NOT WIRED: {patchbay.name} has no link "
+                    + " and none ".join(missing) + f", because nothing feeds the channel's Sushi inputs "
+                    f"in {base.name}. Its Carla will run with the channel going in dry or not at all; "
+                    "check that the machine file names the channel's port")
+    else:
+        warnings.append(
+            f"THE CHANNEL AMPS ARE NOT WIRED: there is no patchbay at {base} to wire them into, so "
+            "nothing links a channel to its amp")
+    return {"amps": amps, "patchbay": patchbay, "warnings": warnings}
 
 
 # --- reading a .nam model ---------------------------------------------------
@@ -833,19 +1007,18 @@ def prepare(
     and the agent sends them back with the start's answer.
     """
     try:
-        channel_amps = json.loads(Path(config).read_text()).get(AMPS_KEY)
-    except (OSError, ValueError, AttributeError):
-        channel_amps = None
-    if channel_amps:
-        # Compiled (#128), but nothing starts a channel's own Carla yet: the
-        # channels would play dry, saying nothing. Refused by name instead,
-        # until the patchbay and the process group run each amp.
-        raise AmpError(
-            "this rig gives channels amps of their own ("
-            + ", ".join(str(a.get("channel")) for a in channel_amps if isinstance(a, dict))
-            + "), and a channel's own amp does not run yet (#128): start it with --no-amp to "
-            "hear those channels dry, or give the rig one shared amp: instead"
-        )
+        compiled = json.loads(Path(config).read_text())
+    except (OSError, ValueError):
+        compiled = {}
+    if isinstance(compiled, dict) and compiled.get(AMPS_KEY):
+        # Each channel's own amp (#128): a Carla each, in the rig's group.
+        if override_model:
+            raise AmpError(
+                "--amp-model sets the one shared amp, and this rig gives its channels amps of their "
+                "own (" + ", ".join(str(a.get("channel")) for a in read_amps(compiled)) + "): change "
+                "a channel's model in its rig file instead")
+        base = Path(base) if base is not None else Path(root) / "Patchbay" / "rig.qpwgraph"
+        return _prepare_channel_amps(compiled, Path(root), Path(runtime), base, machine_file)
     described = amp_from_config_file(config)
     if override_model and not described:
         # --amp-model against a config with no amp section still gets an amp:
