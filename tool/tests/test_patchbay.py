@@ -544,8 +544,10 @@ def test_each_label_qpwgraph_saved_is_the_capture_nodes_description_not_its_nick
     that node's `node.description` (behind the client's application name, for
     the tuner), and the node's nick and `node.name` are both something else, so
     this tells the three apart: were the label the nick, the interface's two
-    profiles would both have been saved as `Audient iD14`. `_display_name`, the
-    chain `live_port_nodes` names a port's node by, gives the same label.
+    profiles would both have been saved as `Audient iD14`. `_display_name`
+    gives the description alone; `_node_label`, which `live_port_nodes` names
+    a port's node by, puts the application name in front as qpwgraph does,
+    and so gives the label saved (#402's review).
 
     What the capture cannot show is the fallback below the description: no
     node qpwgraph saved a label for lacks one. That half rests on qpwgraph's
@@ -574,6 +576,39 @@ def test_each_label_qpwgraph_saved_is_the_capture_nodes_description_not_its_nick
     assert telling == set(matched) - {"sushi"}
     for label, props in matched.items():
         assert patchbay._display_name(props) == props["node.description"]
+        assert patchbay._node_label(props) == label
+
+
+def test_a_port_on_a_node_with_an_application_name_is_named_by_qpwgraphs_label():
+    """#402's review: the tuner's ports, a client through PipeWire's ALSA
+    layer, are on `PipeWire ALSA [fmit]/ALSA Capture [fmit]` as qpwgraph
+    saved it, not the bare description, which no saved patchbay names; and
+    the node a role resolves to is written into the patchbay as that."""
+    nodes = {o["id"]: o["info"]["props"] for o in json.loads(CAPTURED)
+             if o.get("type") == "PipeWire:Interface:Node"}
+    (tuner,) = [i for i, p in nodes.items() if p.get("node.name") == "alsa_capture.fmit"]
+    ports = [p for found in patchbay.live_port_nodes(CAPTURED).values() for p in found]
+    on_tuner = {p.node for p in ports if p.name and p.name.startswith("alsa_capture.fmit:")}
+    assert on_tuner == {"PipeWire ALSA [fmit]/ALSA Capture [fmit]"}, (tuner, on_tuner)
+    # Sushi's application name, if any, is its label: nothing goes in front.
+    assert {p.node for p in ports if p.name and p.name.startswith("sushi:")} == {"sushi"}
+    # The JACK name a take records by is still the description's (`_jack_node_name`).
+    assert {p.jack_name.split(":")[0] for p in ports
+            if p.name and p.name.startswith("alsa_capture.fmit:") and p.jack_name} == {"ALSA Capture [fmit]"}
+
+
+@pytest.mark.parametrize("props, label", [
+    ({"node.description": "ALSA Capture [x]", "application.name": "PipeWire ALSA [x]"},
+     "PipeWire ALSA [x]/ALSA Capture [x]"),
+    ({"node.description": "sushi", "node.name": "sushi", "application.name": "sushi"}, "sushi"),
+    ({"node.nick": "dummy", "application.name": "app"}, "app/dummy"),
+    ({"node.description": "Audient iD14 Multichannel", "node.nick": "Audient iD14"}, "Audient iD14 Multichannel"),
+    ({"application.name": "app"}, None),
+])
+def test_a_nodes_label_is_qpwgraphs(props, label):
+    assert patchbay._node_label(props) == label
+    if label is not None:
+        assert label == _qpwgraph_label(props)
 
 
 def test_the_port_alias_prefix_is_shared_across_profiles_and_so_cannot_name_a_node():
