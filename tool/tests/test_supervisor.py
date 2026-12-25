@@ -63,13 +63,17 @@ def crash_when(go: Path, code: int) -> list[str]:
 class Spawner:
     """`World.spawn` for real, with each command the plan names swapped for a
     stand-in: a sleeper unless `scripts` says otherwise for that program. The
-    holder (this Python) runs as itself. Records what it was asked to start,
-    and every process it started, so the test can stop them by group."""
+    holder (this Python) runs as itself. Records what it was asked to start
+    (`asked`, a refused command too), every process it started (`started`),
+    and each of those with the command it was started for (`spawned`): after
+    a refusal, `asked` has one more than `started`, so the two cannot be
+    paired by position."""
 
     def __init__(self, scripts: dict[str, list[str]] | None = None) -> None:
         self.scripts = scripts or {}
         self.asked: list[tuple[list[str], int]] = []
         self.started: list[subprocess.Popen] = []
+        self.spawned: list[tuple[list[str], subprocess.Popen]] = []
         self.refuse: set[str] = set()
 
     def __call__(self, command, *, cwd, env, log, process_group):
@@ -80,6 +84,7 @@ class Spawner:
         real = command if command[0] == sys.executable else self.scripts.get(command[0], SLEEPER)
         proc = supervisor_module._spawn(real, cwd=cwd, env=env, log=log, process_group=process_group)
         self.started.append(proc)
+        self.spawned.append((command, proc))
         return proc
 
     def commands(self) -> list[str]:
@@ -710,27 +715,53 @@ def _with_power_hold(world, base: str = "power-saver", *, daemon: bool = True) -
     return folder
 
 
-def _gone(world, *command: str, timeout: float = 10.0) -> None:
+def _gone(world, *command: str, timeout: float = 10.0) -> bool:
     """Block until the stand-in started last for `command` (the first words
     of what was asked, e.g. "pw-jack", "carla") has exited, for a step that
     must come after it, in place of a sleep long enough for it to have gone.
     Never reaped here (`WNOWAIT`), so the agent sees the exit as its own; the
     agent's watch may have reaped it already, and then its Popen has the code
     (or will have, a moment after `waitid` says there is no such child). One
-    that never exits is left to the test's own assertions, after `timeout`."""
+    that never exits is left to the test's own assertions, after `timeout`:
+    whether it exited is returned, for a test of this helper."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        procs = [proc for (asked, _), proc in zip(world.spawner.asked, world.spawner.started)
-                 if asked[:len(command)] == list(command)]
+        procs = [proc for asked, proc in world.spawner.spawned if asked[:len(command)] == list(command)]
         if procs:
             if procs[-1].returncode is not None:
-                return  # the agent reaped it
+                return True  # the agent reaped it
             try:
                 if os.waitid(os.P_PID, procs[-1].pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
-                    return
+                    return True
             except ChildProcessError:
                 pass  # being reaped by the agent this moment: its code comes next
         time.sleep(0.01)
+    return False
+
+
+def test_gone_waits_on_the_command_it_is_given_after_a_refused_spawn(tmp_path):
+    """A refused spawn is asked and never started: `_gone` still waits on
+    the process started for the command it names, not on the one beside it
+    by position."""
+    spawner = Spawner(scripts={"quick": [sys.executable, "-c", "pass"]})
+    spawner.refuse.add("refused")
+    made = type("W", (), {"spawner": spawner})()
+    def spawn(command):
+        return spawner(command, cwd=tmp_path, env=dict(os.environ), log=None, process_group=None)
+
+    with pytest.raises(FileNotFoundError):
+        spawn(["refused"])
+    slow, quick = spawn(["slow"]), spawn(["quick"])
+    try:
+        assert len(spawner.asked) == len(spawner.started) + 1, "the refusal is asked, not started"
+        assert [c for c, _ in spawner.spawned] == [["slow"], ["quick"]]
+        assert _gone(made, "quick") is True, "the quick one exits"
+        assert _gone(made, "slow", timeout=0.3) is False, "the slow one is still running"
+        assert slow.poll() is None
+    finally:
+        for proc in (slow, quick):
+            proc.kill()
+            proc.wait()
 
 
 async def _held_until(what, timeout: float = 5.0):
@@ -2104,6 +2135,7 @@ class Carlas(Spawner):
             self.asked.append((command, process_group))
             proc = supervisor_module._spawn(script, cwd=cwd, env=env, log=log, process_group=process_group)
             self.started.append(proc)
+            self.spawned.append((command, proc))
             return proc
         return super().__call__(command, cwd=cwd, env=env, log=log, process_group=process_group)
 
@@ -2975,7 +3007,7 @@ def tap_world(world, **over):
 
 
 def taps_started(world) -> list[subprocess.Popen]:
-    return [p for p, (command, _) in zip(world.spawner.started, world.spawner.asked) if command[0] == "pw-loopback"]
+    return [p for command, p in world.spawner.spawned if command[0] == "pw-loopback"]
 
 
 def test_up_never_starts_a_tap(world):
