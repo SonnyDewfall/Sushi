@@ -126,6 +126,32 @@ def test_what_file_changed_says(blank):
     assert out["broken"]["word"] == "Won't load" and out["broken"]["problem"]
 
 
+CUT = "the keep buffer's group stems have a cut at the move"
+
+
+@pytest.mark.parametrize("call, shown, hover", [
+    ("R.revertOutcome('r', {ok: true, body: {file: 'config/rigs/r.yaml', running: true, how: 'live', notes: [CUT]}})",
+     "title", "text"),
+    ("R.loadOutcome('vocal', {rig: 'other', channel: 'keys'}, {ok: true, body: {file: 'config/rigs/r.yaml', "
+     "how: 'live', why: [], notes: [CUT]}})", "title", "notes"),
+    ("R.undoOutcome({ok: true, body: {said: 'Undone: reload r', how: 'switched', rig: 'r', notes: [CUT]}})",
+     "text", "title"),
+])
+def test_a_revert_a_load_or_an_undo_that_moves_a_channel_says_the_cut_where_it_shows(blank, call, shown, hover):
+    """Each of them switches through `_revert_switch`, whose answer carries a
+    group move's `notes` (#400): said in the words that show, as a reload
+    says it, and in the hover (#462's review). A restart has no cut."""
+    restart = call.replace("how: 'live'", "how: 'restart'").replace("how: 'switched'", "how: 'restart'")
+    said = rigjs(blank, f"""
+      const CUT = {CUT!r};
+      return {{moved: {call}, restarted: {restart}}};""")
+    out = said["moved"]
+    assert out[shown].endswith(f" · Note: {CUT}"), out
+    held = out[hover] if isinstance(out[hover], list) else [out[hover]]
+    assert any(f"Note: {CUT}." in h for h in held), out
+    assert "Note:" not in said["restarted"][shown], said["restarted"]
+
+
 def test_what_a_reload_says_and_the_second_tap_each_refusal_offers(blank):
     out = rigjs(blank, """
       const ok = (body) => ({ok: true, status: 200, body: {ok: true, file: 'config/rigs/r.yaml', ...body}});

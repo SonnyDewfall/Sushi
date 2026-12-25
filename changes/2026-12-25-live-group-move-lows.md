@@ -26,11 +26,26 @@
   - a reload's note, through the real route and compiler.
 - Each test was checked against a mutant of the code it guards.
 - The group move's analysis test reads the master's figure with either
-  exponent sign (`e[-+]\d\d`). A figure of 1 or more prints as `e+00` or
-  higher. The old pattern did not match it, so a badly wrong master failed
-  on a missing match instead of on the bound, which names the figure.
+  exponent sign (`e[-+]\d\d`). This guards the format only. A master off
+  by 1 or more already fails earlier, on `problems == []`, whose message
+  names the figure, so the `+` case is not reached in this order.
 
-The page's two outcomes were run in the browser tests, with the
+*And from #462's review:*
+- **A revert, a channel load and an Undo say the cut as a reload does.**
+  - Revert and load answered `notes` but did not show them. Each now puts
+    the note in its title, which shows, and in its hover.
+  - The Undo's switched answer dropped `notes`, because it copied only `why`
+    and `seconds` of the switch. It now carries them, and Undo's visible
+    words end with "· Note: …", with the note in the hover too.
+  - A restart has no cut and says no note.
+- **New tests:**
+  - An Undo of a reload that moved a channel moves it back live and says
+    the cut. This runs through the real route and compiler.
+  - The page's revert, load and Undo outcomes, in one parametrised test,
+    each show the note and its hover, and a restart shows none.
+  - Each part of the change fails its test when it is taken out.
+
+The page's outcomes were run in the browser tests, with the
 container's Chromium, and each new assertion fails without the change it
 holds. Untested: anything on the rig.
 *(2026-12-25)*

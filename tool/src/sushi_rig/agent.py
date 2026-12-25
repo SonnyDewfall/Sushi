@@ -12590,7 +12590,7 @@ class Agent:
                         # The file is back whatever the switch did: a restart plays it.
                         return {"how": "restart", "offer": "restart", "rig": name, "reason": switched.get("reason")}
                     return {"how": "switched", "rig": name,
-                            **{k: switched[k] for k in ("why", "seconds") if k in switched},
+                            **{k: switched[k] for k in ("why", "seconds", "notes") if k in switched},
                             **({"discard": discard_said(discarded, switched)} if discarded else {})}
                 async with self._live_lock:
                     await self._rigfile_thread(request, path, put_back)

@@ -489,12 +489,10 @@ def test_a_switch_reads_the_session_once_for_all_its_moves(grouped_rigs):
     assert len([c for c in fake.calls if c[0] == "walk" and c[1] is True]) == 1, fake.calls
 
 
-def test_a_reload_that_moves_a_channel_says_the_cut_too(tmp_path, monkeypatch):
-    """A channel moved by editing the running rig's file and pressing Reload
-    says the keep buffer's cut, as a switch does: `_revert_switch`, which a
-    reload, a revert, a load and Undo go through, passes the switch's notes
-    on (#448's review). Against a real file and the real compiler, as
-    test_agent_reload.py runs a reload."""
+def _reloaded_with_a_move(tmp_path, monkeypatch):
+    """A rig up with in1_dry in group a, its file edited to put it in b, and
+    Reload pressed: against a real file and the real compiler, as
+    test_agent_reload.py runs a reload. (agent, runner, call, the answer)."""
     pytest.importorskip("aiohttp")
     import yaml
     from test_agent_channel_load import MACHINE, World, call, frozen_checkout, make_agent  # noqa: F401
@@ -513,6 +511,28 @@ def test_a_reload_that_moves_a_channel_says_the_cut_too(tmp_path, monkeypatch):
     path.write_text(yaml.safe_dump(with_group(RIG, "in1_dry", "b"), sort_keys=False))
     status, body = call(agent, "POST", "/rig/reload", json={"rig": "grouped", "restart": False})
     assert status == 200 and body["how"] == "live", body
+    return agent, runner, call, body
+
+
+def test_a_reload_that_moves_a_channel_says_the_cut_too(tmp_path, monkeypatch):
+    """A channel moved by editing the running rig's file and pressing Reload
+    says the keep buffer's cut, as a switch does: `_revert_switch`, which a
+    reload, a revert, a load and Undo go through, passes the switch's notes
+    on (#448's review)."""
+    agent, runner, call, body = _reloaded_with_a_move(tmp_path, monkeypatch)
     assert [s["op"] for s in body["plan"]] == ["move_group"], body["plan"]
+    assert body.get("notes") == ["the keep buffer's group stems have a cut at the move"], body
+    assert runner.calls == []
+
+
+def test_an_undo_that_moves_the_channel_back_says_the_cut_too(tmp_path, monkeypatch):
+    """Undo of that reload puts the file back and switches live, moving the
+    channel back to group a: a second cut, said in Undo's answer as the
+    reload's was (#462's review). Its switched answer once copied only `why`
+    and `seconds` of the switch."""
+    agent, runner, call, _ = _reloaded_with_a_move(tmp_path, monkeypatch)
+    status, body = call(agent, "POST", "/undo", json={})
+    assert status == 200 and body["how"] == "switched", body
+    assert body["logged"][0]["args"]["plan"] == {"move_group": 1}, body["logged"]
     assert body.get("notes") == ["the keep buffer's group stems have a cut at the move"], body
     assert runner.calls == []
