@@ -1995,9 +1995,12 @@ curl localhost:8029/health | jq '.agent.live'                # true
   is cleared at logout: an agent that crashes, or a laptop that reboots,
   mid-gig comes back in live mode, never recording. A file that does not say
   on or off is taken as on, and said (`problem`); one that cannot be written
-  is said too (`kept: false`), and live mode holds in the agent either way:
-  an off that could not be written says the next agent starts in live mode
-  again, since the file still says on.
+  is said too (`kept: false`), and live mode holds in the agent either way.
+  An off that cannot be written takes the file away instead, since no file
+  is off too. Where that fails as well, the agent says the next agent starts
+  in live mode again, since the file still says on; the next agent, finding
+  the file says on and its folder cannot be written, says so in `problem`
+  and in the `409 live` refusals.
   Where live mode is on because its file could not be read or written, the
   `409 live` refusals and `GET /record`'s reason say that problem too.
 - **One agent per rig.** Live mode is the agent's, held in its memory and

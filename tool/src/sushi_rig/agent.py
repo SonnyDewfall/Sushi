@@ -6946,6 +6946,7 @@ class Agent:
             return
         if isinstance(raw, dict) and raw.get("live") is True:
             self._live_mode = {"since": raw.get("since"), "by": raw.get("by")}
+            self._live_mode_problem = _live_mode_unkeepable(self._live_mode_path)
         elif not (isinstance(raw, dict) and raw.get("live") is False):
             self._live_mode = {"since": None, "by": "unreadable"}
             self._live_mode_problem = (f"{self._live_mode_path} does not say whether live mode is on (it holds "
@@ -7077,7 +7078,8 @@ class Agent:
         """Write live mode into the state directory, or say why it could not
         be: None when the file says what is so. On: `{"live": true, "since",
         "by"}`. Off: `{"live": false}`, rather than no file, so an off that
-        was written is told from one never set."""
+        was written is told from one never set; an off that cannot be
+        written takes the file away instead, which is off too."""
         from .state import write_atomically
 
         path = self._live_mode_path
@@ -7088,8 +7090,18 @@ class Agent:
             write_atomically(path, text)
         except Exception as exc:  # noqa: BLE001 -- said: the agent holds it either way
             if on is None:
-                # The file still says on, or cannot be read, which is on too
-                # (`_live_mode_init`): said outright (#420's review).
+                # An off not written: the file is taken away instead, since
+                # no file is off too (`_live_mode_init`), as a full disk
+                # still allows. Where that fails as well the file still says
+                # on, or cannot be read, which is on too: said outright
+                # (#420's review), and by the next agent where it can see
+                # why (`_live_mode_unkeepable`).
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                else:
+                    return None
                 return (f"live mode is off, but {path} could not be written ({type(exc).__name__}: {exc}), so "
                         "the next agent starts in live mode again")
             return (f"live mode is on, but {path} could not be written ({type(exc).__name__}: {exc}), so the "
@@ -14709,6 +14721,18 @@ def record_request(body: Any) -> str | None:
     if problems:
         raise AgentError(problems[0])
     return name
+
+
+def _live_mode_unkeepable(path: Path) -> str | None:
+    """Why live mode read as on from `path` may be an off that was never
+    kept, or None: its folder cannot be written, so an off the last agent
+    was given could neither be written nor take the file away
+    (`Agent._keep_live_mode`), and the file still says on (#420's
+    re-review). Live mode stays on; this says why it may be."""
+    if os.access(path.parent, os.W_OK):
+        return None
+    return (f"live mode is on as {path} says, but its folder cannot be written, so an off given since may "
+            "not have been kept: turning it off here says whether it can be")
 
 
 def record_refusal(state: dict[str, Any], described: dict[str, Any]) -> tuple[str, str] | None:

@@ -463,9 +463,9 @@ def test_live_mode_is_refused_beside_a_run_still_holding_the_retired_panel(root,
     assert off_status == 200 and off["live"] is False
 
 
-def test_an_off_that_could_not_be_written_says_the_next_agent_starts_in_live_mode_again(root, monkeypatch):
-    """The file still says on, so the next agent does start in live mode:
-    said outright, not "as that file says"."""
+def test_an_off_that_could_not_be_written_takes_the_file_away_and_the_next_agent_records(root, monkeypatch):
+    """A full disk refuses the write but not the removal: no file is off
+    too, so the off is kept after all, and nothing is said."""
     from sushi_rig import state as state_module
 
     agent, _, _, path = kept_agent(root)
@@ -477,11 +477,59 @@ def test_an_off_that_could_not_be_written_says_the_next_agent_starts_in_live_mod
 
     monkeypatch.setattr(state_module, "write_atomically", refusing)
     (status, off), = calls(agent, OFF)
-    assert status == 200 and off["live"] is False and off["kept"] is False
-    assert off["problem"].endswith("so the next agent starts in live mode again"), off["problem"]
+    assert status == 200 and off["live"] is False and off["kept"] is True and off["problem"] is None, off
+    assert not path.exists()
     monkeypatch.undo()
     again, _, _, _ = kept_agent(root)
-    assert again.live_mode is True, "and so it does"
+    assert again.live_mode is False and again.live_mode_status()["problem"] is None
+
+
+def test_an_off_that_could_neither_be_written_nor_removed_is_said_and_so_is_the_next_agents_on(root, monkeypatch):
+    """A folder that cannot be written: the file still says on, so the next
+    agent does start in live mode, and this one says so outright; the next
+    one says why too, seeing the folder it cannot write (#420's re-review:
+    it came back on without saying so)."""
+    import os
+    from pathlib import Path
+
+    from sushi_rig import state as state_module
+
+    agent, _, _, path = kept_agent(root)
+    (status, _), = calls(agent, ON)
+    assert status == 200 and json.loads(path.read_text())["live"] is True
+
+    def refusing(target, text):
+        raise PermissionError(13, "Permission denied")
+
+    real_unlink = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self == path:
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(state_module, "write_atomically", refusing)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    (status, off), = calls(agent, OFF)
+    assert status == 200 and off["live"] is False and off["kept"] is False
+    assert off["problem"].endswith("so the next agent starts in live mode again"), off["problem"]
+    assert json.loads(path.read_text())["live"] is True, "the file still says on"
+
+    real_access = os.access
+    monkeypatch.setattr(os, "access", lambda p, mode: False if Path(p) == path.parent else real_access(p, mode))
+    again, _, _, _ = kept_agent(root)
+    status_again = again.live_mode_status()
+    assert again.live_mode is True and status_again["kept"] is False
+    assert "its folder cannot be written, so an off given since may not have been kept" in status_again["problem"]
+    (status, start), = calls(again, START)
+    assert status == 409 and "may not have been kept" in start["reason"], start
+
+
+def test_a_new_agent_in_live_mode_whose_folder_can_be_written_says_nothing_more(root):
+    agent, _, _, _ = kept_agent(root)
+    calls(agent, ON)
+    again, _, _, _ = kept_agent(root)
+    assert again.live_mode is True and again.live_mode_status()["problem"] is None
 
 
 def test_a_recorder_refusing_the_live_arm_for_another_reason_is_said_in_its_own_words(root):
