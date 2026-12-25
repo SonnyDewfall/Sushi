@@ -4521,3 +4521,210 @@ def test_the_agents_state_file_lists_the_children_in_the_plans_order(world):
     recorded, described, plan = run(go())
     assert "qpwgraph" in recorded and recorded[0] == "qpwgraph", recorded
     assert recorded == [name for name in plan if name in recorded] == described, (recorded, plan)
+
+
+# --- an amp per channel (#128): a Carla each, in the held group --------------
+
+CHANNEL_AMPS = ("in1-amp", "in2-amp")
+
+
+@pytest.fixture
+def channel_amp_world(world, runtime):
+    """`world`, with a rig whose two channels have amps of their own, each a
+    stand-in Carla (`CARLA`, a process with a child, in the held group),
+    planned as `plan_children` plans them. `channel_replays` records each
+    knob replay by child, `identity` each post-start check, and `events`
+    each dry link with the amp's client."""
+    runtime.mkdir(parents=True, exist_ok=True)
+    amps = []
+    for index, channel in enumerate(CHANNEL_AMPS):
+        project = runtime / f"amp-{channel}.carxp"
+        project.write_text("<project/>")
+        amps.append({"channel": channel, "child": f"amp-{channel}", "engine": f"Carla-{channel}",
+                     "client": f"NAM-{channel}", "osc_port": 22760 + 10 * index, "model": "amp/models/M.nam",
+                     "values": {"Input Lvl": float(index)}, "project": project})
+    world.amps = amps
+    world.channel_replays, world.identity, world.events = [], [], []
+    world.spawner = Carlas([CARLA])
+
+    def link_dry(patchbay, client=None):
+        world.events.append(("link", patchbay, client))
+        return {"links": [("guitar:out", f"sushi:audio_input_{CHANNEL_AMPS.index(client[4:]) * 2}")],
+                "problems": []}
+
+    def identity(running, procs):
+        world.identity.append(([a["child"] for a in running], sorted(procs)))
+        return []
+
+    def launch(name="t", **over):
+        plan = plan_children(world.root, world.root / "config" / "t.json", channel_amps=amps)
+        fields = dict(
+            root=world.root, config_name=name, config=world.root / "config" / "t.json", children=plan,
+            amp_model=None, amp_values={}, amp_requested=True, amp_model_requested=None, rig_source=None,
+            machine_file=None, channel_amps=tuple(rig._launch_amp(a) for a in amps))
+        fields.update(over)
+        return Launch(**fields)
+
+    def launch_qpwgraph(child, root, env, logs, process_group=None):
+        return world.spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
+                             process_group=process_group)
+
+    world.world = dataclasses.replace(
+        world.world, spawn=world.spawner, launch_qpwgraph=launch_qpwgraph,
+        replay_channel_amp=lambda amp: world.channel_replays.append(amp["child"]),
+        channel_amp_problems=identity, link_dry=link_dry, dry_gone=lambda links: [], dry_recheck=0.0)
+    world.state["launch"] = launch
+    yield world
+    for proc in world.spawner.started:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL) if os.getpgid(proc.pid) == proc.pid else proc.kill()
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def test_each_channel_amp_is_a_carla_of_its_own_in_the_group_with_its_knobs_and_its_check(channel_amp_world):
+    world = channel_amp_world
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        children = {name: child.proc for name, child in supervisor.held.children.items()}
+        pgid = supervisor.held.pgid
+        await supervisor.down()
+        return outcome, children, pgid
+
+    outcome, children, pgid = run(go())
+    assert outcome.ok, outcome
+    assert len(world.spawner.carla_starts()) == 2
+    assert {"amp-in1-amp", "amp-in2-amp"} <= set(children) and "amp" not in children
+    assert all(group == pgid for command, group in world.spawner.asked if command[:2] == ["pw-jack", "carla"])
+    assert world.channel_replays == ["amp-in1-amp", "amp-in2-amp"]
+    assert world.identity == [(["amp-in1-amp", "amp-in2-amp"], ["amp-in1-amp", "amp-in2-amp"])]
+
+
+def test_a_channel_amp_that_exits_leaves_that_channel_dry_and_the_other_amp_playing(channel_amp_world):
+    world = channel_amp_world
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        os.kill(supervisor.held.children["amp-in1-amp"].proc.pid, signal.SIGKILL)
+        await settle_until(lambda: "in1-amp" in supervisor.dry_channels)
+        other = supervisor.held.children["amp-in2-amp"].proc.poll()
+        crashed = [dict(record) for record in supervisor.crashed]
+        described, quiet = supervisor.describe(), supervisor._not_sounding()
+        await supervisor.down()
+        return other, crashed, described, quiet, supervisor.describe()
+
+    other, crashed, described, quiet, after = run(go())
+    assert other is None, "the other channel's Carla plays on"
+    planned = rig._patchbay_in(world.state["launch"]().children, world.root)
+    assert world.events == [("link", planned, "NAM-in1-amp")]
+    [record] = crashed
+    assert record["name"] == "amp-in1-amp" and record["dry"] is True
+    assert record["means"].startswith("channel in1-amp is playing DRY")
+    assert described["amp_dry"] is None
+    assert described["amp_dry_channels"]["in1-amp"]["links"] == [["guitar:out", "sushi:audio_input_0"]]
+    assert quiet == [], "a channel linked dry still sounds"
+    assert any(line.startswith("CHANNEL in1-amp'S AMP IS GONE") for line in lines)
+    assert after["amp_dry_channels"] == {}
+
+
+def test_a_child_of_the_agents_own_in_the_group_that_it_does_not_know_does_not_keep_the_rig_up(channel_amp_world):
+    """#439's CI: there pytest is pid 1, so a stand-in Carla's own child,
+    orphaned when that Carla is killed, became the agent's child, which no
+    one waited for; its zombie kept the group a group, `down` failed as
+    "survived SIGKILL", and the rig and its channel's dry links stayed held.
+    Forced here, whatever the machine: a child of this process, put in the
+    held group, which the watch does not know."""
+    world = channel_amp_world
+    supervisor = Supervisor(world.world, say=lambda line: None)
+    stray: list[subprocess.Popen] = []
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        pgid = supervisor.held.pgid
+        os.kill(supervisor.held.children["amp-in1-amp"].proc.pid, signal.SIGKILL)
+        await settle_until(lambda: "in1-amp" in supervisor.dry_channels)
+        stray.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                      process_group=pgid))
+        assert os.getpgid(stray[0].pid) == pgid
+        stopped = await supervisor.down()
+        return pgid, stopped, supervisor.describe()
+
+    try:
+        pgid, stopped, after = run(go())
+    finally:
+        for proc in stray:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+    assert stopped.ok, stopped
+    assert not pgid_alive(pgid)
+    assert supervisor.held is None
+    assert after["amp_dry_channels"] == {}
+
+
+def test_a_channel_amp_gone_and_not_linked_dry_is_not_sounding(channel_amp_world):
+    world = channel_amp_world
+    world.world = dataclasses.replace(
+        world.world, link_dry=lambda patchbay, client=None: {"links": [], "problems": ["no port"]})
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        os.kill(supervisor.held.children["amp-in2-amp"].proc.pid, signal.SIGKILL)
+        await settle_until(lambda: "in2-amp" in supervisor.dry_channels)
+        said = supervisor._not_sounding(), [dict(r) for r in supervisor.crashed]
+        await supervisor.down()
+        return said
+
+    quiet, crashed = run(go())
+    assert len(quiet) == 1 and quiet[0].startswith("amp-in2-amp (pid ")
+    assert crashed[0]["means"].startswith("channel in2-amp is SILENT: linking it dry failed (no port)")
+
+
+def test_a_down_that_lands_while_a_channel_is_being_linked_dry_leaves_no_dry_record(channel_amp_world):
+    """#128 part 3's review, L3 (mutant V2): a channel amp exits, and while
+    its dry links are being made the rig is taken down. The linking that
+    returns after is the gone rig's: nothing is recorded as dry and nothing
+    said, as `_go_dry` does for the shared amp."""
+    import threading
+
+    world = channel_amp_world
+    entered, go = threading.Event(), threading.Event()
+
+    def link_dry(patchbay, client=None):
+        entered.set()
+        go.wait(10)
+        return {"links": [("guitar:out", "sushi:audio_input_0")], "problems": []}
+
+    world.world = dataclasses.replace(world.world, link_dry=link_dry)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go_down():
+        assert (await supervisor.up("t")).ok
+        held = supervisor.held
+        os.kill(held.children["amp-in1-amp"].proc.pid, signal.SIGKILL)
+        await settle_until(entered.is_set)
+        down = asyncio.ensure_future(supervisor.down())
+        await settle_until(lambda: held.stopping)
+        go.set()
+        await down
+        tasks = [t for t in held.channel_dry_tasks.values() if t is not None]
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return dict(supervisor.dry_channels), [dict(r) for r in supervisor.crashed]
+
+    try:
+        dry, crashed = run(go_down())
+    finally:
+        go.set()
+    assert dry == {}, "the gone rig's channel is not recorded as dry"
+    assert not any("AMP IS GONE" in line for line in lines), lines
+    assert crashed and all("dry" not in record for record in crashed), crashed
