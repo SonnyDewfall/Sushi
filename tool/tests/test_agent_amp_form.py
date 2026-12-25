@@ -1,0 +1,154 @@
+"""`POST /rigs/{name}/amps`: a rig in another amp form (#128, ADR-0003), as
+`rigfile.with_amp_form` converts it, for the set-up screen, which converted
+on its own before and differed from the rig file's code in two ways that
+matter (Lane 4's compare, 25 Dec): to an amp per channel it kept the model
+and dropped the plugin and every knob, a level change on conversion; and
+it made two amps on two inputs one shared amp without a word, the second
+input's channel playing dry after, where `shared_amp` refuses (Sonny, 24
+Dec: two channels on different inputs never share one amp).
+
+Against frozen rigs (rig_fixtures.py) copied into a temporary checkout, and
+the real conversions: every refusal here is `rigfile`'s own words. Nothing
+is written and no rig is started.
+
+NOT shown: the screen using it, which tests/test_ui_setup.py shows in a
+browser.
+"""
+
+from __future__ import annotations
+
+import copy
+import shutil
+
+import pytest
+import yaml
+
+pytest.importorskip("aiohttp")
+
+from rig_fixtures import FROZEN, FROZEN_TWO_AMPS  # noqa: E402
+from test_agent_rigfiles import call, files_of, rig_agent, root  # noqa: E402,F401 -- `root`, a fixture
+
+from sushi_rig import rigfile  # noqa: E402
+
+
+@pytest.fixture
+def checkout(root):  # noqa: F811 -- the fixture of test_agent_rigfiles, imported to be used
+    """`root`, the rig files tests' checkout, with a rig of a shared amp
+    with knobs (electric-clean) and one of two amps on two inputs."""
+    rigs = root / "config" / "rigs"
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+    shutil.copy(FROZEN_TWO_AMPS, rigs / "two-amps.yaml")
+    return root
+
+
+def doc(path):
+    return yaml.safe_load(path.read_text())
+
+
+def amps(path, form, **extra):
+    agent, _ = rig_agent(path.parents[2])
+    return call(agent, "POST", f"/rigs/{path.stem}/amps", json={"form": form, **extra})
+
+
+def test_to_an_amp_per_channel_each_channel_keeps_the_plugin_and_every_knob(checkout):
+    """electric-clean's shared amp at Output Lvl -0.4 is each channel's amp
+    at -0.4, its plugin too: not a model alone, at the knobs' defaults."""
+    path = checkout / "config" / "rigs" / "electric-clean.yaml"
+    before = files_of(checkout)
+    shared = doc(path)["amp"]
+    status, body = amps(path, "per_channel")
+    assert status == 200, body
+    assert body["form"] == "per_channel" and body["was"] == "shared"
+    assert "amp" not in body["rig"]
+    amped = [c for c in body["rig"]["channels"] if "amp" in c]
+    assert amped, body["rig"]
+    for channel in amped:
+        assert channel["amp"] == shared
+        assert channel["amp"]["parameters"]["Output Lvl"] == -0.4
+        assert channel["amp"]["plugin"] == "nam"
+    assert (body["rig"], body["notes"]) == rigfile.amp_per_channel(doc(path))
+    assert files_of(checkout) == before, "a conversion writes nothing"
+
+
+def test_two_amps_on_two_inputs_made_one_shared_amp_is_refused_with_rigfiles_reason(checkout):
+    """in2-amp, on vocal-in, would play dry behind a shared amp on
+    guitar-in: refused, 409 `amp_form`, in `shared_amp`'s words."""
+    path = checkout / "config" / "rigs" / "two-amps.yaml"
+    before = files_of(checkout)
+    status, body = amps(path, "shared")
+    assert status == 409, body
+    assert body["code"] == "amp_form"
+    with pytest.raises(rigfile.RigFileError) as caught:
+        rigfile.shared_amp(doc(path))
+    assert body["problems"] == caught.value.problems
+    assert any("two channels on different inputs may not use the same shared amp" in p for p in body["problems"])
+    assert files_of(checkout) == before
+
+
+def test_a_draft_sent_is_converted_not_the_file(checkout):
+    """The screen sends its draft: the answer is of that, not of the file.
+    two-amps with in2-amp moved onto guitar-in shares, keeping in1-amp's."""
+    path = checkout / "config" / "rigs" / "two-amps.yaml"
+    draft = doc(path)
+    draft["channels"][2]["input"] = "guitar-in"
+    status, body = amps(path, "shared", rig=draft, keep="in1-amp")
+    assert status == 200, body
+    assert body["rig"]["amp"] == doc(path)["channels"][0]["amp"]
+    assert {c["name"]: c.get("amp") for c in body["rig"]["channels"]} == {
+        "in1-amp": None, "in1-dry": "none", "in2-amp": None}
+    assert (body["rig"], body["notes"]) == rigfile.shared_amp(draft, "in1-amp")
+
+
+def test_to_none_every_amp_goes(checkout):
+    path = checkout / "config" / "rigs" / "two-amps.yaml"
+    status, body = amps(path, "none")
+    assert status == 200, body
+    assert "amp" not in body["rig"] and all("amp" not in c for c in body["rig"]["channels"])
+    assert body["was"] == "per_channel"
+
+
+def test_from_no_amp_to_shared_takes_the_model_given_or_is_refused(checkout):
+    path = checkout / "config" / "rigs" / "two-amps.yaml"
+    _, none = amps(path, "none")
+    status, body = amps(path, "shared", rig=none["rig"])
+    assert status == 409 and body["code"] == "amp_form", body
+    status, body = amps(path, "shared", rig=none["rig"], model="amp/models/Neve 2.nam")
+    assert status == 200, body
+    assert body["rig"]["amp"] == {"model": "amp/models/Neve 2.nam"}
+
+
+def test_the_form_it_has_is_the_rig_as_it_is(checkout):
+    path = checkout / "config" / "rigs" / "electric-clean.yaml"
+    status, body = amps(path, "shared")
+    assert status == 200 and body["rig"] == doc(path) and body["notes"] == []
+
+
+@pytest.mark.parametrize("body, said", [
+    ({"form": "both"}, "form must be one of"),
+    ({}, "form must be one of"),
+    ({"form": "shared", "extra": 1}, "give"),
+    ({"form": "shared", "keep": 3}, "keep must be a string"),
+    ({"form": "shared", "rig": [1]}, "rig must be"),
+])
+def test_a_body_of_the_wrong_shape_is_400(checkout, body, said):
+    agent, _ = rig_agent(checkout)
+    status, answer = call(agent, "POST", "/rigs/two-amps/amps", json=body)
+    assert status == 400 and said in answer["reason"], answer
+
+
+def test_a_rig_not_in_config_rigs_is_404(checkout):
+    agent, _ = rig_agent(checkout)
+    status, _ = call(agent, "POST", "/rigs/nothing-here/amps", json={"form": "none"})
+    assert status == 404
+
+
+def test_the_conversion_is_pure():
+    """`with_amp_form` leaves what it was given as it was."""
+    raw = doc(FROZEN_TWO_AMPS)
+    kept = copy.deepcopy(raw)
+    for form in rigfile.AMP_FORMS:
+        try:
+            rigfile.with_amp_form(raw, form, keep="in1-amp")
+        except rigfile.RigFileError:
+            pass
+    assert raw == kept

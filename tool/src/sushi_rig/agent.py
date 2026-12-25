@@ -92,6 +92,9 @@ its listener are retired (#139, #218); the page is the control surface.
     POST /rigs/{name}/channels/add              {"name", "input", "width", "from"?}
     POST /rigs/{name}/channels/{channel}/input  {"input"?, "width"?} -- each written, never committed
     POST /rigs/{name}/channels/{channel}/move   {"direction": "up"|"down"} -- the channel one place up or down
+    POST /rigs/{name}/amps  {"form": "none"|"shared"|"per_channel", "rig"?, "model"?, "keep"?} -- the rig file, or
+                        the draft `rig`, in that amp form, as `rigfile.with_amp_form` converts it, or why not;
+                        writes nothing
     GET  /rig/reload    whether the running rig's file differs from what plays, and what a reload would do (#142)
     POST /rig/reload    {"rig"?, "discard"?, "restart"?} -- play the running rig's file as it is now: live where
                         the switch can, by restart (asked first with `"restart": false`) where it cannot
@@ -9048,6 +9051,7 @@ class Agent:
         app.router.add_post("/rigs/{name}/channels/add", self.add_channel_route)
         app.router.add_post("/rigs/{name}/channels/{channel}/input", self.channel_input_route)
         app.router.add_post("/rigs/{name}/channels/{channel}/move", self.channel_move_route)
+        app.router.add_post("/rigs/{name}/amps", self.amp_form_route)
 
     async def _rigfile_run(self, *, look: bool = True) -> dict[str, Any]:
         """What the rig files routes need of the run, read now: `described`,
@@ -9130,6 +9134,55 @@ class Agent:
                      "machine file does not say. Whether a channel can use a role is the compiler's answer, "
                      "given when the rig is written"),
         })
+
+    async def amp_form_route(self, request):
+        """`POST /rigs/{name}/amps {"form": "none" | "shared" | "per_channel",
+        "rig"?, "model"?, "keep"?}`: the rig in that amp form, converted by
+        `rigfile.with_amp_form`, so the set-up screen converts as the rig
+        file's own code does and is refused where it refuses: `rig`, the
+        screen's draft, or else the rig file as it is. `model` is the shared
+        amp's for a rig with no amp; `keep`, the channel whose amp a shared
+        amp keeps. Writes nothing: the screen saves the draft it shows.
+
+        200 with `rig` (the converted data), `form`, `was` (the form it had)
+        and `notes`, what to tell the user. 409 `amp_form`, with `problems`,
+        when the conversion is refused (amps on two inputs to share, two
+        models and no `keep`, nothing to convert). 404 for a rig not in
+        config/rigs/; 400 for a body of the wrong shape."""
+        body = await self._json_body(request)
+        keys = ("form", "rig", "model", "keep")
+        if not isinstance(body, dict) or any(k not in keys for k in body):
+            raise web.HTTPBadRequest(reason='give {"form": "none"|"shared"|"per_channel", "rig"?, "model"?, "keep"?}')
+        form = body.get("form")
+        if form not in rigfile.AMP_FORMS:
+            raise web.HTTPBadRequest(reason=f"form must be one of {', '.join(rigfile.AMP_FORMS)} (got {form!r})")
+        for key in ("model", "keep"):
+            if body.get(key) is not None and not isinstance(body[key], str):
+                raise web.HTTPBadRequest(reason=f"{key} must be a string")
+        path = self._rigfile_path(request.match_info["name"])
+        raw = body.get("rig")
+        if raw is None:
+            def read() -> Any:
+                import yaml
+
+                return yaml.safe_load(path.read_text())
+
+            try:
+                raw = await asyncio.to_thread(read)
+            except Exception as exc:  # noqa: BLE001 -- a file that will not read is said, as GET channels says it
+                raise _conflict(" ".join(f"{path.name} could not be read: {type(exc).__name__}: {exc}".split()),
+                                "rig_problem")
+        if not isinstance(raw, dict):
+            raise web.HTTPBadRequest(reason="rig must be a rig file's data, as an object")
+        try:
+            converted, notes = rigfile.with_amp_form(raw, form, model=body.get("model"), keep=body.get("keep"))
+        except rigfile.RigFileError as exc:
+            problems = list(exc.problems)
+            refused = _conflict("; ".join(problems), "amp_form")
+            refused.agent_extra = {"problems": problems}
+            raise refused
+        return web.json_response({"ok": True, "rig": converted, "form": form,
+                                  "was": rigfile.amp_form_of(raw), "notes": notes})
 
     async def rig_channels_route(self, request):
         """`GET /rigs/{name}/channels`: a rig file's channels as the file has

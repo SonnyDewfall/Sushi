@@ -92,6 +92,7 @@ curl -X POST localhost:8029/rigs/new -d '{"name": "two-guitars", "channels": [{"
 curl -X POST localhost:8029/rigs/guitar_vocal/channels/add -d '{"name": "keys", "input": "vocal-in", "width": "stereo"}'
 curl -X POST localhost:8029/rigs/guitar_vocal/channels/vocal/input -d '{"input": "guitar-in"}'   # or "width", or both
 curl -X POST localhost:8029/rigs/guitar_vocal/channels/vocal/move -d '{"direction": "up"}'   # one place up (or "down") in the file (#142)
+curl -X POST localhost:8029/rigs/guitar_vocal/amps -d '{"form": "per_channel"}'   # the rig in another amp form ("none", "shared", "per_channel"), or why not; writes nothing
 curl localhost:8029/rig/reload       # whether the running rig's file differs from what plays, and what a reload would do (#142)
 curl -X POST localhost:8029/rig/reload -d '{"restart": false}'   # play the file as it is now: live where it can be, else 409 restarts with why
 curl -X POST localhost:8029/rigs/electric-delay/delete -d '{"dry_run": true}'   # what deleting it would do, moving nothing
@@ -1596,7 +1597,15 @@ or restart that would lose the work.) `POST
 /rigs/<rig>/channels/<channel>/move {"direction": "up" | "down"}` swaps a
 channel with its neighbour in the file by the same rules, the channel's
 comments moving with it (`yamlmerge` matches entries by name); `edge` for a
-channel already first or last, `no_channel` for one the file lacks. Counted, not netted out, so a knob turned and turned back still asks
+channel already first or last, `no_channel` for one the file lacks.
+`POST /rigs/<rig>/amps {"form": "none" | "shared" | "per_channel", "rig"?,
+"model"?, "keep"?}` writes nothing: it answers the rig (`rig`, the set-up
+screen's draft, else the file) in that amp form, as
+`rigfile.with_amp_form` converts it (ADR-0003): to an amp per channel each
+channel behind the shared amp gets a copy of it, plugin, model and knobs;
+to one shared amp the first channel amp's (or `keep`'s), refused `409
+amp_form` with `problems` for amps on two inputs or two models and no
+`keep`; `model` for a shared amp where there was none. Counted, not netted out, so a knob turned and turned back still asks
 for a Save, which loses nothing. Another rig's file can
 be edited whatever is playing. A write is refused while a lifecycle command
 runs (`409 busy`, as every route is), and holds the lifecycle lock itself
