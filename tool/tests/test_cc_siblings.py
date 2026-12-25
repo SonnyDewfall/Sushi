@@ -51,6 +51,7 @@ class Sushi:
         self.refuse = list(refuse)
         self.ignore = set(ignore)
         self.whole = whole
+        self.disconnect_fails_after = None  # a disconnect that takes its place off, then raises this
 
     def live(self):
         return SimpleNamespace(connect=lambda: self, disconnect=lambda c: None, connect_cc=self.connect,
@@ -67,6 +68,8 @@ class Sushi:
     def disconnect(self, controller, m):
         self.calls.append(("disconnect", m["parameter_name"]))
         self.held = [h for h in self.held if cc_where(h) != cc_where(m)]
+        if self.disconnect_fails_after:
+            raise RuntimeError(self.disconnect_fails_after)
 
     def read(self, controller):
         if self.whole:
@@ -277,3 +280,22 @@ def test_a_sibling_sushi_lists_unnamed_is_not_connected_over_and_the_map_is_said
     assert failure is not None and unknown is not None and "not the running config's" in unknown, (failure, unknown)
     assert ("connect", "Feedback") not in sushi.calls
 
+
+
+def test_a_failed_disconnect_puts_back_the_siblings_it_took_at_its_own_place():
+    """#431's review: the place of the mapping in flight is one the undo
+    touched, though nothing at it is undone. MIX's disconnect takes the
+    feedback off with it and then fails; an entry Sushi lists unnamed on
+    MIX's CC ("processor 12", `cc_unnamed_alike`) may be MIX, so MIX is not
+    connected again, and the undo has nothing of its own at that place. The
+    feedback is still connected again, since the flight's place is in what
+    the undo touched (`touched`'s `| {cc_where(flight)}`)."""
+    unnamed = mapping("parameter 3", plugin="processor 12")
+    was = [MIX, FEEDBACK]
+    sushi = Sushi(was + [unnamed])
+    sushi.disconnect_fails_after = "Sushi did not confirm the disconnect"
+    failure, unknown = change(sushi, [MIX], [], was)
+    assert failure is not None and "Sushi did not confirm the disconnect" in failure, failure
+    assert sushi.calls == [("disconnect", "Dry/Wet level"), ("connect", "Feedback")], sushi.calls
+    assert sushi.names() == names(FEEDBACK, unnamed)
+    assert unknown is not None and "came off is not known" in unknown, unknown
