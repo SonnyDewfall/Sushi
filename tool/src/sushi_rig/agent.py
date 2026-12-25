@@ -608,6 +608,7 @@ from typing import Any, Awaitable, Callable, Sequence
 
 from . import library as library_module
 from . import live as live_module
+from . import patchbay as patchbay_module  # the pw-dump the graph's looks share (`patchbay.SHARED`)
 from . import midi_listener
 from . import top as top_module  # GET /rig/load (#111)
 from . import amp_live  # the amp: GET /amp, POST /amp/parameter and /amp/model
@@ -8135,20 +8136,32 @@ class Agent:
             return kept[2]
         look = self._amp_wiring_look
         if look is None or look[0] != key or look[1].done():
-            look = (key, asyncio.ensure_future(self._amp_wiring_once(key)))
+            look = (key, asyncio.ensure_future(self._amp_wiring_once(key, fresh=fresh)))
             self._amp_wiring_look = look
         if not wait and kept is not None:
             return kept[2]
         return await asyncio.shield(look[1])
 
-    async def _amp_wiring_once(self, key: tuple) -> dict[str, Any] | None:
+    async def _amp_wiring_once(self, key: tuple, fresh: bool = False) -> dict[str, Any] | None:
         """One look at the amp's links for the Carla run `key`, kept for the
         next callers (`_amp_wiring_seen`), stamped with when it began: what
         it says is of the graph from then on, which is what "taken after the
-        warnings were kept" asks (`_run_warnings`). Never raises."""
+        warnings were kept" asks (`_run_warnings`). Never raises.
+
+        The look reads the `pw-dump` the supervisor's looks share
+        (`patchbay.SHARED`, up to half `amp_live.WIRING_EVERY` old); a `fresh`
+        one, which a switch or a restart may be decided on, reads its own
+        (`patchbay.read_afresh`), never one begun before it was asked."""
         began = self.clock()
+
+        def look() -> dict[str, Any] | None:
+            if not fresh:
+                return self.carla.links()
+            with patchbay_module.read_afresh():
+                return self.carla.links()
+
         try:
-            said = await asyncio.to_thread(self.carla.links)
+            said = await asyncio.to_thread(look)
         except Exception as exc:  # noqa: BLE001 -- a look that fails is "cannot tell", said
             said = amp_live.wiring_said(None, checked=False,
                                         why=f"the amp's links could not be looked at: {type(exc).__name__}: {exc}")
