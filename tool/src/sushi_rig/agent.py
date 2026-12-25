@@ -15240,14 +15240,19 @@ def switch_request(body: Any) -> str:
 def _channel_links(client: str) -> dict[str, Any] | None:
     """One look at a channel amp's links (#128 part 5): `amp_live.read_links`
     of the run's amp patchbay for its client, on the dump the looks share
-    (`patchbay.SHARED`, as the shared amp's look since #419), each client a
-    looker of its own, so the look at one channel does not make the next
-    read the graph afresh. Blocking."""
-    from .patchbay import shared_pw_dump
+    (`patchbay.SHARED`, as the shared amp's look since #419) and the `pw-link
+    -l` they share (`patchbay.SHARED_LINKS`, as the shared amp's since
+    #443), each client a looker of its own, so the look at one channel does
+    not make the next read the graph afresh. Blocking."""
+    from .patchbay import shared_pw_dump, shared_pw_links
     from .paths import runtime_dir
+    from .qpwgraph import PATCHBAY_TIMEOUT
 
-    return amp_live.read_links(runtime_dir() / amp_live.AMP_PATCHBAY, client,
-                               dump=lambda: shared_pw_dump(f"amp:{client}", amp_live.AMP_SHARED_AGE))
+    looker = f"amp:{client}"
+    return amp_live.read_links(
+        runtime_dir() / amp_live.AMP_PATCHBAY, client,
+        dump=lambda: shared_pw_dump(looker, amp_live.AMP_SHARED_AGE),
+        listing=lambda: shared_pw_links(looker, amp_live.AMP_SHARED_AGE, PATCHBAY_TIMEOUT))
 
 
 def state_blockers(state: dict[str, Any]) -> list[rigfile.RestartReason]:

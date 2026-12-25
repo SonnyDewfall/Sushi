@@ -402,6 +402,27 @@ def test_the_amps_look_takes_a_dump_at_most_half_its_pace_old(monkeypatch, tmp_p
     assert listed == asked, "and the listing likewise"
 
 
+def test_a_channel_amps_look_shares_the_dump_and_the_listing_as_a_looker_of_its_own(monkeypatch):
+    """#128 part 5: a channel amp's look (`agent._channel_links`) takes the
+    shared dump and the shared `pw-link -l`, as the shared amp's look does,
+    at the same age, and each channel is its own looker, so one channel's
+    look does not make the next one's read the graph afresh."""
+    from sushi_rig import agent
+
+    asked, listed, read = [], [], []
+    monkeypatch.setattr(patchbay, "shared_pw_dump", lambda looker, max_age, timeout=None, gap=0.0:
+                        asked.append((looker, max_age)) or DUMP)
+    monkeypatch.setattr(patchbay, "shared_pw_links", lambda looker, max_age, timeout, gap=0.0:
+                        listed.append((looker, max_age)) or subprocess.CompletedProcess([], 0, stdout="", stderr=""))
+    monkeypatch.setattr(amp_live, "read_links", lambda path, client=None, dump=None, listing=None:
+                        read.append(client) or (dump() and listing() and {"wired": True}))
+    assert agent._channel_links("NAM-in1-amp") == {"wired": True}
+    agent._channel_links("NAM-in2-amp")
+    assert read == ["NAM-in1-amp", "NAM-in2-amp"]
+    assert asked == [("amp:NAM-in1-amp", amp_live.AMP_SHARED_AGE), ("amp:NAM-in2-amp", amp_live.AMP_SHARED_AGE)]
+    assert listed == asked, "and the listing likewise"
+
+
 def test_a_fresh_amp_look_never_rests_on_a_dump_begun_before_it_was_asked(monkeypatch):
     """#419's review, M2: a graph look's read under way when the fresh look
     is asked for, and done before the look reads the graph. That dump is of
