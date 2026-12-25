@@ -56,35 +56,23 @@ channels:
       Drive: 0.0
       BYPASS: 1.0
   - name: octave_down
-    uri: http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_
+    uri: http://breakfastquay.com/rdf/lv2-rubberband#livemono
     bypassed: true
     parameters:
-      DETUNE: 0.0
-      OCTAVE: 1.0
-      COMPENSATE: 0.0
-      LATENCY: 0.0
-      WET: 0.5
-      DRY: 0.5
-      LOW: 0.5
-      MIDDLELOW: 0.5
-      MIDDLETREBLE: 0.5
-      TREBLE: 0.5
-      BYPASS: 1.0
+      Cents: 0.5
+      Semitones: 0.5
+      Octaves: 0.25
+      Formant Preserving: 0.0
+      Wet-Dry Mix: 0.0
   - name: octave_up
-    uri: http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_
+    uri: http://breakfastquay.com/rdf/lv2-rubberband#livemono
     bypassed: true
     parameters:
-      DETUNE: 1.0
-      OCTAVE: 0.0
-      COMPENSATE: 0.0
-      LATENCY: 0.0
-      WET: 0.44
-      DRY: 0.73
-      LOW: 0.43
-      MIDDLELOW: 0.13
-      MIDDLETREBLE: 0.1
-      TREBLE: 0.44
-      BYPASS: 1.0
+      Cents: 0.5
+      Semitones: 0.5
+      Octaves: 0.75
+      Formant Preserving: 0.0
+      Wet-Dry Mix: 0.62
   - name: chorus
     uri: http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo
     bypassed: false

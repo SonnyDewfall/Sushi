@@ -217,12 +217,15 @@ def _links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
     module's name so that the tests' conftest can stand in for this
     machine's PipeWire in every supervisor at once. On the dump the looks
     share (`patchbay.SHARED`), at most a look's interval old."""
-    from .patchbay import shared_pw_dump
+    from .patchbay import shared_pw_dump, shared_pw_links
+    from .qpwgraph import PATCHBAY_TIMEOUT
 
     # Never one begun within a settle of its own last (#419's review, L2):
     # the look made again `LINKS_SETTLE` on must see the graph as it is then.
-    return rig_module.patchbay_links_now(patchbay, running,
-                                         dump=lambda: shared_pw_dump("links", LINKS_EVERY, gap=LINKS_SETTLE))
+    # The `pw-link -l` likewise (`patchbay.SHARED_LINKS`).
+    return rig_module.patchbay_links_now(
+        patchbay, running, dump=lambda: shared_pw_dump("links", LINKS_EVERY, gap=LINKS_SETTLE),
+        listing=lambda: shared_pw_links("links", LINKS_EVERY, PATCHBAY_TIMEOUT, gap=LINKS_SETTLE))
 
 
 def _graph_now() -> str | None:
