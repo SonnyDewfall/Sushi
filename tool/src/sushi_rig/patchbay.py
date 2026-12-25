@@ -545,6 +545,25 @@ def _display_name(props: dict) -> str | None:
     return None
 
 
+def _node_label(props: dict) -> str | None:
+    """The label qpwgraph shows a node under, and so the `node=` a saved
+    patchbay names it by: `_display_name`, with `<application.name>/` in
+    front when the application name is set and is not that name itself
+    (qpwgraph's own rule, as `_display_name`'s comment cites it). A client
+    through PipeWire's ALSA layer is the one that needs it: the capture's
+    tuner is `PipeWire ALSA [fmit]/ALSA Capture [fmit]` (#402's review).
+
+    Two more of qpwgraph's naming rules are not composed here. #402's review
+    reported them from qpwgraph's source, which is not re-read here: a second
+    node with a label already taken is shown with `-N` after it, and some
+    names get ` [Monitor]` or ` [Control]` after them. A role on such a node
+    is written under the name without them, which qpwgraph does not show, and
+    its link is not made: untested, as no capture holds one."""
+    label = _display_name(props)
+    app = props.get("application.name")
+    return f"{app}/{label}" if label and app and app != label else label
+
+
 def _jack_node_name(props: dict) -> str | None:
     """The client name a JACK client sees this node under through `pw-jack`.
 
@@ -684,7 +703,7 @@ def live_port_nodes(dump: str) -> dict[str, list[LivePort]]:
             continue
         props = _props(obj)
         node = nodes.get(props.get("node.id"))
-        alias, owner = props.get("port.alias"), _display_name(node) if node else None
+        alias, owner = props.get("port.alias"), _node_label(node) if node else None
         if alias and owner:
             node_name, port_name = node.get("node.name"), props.get("port.name")
             name = f"{node_name}:{port_name}" if node_name and port_name else None

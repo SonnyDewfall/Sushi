@@ -19,6 +19,7 @@ from pathlib import Path
 import queue
 import threading
 import time
+import types
 
 import pytest
 
@@ -171,6 +172,47 @@ async def settle(agent):
     await asyncio.sleep(0.05)
     while agent._midi_tasks:
         await asyncio.gather(*list(agent._midi_tasks), return_exceptions=True)
+        # And a turn of the loop: a task's own discard from the set runs as a
+        # callback after it finishes, and gathering tasks that are all done
+        # returns without yielding (Python 3.13), so without this a finished
+        # task whose discard was still queued kept this loop spinning, and the
+        # discard never ran: a hang, about one run in two under load.
+        await asyncio.sleep(0)
+
+
+def test_settle_gives_a_finished_tasks_queued_removal_its_turn():
+    """The helper itself: a task the agent has finished leaves its set by a
+    callback queued after it ends. Gathering only finished tasks returns
+    without a turn of the loop (Python 3.13), so `settle` must give the loop
+    one itself, or it spins for ever with the removal never run. Counted
+    here, not timed: past a thousand looks at the set it fails."""
+
+    class Watched(set):
+        def __init__(self, items, loop):
+            super().__init__(items)
+            self.loop, self.looks, self.queued = loop, 0, False
+
+        def __bool__(self):
+            self.looks += 1
+            if self.looks > 1000:
+                raise AssertionError("settle spun without giving the loop a turn")
+            if not self.queued and len(self):
+                self.queued = True
+                for task in list(self):
+                    self.loop.call_soon(self.discard, task)  # the removal, queued behind settle
+            return len(self) > 0
+
+    async def go():
+        async def finished():
+            return None
+
+        task = asyncio.ensure_future(finished())
+        await task
+        agent = types.SimpleNamespace(_midi_tasks=Watched({task}, asyncio.get_running_loop()))
+        await settle(agent)
+        assert not agent._midi_tasks
+
+    asyncio.run(go())
 
 
 def served(agent, test):

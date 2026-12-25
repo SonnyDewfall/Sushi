@@ -66,6 +66,18 @@ def held_agent(root):
     return record_agent(root, link=link, clock=clock)
 
 
+@pytest.fixture
+def held(root):
+    """`held_agent(root)`, and a take it started ended after the test, as a
+    `down` ends one (`RecorderCore.close`), its writer joined. One left
+    running drained its ring into later tests, and died there with numpy
+    blocked (test_signals' `test_missing_numpy…`): "Exception in thread
+    recorder-writer"."""
+    out = held_agent(root)
+    yield out
+    out[2].core.close()
+
+
 def drained(core, timeout=5.0):
     """Wait until the running take's writer has written all that was pushed."""
     recorder = core._take.session._recorder
@@ -169,8 +181,8 @@ def test_what_a_take_writes_a_second_is_its_channels_at_its_rate_in_float32():
     assert bytes_per_second(stems, 48000) == 5 * 48000 * 4
 
 
-def test_the_recorder_says_its_levels_while_recording_and_idle_otherwise(root):
-    agent, world, link, clock = held_agent(root)
+def test_the_recorder_says_its_levels_while_recording_and_idle_otherwise(held):
+    agent, world, link, clock = held
     core = link.core
     assert core.handle({"op": "levels"}) == {"ok": True, "state": "idle"}
     assert calls(agent, START)[0][0] == 200
@@ -190,8 +202,8 @@ def test_the_recorder_says_its_levels_while_recording_and_idle_otherwise(root):
 # GET /record/levels
 # --------------------------------------------------------------------------- #
 
-def test_get_record_levels_is_the_recorders_answer_while_a_take_runs(root):
-    agent, world, link, clock = held_agent(root)
+def test_get_record_levels_is_the_recorders_answer_while_a_take_runs(held):
+    agent, world, link, clock = held
     status, idle = call(agent, "GET", "/record/levels")
     assert (status, idle) == (200, {"ok": True, "state": "idle"})
     calls(agent, START)[0]
@@ -213,8 +225,8 @@ def test_reading_levels_remembers_nothing_and_pushes_nothing(root):
     assert health["agent"]["last_error"] is None, "a read a page makes ten times a second is not an error to keep"
 
 
-def test_a_page_that_stops_asking_stops_the_measuring(root):
-    agent, world, link, clock = held_agent(root)
+def test_a_page_that_stops_asking_stops_the_measuring(held):
+    agent, world, link, clock = held
     calls(agent, START)[0]
     call(agent, "GET", "/record/levels")
     meter = link.core._take.session._recorder.meter
@@ -229,8 +241,8 @@ def test_a_page_that_stops_asking_stops_the_measuring(root):
 # GET /record's free space and hours left
 # --------------------------------------------------------------------------- #
 
-def test_record_says_the_free_space_and_how_long_a_take_of_these_stems_fits(root, monkeypatch):
-    agent, world, link, clock = held_agent(root)
+def test_record_says_the_free_space_and_how_long_a_take_of_these_stems_fits(root, held, monkeypatch):
+    agent, world, link, clock = held
     monkeypatch.setattr(doctor, "free_bytes", lambda path: (41 * 3600 * 1_920_000 + 5, ""))
     status, idle = calls(agent, STATUS)[0]
     channels = sum(stem["channels"] for stem in idle["stems"])
