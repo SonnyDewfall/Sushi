@@ -1,5 +1,10 @@
 # Work manifest
 
+> **Frozen on 2026-12-24.** New entries go in [changes/](changes/), a file
+> per change, so that two pull requests never write to the same file; `sushi-rig
+> changes` prints them newest first. This file is the record up to then,
+> oldest first, and is not written to again.
+
 What is being worked on, why, and what's been learned along the way. The live
 backlog of what's left to do now lives in
 [GitHub Issues](https://github.com/SonnyDewfall/Sushi/issues) — this file is
@@ -12800,83 +12805,58 @@ a NAM stage, about 2 minutes of compiling on four cores, and Carla's Qt
 and PyQt5 packages. Not yet run in CI: the image was not built where this
 was written, which has no Docker daemon. *(2026-12-24)*
 
-**Recording groups: a rig records by group, not by channel (#400).**
-*Before:* every channel's track had an output of its own, its stem, on
-out 2-3, 4-5 or 6-7, so a rig had at most three channels, every channel was
-recorded, and a take held a stem per channel. *Now:* a rig may say
-`recording: {groups: [a, b, c]}` and put each channel in one group,
-`group: a`, or in none. Then no channel has an output of its own, and each
-group is a group track of the compiler's, `group_<name>`: its return, which
-its channels' sends reach in place of the master's, then a send at unity
-into the master's return, its own output the group's stem, the first group
-on out 2-3. The group tracks come after every channel and the tuner and
-before the master, the one place no group is a chunk late (the spike's
-measurement, on CI's Sushi 1.3.0). A group's stem is its channels as the
-master hears them, at their level, pan and mute, and a channel in no group
-is in the master alone. With the outputs the master's and at most three
-groups', a grouped rig's channels are held by its eight inputs alone. An
-empty group keeps its track, so the outputs do not move; a take does not
-record it. The take planner records the dry taps, each group with a channel
-in it (`group_<name>.wav`) and the master; take.yaml says which channels
-each group's stem holds, and `take check` holds the take to the rig in its
-folder. The agent takes no group track for a channel and puts no plugin on
-one; SAVE writes the groups back as they were; a live pan sends its new
-right side where the left goes. A rig without `recording:` compiles exactly
-as before: all 18 committed rigs on each of the three machine files, config
-and patchbay, are byte for byte the same. schema_version stays 1. No
-committed rig names groups yet, and the desk's Live switch and group
-pickers are still to come. *(2026-12-24)*
+**Many channels: the spike, the architecture page and the first ADRs
+(#400).** *Before:* a rig had at most three channels, because the compiler
+gives the master and every channel's stem two of Sushi's eight outputs. A
+fourth channel was refused, and every add or remove was a restart. Nothing
+said whether either limit was Sushi's or ours. *Now:* the spike's answers
+are in `docs/design/channels.md`, each marked as measured, read from source
+(with file and line) or unknown. The findings:
 
-**Recording groups, from the review (#400).** *Before:* GET /live listed a
-group track as a channel, with a mix of its own, and GET /live/plugins gave
-its return and send roles, so the desk drew a strip for it whose fader
-POST /live/level refused. A take missing a group's stem passed `take check`.
-A grouped rig was never counted against Sushi's 32 tracks, so a rig of 40
-synth channels compiled to a config of 44 that Sushi 1.3.0 cannot load. A
-group could be called `-a`, or a name so long its return passed 64
-characters. A live pan whose left send's destination could not be read
-sent the right side to the master's return, past the channel's group.
-*Now:* the group tracks are left out of GET /live, its mix and GET
-/live/plugins as the tuner's are, and the rack gives a reading that still
-has one no strip. A take of a grouped rig needs the stem of each group with
-a channel in it, at the start and in `take check`. Every rig is counted:
-channels, the tuner, the groups and the master, at most 32 (`MAX_TRACKS`),
-refused with the sum, so whatever compiles a rig to check its layout has
-the compiler's count and words. A group's name matches the names' rule itself,
-and its return must fit it, so a name is at most 51 characters. A live pan
-reads the left send's destination before it adds anything, and refuses
-with the channel as it was where it cannot. And a guard for "existing rigs
-unchanged": every frozen rig, the synth fixture's included, on every frozen
-machine file, config and patchbay, held by sha256 per pair in
-tool/tests/fixtures/compiled-sha256.json (60 pairs, 55 compiled, 5 refused
-for a role the machine lacks), the same on master as on this change, with
-the step to regenerate it in tool/tests/test_compiled_unchanged.py.
-*(2026-12-24)*
+- The eight is a constant in Sushi 1.3.0 (`base_audio_frontend.h:27`). No
+  config or option reaches it, so raising it is a rebuild.
+- The three-channel limit is ours: a channel without a stem plays through
+  the master, as the tuner's track already does with no output.
+- Over gRPC, Sushi 1.3.0 can create a track, its plugins, its send and its
+  MIDI connection while it plays, but adds no audio or MIDI port. A track
+  added live runs after the master, so read from source it is one 64-sample
+  chunk late in the mix until a restart.
+- The master is recorded from its own output, so a master-only recording
+  needs no output of its own.
 
-**Recording groups: a group's track is told by Sushi's uids (#400).**
-*Before:* on a running rig a group's track was known by its names alone,
-`group_<x>` with `group_<x>_return` then `group_<x>_send`, and a rig
-without group x may call a channel `group_x`: given a plugin called
-`group_x_return`, that channel vanished from GET /live, its mix, GET
-/live/plugins and the rack, its level and mute were refused, and so was a
-plugin added to it live. *Now:* a group's track also needs its return and
-send to be Sushi's own by uid (`rigfile.is_group_chain`), on every running
-path and in rig.js; a compiled one needs the same of its plugins
-(`is_group_track`). GET /live reads the session's uids only when a track is
-shaped as a group's, once for a rig, and again after a start, stop or
-switch. The reviewer's channel is a channel throughout. *(2026-12-24)*
+Sonny's notes of 24 Dec are options in the page: a recording panel, a live
+mode with no stems, and one recording of everything. The page recommends
+stems chosen by how a rig records, then live add for synth channels after a
+probe, and no rebuild for now. `docs/adr/` is new: what an ADR is here, the
+template, the statuses and an index. ADR-0001 (recording decisions as ADRs)
+is Accepted by Sonny. ADR-0002 (many channels) is Proposed, its decision
+left open for him. The diagrams are Mermaid in the Markdown, and each was
+rendered with mermaid-cli (`tool/spikes/channels/render_mermaid.py`, kept
+with a README). Mermaid's C4 diagrams parsed but rendered with labels over
+boxes, so the C4 views are flowcharts in C4's style; the design index says
+how diagrams are kept. **Not measured:** CPU and live adds. The Sushi
+AppImage could not be fetched into this container (the download was refused
+with HTTP 403), so the CPU figures are earlier measurements, the totals are
+estimates, and no live add was run. No code, rig file or machine file
+changed. *(2026-12-24)*
 
-**A channel moves between recording groups live (#400).**
-*Before:* a switch that put a channel in another group, or into or out of
-none, was a restart (`properties`: its send's destination). *Now:*
-`rigfile.diff` plans it as one `move_group` step for the channel, its sends
-together, after the bypasses that go on and outside the master's dip; the
-agent carries it out with `live.move_live_sends`, which points each send at
-the other return as it plays. From Sushi 1.3.0's source, that is a
-one-block hard switch (`SendPlugin::_set_destination`, on the event
-dispatcher's worker thread), so the master does not change and each group's
-stem is cut; a switch with a move is therefore refused while a take records
-(409 `take_running`), with nothing changed. Adding, removing or renaming a
-group is still a restart. On Sushi 1.3.0 on a dummy JACK (40 moves): the
-master exact to 1.5e-8 throughout, the stems cut cleanly, 1 to 5 ms a
-move. *(2026-12-24)*
+**ADR-0002 accepted (#400).** *Before:* ADR-0002 (many channels) was
+Proposed, with three questions open for Sonny. *Now:* it is Accepted,
+decided by Sonny on 24 Dec: B (recording decides the stems), then C1 (a
+channel added live, as a new track, for synth channels first), not A. His
+decisions are listed in it: three separate stems in one take is enough; a
+live-added channel may sit out of the rig file's order until the next
+restart; live mode is a switch on the desk that turns recording off for
+the night, while each rig's recording groups stay a setting of the rig;
+three recording groups, A, B and C, that each rig names and fills;
+channels named by input and amp. The input layout, the tuner and the amps
+are referred to ADR-0003, and the set-up screen to #408. A new table says
+which of the ADR's facts are measured and which are still read from
+source. The live-add facts are measured by the live-add probe
+(`tests/test_live_add_sushi.py`, not merged here), run on Sushi 1.3.0 in a
+container on 24 Dec but not yet in CI's image: clean, one chunk late, and
+clean only in the right order (a send pointed, bypassed and its ramp run
+out before its source is connected), which the ADR now says. In `docs/design/channels.md`, the person in
+the diagrams is now the user, the live-mode diagram is the desk's switch,
+and the page points to the ADR as the later word. Every diagram was
+rendered again with mermaid-cli and parses. *(2026-12-24)*

@@ -857,6 +857,18 @@ export function switchesSeen(seen, log, agent = null) {
 // recorder's dry tap both key off the channel that takes it.
 export const GUITAR_ROLE = "guitar-in";
 
+// Where the shared amp sits, from GET /amp's answer (#128's review, M3):
+// `role`, the rig amp's `input:` (the guitar's when it names none), and
+// `dry`, the channels on it with `amp: none`, which it is not in front of.
+// The guitar's and none while the answer does not say.
+export function ampPlace(answer) {
+  const b = (answer && answer.body) || {};
+  return {
+    role: typeof b.role === "string" && b.role ? b.role : GUITAR_ROLE,
+    dry: Array.isArray(b.dry) ? b.dry.filter((n) => typeof n === "string") : [],
+  };
+}
+
 // The tabs: one per channel in the rig's order, then the master's, labelled
 // Master. A rig of one channel has two, so the layout is the same on every
 // rig of channels; a v1 run has its tracks and no Master, having no master.
@@ -915,21 +927,24 @@ export function tabKey(tabs, current, key) {
 // channel. Null while an answer it needs is still to come: app.js then
 // waits, a bounded while, rather than draw the card in one tab and then
 // move it to another.
-export function ampTab(tabs, rolesAnswer, channelsAnswer, filed) {
+export function ampTab(tabs, rolesAnswer, channelsAnswer, filed, place = ampPlace(null)) {
   const channels = tabs.filter((t) => !t.master);
   if (!tabs.length) return null;
   const first = (channels[0] || tabs[0]).id;
   if (!filed) return first;
   if (!rolesAnswer) return null;
+  // The amp's own role, and not a channel on it with `amp: none` (`ampPlace`).
+  const behind = (name) => !place.dry.includes(name);
   const said = rolesAnswer.ok && rolesAnswer.body.running && !rolesAnswer.body.wiring_note;
-  const role = said ? (rolesAnswer.body.roles || []).find((r) => r && r.name === GUITAR_ROLE) : null;
+  const role = said ? (rolesAnswer.body.roles || []).find((r) => r && r.name === place.role) : null;
   if (role) {
-    const fed = channels.find((t) => (role.used_by || []).includes(t.id));
+    const fed = channels.find((t) => (role.used_by || []).includes(t.id) && behind(t.id));
     return fed ? fed.id : first;
   }
   if (!channelsAnswer) return null;
   const inFile = channelsAnswer.ok ? channelsAnswer.body.channels || [] : [];
-  const fed = inFile.find((c) => c.input === GUITAR_ROLE && channels.some((t) => t.id === c.name));
+  const fed = inFile.find((c) => c.input === place.role && c.amp !== "none" && behind(c.name)
+    && channels.some((t) => t.id === c.name));
   return fed ? fed.name : first;
 }
 
@@ -6541,9 +6556,11 @@ export function deskAmpPanel(card, opts = {}) {
 // (`filed`, its channels): the first fed from the guitar's input, else the
 // first. Where a rig with no amp is offered one (`deskAmpOffer`), it is
 // offered in that channel's panel. Null with no file read.
-export function deskAmpChannel(filed) {
+export function deskAmpChannel(filed, place = ampPlace(null)) {
   const all = Array.isArray(filed) ? filed : [];
-  const c = all.find((x) => x && x.input === GUITAR_ROLE) || all[0] || null;
+  // On the amp's role (`ampPlace`), and not `amp: none` there (#128's review, M3).
+  const c = all.find((x) => x && x.input === place.role && x.amp !== "none" && !place.dry.includes(x.name))
+    || all[0] || null;
   return c ? c.name : null;
 }
 

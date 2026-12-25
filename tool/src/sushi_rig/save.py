@@ -187,7 +187,9 @@ def save_rig(
     if amp_model is not None:
         # The amp rides in the rig file as it does in a config: the values the
         # listener last sent, since Carla cannot be asked. See amp.py.
-        folded["amp"] = write_amp({}, amp_model, amp_parameters or {})[AMP_KEY]
+        # The file's own amp is passed in so that what is the rig's and not
+        # the listener's, the role the shared amp sits on (#128), is kept.
+        folded["amp"] = write_amp({AMP_KEY: folded.get("amp")}, amp_model, amp_parameters or {})[AMP_KEY]
 
     try:
         write_rig(out_path, folded)
