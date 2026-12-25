@@ -641,6 +641,97 @@ def test_the_session_is_read_for_the_uids_only_when_the_group_tracks_change():
     assert ("plugins",) not in plain.calls, "a rig with no track shaped as a group's costs no session read"
 
 
+def _live_reads_of_the_session(agent, rig, between) -> tuple[int, int]:
+    """The session reads GET /live made over three polls, and over a fourth
+    after `between(agent)`, awaited: a cached read costs none."""
+    import asyncio
+
+    pytest.importorskip("aiohttp")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async def go():
+        async with TestClient(TestServer(agent.app())) as client:
+            for _ in range(3):
+                assert (await client.get("/live")).status == 200
+            first = rig.calls.count(("plugins",))
+            await between(agent)
+            assert (await client.get("/live")).status == 200
+            return first, rig.calls.count(("plugins",))
+
+    try:
+        return asyncio.run(go())
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+
+
+def test_a_rig_change_the_agent_follows_reads_the_group_uids_again():
+    """`_midi_sync`, which every start, stop and switch of the agent's ends
+    with, forgets the group tracks' uids: the next GET /live asks again."""
+    from test_ui import ui_agent
+
+    rig = grouped_ui_rig()
+
+    async def sync(agent):
+        await agent._midi_sync()
+        await agent._midi_stop("the test is done")
+
+    assert _live_reads_of_the_session(ui_agent(live=rig), rig, sync) == (1, 2)
+
+
+def test_a_run_the_agent_did_not_start_reads_the_group_uids_again():
+    """#416's re-review (L): a rig restarted from the command line while the
+    agent runs is another run (`_run_identity`), with the same tracks and no
+    `_midi_sync` of the agent's: its uids are read again, not kept."""
+    from test_ui import ui_agent
+
+    rig = grouped_ui_rig()
+    run = {"verdict": "running", "running": True, "config_name": "x", "started_at": "16:00", "pgid": 100}
+    agent = ui_agent(live=rig, describe=lambda: dict(run))
+
+    async def restarted(agent):
+        run.update(started_at="16:05", pgid=200)
+
+    assert _live_reads_of_the_session(agent, rig, restarted) == (1, 2)
+
+    same = grouped_ui_rig()
+    agent = ui_agent(live=same, describe=lambda: dict(run))
+
+    async def nothing(agent):
+        pass
+
+    assert _live_reads_of_the_session(agent, same, nothing) == (1, 1), "the same run: read once"
+
+
+def test_a_group_track_needs_sushis_send_as_well_as_its_return():
+    """The send's uid is checked too: a track whose return is Sushi's but
+    whose `group_a_send` is not (a plugin a channel named so) is no group's."""
+    chain = ["group_a_return", "group_a_send"]
+    real = {"group_a_return": rigfile.RETURN_UID, "group_a_send": rigfile.SEND_UID}
+    assert rigfile.is_group_chain("group_a", chain, real)
+    for send in (None, "", rigfile.RETURN_UID, "some-other-uid"):
+        uids = {**real, "group_a_send": send}
+        assert not rigfile.is_group_chain("group_a", chain, uids), send
+        assert not rigfile.is_group_chain("group_a", chain, uids, ordered=False), send
+    assert not rigfile.is_group_chain("group_a", chain, {"group_a_return": rigfile.RETURN_UID})
+
+
+def test_only_a_group_named_track_with_the_groups_two_processors_is_a_group_chain():
+    """`is_group_chain`'s other refusals: the track's name, the chain's
+    type, and what is on it, ordered or not."""
+    real = {"group_a_return": rigfile.RETURN_UID, "group_a_send": rigfile.SEND_UID}
+    chain = ["group_a_return", "group_a_send"]
+    assert not rigfile.is_group_chain("board", chain, real), "not a group's name"
+    assert not rigfile.is_group_chain("group_b", chain, real), "another group's track"
+    assert not rigfile.is_group_chain(None, chain, real)
+    assert not rigfile.is_group_chain("group_a", "group_a_return,group_a_send", real), "not a chain"
+    assert not rigfile.is_group_chain("group_a", None, real)
+    assert rigfile.is_group_chain("group_a", tuple(chain), real), "a tuple is a chain"
+    for extra in (chain + ["echo"], ["echo"] + chain, chain + ["group_a_send"]):
+        assert not rigfile.is_group_chain("group_a", extra, real), extra
+        assert not rigfile.is_group_chain("group_a", extra, real, ordered=False), extra
+    assert not rigfile.is_group_chain("group_a", ["group_a_return", "group_a_return"], real, ordered=False)
+
+
 # --------------------------------------------------------------------------- #
 # The take planner
 # --------------------------------------------------------------------------- #

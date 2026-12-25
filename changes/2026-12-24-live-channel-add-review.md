@@ -47,4 +47,7 @@ the reading, and that the tuner's input alone is no blend while an engine
 bus counts its two channels. With the amp per channel in (#417), a channel added live
 behind a shared amp is told by the amp's own input (`amp.shared_role`) rather
 than the guitar's alone, so one added on vocal-in behind a shared amp there
-is a restart; a load's amp note already followed it. *(2026-12-24)*
+is a restart; a load's amp note already followed it. With #442 in, the note on a take a refused switch finished
+is worded in one place for both forms, and a switch refused after a live
+attempt that sent nothing (its restart check refusing) carries the take in
+the switch's, the add's and the undo's answers, as `not_wired` does. *(2026-12-24)*

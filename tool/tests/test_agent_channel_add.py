@@ -642,3 +642,39 @@ def test_the_load_is_read_again_under_the_lock_when_an_add_went_in_meanwhile(roo
     status, body = add(agent, VOX2)
     assert status == 409 and body["code"] == "over_budget", body
     assert len(reads) == 2 and rig_file(root, "guitar_vocal").read_bytes() == before
+
+
+def refusing_restart(monkeypatch):
+    from sushi_rig import agent as agent_module
+    from sushi_rig.rig import RigError
+
+    def check(name, root, machine):
+        raise RigError(f"{name}.yaml cannot be wired on this machine:\n  a port went (test)")
+
+    monkeypatch.setattr(agent_module, "_restart_switch_check", check)
+
+
+def test_an_add_whose_live_switch_sent_nothing_and_would_not_come_up_carries_the_take(root, monkeypatch):
+    """The live add fails before a step is planned (Sushi cannot be read),
+    and the restart's check refuses the rig: nothing is stopped, and the
+    add's answer carries the take the switch finished, as not_wired's does."""
+    agent, world, fake, runner = agent_with_links(root)
+    finishing_a_take(agent, monkeypatch)
+    refusing_restart(monkeypatch)
+    fake.fail = RuntimeError("Sushi would not answer (test)")
+    status, body = add(agent, VOX2)
+    assert status == 409 and body["code"] == "not_switched" and runner.calls == [], body
+    assert "Nothing was stopped" in body["reason"] and TAKE_SAID.capitalize() in body["reason"], body["reason"]
+    assert body["take"]["name"] == "riff-idea", body
+
+
+def test_an_undo_whose_live_switch_sent_nothing_and_would_not_come_up_carries_the_take(root, monkeypatch):
+    agent, world, fake, runner = agent_with_links(root)
+    status, body = call(agent, "POST", "/rig/channels/vocal/remove", json={"restart": False})
+    assert status == 200 and body["how"] == "live", body
+    finishing_a_take(agent, monkeypatch)
+    refusing_restart(monkeypatch)
+    fake.fail = RuntimeError("Sushi would not answer (test)")
+    status, body = call(agent, "POST", "/undo", json={"restart": False})
+    assert runner.calls == [], (status, body)
+    assert body["take"]["name"] == "riff-idea", body

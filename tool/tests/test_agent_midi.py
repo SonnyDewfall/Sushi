@@ -144,7 +144,11 @@ class SwitchingRunner(FakeRunner):
         return outcome
 
 
-def midi_agent(world=None, described=RIG_UP, runner=None):
+def midi_agent(world=None, described=RIG_UP, runner=None, root=None):
+    """`root`: the checkout the agent reads, for a test whose switch
+    restarts: its check of the next rig compiles from it (conftest's
+    `_no_switch_asks_this_machines_pipewire`), and the checkout's own
+    config/rigs/ is not a test's to read."""
     world = world or FakeWorld()
     rig = Rig(described)
     runner = runner or SwitchingRunner(rig)
@@ -155,7 +159,7 @@ def midi_agent(world=None, described=RIG_UP, runner=None):
     # bypasses it (#210).
     fake.chain.append("main_send")
     fake.bypassed["main_send"] = False
-    agent = Agent(describe=rig, run=runner, live=fake, midi=world.world(), switching=world.switching())
+    agent = Agent(root=root, describe=rig, run=runner, live=fake, midi=world.world(), switching=world.switching())
     return agent, fake, world, runner, rig
 
 
@@ -515,10 +519,10 @@ def test_a_program_change_out_of_range_is_refused_and_runs_nothing():
     served(agent, test)
 
 
-def test_a_failed_switch_is_a_lifecycle_failure_in_health():
+def test_a_failed_switch_is_a_lifecycle_failure_in_health(tmp_path):
     from sushi_rig.agent import Outcome
 
-    agent, fake, world, runner, _ = midi_agent()
+    agent, fake, world, runner, _ = midi_agent(root=tmp_path)
     runner.outcome = Outcome(False, 1, "", "could not stop the running rig")
 
     async def test(client):
@@ -1189,11 +1193,11 @@ def test_c_steps_to_the_next_rig_by_the_switch_path_and_is_logged_with_its_switc
     served(agent, test)
 
 
-def test_c_on_the_last_rig_goes_round_to_the_first():
+def test_c_on_the_last_rig_goes_round_to_the_first(tmp_path):
     """#224: C on the last rig of config/rigs/ goes round to the first, as a
     set goes round; before, B there was refused."""
     world = PedalboardWorld()
-    agent, fake, _, runner, rig = midi_agent(world, described=dict(RIG_UP, config_name="lead"))
+    agent, fake, _, runner, rig = midi_agent(world, described=dict(RIG_UP, config_name="lead"), root=tmp_path)
 
     async def test(client):
         await agent.midi_adopt()
@@ -2009,6 +2013,50 @@ def test_a_blend_reassigned_live_to_a_volume_never_sets_the_old_curve_again(monk
         await until(lambda: not agent._midi_snapping, timeout=2.0)
         assert time.monotonic() - started < 0.5, "woken and ended, not lingered"
         await asyncio.sleep(0.6)
+        await settle(agent)
+        assert sends(fake) == curve(0), "nothing on the old curve after the reassignment"
+        assert fake.one_connection_per_request_all_closed()
+
+    served(agent, test)
+
+
+def test_a_blend_reassigned_live_while_its_set_is_with_sushi_lets_go_once_it_is_answered(monkeypatch):
+    """The test above failed on CI (#409), the task ending 0.508 s after the
+    reassignment: that landed while the blend's set was still with Sushi,
+    recorded and not yet answered, so no task was waiting for `_midi_swap`
+    to wake. Answered, and with no value since, the task lingered its whole
+    MIDI_PEDAL_LINGER, connected, for a pedal no longer its binding's. The
+    set is held here until the swap is done, with a linger well past the
+    wait: it lets go of Sushi once the set is answered."""
+    monkeypatch.setattr(agent_module, "MIDI_PEDAL_LINGER", 5.0)
+    agent, fake, world = blend_agent()
+    with_sushi, answered = threading.Event(), threading.Event()
+    made = [0]
+
+    def during():
+        made[0] += 1
+        if made[0] == 2:  # the blend's second send: the set is with Sushi
+            with_sushi.set()
+            assert answered.wait(5), "the test never let the set be answered"
+
+    fake.during = during
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        world.named[FBV_PORT].send(0xB0, 7, 0)
+        await until(with_sushi.is_set)
+        plan = agent._midi_plan
+        feed = plan.feeds[0]
+        volume = dict(SNAP, channel=0)
+        others = tuple(b for b in feed.bindings.controls if b.control != "pedal")
+        new = Bindings(parse_bindings([volume]).controls + others, feed.bindings.programs)
+        import dataclasses
+
+        agent._midi_swap(midi_listener.Plan(plan.rig, feeds=(dataclasses.replace(feed, bindings=new),)))
+        assert agent._midi_snapping, "still setting"
+        answered.set()
+        await until(lambda: not agent._midi_snapping, timeout=2.0)
         await settle(agent)
         assert sends(fake) == curve(0), "nothing on the old curve after the reassignment"
         assert fake.one_connection_per_request_all_closed()

@@ -354,11 +354,19 @@ def test_probe_reads_real_world_ranges_not_normalised_ones():
 
 
 @needs_rig_plugins
-def test_every_plugin_in_the_shipped_rig_is_config_drivable():
+def test_every_plugin_in_the_shipped_rig_is_config_drivable(monkeypatch):
     """A plugin that keeps state outside its control ports cannot be captured
     into a config, so the save/restore loop would silently lose part of the
-    sound. This is the invariant the rig's plugin set has to hold."""
+    sound. This is the invariant the rig's plugin set has to hold.
+
+    Probed with LV2_PATH at plugins/ alone, as the rig and every render
+    load them (`verify.sushi_env`): the rig's set, not whatever the system
+    has. With the caller's path this read /usr/lib/lv2, which held
+    gx_detune_ but has Ubuntu's Rubber Band 3.3, with no live shifter, so
+    the rig's octave was refused there as not installed (#423)."""
     from sushi_rig.probe import probe
+
+    monkeypatch.setenv("LV2_PATH", str(RIG_PLUGINS))
 
     from rig_fixtures import frozen_v1
 

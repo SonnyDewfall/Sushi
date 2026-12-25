@@ -817,7 +817,9 @@ Sushi starts (from ALSA's announcements, as for a hot-plugged pedal):
   down: a re-plan onto another of Sushi's inputs makes that one, and the
   hold goes with it, so a re-plan back makes the first again. A listener's
   port left reading past its listener's stop only reads and reports: it
-  makes no link and takes none down. The link outlives the agent: it is the
+  makes no link and takes none down. So does one its thread was still
+  opening as the stop came: a port is of its listener's time, not of the
+  moment it opened. The link outlives the agent: it is the
   pedal's and Sushi's, and goes when either does.
 - **Which Sushi.** ALSA gives a client the lowest free number, so the next
   Sushi often has the last one's. The agent tells them apart by their

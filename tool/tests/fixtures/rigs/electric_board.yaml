@@ -20,9 +20,9 @@ channels:
   - name: overdrive
     uri: http://guitarix.sourceforge.net/plugins/gxts9#ts9sim
   - name: octave_down
-    uri: http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_
+    uri: http://breakfastquay.com/rdf/lv2-rubberband#livemono
   - name: octave_up
-    uri: http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_
+    uri: http://breakfastquay.com/rdf/lv2-rubberband#livemono
   - name: eq
     uri: http://distrho.sf.net/plugins/3BandEQ
   - name: chorus

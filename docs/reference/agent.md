@@ -189,7 +189,10 @@ the graph's cycles.
 agent holds plays, the supervisor looks at every link of the patchbay qpwgraph
 loaded every 10 s (`supervisor.LINKS_EVERY`, as often as the amp's own look),
 off its watch: one `pw-link -l` and one `pw-dump`, no waiting
-(`rig.patchbay_links_now`). The links wanted are the start's: those of a child
+(`rig.patchbay_links_now`), each shared with the agent's look at the amp's
+wiring (`patchbay.SHARED_LINKS` and `patchbay.SHARED`: one of each about
+every 10 s, never one begun before the look's last or within its 2 s settle
+of it, `supervisor.LINKS_SETTLE`). The links wanted are the start's: those of a child
 not running are left out, and so are the amp's own two, which `amp_wiring`
 says. /health has the last look as `supervisor.links`: `linked` (true, false,
 or null when it could not be looked at, with `problem`), `missing` (each link
@@ -1435,8 +1438,17 @@ pedal or a reload alike. So is a switch decided as a restart whose `up` would
 refuse the next rig: it is checked as `up` checks it, compiled and wired
 against the live graph, before anything stops (a stereo channel on a one-port
 role without `mono_to_stereo`, or a device unplugged), and the refusal ends
-"Nothing was stopped: <rig> plays on". A live switch wires nothing, so it is
-not asked: a machine file edited since the rig started does not hold it up.
+"Nothing was stopped: <rig> plays on." (or, when the rig's Sushi or amp is
+not alive, "Nothing was stopped, but <rig> is NOT playing: ..."). A live
+switch wires nothing, so it is not asked first: a machine file edited since
+the rig started does not hold it up. It is asked if the live switch fails:
+a failed live switch restarts into the next rig, and where that `up` would
+refuse it, the rig it was is restarted instead, at the song it was on
+(`ok: false`, `switched_back: true`, `rig_problem`; `half_switched`, with
+how many steps were applied, if it could not be taken down; "nothing is
+running" if its `up` failed), or, when no step had been sent, nothing is
+stopped. A take finished before the switch is named either way. With no rig
+to go back to, the restart into the next rig goes ahead.
 So is one
 that loads a plugin `plugins/` lacks (`409 plugins_missing`, #188), with the
 words `sushi-rig up` refuses it in: each plugin, where it is instead, and the
@@ -1996,6 +2008,14 @@ curl localhost:8029/health | jq '.agent.live'                # true
   mid-gig comes back in live mode, never recording. A file that does not say
   on or off is taken as on, and said (`problem`); one that cannot be written
   is said too (`kept: false`), and live mode holds in the agent either way.
+  An off that cannot be written takes the file away instead, since no file
+  is off too. Where that fails as well (a read-only folder refuses even to
+  remove a file that is not there), the agent reads the file: none, or one
+  that says off, and the off holds, with nothing said. Only a file that says
+  on, or cannot be read, or says neither, means the agent says the next
+  agent starts in live mode again; the next agent, finding
+  the file says on and its folder cannot be written, says so in `problem`
+  and in the `409 live` refusals.
   Where live mode is on because its file could not be read or written, the
   `409 live` refusals and `GET /record`'s reason say that problem too.
 - **One agent per rig.** Live mode is the agent's, held in its memory and
@@ -2004,10 +2024,17 @@ curl localhost:8029/health | jq '.agent.live'                # true
 - **A recorder older than the agent** answers an arm carrying `live` with
   `bad_request`, and its buffer, armed before, stays held. `/health`'s
   `agent.keep.buffer` then says `error` with the recorder's refusal, and
-  live mode's `problem` says so and to restart the rig.
+  live mode's `problem` says so and to restart the rig. A refusal with any
+  other code is given in the recorder's own words, with no guess at its age.
 - **With no take to start from here** (no rig, a v1 run), a recorder the
   state file still names is asked for its status when live mode is turned
   on, and a take it still holds (Sushi crashed mid-take, say) is stopped.
+  One that does not answer at all is holding none, and live mode goes on;
+  one that answers too late leaves it off, `502 take_running`.
+- **Refused beside the retired panel**: a run an older `up` started with
+  the Open Stage Control panel (`rig.started_with_panel`) has a record bar
+  of its own, outside the agent, so turning live mode on is `409 panel`
+  until the rig is restarted. Turning it off is never refused.
 - **Not an Undo step**, and not refused while a lifecycle command runs: it
   changes nothing of the rig. `400` for a body other than
   `{"live": true|false}`. Each change is pushed as `live_mode` (#139).

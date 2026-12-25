@@ -172,7 +172,7 @@ the dry alone, the guitar comes out 2,144 samples (44.7 ms) late. That is why
 `electric-octave` puts the octave on a second channel from the same input
 and blends with the channel's level ([The rig file](rig-file.md)), keeping
 the board on time and the octave behind it, as electric-octave-up's
-gx_detune_ was (about 65 ms).
+gx_detune_ was (about 65 ms; the plugin was removed by #423).
 
 **On the rig machine**, once, and again whenever `plugins/` is rebuilt:
 
@@ -532,15 +532,20 @@ That single path is deliberate and complete, as above. Do not add
 `plugins/` doesn't carry, which is exactly the silent portability break the
 layout exists to prevent.
 
-## Known issue: gx_detune_ can go silent an octave up
+## Removed: gx_detune_, which can go silent an octave up
 
-No rig runs it any more. The octave pair (gx_detune_, as `octave_down` and
-`octave_up`) was taken out of every rig in `config/rigs/` on 2026-11-16 (#152),
-and electric-octave-up, which existed for its octave up, was retired to
-`config/retired/`. Its replacement is `electric-octave`, on Rubber Band 4.0
-([above](#rubber-band-40-built-for-the-octave)). gx_detune_ stays in
-`plugin-manifest.txt` for the frozen rigs, and for the v1 config `electric_board.json` (and its source),
-retired to `config/retired/v1/` with the other v1 configs (#218), which runs it at no shift.
+gx_detune_ is not a rig plugin any more (#423). The octave pair (gx_detune_, as
+`octave_down` and `octave_up`) was taken out of every rig in `config/rigs/` on
+2026-11-16 (#152), and electric-octave-up, which existed for its octave up,
+was retired to `config/retired/`. Its replacement is `electric-octave`, on
+Rubber Band 4.0 ([above](#rubber-band-40-built-for-the-octave)). #423 took
+the plugin out of `plugin-manifest.txt` and `plugin-ports.txt`, so
+`plugins/` is assembled without it, and the compiler refuses a rig that
+loads it, saying why (`stereo.RETIRED_PLUGINS`). The frozen test rigs that
+had the pair run Rubber Band's live shifter in its place. The retired v1
+configs and their sources under `config/retired/` still name it, and are
+history, not rigs. Its bundle is still on a machine with `guitarix-lv2`,
+since that package ships every Guitarix plugin the rig uses.
 
 What was found, for whoever puts it back: an octave up (gx_detune_ at +12)
 has a plugin bug: on one or two loads in a hundred it starts putting out NaN
