@@ -12,5 +12,8 @@ its thread runs opens nothing. Three tests in test_midi_listener.py: an
 opener that sets the stop and retires the ports before it makes the port
 (its port makes no link, and says why), the listener made after a stop
 (linked), and a stop before the thread runs (nothing opened); the first
-and last fail with the change taken out. Shown against the stand-ins for
+and last fail with the change taken out. And one in test_agent.py, through
+the agent: a port left reading after `_midi_stop` sees Sushi come up and
+makes no link, and the next port links it; it fails with `_midi_stop`'s
+`retire_ports()` taken out (#441's review). Shown against the stand-ins for
 alsa-midi only; not run with a sequencer. *(2026-12-25)*
