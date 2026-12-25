@@ -1537,12 +1537,19 @@ def test_a_restart_that_brings_the_rig_back_keeps_the_failed_starts_logs_and_poi
 def test_a_restart_abandoned_while_bringing_the_rig_back_still_says_why_it_was(world):
     """Review of PR #324: the whole restart is one LIFECYCLE_TIMEOUT, so one
     that runs out while bringing the rig back answered a 504 that lost the
-    failure it was bringing it back for."""
+    failure it was bringing it back for.
+
+    The deadline counts from the bringing back (`DeadlineFromTheHang`): from
+    the restart's start it raced the stop and the failed start before it,
+    and a stall of 0.7 s in that start ended the step there, the agent
+    right to say so."""
     played, asked = playing_world(world)
     prepare = world.world.prepare
+    loops = []
 
     def slow_back(config_name, *, warn, rig_bytes=None, **kwargs):
         if rig_bytes is not None:
+            loops[0].hang()
             time.sleep(1.0)
         return prepare(config_name, warn=warn, rig_bytes=rig_bytes, **kwargs)
 
@@ -1550,9 +1557,11 @@ def test_a_restart_abandoned_while_bringing_the_rig_back_still_says_why_it_was(w
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
+        loops.append(asyncio.get_running_loop())
         assert (await supervisor.up("t", amp=False)).ok
         world.fail = True
         supervisor.timeout = 0.6
+        loops[0].hold(supervisor.timeout)
         outcome = await supervisor.run(["restart"])
         supervisor.timeout = 30
         await asyncio.sleep(1.0)  # the abandoned bringing back gives up
@@ -1560,7 +1569,9 @@ def test_a_restart_abandoned_while_bringing_the_rig_back_still_says_why_it_was(w
             await supervisor.down()
         return outcome
 
-    outcome = run(go())
+    with asyncio.Runner(loop_factory=DeadlineFromTheHang) as runner:
+        outcome = runner.run(go())
+    assert loops[0].hung_at is not None and loops[0].held is not None, "the bringing back, its deadline held for it"
     assert outcome.abandoned
     assert "Before that, the restart's own start had failed, and the rig was being brought back as it was: " \
            "sushi did not start" in outcome.reason
@@ -1822,61 +1833,107 @@ def test_a_preparation_that_hangs_is_abandoned_with_what_was_running(world):
     assert world.spawner.asked == [] and supervisor.doing is None
 
 
-class ClockFromTheHang(asyncio.SelectorEventLoop):
-    """A loop whose clock stands still until `hung` is set, and then runs on
-    from where it stood: a step's deadline, which is on this clock
-    (`Supervisor.run`), counts from the hang, however long the start took to
-    reach it. Nothing else of the start waits on the loop's clock."""
+class DeadlineFromTheHang(asyncio.SelectorEventLoop):
+    """A loop that holds a step's deadline back until the step hangs.
 
-    def __init__(self, hung: threading.Event) -> None:
+    `hold(seconds)` just before the step: the first timer of that many
+    seconds set after it, which is `Supervisor.run`'s (through
+    `asyncio.wait`'s `call_later`), is armed only at `hang()`, for its whole
+    length from then (`hung_at`). The loop's clock and every other timer are
+    its own, so what the step does and waits on before it hangs runs as
+    ever, however long it takes."""
+
+    def __init__(self) -> None:
         super().__init__()
-        self.hung = hung
-        self.stood: float | None = None
-        self.behind: float | None = None
+        self.holding: float | None = None
+        self.held: HeldTimer | None = None
+        self.hung_at: float | None = None
 
-    def time(self) -> float:
-        now = super().time()
-        if self.behind is None:
-            if self.stood is None:
-                self.stood = now
-            if not self.hung.is_set():
-                return self.stood
-            self.behind = now - self.stood
-        return now - self.behind
+    def hold(self, seconds: float) -> None:
+        self.holding = seconds
+
+    def call_later(self, delay, callback, *args, context=None):
+        if self.holding is not None and delay == self.holding:
+            self.holding = None
+            self.held = HeldTimer(self, delay, callback, args, context)
+            return self.held
+        return super().call_later(delay, callback, *args, context=context)
+
+    def hang(self) -> None:
+        """From the step's thread: it hangs now."""
+        self.call_soon_threadsafe(self._hung)
+
+    def _hung(self) -> None:
+        if self.hung_at is None:
+            self.hung_at = self.time()
+            if self.held is not None:
+                self.held.arm()
+
+
+class HeldTimer:
+    """A timer `DeadlineFromTheHang` holds: cancelled as any is, armed later."""
+
+    def __init__(self, loop, delay, callback, args, context) -> None:
+        self.loop, self.delay, self.callback, self.args, self.context = loop, delay, callback, args, context
+        self.handle: asyncio.TimerHandle | None = None
+        self.called_off = False
+
+    def arm(self) -> None:
+        if not self.called_off and self.handle is None:
+            self.handle = asyncio.SelectorEventLoop.call_later(
+                self.loop, self.delay, self.callback, *self.args, context=self.context)
+
+    def cancel(self) -> None:
+        self.called_off = True
+        if self.handle is not None:
+            self.handle.cancel()
 
 
 def test_a_start_that_hangs_is_abandoned_and_what_it_started_is_stopped(world):
-    """The deadline counts from the hang (`ClockFromTheHang`): from the
+    """The deadline counts from the hang (`DeadlineFromTheHang`): from the
     step's start it was raced by the start's own steps, and a stall of half
     a second before qpwgraph ended the step with nothing started, or another
     step running, the agent right both times."""
-    release, hung = threading.Event(), threading.Event()
+    release = threading.Event()
     loops = []
 
     def stuck_qpwgraph(child, root, env, logs, process_group=None):
         proc = world.spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
                              process_group=process_group)
-        hung.set()
-        loops[0].call_soon_threadsafe(lambda: None)  # the loop's clock moves on now, not at its next tick
+        loops[0].hang()
         release.wait(30)
         return proc
 
     world.world = dataclasses.replace(world.world, launch_qpwgraph=stuck_qpwgraph)
     supervisor = Supervisor(world.world, say=lambda m: None, timeout=0.5)
+    # When the deadline gave the start up: its teardown begins then.
+    torn_at = []
+    tear_down = supervisor._tear_down
+
+    async def timed_tear_down(held):
+        torn_at.append(asyncio.get_running_loop().time())
+        return await tear_down(held)
+
+    supervisor._tear_down = timed_tear_down
 
     async def go():
         loops.append(asyncio.get_running_loop())
         try:
+            loops[0].hold(supervisor.timeout)
             outcome = await supervisor.run(["up", "t"])
             pgid = world.spawner.started[0].pid
             return outcome, pgid
         finally:
             release.set()
 
-    with asyncio.Runner(loop_factory=lambda: ClockFromTheHang(hung)) as runner:
+    with asyncio.Runner(loop_factory=DeadlineFromTheHang) as runner:
         outcome, pgid = runner.run(go())
-    assert hung.is_set()
+    hung_at = loops[0].hung_at
+    assert hung_at is not None and loops[0].held is not None, "the step hung, and its deadline was held for it"
     assert outcome.abandoned
+    # At the deadline, from the hang: not before it, nor at twice it.
+    (given_up,) = torn_at
+    assert 0.5 <= given_up - hung_at < 1.0, given_up - hung_at
     assert "It was starting qpwgraph" in outcome.reason
     assert "What it had started was stopped." in outcome.reason
     assert not pgid_alive(pgid) and supervisor.held is None
