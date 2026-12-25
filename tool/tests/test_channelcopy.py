@@ -288,3 +288,27 @@ def test_a_channel_that_cannot_carry_the_line_is_said_and_left_as_it_was():
             "- {name: a, input: guitar-in, width: mono, chain: []}\nmaster: {output: monitor-out, chain: []}\n")
     out, problems = rigfile.with_provenance(text, {"a": "Chain copied from r / c.", "nope": "Chain copied from r / c."})
     assert out == text and len(problems) == 2
+
+
+def test_the_amp_note_follows_the_shared_amps_role_and_amp_none_and_a_channels_own_amp():
+    """#128's review, M3: copying an `amp: none` channel said "through the
+    amp", and a channel on the shared amp's role off guitar-in had none."""
+    def raw(**amp_over):
+        return {"amp": {"model": "amp/models/Neve 2.nam", **amp_over}, "channels": [
+            {"name": "gtr", "input": "guitar-in", "width": "mono", "chain": []},
+            {"name": "off", "input": "guitar-in", "width": "mono", "chain": [], "amp": "none"},
+            {"name": "mic", "input": "vocal-in", "width": "mono", "chain": []},
+            {"name": "own", "input": "vocal-in", "width": "mono", "chain": [], "amp": {"model": "amp/models/Own.nam"}}]}
+    heard = {c: channelcopy.source_of(raw(), "r", c).heard_through_amp for c in ("gtr", "off", "mic", "own")}
+    assert heard == {"gtr": "amp/models/Neve 2.nam", "off": None, "mic": None, "own": "amp/models/Own.nam"}
+    assert channelcopy.source_of(raw(input="vocal-in"), "r", "mic").heard_through_amp == "amp/models/Neve 2.nam"
+    assert channelcopy.source_of(raw(input="vocal-in"), "r", "gtr").heard_through_amp is None
+
+    guitar = source([], rig="r", channel="gtr", amp="amp/models/Neve 2.nam")
+    on_vocal = channelcopy.amp_note(guitar, "mic", "vocal-in", "amp/models/Neve 2.nam", amp_role="vocal-in")
+    assert on_vocal == {"in_front": True, "heard_with": "amp/models/Neve 2.nam", "note": None}
+    off = channelcopy.amp_note(guitar, "off", "guitar-in", "amp/models/Neve 2.nam", own_amp="none")
+    assert off["in_front"] is False and off["note"].endswith("and off has amp: none")
+    own = channelcopy.amp_note(source([], rig="r", channel="dry"), "own", "vocal-in", None,
+                               own_amp={"model": "amp/models/Own.nam"})
+    assert own["in_front"] is True and own["note"] == "own's own amp (Own) is in front of own; r / dry has none in its rig"
