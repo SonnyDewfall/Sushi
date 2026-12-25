@@ -583,10 +583,24 @@ def test_a_stale_press_whose_read_fails_says_so_sends_nothing_and_the_key_comes_
     at = fades(s, "board")[1]
     undo.click()
     expect(undo).to_have_attribute("title", "Undoing…")
+    # Every read fails until the line has said so: the poll reads GET /undo
+    # each second, and one let through before the held reads are answered
+    # is a fresh answer the press rightly goes on with (seen under load as
+    # "Undone: pedal"). Registered last, this route is asked first.
+    failed = {"ok": False, "status": 503, "reason": "sushi did not answer (test)"}
+
+    def failing(route):
+        if route.request.method == "GET":
+            route.fulfill(status=503, json=failed)
+        else:
+            route.fallback()
+
+    p.route("**/undo", failing)
     holding.clear()
     for route in held:
-        route.fulfill(status=503, json={"ok": False, "status": 503, "reason": "sushi did not answer (test)"})
+        route.fulfill(status=503, json=failed)
     expect(p.locator(".desk-msg-text")).to_have_text("Sushi not answering")
+    p.unroute("**/undo", failing)
     expect(undo).to_be_enabled()
     expect(undo).to_have_attribute("title", "Undo pedal")
     settled(p)
