@@ -110,6 +110,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY scripts/build-nam.sh /build/build-nam.sh
 RUN /build/build-nam.sh /opt/nam
 
+# --- the ALSA sequencer's stand-in, built (#400) ------------------------------
+#
+# Sushi on JACK opens the ALSA sequencer for MIDI and will not start without
+# /dev/snd/seq, which `docker run` without `--device` does not give it. The
+# tuner spike's stand-in (tool/spikes/tuner/alsa_seq_standin.c) answers those
+# calls with a sequencer that never has an event, and
+# tests/test_live_group_move_sushi.py preloads it into its Sushi alone, from
+# where it looks by default. Its own stage, so the compiler stays out of the
+# image.
+FROM ubuntu:24.04 AS alsa-seq-standin
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY tool/spikes/tuner/alsa_seq_standin.c /build/alsa_seq_standin.c
+RUN mkdir -p /opt/alsa-seq-standin \
+    && gcc -shared -fPIC -O2 -o /opt/alsa-seq-standin/alsa_seq_standin.so /build/alsa_seq_standin.c
+
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -273,6 +290,7 @@ COPY --from=string-machine-chorus /opt/string-machine-chorus/lv2 /opt/string-mac
 COPY --from=bluesbreaker /opt/bluesbreaker/lv2 /opt/bluesbreaker/lv2
 COPY --from=glitchshifter /opt/glitchshifter/lv2 /opt/glitchshifter/lv2
 COPY --from=nam /opt/nam /opt/nam
+COPY --from=alsa-seq-standin /opt/alsa-seq-standin /opt/alsa-seq-standin
 RUN sushi-rig plugins assemble --from /opt/rubberband-4.0.0/lv2 \
         --from /opt/string-machine-chorus/lv2 --from /opt/bluesbreaker/lv2 \
         --from /opt/glitchshifter/lv2 --from /usr/lib/lv2 \
