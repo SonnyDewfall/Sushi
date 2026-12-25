@@ -40,6 +40,27 @@ from .spec import PROBE_TRACK
 DEFAULT_GRPC_ADDRESS = "localhost:51051"
 
 
+class _Unnamed(str):
+    """The default address, told apart from the same address named."""
+
+
+# The default of the reads that may read Sushi's session again
+# (`_session_without_osc`): it is `DEFAULT_GRPC_ADDRESS` wherever it is used,
+# but a caller that passed its own controller and no address is known, by
+# this, not to have said where its Sushi is (`_reread_at`).
+UNNAMED_ADDRESS = _Unnamed(DEFAULT_GRPC_ADDRESS)
+
+
+def _reread_at(address: str, controller: Any) -> str | None:
+    """Where the session may be asked for again: the address the caller
+    named, or the default when this call connected there itself. None for a
+    controller of the caller's with no address named, which may be another
+    Sushi's: then the session's first failure is raised as it was."""
+    if controller is not None and isinstance(address, _Unnamed):
+        return None
+    return address
+
+
 class LiveError(Exception):
     """A live call that Sushi did not carry out: it reported an error, or did
     not confirm in time. The change may or may not have been applied."""
@@ -1253,7 +1274,7 @@ def decide_move(
 
 def plan_live_move(
     processor: str, direction: int,
-    address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None, uids: bool = False,
+    address: str = UNNAMED_ADDRESS, controller: Any = None, uids: bool = False,
 ) -> Move:
     """Walk the tracks once and decide (`decide_move`); sends nothing. A "planned"
     move is handed to `send_live_move` as it is, so the command sent is the one
@@ -1265,7 +1286,7 @@ def plan_live_move(
     """
     with _connection(address, controller) as c:
         chains, ids = _walk_chains(c)
-        known = session_uids(c, address) if uids else None
+        known = session_uids(c, _reread_at(address, controller)) if uids else None
         return decide_move(chains, ids, processor, direction, known)
 
 
@@ -1332,7 +1353,7 @@ def send_live_move(
 
 def move_live_processor(
     processor: str, direction: int,
-    address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+    address: str = UNNAMED_ADDRESS, controller: Any = None,
 ) -> Move:
     """Move `processor` one step earlier (direction < 0) or later through its
     track's chain, and say what happened as a `Move`: one walk of the tracks,
@@ -1724,7 +1745,7 @@ def is_tail(track: str, processor: str, uid: str | None = None) -> bool:
 
 
 def read_live_chains(
-    address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None, uids: bool = False,
+    address: str = UNNAMED_ADDRESS, controller: Any = None, uids: bool = False,
 ) -> dict[str, Any]:
     """`{"chains": {track: [processor names]}, "ids": {name: id}}`, from one
     walk of the tracks (`_walk_chains`), and with `uids` `"uids": {name: uid}`
@@ -1735,7 +1756,7 @@ def read_live_chains(
         chains, ids = _walk_chains(c)
         reading: dict[str, Any] = {"chains": chains, "ids": ids}
         if uids:
-            reading["uids"] = session_uids(c, address)
+            reading["uids"] = session_uids(c, _reread_at(address, controller))
         return reading
 
 
@@ -1789,19 +1810,27 @@ def _varint(raw: bytes, at: int) -> tuple[int, int]:
 def without_field(raw: bytes, number: int) -> bytes:
     """`raw`, a serialised message, with every top-level field `number` taken
     out, whatever is inside it. ValueError if `raw` is not one."""
+    return _split_field(raw, number)[0]
+
+
+def _split_field(raw: bytes, number: int) -> tuple[bytes, list[bytes]]:
+    """`(raw without field number, [each such field's own bytes])`: for a
+    length-delimited field its contents, for any other its value as sent."""
     kept = bytearray()
+    taken: list[bytes] = []
     at = 0
     while at < len(raw):
         start = at
         key, at = _varint(raw, at)
         wire = key & 7
+        body = at
         if wire == 0:
             _, at = _varint(raw, at)
         elif wire == 1:
             at += 8
         elif wire == 2:
-            size, at = _varint(raw, at)
-            at += size
+            size, body = _varint(raw, at)
+            at = body + size
         elif wire == 5:
             at += 4
         else:
@@ -1810,19 +1839,44 @@ def without_field(raw: bytes, number: int) -> bytes:
             raise ValueError("a field past the end")
         if key >> 3 != number:
             kept += raw[start:at]
-    return bytes(kept)
+        else:
+            taken.append(bytes(raw[body:at]))
+    return bytes(kept), taken
+
+
+# Each OSC state dropped is said once per process, on stderr, for each value
+# it came with: a rig's Sushi sending one would show in the agent's log.
+_OSC_SAID: set[bytes] = set()
 
 
 def _session_without_osc(address: str, read: Callable[[str], bytes] | None = None) -> Any:
     """Sushi's session, asked for again and decoded without its OSC state
     (`SESSION_OSC_STATE`). `read(address)` gives the reply's bytes (a call by
     name, with a deadline, as `GET_SUSHI_VERSION` is); the message class is
-    the one elkpy registered, so this works whichever elkpy is installed."""
+    the one elkpy registered, so this works whichever elkpy is installed.
+    A reply still not decodable without it is `LiveError`, in plain words.
+    Each OSC state dropped is said on stderr, once a process for each value
+    (`_OSC_SAID`)."""
     from google.protobuf import descriptor_pool, message_factory
+    from google.protobuf.message import DecodeError
 
     raw = (read or _raw_session)(address)
     kind = message_factory.GetMessageClass(descriptor_pool.Default().FindMessageTypeByName("sushi_rpc.SessionState"))
-    return kind.FromString(without_field(raw, SESSION_OSC_STATE))
+    try:
+        kept, taken = _split_field(raw, SESSION_OSC_STATE)
+        session = kind.FromString(kept)
+    except (ValueError, DecodeError) as exc:
+        raise LiveError(
+            "Sushi's session could not be read: its reply cannot be decoded, "
+            f"even without its OSC state ({exc})"
+        ) from exc
+    for value in taken:
+        if value not in _OSC_SAID:
+            _OSC_SAID.add(value)
+            shown = value.hex(" ") or "empty"
+            print(f"sushi-rig: Sushi's session came with an OSC state that cannot be decoded ({shown}); "
+                  "read without it (live.SESSION_OSC_STATE)", file=sys.stderr, flush=True)
+    return session
 
 
 def _raw_session(address: str) -> bytes:
@@ -1884,17 +1938,17 @@ def _session_plugins(controller, address: str | None = None) -> dict[str, dict[s
     return plugins
 
 
-def read_live_plugins(address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None) -> dict[str, dict[str, Any]]:
+def read_live_plugins(address: str = UNNAMED_ADDRESS, controller: Any = None) -> dict[str, dict[str, Any]]:
     """`_session_plugins` on a connection: which plugin each processor is, so
     the web UI (#31) can show it with its profile. The UI asks when the
     processors or the rig change, not on every poll. Not run against a live
     Sushi, as for the add and the remove."""
     with _connection(address, controller) as c:
-        return _session_plugins(c, address)
+        return _session_plugins(c, _reread_at(address, controller))
 
 
 def read_live_removal(
-    processor: str, address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+    processor: str, address: str = UNNAMED_ADDRESS, controller: Any = None,
 ) -> dict[str, Any]:
     """`{"chains", "ids", "uids", "plugin"}`: a walk, and for a processor found
     on a chain Sushi's session (`_session_plugins`): every processor's uid and
@@ -1904,7 +1958,7 @@ def read_live_removal(
     with _connection(address, controller) as c:
         chains, ids = _walk_chains(c)
         on_a_chain = any(processor in chain for chain in chains.values())
-        plugins = _session_plugins(c, address) if on_a_chain else {}
+        plugins = _session_plugins(c, _reread_at(address, controller)) if on_a_chain else {}
         return {
             "chains": chains, "ids": ids,
             "uids": {name: plugin["uid"] for name, plugin in plugins.items()},

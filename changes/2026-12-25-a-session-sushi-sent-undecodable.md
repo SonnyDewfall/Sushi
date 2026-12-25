@@ -32,4 +32,22 @@ New tests in tool/tests/test_live_session.py:
 - each read passing its address.
 
 The code was broken 11 ways on purpose, and the tests caught every
-break. Fixes #435. *(2026-12-25)*
+break. Fixes #435.
+
+After the review, four more:
+- **A log line.** Each OSC state dropped is said on stderr, once per
+  process for each value (`_OSC_SAID`). Here the value changed with every
+  look: `08 a2`, `08 a3`, `08 a5`, `08 a6` in three runs.
+- **Plain failures.** A reply still undecodable without field 3 is
+  `LiveError`, "Sushi's session could not be read: its reply cannot be
+  decoded, even without its OSC state".
+- **No default address.** A caller that passes its own controller and names
+  no address is not read again from `localhost:51051`, which may be another
+  Sushi. The first error is raised instead. The five reads' default is now
+  `UNNAMED_ADDRESS`: the same address, but told apart from one named.
+- **A real reply.** A reply captured from the same Sushi on `-d` is now a
+  fixture: tool/tests/fixtures/sushi_session/, with its README. It decodes
+  to its three tracks.
+
+The four were broken 10 ways on purpose, and the tests caught every
+break. *(2026-12-25)*

@@ -141,3 +141,72 @@ def test_the_reads_by_address_pass_their_address_down(monkeypatch):
     live.read_live_removal("echo", "here:3", walked)
     live.plan_live_move("echo", 1, "here:4", walked, uids=True)
     assert seen == ["here:1", "here:2", "here:3", "here:4"]
+
+
+CAPTURED = Path(__file__).parent / "fixtures" / "sushi_session" / "save-session-osc-state-d6.bin"
+
+
+def test_the_reply_a_real_sushi_sent_decodes_to_its_three_tracks(monkeypatch):
+    """Captured from Sushi 1.3.0 on `-d` (the fixture's README): its OSC
+    state is `08 d6`, and without it the session is the test rig's."""
+    pb = _pb()
+    raw = CAPTURED.read_bytes()
+    assert len(raw) == 3768
+    with pytest.raises(Exception, match="corrupt|Error parsing"):
+        pb.SessionState.FromString(raw)
+    monkeypatch.setattr(live, "_raw_session", lambda address: raw)
+    monkeypatch.setattr(live, "_OSC_SAID", set())
+    session = live._session_without_osc("here:1")
+    assert [t.name for t in session.tracks] == ["board", "tuner", "master"]
+    assert [p.name for p in session.tracks[0].processors] == ["echo", "echo_to_stereo", "chorus", "board_send"]
+    plugins = live._session_plugins(controller_refusing(Refused()), "here:1")
+    assert plugins["echo"]["uri"] == ECHO and plugins["echo"]["track"] == "board"
+
+
+def test_each_osc_state_dropped_is_said_once_for_each_value(monkeypatch, capsys):
+    pb = _pb()
+    replies = {"a": reply(pb, SEEN), "b": reply(pb, b"\x08\xd6")}
+    monkeypatch.setattr(live, "_OSC_SAID", set())
+    for which in ("a", "a", "b", "a", "b"):
+        live._session_without_osc("here:1", read=lambda address, which=which: replies[which])
+    said = [line for line in capsys.readouterr().err.splitlines() if "OSC state" in line]
+    assert len(said) == 2, said
+    assert "(08 f5)" in said[0] and "(08 d6)" in said[1]
+
+
+@pytest.mark.parametrize("why", ["a field past the end", "not a session"])
+def test_a_reply_still_undecodable_without_its_osc_state_is_a_live_error(monkeypatch, why):
+    pb = _pb()
+    good = reply(pb, SEEN)
+    raw = {
+        "a field past the end": good + b"\x32\x40ab",  # a track said to be 64 bytes, with 2
+        "not a session": good + b"\x32\x02\x0a\xff",  # a track whose name is a string cut short
+    }[why]
+    with pytest.raises(live.LiveError, match="Sushi's session could not be read: its reply cannot be decoded") as caught:
+        live._session_without_osc("here:1", read=lambda address: raw)
+    assert why != "a field past the end" or "a field past the end" in str(caught.value)
+
+
+def test_a_controller_of_the_callers_with_no_address_named_is_not_read_again(monkeypatch):
+    """`UNNAMED_ADDRESS`: the default address, but not said. A caller with its
+    own controller may be on another Sushi than localhost's, so the first
+    failure is raised; one that named the address, even the default, or let
+    the read connect there itself, gets the read again."""
+    pb = _pb()
+    asked = []
+    monkeypatch.setattr(live, "_raw_session", lambda address: asked.append(address) or reply(pb, SEEN))
+    refusing = controller_refusing(Refused())
+    with pytest.raises(Refused):
+        live.read_live_plugins(controller=refusing)
+    monkeypatch.setattr(live, "_walk_chains", lambda c: ({"board": ["echo"]}, {"echo": 1}))
+    for read in (lambda: live.read_live_chains(controller=refusing, uids=True),
+                 lambda: live.read_live_removal("echo", controller=refusing),
+                 lambda: live.plan_live_move("echo", 1, controller=refusing, uids=True)):
+        with pytest.raises(Refused):
+            read()
+    assert asked == []
+    assert live.read_live_plugins(live.DEFAULT_GRPC_ADDRESS, refusing)["echo"]["uri"] == ECHO
+    monkeypatch.setattr(live, "_controller", lambda address: refusing)
+    monkeypatch.setattr(live, "close_controller", lambda c: None)
+    assert live.read_live_plugins()["echo"]["uri"] == ECHO
+    assert asked == [live.DEFAULT_GRPC_ADDRESS] * 2
