@@ -63,13 +63,17 @@ def crash_when(go: Path, code: int) -> list[str]:
 class Spawner:
     """`World.spawn` for real, with each command the plan names swapped for a
     stand-in: a sleeper unless `scripts` says otherwise for that program. The
-    holder (this Python) runs as itself. Records what it was asked to start,
-    and every process it started, so the test can stop them by group."""
+    holder (this Python) runs as itself. Records what it was asked to start
+    (`asked`, a refused command too), every process it started (`started`),
+    and each of those with the command it was started for (`spawned`): after
+    a refusal, `asked` has one more than `started`, so the two cannot be
+    paired by position."""
 
     def __init__(self, scripts: dict[str, list[str]] | None = None) -> None:
         self.scripts = scripts or {}
         self.asked: list[tuple[list[str], int]] = []
         self.started: list[subprocess.Popen] = []
+        self.spawned: list[tuple[list[str], subprocess.Popen]] = []
         self.refuse: set[str] = set()
 
     def __call__(self, command, *, cwd, env, log, process_group):
@@ -80,6 +84,7 @@ class Spawner:
         real = command if command[0] == sys.executable else self.scripts.get(command[0], SLEEPER)
         proc = supervisor_module._spawn(real, cwd=cwd, env=env, log=log, process_group=process_group)
         self.started.append(proc)
+        self.spawned.append((command, proc))
         return proc
 
     def commands(self) -> list[str]:
@@ -465,8 +470,10 @@ def test_a_crash_shows_in_health(world):
 def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
     world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        time.sleep(0.3)  # long enough for qpwgraph to have gone
+        gone.append(_gone(world, "qpwgraph"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -479,6 +486,7 @@ def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
         return outcome, crashed
 
     outcome, crashed = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok
     assert "warning: qpwgraph exited during startup (status 1)" in outcome.stderr
     assert [(c["name"], c["phase"]) for c in crashed] == [("qpwgraph", "startup")]
@@ -524,8 +532,10 @@ def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machin
     _with_sleep_lock(world)
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        time.sleep(0.3)  # long enough for the lock to have gone
+        gone.append(_gone(world, "systemd-inhibit"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -540,6 +550,7 @@ def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machin
         return outcome, playing, described
 
     outcome, playing, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok and playing
     assert "warning: sleep-lock exited during startup (status 1)" in outcome.stderr
     assert described["crashed"] == [] and described["problems"] == []
@@ -620,13 +631,16 @@ def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(worl
     _with_sleep_lock(world)
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        time.sleep(0.3)  # the lock has gone by now
+        gone.append(_gone(world, "systemd-inhibit"))  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     supervisor = Supervisor(world.world, say=lambda m: None)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "sleep-lock" not in outcome.stderr, outcome.stderr
@@ -708,6 +722,59 @@ def _with_power_hold(world, base: str = "power-saver", *, daemon: bool = True) -
         world.root, world.root / "config" / "t.json", sleep_lock=True, power_hold=True), **over)
     world.spawner.scripts["powerprofilesctl"] = [sys.executable, "-c", FAKE_POWERPROFILESCTL, str(folder)]
     return folder
+
+
+def _gone(world, *command: str, timeout: float = 10.0) -> bool:
+    """Block until the stand-in started last for `command` (the first words
+    of what was asked, e.g. "pw-jack", "carla") has exited, for a step that
+    must come after it, in place of a sleep long enough for it to have gone.
+    Never reaped here (`WNOWAIT`), so the agent sees the exit as its own; the
+    agent's watch may have reaped it already, and then its Popen has the code
+    (or will have, a moment after `waitid` says there is no such child). One
+    that never exits is left to the test's own assertions, after `timeout`.
+    Whether it exited is returned, for the test to assert where nothing
+    swallows it; with nothing started for `command`, which every caller has
+    started by then, that is False at once, not after `timeout`."""
+    procs = [proc for asked, proc in world.spawner.spawned if asked[:len(command)] == list(command)]
+    if not procs:
+        return False
+    proc = procs[-1]
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if proc.returncode is not None:
+            return True  # the agent reaped it
+        try:
+            if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
+                return True
+        except ChildProcessError:
+            pass  # being reaped by the agent this moment: its code comes next
+        time.sleep(0.01)
+    return False
+
+
+def test_gone_waits_on_the_command_it_is_given_after_a_refused_spawn(tmp_path):
+    """A refused spawn is asked and never started: `_gone` still waits on
+    the process started for the command it names, not on the one beside it
+    by position."""
+    spawner = Spawner(scripts={"quick": [sys.executable, "-c", "pass"]})
+    spawner.refuse.add("refused")
+    made = type("W", (), {"spawner": spawner})()
+    def spawn(command):
+        return spawner(command, cwd=tmp_path, env=dict(os.environ), log=None, process_group=None)
+
+    with pytest.raises(FileNotFoundError):
+        spawn(["refused"])
+    slow, quick = spawn(["slow"]), spawn(["quick"])
+    try:
+        assert len(spawner.asked) == len(spawner.started) + 1, "the refusal is asked, not started"
+        assert [c for c, _ in spawner.spawned] == [["slow"], ["quick"]]
+        assert _gone(made, "quick") is True, "the quick one exits"
+        assert _gone(made, "slow", timeout=0.3) is False, "the slow one is still running"
+        assert slow.poll() is None
+    finally:
+        for proc in (slow, quick):
+            proc.kill()
+            proc.wait()
 
 
 async def _held_until(what, timeout: float = 5.0):
@@ -794,8 +861,13 @@ def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_
     daemon = _with_power_hold(world, "power-saver")
     (daemon / "refuse").write_text("")
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        time.sleep(0.3)  # long enough for the hold to have gone
+        # Ready once the hold has gone, so that it went during startup: a
+        # 0.3 s sleep was not always long enough on a loaded machine, and
+        # the exit then came after.
+        gone.append(_gone(world, "powerprofilesctl"))
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -810,6 +882,7 @@ def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_
         return outcome, playing, described
 
     outcome, playing, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok and playing, outcome
     assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
     assert "the performance power profile is not held" in outcome.stderr
@@ -828,8 +901,10 @@ def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
     one does. A rig that plays, a warning, no crash."""
     _with_power_hold(world, daemon=False)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        time.sleep(0.3)
+        gone.append(_gone(world, "powerprofilesctl"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -842,6 +917,7 @@ def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
         return outcome, described
 
     outcome, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok, outcome
     assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
     assert described["crashed"] == [] and described["power_hold_lost"]["name"] == "power-hold"
@@ -903,13 +979,16 @@ def test_a_failed_start_does_not_list_the_power_holds_exit_beside_its_cause(worl
     daemon = _with_power_hold(world)
     (daemon / "refuse").write_text("")
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        time.sleep(0.3)  # the hold has gone by now
+        gone.append(_gone(world, "powerprofilesctl"))  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     supervisor = Supervisor(world.world, say=lambda m: None)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "power-hold" not in outcome.stderr, outcome.stderr
@@ -1537,12 +1616,19 @@ def test_a_restart_that_brings_the_rig_back_keeps_the_failed_starts_logs_and_poi
 def test_a_restart_abandoned_while_bringing_the_rig_back_still_says_why_it_was(world):
     """Review of PR #324: the whole restart is one LIFECYCLE_TIMEOUT, so one
     that runs out while bringing the rig back answered a 504 that lost the
-    failure it was bringing it back for."""
+    failure it was bringing it back for.
+
+    The deadline counts from the bringing back (`DeadlineFromTheHang`): from
+    the restart's start it raced the stop and the failed start before it,
+    and a stall of 0.7 s in that start ended the step there, the agent
+    right to say so."""
     played, asked = playing_world(world)
     prepare = world.world.prepare
+    loops, answered = [], []
 
     def slow_back(config_name, *, warn, rig_bytes=None, **kwargs):
         if rig_bytes is not None:
+            loops[0].hang()
             time.sleep(1.0)
         return prepare(config_name, warn=warn, rig_bytes=rig_bytes, **kwargs)
 
@@ -1550,18 +1636,33 @@ def test_a_restart_abandoned_while_bringing_the_rig_back_still_says_why_it_was(w
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
+        loops.append(asyncio.get_running_loop())
         assert (await supervisor.up("t", amp=False)).ok
         world.fail = True
         supervisor.timeout = 0.6
+        loops[0].hold(supervisor.timeout)
         outcome = await supervisor.run(["restart"])
+        # Given up while preparing the rig brought back, nothing of it started
+        # yet: no teardown to time, as the start's test does. Its answer is
+        # the moment, on the same clock.
+        answered.append(asyncio.get_running_loop().time())
         supervisor.timeout = 30
         await asyncio.sleep(1.0)  # the abandoned bringing back gives up
         if supervisor.held is not None:
             await supervisor.down()
         return outcome
 
-    outcome = run(go())
+    with asyncio.Runner(loop_factory=DeadlineFromTheHang) as runner:
+        outcome = runner.run(go())
+    hung_at = loops[0].hung_at
+    assert hung_at is not None and loops[0].held is not None, "the bringing back, its deadline held for it"
     assert outcome.abandoned
+    # At the deadline, from the hang: not before it (a deadline other than
+    # the one held, gone already), and under 1.0 s, the length of
+    # `slow_back`'s sleep: the answer came while the prepare was still hung,
+    # not once it had finished.
+    (given_up,) = answered
+    assert 0.6 <= given_up - hung_at < 1.0, given_up - hung_at
     assert "Before that, the restart's own start had failed, and the rig was being brought back as it was: " \
            "sushi did not start" in outcome.reason
 
@@ -1822,28 +1923,107 @@ def test_a_preparation_that_hangs_is_abandoned_with_what_was_running(world):
     assert world.spawner.asked == [] and supervisor.doing is None
 
 
+class DeadlineFromTheHang(asyncio.SelectorEventLoop):
+    """A loop that holds a step's deadline back until the step hangs.
+
+    `hold(seconds)` just before the step: the first timer of that many
+    seconds set after it, which is `Supervisor.run`'s (through
+    `asyncio.wait`'s `call_later`), is armed only at `hang()`, for its whole
+    length from then (`hung_at`). The loop's clock and every other timer are
+    its own, so what the step does and waits on before it hangs runs as
+    ever, however long it takes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.holding: float | None = None
+        self.held: HeldTimer | None = None
+        self.hung_at: float | None = None
+
+    def hold(self, seconds: float) -> None:
+        self.holding = seconds
+
+    def call_later(self, delay, callback, *args, context=None):
+        if self.holding is not None and delay == self.holding:
+            self.holding = None
+            self.held = HeldTimer(self, delay, callback, args, context)
+            return self.held
+        return super().call_later(delay, callback, *args, context=context)
+
+    def hang(self) -> None:
+        """From the step's thread: it hangs now."""
+        self.call_soon_threadsafe(self._hung)
+
+    def _hung(self) -> None:
+        if self.hung_at is None:
+            self.hung_at = self.time()
+            if self.held is not None:
+                self.held.arm()
+
+
+class HeldTimer:
+    """A timer `DeadlineFromTheHang` holds: cancelled as any is, armed later."""
+
+    def __init__(self, loop, delay, callback, args, context) -> None:
+        self.loop, self.delay, self.callback, self.args, self.context = loop, delay, callback, args, context
+        self.handle: asyncio.TimerHandle | None = None
+        self.called_off = False
+
+    def arm(self) -> None:
+        if not self.called_off and self.handle is None:
+            self.handle = asyncio.SelectorEventLoop.call_later(
+                self.loop, self.delay, self.callback, *self.args, context=self.context)
+
+    def cancel(self) -> None:
+        self.called_off = True
+        if self.handle is not None:
+            self.handle.cancel()
+
+
 def test_a_start_that_hangs_is_abandoned_and_what_it_started_is_stopped(world):
+    """The deadline counts from the hang (`DeadlineFromTheHang`): from the
+    step's start it was raced by the start's own steps, and a stall of half
+    a second before qpwgraph ended the step with nothing started, or another
+    step running, the agent right both times."""
     release = threading.Event()
+    loops = []
 
     def stuck_qpwgraph(child, root, env, logs, process_group=None):
         proc = world.spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
                              process_group=process_group)
+        loops[0].hang()
         release.wait(30)
         return proc
 
     world.world = dataclasses.replace(world.world, launch_qpwgraph=stuck_qpwgraph)
     supervisor = Supervisor(world.world, say=lambda m: None, timeout=0.5)
+    # When the deadline gave the start up: its teardown begins then.
+    torn_at = []
+    tear_down = supervisor._tear_down
+
+    async def timed_tear_down(held):
+        torn_at.append(asyncio.get_running_loop().time())
+        return await tear_down(held)
+
+    supervisor._tear_down = timed_tear_down
 
     async def go():
+        loops.append(asyncio.get_running_loop())
         try:
+            loops[0].hold(supervisor.timeout)
             outcome = await supervisor.run(["up", "t"])
             pgid = world.spawner.started[0].pid
             return outcome, pgid
         finally:
             release.set()
 
-    outcome, pgid = run(go())
+    with asyncio.Runner(loop_factory=DeadlineFromTheHang) as runner:
+        outcome, pgid = runner.run(go())
+    hung_at = loops[0].hung_at
+    assert hung_at is not None and loops[0].held is not None, "the step hung, and its deadline was held for it"
     assert outcome.abandoned
+    # At the deadline, from the hang: not before it, nor at twice it.
+    (given_up,) = torn_at
+    assert 0.5 <= given_up - hung_at < 1.0, given_up - hung_at
     assert "It was starting qpwgraph" in outcome.reason
     assert "What it had started was stopped." in outcome.reason
     assert not pgid_alive(pgid) and supervisor.held is None
@@ -1916,14 +2096,17 @@ def test_a_start_whose_group_will_not_stop_keeps_it_held_and_says_which_pids_are
 def test_a_child_that_exits_during_a_failed_start_is_the_failures_not_a_crash(world):
     world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        time.sleep(0.3)  # qpwgraph has gone by now
+        gone.append(_gone(world, "qpwgraph"))  # gone while starting, however slow the machine
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     lines: list[str] = []
     supervisor = Supervisor(world.world, say=lines.append)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "qpwgraph exited with status 1 while starting; see " in outcome.reason
@@ -1977,6 +2160,7 @@ class Carlas(Spawner):
             self.asked.append((command, process_group))
             proc = supervisor_module._spawn(script, cwd=cwd, env=env, log=log, process_group=process_group)
             self.started.append(proc)
+            self.spawned.append((command, proc))
             return proc
         return super().__call__(command, cwd=cwd, env=env, log=log, process_group=process_group)
 
@@ -2682,9 +2866,12 @@ def test_a_carla_that_exits_on_its_new_model_is_said_and_the_previous_one_comes_
     world = amp_world
     world.spawner.carlas = [CARLA, crasher(1, after=0.0), CARLA]
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_replay(values):
         world.replays.append(dict(values))
-        time.sleep(0.3)  # long enough for the stand-in to have exited
+        if len(world.spawner.carla_starts()) == 2:
+            gone.append(_gone(world, "pw-jack", "carla"))  # the new model's Carla has exited, however slow the machine
 
     world.world = dataclasses.replace(world.world, replay_amp=slow_replay)
     supervisor = Supervisor(world.world, say=lambda m: None)
@@ -2697,6 +2884,7 @@ def test_a_carla_that_exits_on_its_new_model_is_said_and_the_previous_one_comes_
         return result, crashed
 
     result, crashed = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not result.ok and result.restored is True
     assert "Carla exited as it started (status 1)" in result.reason and "amp.log" in result.reason
     assert crashed == []
@@ -2912,7 +3100,7 @@ def tap_world(world, **over):
 
 
 def taps_started(world) -> list[subprocess.Popen]:
-    return [p for p, (command, _) in zip(world.spawner.started, world.spawner.asked) if command[0] == "pw-loopback"]
+    return [p for command, p in world.spawner.spawned if command[0] == "pw-loopback"]
 
 
 def test_up_never_starts_a_tap(world):
@@ -3919,11 +4107,12 @@ def test_a_supervisor_looks_at_the_links_through_patchbay_links_now_by_default(m
     asked = []
     dumps = []
     monkeypatch.setattr(rig, "patchbay_links_now",
-                        lambda patchbay, running, dump=None: dumps.append(dump) or asked.append((patchbay, running)) or DROPPED)
+                        lambda patchbay, running, dump=None, listing=None: dumps.append((dump, listing))
+                        or asked.append((patchbay, running)) or DROPPED)
     monkeypatch.setattr(supervisor_module, "_links_now", _REAL_LINKS_NOW)
     assert World().links_look(tmp_path / "p.qpwgraph", {"sushi"}) == DROPPED
     assert asked == [(tmp_path / "p.qpwgraph", {"sushi"})]
-    assert callable(dumps[0]), "on the dump the looks share (test_shared_dump.py)"
+    assert callable(dumps[0][0]) and callable(dumps[0][1]), "on the dump and listing the looks share (test_shared_dump.py)"
     assert World().links_every == supervisor_module.LINKS_EVERY == 10.0
 
 
@@ -5218,3 +5407,58 @@ def test_a_restart_asks_up_for_the_models_chosen_for_channel_amps(world):
     after = run(go())
     assert asked == [None, {"in1-amp": "New.nam"}]
     assert after["channel_amp_models_requested"] == {"in1-amp": "New.nam"}
+
+
+# --- #439's review of the down fix: its two Lows ----------------------------------
+
+def test_the_agents_reap_keeps_a_killed_known_childs_status_through_the_group_wait():
+    """L1: a child the watch knows that is killed between its own poll and
+    the look at the rest of the held group: its Popen waits for it, so its
+    exit record says killed, not "exited with status 0" (the group wait had
+    reaped it from under its Popen)."""
+    from types import SimpleNamespace
+
+    from test_reap_group import ExitsAfterItsPoll
+
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], process_group=0)
+    carla = ExitsAfterItsPoll([sys.executable, "-c", "import time; time.sleep(60)"], process_group=holder.pid)
+    held = SimpleNamespace(pgid=holder.pid, holder=holder, children={"carla": SimpleNamespace(proc=carla)})
+    try:
+        Supervisor._reap(held)
+        assert carla.returncode == -signal.SIGKILL, carla.returncode
+        record = supervisor_module.exit_record("carla", carla.pid, carla.returncode, at="now",
+                                               phase="running", config_name="t", log=None)
+        assert supervisor_module.how_it_ended(record) == "was killed by SIGKILL"
+        assert holder.poll() is None
+    finally:
+        for proc in (carla, holder):
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_down_of_a_rig_the_agent_does_not_hold_reaps_its_orphan_under_a_subreaper(world, runtime):
+    """L2: a rig started --direct, or by an agent before this one, is stopped
+    through its state file with no `poll`. Where the agent is a reaper (pid 1
+    in CI's container, or a subreaper) a crashed member's orphan in that
+    group is the agent's child, and its zombie made `down` fail as "survived
+    SIGKILL"; now `stop_group` reaps the group itself there."""
+    from test_reap_group import Orphaning, _set_subreaper
+
+    from sushi_rig.procs import is_reaper
+
+    was = is_reaper()
+    _set_subreaper(True)
+    group = Orphaning()
+    try:
+        group.orphan()
+        state_file.write_state({"supervisor_pid": group.pgid, "pgid": group.pgid, "config_name": "t",
+                                "started_at": "2026-12-25T00:00:00+00:00"})
+        supervisor = Supervisor(world.world, say=lambda m: None)
+        assert supervisor.held is None
+        stopped = run(supervisor.down(force=True))
+        assert stopped.ok, stopped
+        assert not pgid_alive(group.pgid)
+    finally:
+        group.clean()
+        _set_subreaper(was and os.getpid() != 1)

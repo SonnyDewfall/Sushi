@@ -68,7 +68,9 @@ def test_only_what_the_browser_reads_is_sent_and_no_range():
     flat, _ = panel_profile(gxts9_profile())
     assert set(flat["parameters"][0]) == {
         "name", "label", "group", "visibility", "scale", "control", "phone", "description",
-        "unit", "integer", "toggled", "scale_points", "symbol"}
+        "unit", "integer", "toggled", "scale_points", "symbol", "limit"}
+    # A limit is sent (#178): where the page caps the knob. GxTS9 has none.
+    assert flat["parameters"][0]["limit"] is None
     # The port's symbol, a fact, which a card's All reads to leave out the
     # plugin's own bypass (R.ownSwitch).
     symbols = {p["name"]: p["symbol"] for p in gxts9_profile()["parameters"]}
@@ -1786,6 +1788,8 @@ def test_what_a_lifecycle_answer_says_how_and_why_a_switch_was_made(blank):
         R.lifecycleOutcome('start', 'electric_board', ok({warnings: ['a patchbay link was not made']})),
         R.lifecycleOutcome('start', 'electric_board', no(409, {reason: 'error: a rig is already running'})),
         R.lifecycleOutcome('stop', 'electric_board', ok({})),
+        R.lifecycleOutcome('switch', 'grouped', ok({how: 'live', seconds: 0.03,
+          notes: ["the keep buffer's group stems have a cut at the move"]})),
       ];""")
     assert said[0] == {"ok": True, "title": "Switched to electric-delay",
                        "text": "Switched to electric-delay live in 0.4 s: Sushi was not restarted."}
@@ -1797,6 +1801,8 @@ def test_what_a_lifecycle_answer_says_how_and_why_a_switch_was_made(blank):
     assert said[4]["text"] == "Started electric_board. Warnings: a patchbay link was not made"
     assert said[5] == {"ok": False, "title": "Not started: electric_board", "reason": "error: a rig is already running"}
     assert said[6]["text"] == "Stopped electric_board."
+    assert said[7]["text"] == ("Switched to grouped live in 0.0 s: Sushi was not restarted. "
+                               "Note: the keep buffer's group stems have a cut at the move.")
 
 
 class Watched(Page):

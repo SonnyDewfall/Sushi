@@ -46,7 +46,8 @@ from typing import Any, Callable, Sequence
 
 from .paths import checkout_root, log_dir, recorder_socket, runtime_dir, state_path
 from .procs import (
-    HUNG_STEPS, SHUTDOWN_STEPS, pgid_alive, pid_alive, port_is_open, stop_group, stop_signals_preexec, wait_for_grpc,
+    HUNG_STEPS, SHUTDOWN_STEPS, is_reaper, pgid_alive, pid_alive, port_is_open, reap_group, stop_group,
+    stop_signals_preexec, wait_for_grpc,
 )
 from .qpwgraph import QPWGRAPH_ATTEMPTS, QPWGRAPH_SETTLE, keep_qpwgraph, launch_qpwgraph, patchbay_argument
 from .state import RETIRED_CHILDREN, clear_state, is_real_id, liveness, read_state, write_state
@@ -368,7 +369,7 @@ def prepare_rig(
     whose `up` failed bringing back the rig that was playing
     (`playing_bytes`), whatever the file says now.
     """
-    from .rigfile import ignored_warnings, muted_master
+    from .rigfile import compile_warnings, muted_master
 
     path, machine_file, machine, spec, compiled = _compile_named_rig(name, root, machine_file, rig_bytes)
     if muted:
@@ -386,7 +387,8 @@ def prepare_rig(
         "patchbay": patchbay,
         "source": source,
         # The map's lines a switch's job wins over (#266) first: the compile's.
-        "warnings": ignored_warnings(compiled) + list(warnings),
+        # and the values a profile's limit holds (#178).
+        "warnings": compile_warnings(compiled) + list(warnings),
         # What the config and patchbay were compiled against, for the state
         # file: a restart, a switch and a take must compile against the same one.
         "machine": machine_file,
@@ -1438,7 +1440,8 @@ def _wanted_links(patchbay: Path, running: set[str]) -> list:
 
 
 def patchbay_links_now(patchbay: Path, running: set[str],
-                       dump: Callable[[], str] | None = None) -> dict[str, Any]:
+                       dump: Callable[[], str] | None = None,
+                       listing: Callable[[], Any] | None = None) -> dict[str, Any]:
     """One look at the loaded patchbay's links, with no waiting (the rig
     review's B2e): `{"linked": True, "missing": []}`, `{"linked": False,
     "missing": [[out, in], ...]}` naming each link the graph lacks once, by
@@ -1450,13 +1453,15 @@ def patchbay_links_now(patchbay: Path, running: set[str],
     link dropped while qpwgraph is not running is never made again and the
     channel it fed is silent. Never raises. Blocking: a `pw-link -l` and a
     `pw-dump` (`dump`, `read_pw_dump` when None; the supervisor's look
-    passes the shared one, `patchbay.SHARED`)."""
+    passes the shared one, `patchbay.SHARED`), and the `pw-link -l` likewise
+    (`listing`, `patchbay.SHARED_LINKS`)."""
     from .patchbay import PatchbayError, live_port_names, read_pw_dump
     from .qpwgraph import wait_for_links
 
     try:
         wanted = _wanted_links(patchbay, running)
-        found = wait_for_links(wanted, lambda: live_port_names((dump or read_pw_dump)()), settle=0)
+        found = wait_for_links(wanted, lambda: live_port_names((dump or read_pw_dump)()), settle=0,
+                               listing=listing)
     except (OSError, ValueError, subprocess.TimeoutExpired, PatchbayError) as exc:
         return {"linked": None, "missing": [],
                 "problem": f"could not look at {patchbay.name}'s links: {' '.join(str(exc).split())}"}
@@ -1961,7 +1966,12 @@ def _kill_group_of(pid: int) -> int | None:
             os.waitpid(pid, os.WNOHANG)
         except ChildProcessError:
             pass
+        if reaper:
+            # Under pid 1 or a subreaper, the supervisor's orphans in its
+            # group are ours as well, and zombies until waited for (L2).
+            reap_group(pgid)
 
+    reaper = is_reaper()
     try:
         pgid = os.getpgid(pid)
     except ProcessLookupError:
@@ -2013,7 +2023,11 @@ def down(
 
     `poll` is `stop_group`'s, called on every tick: for a caller some of
     whose children are in the group, which are zombies, and members of it,
-    until it waits for them (the agent's, `Supervisor._reap`).
+    until it waits for them (the agent's, `Supervisor._reap`). With none,
+    the caller holds no Popen in the group, and where this process is a
+    reaper (pid 1, or a subreaper), whose orphans in it are its children,
+    the group is reaped (`reap_group`), with no status of the caller's own
+    to lose (#439's review, L2; #452's).
     """
     out = out or sys.stdout
     err = err or sys.stderr
@@ -2062,6 +2076,8 @@ def down(
     steps = (((signal.SIGKILL, 2.0),) if (force or verdict == "invalid")
              else HUNG_STEPS if hung else SHUTDOWN_STEPS)
     print(f"Stopping {state.get('config_name')}...", file=out)
+    if poll is None and is_reaper():
+        poll = lambda: reap_group(pgid)  # noqa: E731
     try:
         gone = stop_group(pgid, steps, poll=poll)
     except PermissionError:

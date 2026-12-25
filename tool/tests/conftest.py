@@ -125,15 +125,33 @@ def _no_supervisor_asks_this_machines_pipewire(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_switch_asks_this_machines_pipewire(monkeypatch):
-    """A switch decided as a restart checks the next rig against the live
-    graph first (`Switching.check_restart`, `rig.check_rig`, #426's review).
-    No test's switch reads this machine's PipeWire, where what is plugged
-    in would decide the test: the check passes. A test of it puts
+    """A switch that would restart checks the next rig as `up` would first
+    (`Switching.check_restart`, `rig.check_rig`, #426). No test's switch
+    reads this machine's PipeWire, where what is plugged in would decide
+    the test, so here the check wires offline instead (`patchbay_for` with
+    no graph, as `compile_rig_draft` wires): a rig of the test's own root
+    is compiled and wired as `up` would, and refused in `up`'s words where
+    its wiring is; a rig that does not compile from that root (a test whose
+    compile is a stand-in, with no rig files) passes. The root is the
+    test's: one pointed at the checkout would read its config/rigs/, which
+    the guard above fails it for. A test of the real check puts
     `agent._restart_switch_check` back and gives `patchbay.read_pw_dump` a
     graph of its own (test_agent_switch_wiring.py)."""
-    from sushi_rig import agent
+    from sushi_rig import agent, rig
 
-    monkeypatch.setattr(agent, "_restart_switch_check", lambda name, root, machine: None)
+    def offline(name, root, machine):
+        from sushi_rig.patchbay import PatchbayError, patchbay_for
+
+        try:
+            path, _, spec_machine, spec, _ = rig._compile_named_rig(name, root, Path(machine) if machine else None)
+        except rig.RigError:
+            return  # not a rig of the test's own: its own compile decides
+        try:
+            patchbay_for(spec, spec_machine, None, rig_name=path.name)
+        except PatchbayError as exc:
+            raise rig.RigError(f"{path.name} cannot be wired on this machine:\n  " + "\n  ".join(exc.problems)) from exc
+
+    monkeypatch.setattr(agent, "_restart_switch_check", offline)
 
 
 @pytest.fixture(autouse=True)
@@ -144,6 +162,8 @@ def _each_test_has_its_own_shared_pw_dump(monkeypatch):
     from sushi_rig import patchbay
 
     monkeypatch.setattr(patchbay, "SHARED", patchbay.SharedDump())
+    # And the `pw-link -l` the looks at links share.
+    monkeypatch.setattr(patchbay, "SHARED_LINKS", patchbay.shared_links())
 
 
 @pytest.fixture(autouse=True)
@@ -370,8 +390,9 @@ def pytest_terminal_summary(terminalreporter):
     """Print the stereo renders' table (test_stereo.py), the repeated
     renders' (test_render_spread.py) and the octave's (test_octave.py), when
     any ran: the CI container's log is
-    the only place those numbers can be read. Then every render the null tests
-    retried after a NaN, with a count, on every run that had one."""
+    the only place those numbers can be read. (Until #423 it then listed every
+    render the null tests retried after gx_detune_'s NaN; nothing is retried
+    now.)"""
     import octave_table
     import spread_table
     import stereo_table
@@ -396,12 +417,3 @@ def pytest_terminal_summary(terminalreporter):
         terminalreporter.section(octave_table.TITLE)
         for line in octave_table.lines(octave):
             terminalreporter.write_line(line)
-    retried = stash.get(spread_table.RETRIES, [])
-    if retried:
-        from sushi_rig.render import RETRIED_PREFIX
-
-        # One prefixed line per retry, which the CI job counts (`^RETRIED-NAN:`).
-        terminalreporter.section(spread_table.RETRIES_TITLE)
-        for note in retried:
-            terminalreporter.write_line(f"{RETRIED_PREFIX} {note}")
-        terminalreporter.write_line(f"{len(retried)} render(s) retried after a NaN, each once")

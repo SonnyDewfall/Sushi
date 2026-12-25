@@ -102,7 +102,8 @@ from . import setlist as setlist_module
 from . import vistap
 from .paths import log_dir
 from .procs import (
-    SHUTDOWN_STEPS, group_members, pgid_alive, stop_group, stop_recorded, stop_signals_preexec, threads_of,
+    SHUTDOWN_STEPS, group_members, pgid_alive, reap_group, stop_group, stop_recorded, stop_signals_preexec,
+    threads_of,
 )
 from .qpwgraph import keep_qpwgraph, launch_qpwgraph
 from .state import read_state, write_state
@@ -218,12 +219,15 @@ def _links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
     module's name so that the tests' conftest can stand in for this
     machine's PipeWire in every supervisor at once. On the dump the looks
     share (`patchbay.SHARED`), at most a look's interval old."""
-    from .patchbay import shared_pw_dump
+    from .patchbay import shared_pw_dump, shared_pw_links
+    from .qpwgraph import PATCHBAY_TIMEOUT
 
     # Never one begun within a settle of its own last (#419's review, L2):
     # the look made again `LINKS_SETTLE` on must see the graph as it is then.
-    return rig_module.patchbay_links_now(patchbay, running,
-                                         dump=lambda: shared_pw_dump("links", LINKS_EVERY, gap=LINKS_SETTLE))
+    # The `pw-link -l` likewise (`patchbay.SHARED_LINKS`).
+    return rig_module.patchbay_links_now(
+        patchbay, running, dump=lambda: shared_pw_dump("links", LINKS_EVERY, gap=LINKS_SETTLE),
+        listing=lambda: shared_pw_links("links", LINKS_EVERY, PATCHBAY_TIMEOUT, gap=LINKS_SETTLE))
 
 
 def _graph_now() -> str | None:
@@ -1073,7 +1077,12 @@ class Supervisor:
             # The children of the agent's own in the group are reaped as it
             # is polled (`_reap`): a zombie still counts as a member, so one the
             # watch does not know made the stop fail as "survived SIGKILL", and
-            # the rig and its dry links stayed held (#439's CI).
+            # the rig and its dry links stayed held (#439's CI). A rig the
+            # agent does not hold (started --direct, or by an agent before
+            # this) is stopped with no `poll`: `rig.down` then reaps the
+            # group itself where the agent is a reaper (pid 1, a subreaper),
+            # the only way an orphan in that group is the agent's (L2), and
+            # the agent holds no Popen in it whose status that could take.
             code = await asyncio.to_thread(lambda: rig_module.down(
                 force, out=out, err=err, state=state, **({"hung": True} if hung else {}),
                 **({"poll": lambda: self._reap(held)} if held is not None else {})))
@@ -2112,15 +2121,7 @@ class Supervisor:
         orphaned in the group, which is the agent's to wait for when the
         agent is a reaper (pid 1 in a container, or a subreaper): a Carla
         that crashed leaves its own children so. Run in the stop's thread."""
-        for proc in [held.holder, *(child.proc for child in list(held.children.values()))]:
-            proc.poll()
-        while True:
-            try:
-                pid, _ = os.waitpid(-held.pgid, os.WNOHANG)
-            except ChildProcessError:
-                return
-            if pid == 0:
-                return
+        reap_group(held.pgid, [held.holder, *(child.proc for child in list(held.children.values()))])
 
     async def _tear_down(self, held: Held) -> str:
         """Stop a start that failed: everything it started, at once. What to

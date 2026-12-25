@@ -26,6 +26,10 @@ held at c494625 (2026-11-07):
 - `v1/*.json`: the eleven v1 configs of config/ those rigs were converted
   from (`FROZEN_V1`, `frozen_v1(name)`), and `v1/src/*.yaml`, config/src/'s
   three sources (`FROZEN_SRC`).
+- But for #423 (2026-12-25), which removed gx_detune_: in each rig, v1
+  config and source above that loaded it, its octave_down and octave_up are
+  Rubber Band's live shifter, names and bypass as they were
+  (test_rig_fixtures.py's CHECKSUMS says what they are set to).
 - `machines/sonny-dewfall-XPS-9320.yaml`: the machine file (`FROZEN_MACHINE`)
   the frozen rigs are wired against, with the pw-dump capture it describes
   (fixtures/pw-dump-rig.json, there before this).
@@ -390,6 +394,10 @@ def amp_problems(config: dict, root: Path) -> list[str]:
             resolve_model(amp["model"], root)
         except AmpError as exc:
             found.append(str(exc).split("\n", 1)[0])
+    # The knob checks below are a backstop behind the compiler's own
+    # (`rigfile.parse_rig` runs `amp.amp_problems` on the shared amp, #445):
+    # no rig that parses reaches them now. Kept for a compiled config made
+    # some other way, and in case the compiler's check is ever loosened.
     parameters = amp.get("parameters") or {}
     if not isinstance(parameters, dict):
         return found + ["the amp's parameters are not a mapping"]
