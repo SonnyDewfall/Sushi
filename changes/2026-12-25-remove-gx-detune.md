@@ -65,7 +65,12 @@ up, the octave alone. There are two exceptions:
   at the plugin's defaults, no shift.
 
 test_stereo.py's v1 render of electric-octave-up runs through the shifter
-too. test_agent.py's missing-plugin switch now leaves out the shifter.
+too. test_probe.py's check that every plugin of the shipped electric_board
+is config-drivable now probes with LV2_PATH at plugins/ alone, as the rig
+loads them: it read the caller's path, in CI's image /usr/lib/lv2, which
+had gx_detune_ but has Ubuntu's Rubber Band 3.3, with no live shifter, so
+the swapped rig's octave was not found there (the container job's one
+failure on the first push). test_agent.py's missing-plugin switch now leaves out the shifter.
 
 **The re-pinned references.** All eight sound references were calibrated
 again in the CI image (`nulltest <rig> --calibrate`). In the same image,
