@@ -203,7 +203,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..profile import CURVES
+from ..profile import CURVES, limit_of
 
 #: The folder the agent serves: the page's files and nothing else, so this
 #: module's own source is not among them.
@@ -239,7 +239,7 @@ def panel_profile(profile: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     `{"uri", "name", "file", "groups": [{"id", "label"}], "parameters": [...]}`,
     each parameter `{"name", "label", "group", "visibility", "scale",
     "control", "phone", "description", "unit", "integer", "toggled",
-    "scale_points", "symbol"}`, sorted as the panel lays them out: by their group's
+    "scale_points", "symbol", "limit"}`, sorted as the panel lays them out: by their group's
     place in `groups` (ungrouped last), then `order`, then the file's order.
     A profile's controls (one knob driving several parameters, profile.py)
     are laid out among them by the same rule, after the parameters where the
@@ -250,7 +250,10 @@ def panel_profile(profile: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     named in the problems.
     `name` is the one Sushi uses for the parameter (the profile's `name` is the
     port's `lv2:name`, which is how Sushi addresses it: profile.py). No range:
-    see `_FACTS`.
+    see `_FACTS`. `limit` is the profile's (#178), `{"min", "max"}` in the
+    parameter's own units, or None: where the page caps its knob, as the
+    agent refuses past it (`profile.limit_of`, which reads only two numbers,
+    min below max).
 
     The profiles are loaded, not validated (validation needs probe's facts,
     which need lilv), so this takes nothing on trust. A parameter that is not
@@ -299,6 +302,8 @@ def panel_profile(profile: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         # leave out the plugin's own bypass or on switch (rig.js `ownSwitch`).
         flat["symbol"] = entry["symbol"] if isinstance(entry.get("symbol"), str) else None
         flat["visibility"] = flat["visibility"] or "primary"
+        held = limit_of(entry)
+        flat["limit"] = {"min": held[0], "max": held[1]} if held else None
         for key in _FACTS:
             flat[key] = facts.get(key)
         order = judged["order"]

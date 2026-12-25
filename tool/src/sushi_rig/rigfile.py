@@ -91,13 +91,43 @@ most a rig can have, however its inputs are made up, and a rig over either
 limit is refused with the arithmetic rather than left to Sushi's "Failed to
 load tracks".
 
-## Names
+A rig with recording groups (#400) has no stem per channel, so its outputs
+are two for the master and two per group, at most three groups, whatever its
+channels. Its channels are held by the inputs, and by Sushi's 32 tracks
+(`MAX_TRACKS`): a synth channel takes no input, so a rig of them would
+otherwise be held by nothing, and Sushi 1.3.0 fails to load 33. A rig's
+tracks are its channels, the tuner's where it has one, each group's and the
+master's, and one that needs more is refused with that sum. See "Recording
+groups".
+
+## Recording groups
+
+A rig may say how it records, `recording: {groups: [a, b, c]}`, and put each
+channel in one group, `group: a`, or in none. Then no channel has an output of
+its own. Each group is a track of the compiler's, `group_<name>`: its return,
+which its channels' sends reach in place of the master's, then its send, at
+unity, into the master's return; its own output is its stem, the first group
+on out 2-3, the next on 4-5 and 6-7. A channel in no group sends to the
+master's return as before and is heard only there. What a group records is
+what the master hears of its channels, at their level, pan and mute.
+
+The group tracks come after every channel and the tuner and before the
+master: Sushi renders tracks in config order on one core, and a send to a
+return whose track has already run lands one chunk (64 samples) late, so
+any other place puts a group, or the whole mix, a chunk behind. A group no
+channel is in keeps its track, so a rig's outputs are the same whichever
+channels are in which group; it is silent, and a take does not record it.
+A rig without `recording:` compiles exactly as before, a stem per channel.
+The tuner (#58) is never in a group: it reaches no output.
 
 A channel's name becomes its track's, its stem's file name in a take, and its
 send's prefix, so it follows the rule takes and configs already use
 (`save.NAME_PATTERN`). `master`, `master_return`, `master_limiter`, `tuner`,
-`guitar_tuner`, `<channel>_send` and `<channel>_send_r` belong to the compiler; a name that would collide with one is
-refused by name.
+`guitar_tuner`, `<channel>_send` and `<channel>_send_r` belong to the compiler, and in a rig with recording
+groups so do `group_<name>`, `group_<name>_return` and `group_<name>_send`; a name that would collide with one is
+refused by name. A group's name follows the same rule itself, and its
+longest name, `group_<name>_return`, must still fit it: at most 51
+characters.
 """
 
 from __future__ import annotations
@@ -113,6 +143,9 @@ from . import stereo
 from .amp import AMP_CHANNEL_NAME_MAX, ENGINE_PREFIX as AMP_ENGINE_PREFIX
 from .emit import PARAMETER_DECIMALS
 from .save import NAME_PATTERN
+
+# The most characters `NAME_PATTERN` takes: a first and up to 63 more.
+_NAME_MAX = 64
 from .spec import PluginSpec, RigSpec, TrackSpec, looks_like_rig_file  # noqa: F401 (re-exported)
 
 KIND = "rig"
@@ -140,6 +173,11 @@ MIDI_CONTROLLER = "midi_controller"
 # config's `_meta` as the warnings `up` says (`ignored_warnings`): a job
 # always wins, so those lines are not compiled. Only where there are some.
 MIDI_IGNORED = "midi_ignored"
+# The rig file's values, and its pedals' ranges, a profile's limit holds
+# (#178, limits.py), kept in `_meta` as warnings `up` says
+# (`compile_warnings`): the rig plays at the limit, and says so. Only where
+# there are some.
+LIMITED = "limited"
 # The MIDI instruments a rig's synth channels play from (#286), kept in the
 # compiled config's `_meta` as `{device: Sushi's MIDI input}`: what the
 # listener links each one's port to (`midi_listener.plan_for`), and says
@@ -232,7 +270,7 @@ MASTER_LEVEL_MAX = 0.0
 VOLUME_FLOOR_DB = 40.0
 
 _KEYS = ("kind", "schema_version", "name", "description", "meta", "host", "amp",
-         "channels", "master", "midi", "visualiser")
+         "channels", "master", "midi", "visualiser", "recording")
 # What `meta` once held and the format no longer has. A rig's version number
 # (`meta.version`, MAJOR with the chain and MINOR with the values) was a rule
 # nothing enforced: every rig said 1.0 and no save ever changed it. Dropped
@@ -264,7 +302,8 @@ TARGET_SHAPES = {
     "bypass": "channel/plugin",
     "volume": "a channel name, not the master",
 }
-_CHANNEL_KEYS = ("name", "input", "width", "strip", "chain", "level", "pan", "mute", "device", "midi_channels", "amp")
+_CHANNEL_KEYS = ("name", "input", "width", "strip", "chain", "level", "pan", "mute", "device", "midi_channels",
+                 "group", "amp")
 # A synth channel (#286): `input: midi` and the `device`, an instrument of
 # the machine file (`machine.INSTRUMENT`), it plays from; optionally the MIDI
 # channels it hears (`midi_channels`, 0 to 15 as the machine file counts
@@ -280,6 +319,8 @@ MIDI_INPUT = "midi"
 # an output, a MIDI effect neither.
 INTERNAL_MIDI_EFFECTS = ("sushi.testing.transposer", "sushi.testing.arpeggiator")
 INTERNAL_SYNTHS = ("sushi.brickworks.simple_synth", "sushi.testing.sampleplayer")
+# How a rig records (#400): its recording groups, by name, in output order.
+_RECORDING_KEYS = ("groups",)
 # A rig's look on the laptop's visualiser (#229): `palette`, colours by name,
 # and `looks`, its favourite looks by name, each a list. The names are the
 # page's own (ui/static/rig.js: `EQ_COLOURS`, the octave colours its
@@ -326,6 +367,10 @@ class Channel:
     # plays from, and the MIDI channels it hears, () for all of them.
     device: str | None = None
     midi_channels: tuple[int, ...] = ()
+    # The recording group it is recorded in (#400), one of the rig's
+    # `recording.groups`, or None: heard through the master only. Only in a
+    # rig with `recording:`.
+    group: str | None = None
     # Its own amp (#128, ADR-0003): `{plugin?, model, parameters?}` as
     # written, a NAM in a Carla of its own in front of this channel alone
     # (`amp.channel_amp`). None: the channel is dry, or hears the rig-level
@@ -421,6 +466,17 @@ class Rig:
     # The file's `visualiser:` (#229) as written, `{"palette"?, "looks"?}`,
     # or None: the page's to draw, nothing of the sound's.
     visualiser: dict[str, Any] | None = None
+    # How the rig records (#400): None, as every rig before it, is a stem per
+    # channel; a `Recording` is recording groups and no stem per channel.
+    recording: "Recording | None" = None
+
+
+@dataclass(frozen=True)
+class Recording:
+    """A rig's recording groups (#400): their names, in output order, the
+    first on out 2-3. See "Recording groups" in the module docstring."""
+
+    groups: tuple[str, ...]
 
 
 # --------------------------------------------------------------------------- #
@@ -1150,6 +1206,131 @@ def tuner_track(channel: "Channel") -> TrackSpec:
     )
 
 
+# Recording groups (#400). Each group a rig names is a track of the
+# compiler's, as the tuner's is: `group_<name>`, holding its return, which the
+# group's channels send to, and then its send, at unity, into the master's
+# return. Its own output is the group's stem, on out 2-3, 4-5 or 6-7.
+GROUP_PREFIX = "group_"
+# The master and three groups fill Sushi's outputs.
+MAX_GROUPS = MAX_FRONTEND_CHANNELS // 2 - 1
+# Sushi's engine holds 32 tracks (`MAX_TRACKS` in audio_engine.cpp, as 1.3.0
+# has it): a config of 33 fails to load. A compiled rig's tracks are its
+# channels, the tuner where it has one, each recording group's and the
+# master's, and `check_rig` counts them, so whatever reads a layout (the
+# set-up screens' check, #408) has the compiler's count and words.
+MAX_TRACKS = 32
+
+
+def group_track(group: str) -> str:
+    """The track of recording group `group`."""
+    return GROUP_PREFIX + group
+
+
+def group_return(group: str) -> str:
+    """The return on `group`'s track, where its channels send."""
+    return group_track(group) + "_return"
+
+
+def group_send(group: str) -> str:
+    """`group`'s send into the master's return: `<track>_send`, the name a
+    channel's send has, so `pin_monitor_path` keeps it last on its track."""
+    return group_track(group) + SEND_SUFFIX
+
+
+def group_bus(index: int) -> int:
+    """The engine bus of a rig's `index`th group: out 2-3, 4-5, 6-7."""
+    return MASTER_BUS + 1 + index
+
+
+def group_names(rig: "Rig") -> set[str]:
+    """Every name the compiler gives `rig`'s recording groups: tracks,
+    returns and sends. Empty for a rig without `recording:`."""
+    groups = rig.recording.groups if rig.recording is not None else ()
+    return {name for g in groups for name in (group_track(g), group_return(g), group_send(g))}
+
+
+def is_group_track(track: Any, groups: Collection[str] | None = None) -> bool:
+    """Whether a compiled config's track (a dict) or a spec's is a recording
+    group's (#400): a name of the compiler's, no inputs, and its plugins a
+    return and then a send, each by Sushi's uid (`RETURN_UID`, `SEND_UID`)
+    as well as by name, so a channel a rig without group x happened to call
+    `group_x`, with a plugin of its own called `group_x_return`, is not
+    taken for one (#416's re-review). `groups`, when given, are the names it
+    may be. A running rig's chains, by name, are read with `is_group_chain`
+    and the session's uids."""
+    name = track.get("name") if isinstance(track, dict) else getattr(track, "name", None)
+    if not isinstance(name, str) or not name.startswith(GROUP_PREFIX):
+        return False
+    group = name[len(GROUP_PREFIX):]
+    if groups is not None and group not in groups:
+        return False
+    plugins = track.get("plugins") if isinstance(track, dict) else getattr(track, "plugins", None)
+    inputs = track.get("inputs") if isinstance(track, dict) else getattr(track, "inputs", None)
+    if inputs or not isinstance(plugins, (list, tuple)):
+        return False
+
+    def field(plugin: Any, key: str) -> Any:
+        return plugin.get(key) if isinstance(plugin, dict) else getattr(plugin, key, None)
+
+    return ([field(p, "name") for p in plugins] == [group_return(group), group_send(group)]
+            and [field(p, "uid") for p in plugins] == [RETURN_UID, SEND_UID])
+
+
+def group_shaped(track: Any, chain: Any) -> bool:
+    """Whether a running rig's `track`, `chain` its processors by name in
+    order, has a recording group's shape by name alone: `group_<x>`, then
+    `group_<x>_return` and `group_<x>_send`. Not enough to say it is one (a
+    channel may be called so: `is_group_chain`), but what decides whether
+    the session's uids are worth reading."""
+    if not isinstance(track, str) or not track.startswith(GROUP_PREFIX) or not isinstance(chain, (list, tuple)):
+        return False
+    group = track[len(GROUP_PREFIX):]
+    return list(chain) == [group_return(group), group_send(group)]
+
+
+def is_group_chain(track: str, chain: Any, uids: Any, *, ordered: bool = True) -> bool:
+    """Whether a running rig's `track`, with `chain` its processors by name,
+    is a recording group's track (#400): `group_shaped`, and its return and
+    send are Sushi's own by `uids` (`{processor: uid}`, the session's, as
+    `live.session_uids` reads it). Without the uids it cannot be told from a
+    channel named so, and is not taken for one. Not `ordered`: the
+    processors in any order, as a read that lists them by name gives them."""
+    if not isinstance(chain, (list, tuple)) or not isinstance(uids, dict):
+        return False
+    group = track[len(GROUP_PREFIX):] if isinstance(track, str) and track.startswith(GROUP_PREFIX) else None
+    if group is None:
+        return False
+    ret, send = group_return(group), group_send(group)
+    shaped = (sorted(chain) == sorted([ret, send]) and len(chain) == 2) if not ordered else group_shaped(track, chain)
+    return shaped and uids.get(ret) == RETURN_UID and uids.get(send) == SEND_UID
+
+
+def group_tracks(chains: Any, uids: Any) -> set[str]:
+    """The recording groups' tracks among a running rig's `chains`
+    (`{track: [processor, ...]}`), by `is_group_chain`."""
+    if not isinstance(chains, dict):
+        return set()
+    return {name for name, chain in chains.items() if is_group_chain(name, chain, uids)}
+
+
+def without_groups(reading: dict[str, Any], uids: Any) -> dict[str, Any]:
+    """A `/live` answer without the recording groups' tracks or their
+    processors (#400): the compiler's, and no channel, so the rack and the
+    mixer never draw one as a strip. As `tuner.without_tuner` leaves out the
+    tuner's. `uids` the session's (`is_group_chain`). Pure."""
+    tracks = reading.get("tracks")
+    groups = group_tracks(tracks, uids)
+    if not groups:
+        return reading
+    hidden = groups | {p for name in groups for p in tracks[name]}
+    out = dict(reading)
+    for key in ("processors", "parameter_info", "tracks", "mix"):
+        value = out.get(key)
+        if isinstance(value, dict):
+            out[key] = {name: v for name, v in value.items() if name not in hidden}
+    return out
+
+
 def is_tuner_track(track: Any) -> bool:
     """Whether a compiled config's track (a dict) or a spec's is the tuner's."""
     name = track.get("name") if isinstance(track, dict) else getattr(track, "name", None)
@@ -1368,6 +1549,46 @@ def _pan(where: str, entry: dict, problems: list[str]) -> float:
     return pan_fraction(entry["pan"])
 
 
+def _parse_recording(raw: Any, problems: list[str]) -> Recording | None:
+    """The file's `recording:` (#400): `{groups: [<name>, ...]}`, at most
+    `MAX_GROUPS` names in output order. None, with the problem said, when it
+    cannot be read. No groups at all is a rig recorded as its master alone."""
+    if not isinstance(raw, dict):
+        problems.append(f"recording must be a mapping, recording: {{groups: [a, b, c]}} (got {raw!r})")
+        return None
+    problems += _unknown("recording", raw, _RECORDING_KEYS)
+    groups = raw.get("groups")
+    if not isinstance(groups, list):
+        problems.append(f"recording: groups must be a list of names (got {groups!r})")
+        return None
+    names: list[str] = []
+    for group in groups:
+        if not isinstance(group, str) or not NAME_PATTERN.fullmatch(group):
+            problems.append(
+                f"recording: group {group!r} must be a name that matches {NAME_PATTERN.pattern}: "
+                f"it names its track ({group_track('<name>')}) and its stem's file name in a take"
+            )
+        elif not NAME_PATTERN.fullmatch(group_return(group)):
+            # The longest name made from it: the track, the send and the stem
+            # are shorter, so this one holding the pattern holds them all.
+            longest = group_return(group)
+            problems.append(
+                f"recording: group {group!r} is too long: its return is {longest!r}, "
+                f"{len(longest)} characters, and a name has at most {_NAME_MAX}, so a group's name "
+                f"has at most {_NAME_MAX - len(group_return(''))}"
+            )
+        elif group in names:
+            problems.append(f"recording: group {group!r} appears twice")
+        else:
+            names.append(group)
+    if len(groups) > MAX_GROUPS:
+        problems.append(
+            f"recording: {len(groups)} groups, and Sushi has {MAX_FRONTEND_CHANNELS} outputs: 2 for the "
+            f"master and 2 for each group, so a rig has at most {MAX_GROUPS}"
+        )
+    return Recording(tuple(names))
+
+
 def _parse_visualiser(raw: Any, problems: list[str]) -> dict[str, Any] | None:
     """A rig file's `visualiser:` (#229), `{"palette"?, "looks"?}` as
     written, each a list of names the page draws (`VISUALISER_COLOURS`,
@@ -1478,6 +1699,10 @@ def parse_rig(raw: Any) -> Rig:
         if not isinstance(mute, bool):
             problems.append(f"{where}: mute must be true or false (got {mute!r})")
             mute = False
+        group = entry.get("group")
+        if "group" in entry and not isinstance(group, str):
+            problems.append(f"{where}: group must name one of the rig's recording groups (got {group!r})")
+            group = None
         channel_amp, no_amp = None, False
         if "amp" in entry and is_midi:
             # A NAM takes audio, and a synth channel (#286) has none in.
@@ -1509,11 +1734,21 @@ def parse_rig(raw: Any) -> Rig:
                 settings[entry["name"]] = strip
         if isinstance(entry.get("name"), str) and _is_width(width):
             channels.append(Channel(entry["name"], str(entry.get("input")), width, chain, level,
-                                    pan, mute, device, midi_channels,
+                                    pan, mute, device, midi_channels, group=group,
                                     amp=channel_amp, no_amp=no_amp))
 
     midi = _parse_midi(raw.get("midi"), problems) if "midi" in raw else None
     visualiser = _parse_visualiser(raw.get("visualiser"), problems) if "visualiser" in raw else None
+    recording = _parse_recording(raw.get("recording"), problems) if "recording" in raw else None
+    for channel in channels:
+        if channel.group is None:
+            continue
+        if recording is None:
+            problems.append(f"channel {channel.name!r}: group {channel.group!r} needs the rig's "
+                            "recording: groups to name it")
+        elif channel.group not in recording.groups:
+            problems.append(f"channel {channel.name!r}: group {channel.group!r} is not one of the rig's "
+                            f"recording groups ({', '.join(recording.groups) or 'none'})")
 
     description = raw.get("description")
     if description is not None and not isinstance(description, str):
@@ -1535,7 +1770,7 @@ def parse_rig(raw: Any) -> Rig:
         raise RigFileError(problems)
     meta = {k: v for k, v in (raw.get("meta") or {}).items() if k not in RETIRED_META}
     rig = Rig(str(name), tuple(channels), master, description or "", host,
-              settings, raw.get("amp"), meta, midi, visualiser)
+              settings, raw.get("amp"), meta, midi, visualiser, recording)
     problems = check_rig(rig)
     if problems:
         raise RigFileError(problems)
@@ -1545,6 +1780,18 @@ def parse_rig(raw: Any) -> Rig:
 # --------------------------------------------------------------------------- #
 # Decisions
 # --------------------------------------------------------------------------- #
+
+def track_count(rig: Rig) -> dict[str, int]:
+    """The tracks `compile_rig` makes of `rig`, by kind: its channels, the
+    tuner (1 where a channel is on the guitar's role, else 0), the recording
+    groups and the master. Pure."""
+    return {
+        "channels": len(rig.channels),
+        "tuner": 1 if tuner_channel(rig) is not None else 0,
+        "groups": len(rig.recording.groups) if rig.recording is not None else 0,
+        "master": 1,
+    }
+
 
 def amp_per_channel(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """A rig file's one shared amp made an amp on each channel that heard it
@@ -1679,6 +1926,14 @@ def shared_amp(raw: dict[str, Any], keep: str | None = None, *,
 def check_rig(rig: Rig) -> list[str]:
     """Names and the channel ceiling. Every problem, with the arithmetic."""
     problems = []
+    counts = track_count(rig)
+    if sum(counts.values()) > MAX_TRACKS:
+        room = MAX_TRACKS - counts["tuner"] - counts["groups"] - counts["master"]
+        problems.append(
+            f"the rig needs {sum(counts.values())} tracks ({counts['channels']} channels + "
+            f"{counts['tuner']} for the tuner + {counts['groups']} recording groups + 1 master) "
+            f"and Sushi holds {MAX_TRACKS}: with this tuner and these groups, a rig has at most {room} channels"
+        )
     if isinstance(rig.host, dict) and rig.host.get("midi_inputs") is not None:
         # `compile_rig` raises it to hold the MIDI map's port. Here rather
         # than in `parse_rig`, so a Rig built any other way meets the same
@@ -1690,7 +1945,7 @@ def check_rig(rig: Rig) -> list[str]:
             problems.append(f"host.midi_inputs must be a whole number, 0 or more (got {count!r})")
     seen: set[str] = set()
     reserved = ({MASTER, RETURN, LIMITER, TUNER_TRACK, TUNER} | {c.name + SEND_SUFFIX for c in rig.channels}
-                | {c.name + RIGHT_SEND_SUFFIX for c in rig.channels})
+                | {c.name + RIGHT_SEND_SUFFIX for c in rig.channels} | group_names(rig))
     for channel in rig.channels:
         if not _is_width(channel.width):
             problems.append(
@@ -1705,7 +1960,8 @@ def check_rig(rig: Rig) -> list[str]:
         if channel.name in reserved:
             problems.append(
                 f"channel {channel.name!r}: a name the compiler gives the master track, "
-                "its return or limiter, the guitar's tuner, or a channel's send; rename it"
+                "its return or limiter, the guitar's tuner, a channel's send or a recording "
+                "group's track, return or send; rename it"
             )
         if channel.name in seen:
             problems.append(f"channel {channel.name!r} appears twice")
@@ -1763,14 +2019,16 @@ def check_rig(rig: Rig) -> list[str]:
             if plugin.name in reserved:
                 problems.append(
                     f"{owner}: plugin {plugin.name!r} has a name the compiler gives its "
-                    "own send, return, limiter, master track or the guitar's tuner; rename it"
+                    "own send, return, limiter, master track, the guitar's tuner or a "
+                    "recording group; rename it"
                 )
             problems += [f"{owner}: {p}" for p in [stereo.reserved_problem("plugin", plugin.name)] if p]
 
     if any(not _is_width(c.width) for c in rig.channels):
         return problems
     # Unreachable while every stem is stereo — three channels use at most six
-    # inputs — and kept for when a mono source can have a mono stem.
+    # inputs — and kept for when a mono source can have a mono stem. Reached
+    # by a rig with recording groups (#400), whose channels have no stems.
     # The guitar's tuner (#58) takes as many more as the guitar channel does.
     guitar = tuner_channel(rig)
     tuner = guitar.inputs_used if guitar is not None else 0
@@ -1782,6 +2040,18 @@ def check_rig(rig: Rig) -> list[str]:
                          + ([f"the guitar's tuner {tuner}"] if tuner else []))
             + f") and Sushi has {MAX_FRONTEND_CHANNELS}"
         )
+    if rig.recording is not None:
+        # Recording groups (#400): the channels have no stems of their own, so
+        # the outputs are the master's and the groups', whatever the channels.
+        # More groups than fit are refused where they are read
+        # (`_parse_recording`); this holds a Rig built any other way to it.
+        groups = len(rig.recording.groups)
+        if 2 * (1 + groups) > MAX_FRONTEND_CHANNELS:
+            problems.append(
+                f"{groups} recording groups need {2 * (1 + groups)} outputs — 2 for the master and 2 "
+                f"for each group — and Sushi has {MAX_FRONTEND_CHANNELS}, so a rig has at most {MAX_GROUPS}"
+            )
+        return problems
     outputs = 2 * (1 + len(rig.channels))
     if outputs > MAX_FRONTEND_CHANNELS:
         problems.append(
@@ -1968,15 +2238,25 @@ def ignored_controls(rig: Rig, controller: dict[str, Any] | None) -> list[dict[s
     return found
 
 
-def ignored_warnings(config: Any) -> list[str]:
+def ignored_warnings(config: Any, key: str = MIDI_IGNORED) -> list[str]:
     """The warnings a compiled config carries for its rig file's lines on a
     switch with a job (#266, `MIDI_IGNORED`), for `up` to say. Pure."""
     meta = config.get("_meta") if isinstance(config, dict) else None
-    said = meta.get(MIDI_IGNORED) if isinstance(meta, dict) else None
+    said = meta.get(key) if isinstance(meta, dict) else None
     return [w for w in said if isinstance(w, str)] if isinstance(said, list) else []
 
 
-def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def compile_warnings(config: Any) -> list[str]:
+    """Every warning a compiled config carries for `up` to say: its map's
+    lines a switch's job wins over (#266), then its values a profile's limit
+    holds (#178, `LIMITED`). Pure."""
+    return ignored_warnings(config) + ignored_warnings(config, LIMITED)
+
+
+def compile_midi(
+    rig: Rig, controller: dict[str, Any], limits: dict[str, Any] | None = None,
+    limited: list[str] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Sushi's `midi` section for the rig's map on `controller`, and the
     bindings Sushi cannot hold, which are the agent's.
 
@@ -2059,6 +2339,11 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     A note cannot sweep, so a control that sends a note may only bypass, or
     mute as a switch through the agent. `RigFileError` for a control the
     controller does not have, or a note bound to a sweep.
+
+    `limits` is the profiles' limits by plugin URI (#178, limits.py): a
+    parameter's mapping whose range goes past its plugin's limit is held to
+    it, since Sushi moves the parameter with no agent in the path, and a
+    line saying so is added to `limited`.
     """
     sends = controller["controls"]
     model = controller.get("model") or {}
@@ -2069,6 +2354,7 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     mappings: list[dict[str, Any]] = []
     agent: list[dict[str, Any]] = []
     jobs = job_controls(controller)
+    uris = {p.name: p.uri for c in rig.channels for p in c.chain} | {p.name: p.uri for p in rig.master.chain}
     # The map's targets and drivers, for the lines that are used (#266): a
     # line on a switch with a job is left out, whatever it names.
     problems: list[str] = map_problems(rig, jobs)
@@ -2119,7 +2405,19 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
             continue
         if control.binding == "parameter":
             _, plugin, parameter = control.target.split("/", 2)
-            mappings.append(mapping(plugin, parameter, *control.range, number))
+            low, high = control.range
+            held = (limits or {}).get(uris.get(plugin) or "", {}).get(parameter)
+            if held is not None:
+                to = [held.held(end) for end in (low, high)]
+                if any(t is not None for t in to):
+                    was = (low, high)
+                    low, high = (t if t is not None else end for t, end in zip(to, (low, high)))
+                    if limited is not None:
+                        limited.append(
+                            f"midi: {control.control} sweeps {plugin} {parameter} over {was[0]:.6g} to "
+                            f"{was[1]:.6g} (normalised); {held.held_to()}, so it sweeps "
+                            f"{low:.6g} to {high:.6g}")
+            mappings.append(mapping(plugin, parameter, low, high, number))
         elif control.binding == "volume":
             heel = (typed.get("range") or [0])[0] if typed else 0
             pan = pans[control.target]
@@ -2292,7 +2590,7 @@ def _stereo_chain(where: str, chain: tuple[PluginSpec, ...], ports: dict[str, An
 
 def compile_rig(
     rig: Rig, controller: dict[str, Any] | None = None, ports: dict[str, Any] | None = None,
-    *, routing_only: bool = False,
+    *, routing_only: bool = False, limits: dict[str, Any] | None = None,
 ) -> tuple[RigSpec, dict[str, Any]]:
     """The `RigSpec` that runs `rig`, and the state its sends need.
 
@@ -2320,6 +2618,13 @@ def compile_rig(
     reads only tracks and roles and never loads the chains (the patchbay,
     SAVE's source check, `spec_of(routing_only=True)`): the chains are
     compiled as written, without the copies, and need no table.
+
+    `limits` is the profiles' limits by plugin URI (#178, `limits.by_uri`),
+    the checkout's profiles' unless given (`limits.checkout`), and none for
+    `routing_only`, which sets nothing. A value of the file's, or a pedal's
+    range, past its plugin's limit is held to it, and said in `"limited"`
+    beside the state, which `emit_compiled` keeps in `_meta` (`LIMITED`):
+    the rig comes up at the limit, saying so, rather than not at all.
     """
     problems = check_rig(rig)
     if problems:
@@ -2355,8 +2660,15 @@ def compile_rig(
     agent_bindings: list[dict[str, Any]] = []
     ignored: list[dict[str, Any]] = []
     host = dict(rig.host or {"samplerate": 48000})
+    limited: list[str] = []
+    if routing_only:
+        limits = {}
+    elif limits is None:
+        from .limits import checkout
+
+        limits = checkout()
     if rig.midi is not None and controller is not None:
-        midi_section, agent_bindings = compile_midi(rig, controller)
+        midi_section, agent_bindings = compile_midi(rig, controller, limits, limited)
         ignored = ignored_controls(rig, controller)
         # Sushi opens `midi_inputs` ports and refuses a mapping on one it did
         # not open, so the host asks for enough to hold the map's port.
@@ -2370,6 +2682,15 @@ def compile_rig(
         host["midi_inputs"] = max(host.get("midi_inputs") or 0, max(instruments.values()) + 1)
     tracks = []
     processors: dict[str, Any] = copy.deepcopy(rig.settings)
+    if limits:
+        from .limits import hold
+
+        uris = {p.name: p.uri for c in rig.channels for p in c.chain} | {p.name: p.uri for p in rig.master.chain}
+        for name, settings in processors.items():
+            held = limits.get(uris.get(name) or "")
+            if held and isinstance(settings.get("parameters"), dict):
+                settings["parameters"], said = hold(name, held, settings["parameters"])
+                limited += [f"the rig file sets {line}" for line in said]
     # Each send's channel, by the compiler's own names (#141's review): a
     # name's suffix cannot say it, since a plugin or a channel may itself
     # end in `_send_r`.
@@ -2379,17 +2700,21 @@ def compile_rig(
         send = channel.name + SEND_SUFFIX
         sends = channel_sends(channel.name, channel.pan != 0.0)
         owners.update({name: channel.name for name in sends})
+        # Recording groups (#400): no channel has a stem of its own, and one in
+        # a group sends to its group's return instead of the master's.
+        grouped = rig.recording is not None
+        destination = group_return(channel.group) if channel.group is not None else RETURN
         tracks.append(TrackSpec(
             name=channel.name,
             channels=2,
             # A synth channel (#286) has no audio input: its notes come by
             # its track's MIDI connections, and no role wires it.
             inputs=[] if channel.is_midi else _inputs(next_input, channel.width),
-            outputs=[{"engine_bus": MASTER_BUS + 1 + index, "track_bus": 0}],
+            outputs=[] if grouped else [{"engine_bus": MASTER_BUS + 1 + index, "track_bus": 0}],
             plugins=chains[channel.name] + [PluginSpec(name=s, uid=SEND_UID, type="internal") for s in sends],
             source=None if channel.is_midi else channel.input,
         ))
-        processors[send] = {"properties": {"destination_name": RETURN}}
+        processors[send] = {"properties": {"destination_name": destination}}
         if channel.pan != 0.0:
             # Panned (#141): one send a side, each one channel wide, at its
             # side's gain. Every parameter stated, since the send's own
@@ -2397,7 +2722,7 @@ def compile_rig(
             left, right = side_gains(channel.level, channel.pan)
             processors[send]["parameters"] = {"gain": left, "channel_count": send_channel(1)}
             processors[sends[1]] = {
-                "properties": {"destination_name": RETURN},
+                "properties": {"destination_name": destination},
                 "parameters": {"gain": right, "channel_count": send_channel(1),
                                "start_channel": send_channel(1), "dest_channel": send_channel(1)},
             }
@@ -2419,6 +2744,22 @@ def compile_rig(
         # role. Its settings are the compiler's, as the limiter's are.
         tracks.append(tuner_track(guitar))
         processors[TUNER] = copy.deepcopy(TUNER_SETTINGS)
+    for index, group in enumerate(rig.recording.groups if rig.recording is not None else ()):
+        # Each recording group (#400): after every channel, so each channel's
+        # send reaches its return in the same chunk, and before the master, so
+        # its own send does; a group placed before its channels or after the
+        # master is a chunk (64 samples) late (tests/test_groups_spike.py on
+        # the spike's branch, tool/spikes/groups/). An empty group keeps its
+        # track, so the outputs are the same whichever channels are in it.
+        tracks.append(TrackSpec(
+            name=group_track(group),
+            channels=2,
+            inputs=[],
+            outputs=[{"engine_bus": group_bus(index), "track_bus": 0}],
+            plugins=[PluginSpec(name=group_return(group), uid=RETURN_UID, type="internal"),
+                     PluginSpec(name=group_send(group), uid=SEND_UID, type="internal")],
+        ))
+        processors[group_send(group)] = {"properties": {"destination_name": RETURN}}
     level = master_level(rig.master.level)
     if level != 0.0:
         # The master's level is its track's own gain, set as a channel's
@@ -2460,6 +2801,8 @@ def compile_rig(
         # `emit_compiled` keeps the warnings in `_meta`, and leaves the lines
         # out of the channels a pedal drives (#266).
         fixed["ignored"] = ignored
+    if limited:
+        fixed["limited"] = limited  # #178: `emit_compiled` keeps them in `_meta`
     if instruments:
         # `emit_compiled` keeps them in `_meta` for the listener (#286).
         fixed["instruments"] = instruments
@@ -2745,8 +3088,9 @@ def fold_state(
     files |= {p.name: (MASTER, p) for p in rig.master.chain}
     known = set(files) | {ch.name for ch in rig.channels} | {MASTER}
     # The guitar's tuner and its track (#58) are the compiler's too.
+    # So are a rig's recording groups (#400): their tracks, returns and sends.
     internal = ({ch.name + SEND_SUFFIX for ch in rig.channels} | {ch.name + RIGHT_SEND_SUFFIX for ch in rig.channels}
-                | {RETURN, LIMITER, TUNER_TRACK, TUNER})
+                | {RETURN, LIMITER, TUNER_TRACK, TUNER} | group_names(rig))
     named = set(processors) | {n for order in orders.values() for n in (order or [])}
 
     def captured_on(name: str) -> str | None:
@@ -3113,6 +3457,11 @@ def emit_compiled(
         config["_meta"] = {**meta, MIDI_CONTROLLER: rig.midi.controller,
                            **({MIDI_IGNORED: [i["warning"] for i in fixed["ignored"]]}
                               if fixed.get("ignored") else {})}
+    if fixed.get("limited"):
+        # Only where a limit held something (#178), so every rig inside its
+        # limits compiles exactly as before.
+        meta = config.get("_meta") if isinstance(config.get("_meta"), dict) else {}
+        config["_meta"] = {**meta, LIMITED: list(fixed["limited"])}
     if fixed.get("instruments"):
         # Which of Sushi's MIDI inputs each synth channel's instrument is on
         # (#286), for the listener to link it and say it missing.
@@ -3149,11 +3498,21 @@ def heard(config: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     master = next(t for t in config["tracks"] if t["name"] == MASTER)
     # The guitar's tuner (#58) reaches no output, so it is no part of what
     # the monitors hear, and is not rendered.
-    channels = [t for t in config["tracks"] if t["name"] != MASTER and not is_tuner_track(t)]
+    # A recording group (#400) is heard as the channels in it: each channel's
+    # view keeps the group its sends reach, ahead of the master, with no stem.
+    groups = {t["name"]: t for t in config["tracks"] if is_group_track(t)}
+    channels = [t for t in config["tracks"]
+                if t["name"] != MASTER and not is_tuner_track(t) and t["name"] not in groups]
+    destinations = {e["processor"]: (e.get("properties") or {}).get("destination_name")
+                    for e in config.get("initial_state", []) if isinstance(e, dict)}
     views = []
     for track in channels:
         view = _alone(config, track)
         view["tracks"][0]["outputs"] = []
+        reached = {destinations.get(p["name"]) for p in track["plugins"]}
+        for group in groups.values():
+            if group["plugins"][0]["name"] in reached:
+                view["tracks"].append({**copy.deepcopy(group), "outputs": []})
         view["tracks"].append(copy.deepcopy(master))
         kept = {t["name"] for t in view["tracks"]} | {
             p["name"] for t in view["tracks"] for p in t["plugins"]

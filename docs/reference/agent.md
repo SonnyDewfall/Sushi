@@ -31,6 +31,8 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "bypass": "boar
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}'               # ... and off again
 curl -X POST localhost:8029/rig/mute -d '{"muted": true}'      # Mute all (#224): the master out to the monitors; takes keep recording
 curl -X POST localhost:8029/rig/mute -d '{"muted": false}'     # ... and Unmute
+curl -X POST localhost:8029/live-mode -d '{"live": true}'     # live mode: recording off for the night, the sound untouched
+curl -X POST localhost:8029/live-mode -d '{"live": false}'    # ... and recording back
 curl localhost:8029/setlists         # the setlists of config/setlists/, and which plays (#224)
 curl localhost:8029/setlists/friday  # one's songs, each with missing: true when its rig is not in config/rigs/
 curl -X POST localhost:8029/setlists/new -d '{"name": "friday"}'   # a new setlist, with no songs
@@ -149,10 +151,17 @@ child that exits during a start that fails is part of that failure's answer,
 not a crash, since there is no rig to restart.
 
 **Sushi's place in the audio graph** (the rig review's B2d). While a rig this
-agent holds plays and its Sushi runs, the supervisor runs `pw-dump` every 5 s
-(`supervisor.GRAPH_EVERY`, allowed 2 s) off its watch, and two looks in a row
-that find Sushi missing from the graph, or PipeWire not answering, are a
-problem of `kind: graph`, said on stderr and pushed to the pages: "Sushi is
+agent holds plays and its Sushi runs, the supervisor looks at a `pw-dump` every
+10 s (`supervisor.GRAPH_EVERY`) off its watch, the one its look at
+the patchbay's links and the agent's at the amp's wiring share
+(`patchbay.SHARED`: one dump about every 10 s for the three). Its own read is
+given 2 s (`supervisor.GRAPH_TIMEOUT`), and it is handed a shared dump only if
+that one was read within 2 s, so a PipeWire slow to answer is still a miss. Two
+looks in a row that find Sushi missing from the graph, or PipeWire not
+answering, are a problem of `kind: graph`, so a PipeWire stopped or stalled is
+said within about 20 to 30 s (it was about 10 s while the look came every 5 s
+with a dump of its own). The problem is said on stderr and pushed to the
+pages: "Sushi is
 not in the audio graph, though it is running … restart the rig (Save first if
 you've changed it)" (PipeWire restarted: every child alive, no ports), "the
 audio graph is not answering … PipeWire may be stalled" (it did not answer in
@@ -180,7 +189,10 @@ the graph's cycles.
 agent holds plays, the supervisor looks at every link of the patchbay qpwgraph
 loaded every 10 s (`supervisor.LINKS_EVERY`, as often as the amp's own look),
 off its watch: one `pw-link -l` and one `pw-dump`, no waiting
-(`rig.patchbay_links_now`). The links wanted are the start's: those of a child
+(`rig.patchbay_links_now`), each shared with the agent's look at the amp's
+wiring (`patchbay.SHARED_LINKS` and `patchbay.SHARED`: one of each about
+every 10 s, never one begun before the look's last or within its 2 s settle
+of it, `supervisor.LINKS_SETTLE`). The links wanted are the start's: those of a child
 not running are left out, and so are the amp's own two, which `amp_wiring`
 says. /health has the last look as `supervisor.links`: `linked` (true, false,
 or null when it could not be looked at, with `problem`), `missing` (each link
@@ -1426,8 +1438,17 @@ pedal or a reload alike. So is a switch decided as a restart whose `up` would
 refuse the next rig: it is checked as `up` checks it, compiled and wired
 against the live graph, before anything stops (a stereo channel on a one-port
 role without `mono_to_stereo`, or a device unplugged), and the refusal ends
-"Nothing was stopped: <rig> plays on". A live switch wires nothing, so it is
-not asked: a machine file edited since the rig started does not hold it up.
+"Nothing was stopped: <rig> plays on." (or, when the rig's Sushi or amp is
+not alive, "Nothing was stopped, but <rig> is NOT playing: ..."). A live
+switch wires nothing, so it is not asked first: a machine file edited since
+the rig started does not hold it up. It is asked if the live switch fails:
+a failed live switch restarts into the next rig, and where that `up` would
+refuse it, the rig it was is restarted instead, at the song it was on
+(`ok: false`, `switched_back: true`, `rig_problem`; `half_switched`, with
+how many steps were applied, if it could not be taken down; "nothing is
+running" if its `up` failed), or, when no step had been sent, nothing is
+stopped. A take finished before the switch is named either way. With no rig
+to go back to, the restart into the next rig goes ahead.
 So is one
 that loads a plugin `plugins/` lacks (`409 plugins_missing`, #188), with the
 words `sushi-rig up` refuses it in: each plugin, where it is instead, and the
@@ -1769,7 +1790,10 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   written, then applied with elkpy's `connect_cc_to_parameter` and
   `disconnect_cc` on one connection under the live lock (`Live.connect_cc`,
   `disconnect_cc`, `cc_connections`; `Agent._midi_cc_live`), and Sushi's own
-  list read back: every mapping added there, every one removed gone. Then
+  list read back: every mapping added there, every one removed gone, and
+  exactly what the change leaves where a remove reached (Sushi's disconnect
+  takes the processor's other mappings on that CC and channel too, which
+  the agent connects again: [MIDI](midi.md), #425). Then
   the running config records the new `midi` section beside the bindings, and
   the answer is `how: "live"`. Not tried where `live_cc_plan` says it cannot
   be (a mapping on a MIDI input Sushi did not open at its start, or on a
@@ -1846,8 +1870,9 @@ that did not fail with the pedal plugged in, not the port opening: a port
 that opens and fails its first read every time is one line, not two every
 5 s.
 The reopened port subscribes to the pedal again and asks for the same link to
-Sushi, so a link taken down by hand is made again then:
-[MIDI](midi.md).
+Sushi. A link taken down by hand stays down while that Sushi runs, across a
+reopen and a listener restarted by a re-plan, until the next `up`, restart
+or switch (#233): [MIDI](midi.md).
 
 **Heard.** `/health`'s `agent.midi.seen` is the last message from each
 control of each device the listener reads, bound to anything or not:
@@ -1948,6 +1973,79 @@ not ([the guitar's tuner](#the-guitars-tuner-58)).
 **Not run on the rig**: no monitor has been heard muted. The agent's side is
 tested against the fake Sushi (`tool/tests/test_mute_all.py`), and the page's
 in Chromium (`tool/tests/test_ui_mute_all.py`, `tool/tests/test_ui_tuner.py`).
+
+## Live mode
+
+Recording off for the night: a switch the desk will show (Sonny, 24 Dec),
+the agent's side of it here. The agent's own state, not a rig's, so it holds
+through every switch, restart and `down`, and can be set with no rig up.
+
+```bash
+curl -X POST localhost:8029/live-mode -d '{"live": true}'    # {"ok": true, "live": true, "was": false, "since", "by": "page", "kept": true, "problem": null}
+curl -X POST localhost:8029/live-mode -d '{"live": false}'
+curl localhost:8029/live-mode                                # {live, since, by, kept, problem}
+curl localhost:8029/health | jq '.agent.live'                # true
+```
+
+- **While it is on**, `POST /record/start` and `POST /record/keep` (a pedal's
+  Keep that too) are refused `409 live`, and `GET /record` answers
+  `unavailable` with code `live`. The recorder keeps no buffer: the agent's
+  arm carries `live`, which lets go a buffer armed before, its JACK client,
+  ports and memory, whatever the machine file's `recorder: keep` says, and
+  arms it again when live mode is turned off.
+- **A take running when it is turned on is stopped and finished first**,
+  as a switch or a restart finishes one, and the answer carries the stop's
+  answer as `stopped` (its log entry says `by: "live mode"`). Chosen over
+  refusing, because the switch is flipped on purpose at the end of a set,
+  and a refusal on the desk that went unseen would leave the night
+  recording. A take that cannot be confirmed stopped (the recorder not
+  answering the stop) leaves live mode off: `502 take_running`, with why.
+- **Nothing of the sound changes**: the agent makes no call to Sushi for it,
+  writes no config and no state file of the rig's, and the recorder, a child
+  of the rig, still runs, idle on its socket. `tool/tests/test_live_mode_null.py`
+  reads Sushi 1.3.0 (dummy frontend) off, on and off again, straight and
+  through `GET /live`, and finds it the same each time and as compiled.
+- **Kept in the state directory**, `$XDG_STATE_HOME/sushi-rig/live-mode.json`
+  (`~/.local/state/sushi-rig/` without it), not the runtime directory, which
+  is cleared at logout: an agent that crashes, or a laptop that reboots,
+  mid-gig comes back in live mode, never recording. A file that does not say
+  on or off is taken as on, and said (`problem`); one that cannot be written
+  is said too (`kept: false`), and live mode holds in the agent either way.
+  An off that cannot be written takes the file away instead, since no file
+  is off too. Where that fails as well (a read-only folder refuses even to
+  remove a file that is not there), the agent reads the file: none, or one
+  that says off, and the off holds, with nothing said. Only a file that says
+  on, or cannot be read, or says neither, means the agent says the next
+  agent starts in live mode again; the next agent, finding
+  the file says on and its folder cannot be written, says so in `problem`
+  and in the `409 live` refusals.
+  Where live mode is on because its file could not be read or written, the
+  `409 live` refusals and `GET /record`'s reason say that problem too.
+- **One agent per rig.** Live mode is the agent's, held in its memory and
+  read from the file only when it starts: a second agent on the same rig
+  would not see the first's live mode, and would record.
+- **A recorder older than the agent** answers an arm carrying `live` with
+  `bad_request`, and its buffer, armed before, stays held. `/health`'s
+  `agent.keep.buffer` then says `error` with the recorder's refusal, and
+  live mode's `problem` says so and to restart the rig. A refusal with any
+  other code is given in the recorder's own words, with no guess at its age.
+- **With no take to start from here** (no rig, a v1 run), a recorder the
+  state file still names is asked for its status when live mode is turned
+  on, and a take it still holds (Sushi crashed mid-take, say) is stopped.
+  One that does not answer at all is holding none, and live mode goes on;
+  one that answers too late leaves it off, `502 take_running`.
+- **Refused beside the retired panel**: a run an older `up` started with
+  the Open Stage Control panel (`rig.started_with_panel`) has a record bar
+  of its own, outside the agent, so turning live mode on is `409 panel`
+  until the rig is restarted. Turning it off is never refused.
+- **Not an Undo step**, and not refused while a lifecycle command runs: it
+  changes nothing of the rig. `400` for a body other than
+  `{"live": true|false}`. Each change is pushed as `live_mode` (#139).
+
+**Not run on the rig**, and nothing here saves CPU yet: the recorder process
+still runs (a Python waiting on its socket) and the keep buffer is the one
+thing let go. Not starting the recorder at all in live mode would be a change
+to what a rig's run starts, and is not made.
 
 ## Setlists (#224)
 

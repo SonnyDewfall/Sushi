@@ -548,7 +548,47 @@ def test_a_rig_on_a_role_the_edited_machine_lacks_is_the_patchbays_refusal_and_n
     assert iosetup.check_layout(raw, named["text"], checkout_root(), tmp_path)["ok"]
 
 
-def test_more_than_32_tracks_is_refused_though_no_rig_the_compiler_takes_has_them(monkeypatch, tmp_path):
+def _grouped_synth_rig(channels: int) -> dict:
+    """The synth fixture with three recording groups and synth channels
+    (#286, no Sushi input each) to `channels`, so Sushi's 32 tracks are
+    reached before its 8 inputs or outputs."""
+    raw = yaml.safe_load(Path(FROZEN_SYNTH_RIG).read_text())
+    raw["recording"] = {"groups": ["one", "two", "three"]}
+    bass = raw["channels"][2]
+    for n in range(1, channels - len(raw["channels"]) + 1):
+        added = dict(copy.deepcopy(bass), name=f"synth{n}", group="two")
+        for plugin in added["chain"]:
+            plugin["name"] = f"{plugin['name']}_{n}"
+        raw["channels"].append(added)
+    return raw
+
+
+def test_a_grouped_rig_past_sushis_tracks_is_refused_with_the_compilers_arithmetic(tmp_path):
+    """#416's L1, the screen's half: the set-up screen and the compiler give
+    one answer on Sushi's 32 tracks. 27 synth channels, the tuner, three
+    groups and the master are 32 and fit; one more channel is the
+    compiler's refusal, in its words and with its sum, and nothing else."""
+    from sushi_rig import rigfile
+
+    machine = Path(FROZEN_SYNTH_MACHINE).read_text()
+    fits = iosetup.check_layout(_grouped_synth_rig(27), machine, checkout_root(), tmp_path)
+    assert fits["ok"], fits["refused"]
+    assert fits["layout"]["counts"]["tracks"] == iosetup.MAX_TRACKS == rigfile.MAX_TRACKS == 32
+    assert sum(rigfile.track_count(rigfile.parse_rig(_grouped_synth_rig(27))).values()) == 32
+    raw = _grouped_synth_rig(28)
+    with pytest.raises(rigfile.RigFileError) as compiler:
+        rigfile.parse_rig(copy.deepcopy(raw))
+    laid = iosetup.check_layout(raw, machine, checkout_root(), tmp_path)
+    assert not laid["ok"] and laid["layout"] is None
+    assert laid["refused"] == [f"pad-and-bass.yaml: {compiler.value}"]
+    assert laid["refused"] == [
+        "pad-and-bass.yaml: the rig needs 33 tracks (28 channels + 1 for the tuner + 3 recording groups + "
+        "1 master) and Sushi holds 32: with this tuner and these groups, a rig has at most 27 channels"]
+
+
+def test_a_compiled_config_of_more_than_32_tracks_is_refused_by_the_backstop(monkeypatch, tmp_path):
+    """The screen's own check on the compiler's limit: a compiled config with
+    tracks the compiler's count left out (none today) is still refused."""
     from sushi_rig import rig as rig_module
 
     compiled = {"tracks": [{"name": f"t{n}", "inputs": [], "outputs": []} for n in range(33)]}

@@ -15,7 +15,8 @@ work:
   cannot verify. A restated fact that probe does not report is an error, not a
   pass: an unverifiable fact is exactly how an invention gets in.
 - **Judgements** are the presentation choices — visibility, group, order,
-  label, description, display scale, control type, phone priority. They cannot
+  label, description, display scale, control type, phone priority — and one
+  that is not presentation, a parameter's safe `limit` (below). They cannot
   be checked against the plugin, only against its facts, so each carries
   `provenance`: `draft` (proposed, unreviewed), `reviewed` (a human approved it)
   or `fact` (derived mechanically). `fact` is only accepted where the value
@@ -93,6 +94,23 @@ those parameters are; and it only reads them to show where the control is,
 the nearest point of its curve when they are not on it, so a page that loads
 never moves them. A driven parameter is usually `hidden`: shown as well, it
 is a second knob moving what the control moves, which is warned about.
+
+## Limits: the range a parameter may be set to (#178)
+
+`limit: {value: {min, max}, provenance}` on a parameter is the part of its
+range the rig may use, in the parameter's own units, as `facts` gives its
+range. It is for a control that is dangerous at full scale: GxEchoCat's
+Output reaches +78 dB at 4. The page caps the knob there, and the agent
+holds every other way a value gets in to it (agent.py, `limits.py`): a set
+outside it through POST /live/parameter(s), an undo or a switch's step is
+refused, and a rig file or a preset saved above it plays at the limit and
+says so. Which limit is safe is a judgement, never `fact`. The validator
+checks that both ends are numbers inside the facts' range, min below max,
+that the range is restated (`facts` min and max: the compiler normalises
+through it where Sushi is not asked), that the port is not a toggle or an
+enumeration, and that every control driving the parameter stays inside it.
+A default outside the limit is warned of: the plugin starts there, before
+anything sets it.
 
 ## The file format
 
@@ -176,6 +194,7 @@ class Parameter(TypedDict, total=False):
     scale: Judgement
     control: Judgement
     phone: Judgement
+    limit: Judgement  # value: {"min": float, "max": float}, in the parameter's units (#178)
 
 
 class Drive(TypedDict):
@@ -226,11 +245,13 @@ _FACT_KEYS = (
 )
 _JUDGEMENT_KEYS = (
     "visibility", "group", "order", "label", "description", "scale", "control",
-    "phone",
+    "phone", "limit",
 )
+_LIMIT_KEYS = ("min", "max")
 _PARAMETER_KEYS = ("name", "symbol", "facts") + _JUDGEMENT_KEYS
 # A control's own judgements: a parameter's, less `scale`, since a control's
-# travel is always 0 to 100 %; and `drives`, what it sets.
+# travel is always 0 to 100 %, and less `limit`, since what a control may set
+# is its parameters' limits; and `drives`, what it sets.
 _CONTROL_JUDGEMENT_KEYS = (
     "drives", "visibility", "group", "order", "label", "description", "control", "phone",
 )
@@ -319,6 +340,22 @@ def derive_scale(fact: dict[str, Any]) -> str:
     if fact.get("logarithmic"):
         return "log"
     return "linear"
+
+
+def limit_of(entry: Any) -> tuple[float, float] | None:
+    """`(min, max)` of a parameter entry's `limit` (#178), in its own units,
+    or None where it has none or it is not two numbers with min below max.
+    For a profile loaded and not validated (the agent's, the compiler's,
+    the page's): what is not a limit is not read as one, and `validate`
+    says why. Pure."""
+    raw = entry.get("limit") if isinstance(entry, dict) else None
+    value = raw.get("value") if isinstance(raw, dict) else None
+    if not isinstance(value, dict):
+        return None
+    low, high = value.get("min"), value.get("max")
+    if not (_is_number(low) and _is_number(high)) or not (math.isfinite(low) and math.isfinite(high)):
+        return None
+    return (float(low), float(high)) if low < high else None
 
 
 def curve_at(curve: str, m: float) -> float:
@@ -505,6 +542,8 @@ def _canonical_parameter(entry: Any) -> Any:
     for key in _JUDGEMENT_KEYS:
         if isinstance(out.get(key), dict):
             ordered = _ordered(out[key], ("value", "provenance"))
+            if key == "limit" and isinstance(ordered.get("value"), dict):
+                ordered["value"] = _ordered(ordered["value"], _LIMIT_KEYS)
             # Free text stays in block style: inside a one-line `{...}` a
             # description's own commas and colons force quoting and bury the
             # provenance at the end of a very long line.
@@ -879,6 +918,9 @@ def _check_controls(
         c.error("bad-type", "controls", "controls must be a list")
         return ids
     by_name = {p["name"]: p for p in facts.get("parameters", [])}
+    # Each parameter's limit (#178): a control's ends must be inside it.
+    limits = {entry["name"]: limit_of(entry) for entry in params if isinstance(entry, dict)
+              and isinstance(entry.get("name"), str) and limit_of(entry)} if isinstance(params, list) else {}
     # How each parameter is shown, by the profile's own say: a driven one
     # that is not hidden is a second knob moving what the control moves.
     shown = {}
@@ -928,7 +970,7 @@ def _check_controls(
             if drives["provenance"] == "fact":
                 c.error("fact-not-derivable", f"{path}.drives.provenance",
                         "what a control drives is a judgement, so it cannot be 'fact'")
-            _check_drives(c, f"{path}.drives.value", cid, drives["value"], by_name, shown, driven_by)
+            _check_drives(c, f"{path}.drives.value", cid, drives["value"], by_name, shown, driven_by, limits)
 
         # The judgements a parameter has, checked as a parameter's are, with
         # nothing to derive them from.
@@ -984,7 +1026,7 @@ def _check_controls(
 
 def _check_drives(
     c: _Collector, path: str, cid: str, drives: Any, by_name: dict[str, Any],
-    shown: dict[str, Any], driven_by: dict[str, str],
+    shown: dict[str, Any], driven_by: dict[str, str], limits: dict[str, tuple[float, float]] | None = None,
 ) -> None:
     if not isinstance(drives, list) or not drives:
         c.error("bad-value", path, "drives must be a non-empty list of {parameter, curve, at_0, at_1}")
@@ -1022,6 +1064,10 @@ def _check_drives(
             elif _is_number(lo) and _is_number(hi) and not (lo - 1e-9 <= v <= hi + 1e-9):
                 c.error("bad-value", f"{where}.{end}",
                         f"{v!r} is outside {name!r}'s range, {lo!r} to {hi!r}")
+            elif (limits or {}).get(name) and not (limits[name][0] - 1e-9 <= v <= limits[name][1] + 1e-9):
+                c.error("outside-limit", f"{where}.{end}",
+                        f"{v!r} is outside {name!r}'s limit, {limits[name][0]!r} to {limits[name][1]!r}: "
+                        "the control would set what the agent refuses")
         if _is_number(drive.get("at_0")) and drive.get("at_0") == drive.get("at_1"):
             c.error("constant-drive", where,
                     f"{name!r} is {drive['at_0']!r} at both ends: a drive that never moves its parameter "
@@ -1145,6 +1191,9 @@ def _check_judgements(
         c.error("bad-value", f"{path}.phone.value",
                 "phone priority must be an integer >= 1 (1 = most important)")
 
+    if j["limit"]:
+        _check_limit(c, f"{path}.limit", entry, j["limit"]["value"], fact)
+
     # `fact` provenance is a claim of mechanical derivation, so re-derive it.
     derivable = {"scale": derive_scale(fact), "label": fact["name"]}
     for key in _JUDGEMENT_KEYS:
@@ -1157,6 +1206,40 @@ def _check_judgements(
                         f"marked fact but the facts derive {derivable[key]!r}, not {value(key)!r}")
 
     _check_control_against_facts(c, path, fact, value("scale"), value("control"))
+
+
+def _check_limit(c: _Collector, path: str, entry: dict, value: Any, fact: dict[str, Any]) -> None:
+    """A parameter's `limit` (#178): see the module docstring, "Limits"."""
+    name = fact["name"]
+    if not isinstance(value, dict):
+        c.error("bad-value", f"{path}.value", "a limit is a mapping of min and max, in the parameter's own units")
+        return
+    _unknown_keys(c, f"{path}.value", value, _LIMIT_KEYS)
+    if fact.get("toggled") or fact.get("enumeration"):
+        c.error("limit-not-allowed", path,
+                f"{name!r} is a toggle or an enumeration: a limit would leave a choice half-made")
+    ends = {}
+    for end in _LIMIT_KEYS:
+        v = value.get(end)
+        if not _is_number(v) or not math.isfinite(v):
+            c.error("bad-value", f"{path}.value.{end}", f"{end} must be a number in {name!r}'s own units")
+        else:
+            ends[end] = v
+    lo, hi = fact.get("min"), fact.get("max")
+    for end, v in ends.items():
+        if _is_number(lo) and _is_number(hi) and not (lo - 1e-9 <= v <= hi + 1e-9):
+            c.error("bad-value", f"{path}.value.{end}", f"{v!r} is outside {name!r}'s range, {lo!r} to {hi!r}")
+    if len(ends) == 2 and not ends["min"] < ends["max"]:
+        c.error("bad-value", f"{path}.value", f"min {ends['min']!r} must be below max {ends['max']!r}")
+    restated = entry.get("facts") if isinstance(entry.get("facts"), dict) else {}
+    if not (_is_number(restated.get("min")) and _is_number(restated.get("max"))):
+        c.error("limit-needs-range", path,
+                f"{name!r} has a limit, so its range must be restated under facts (min and max): "
+                "the compiler holds a rig file to the limit through it, without asking Sushi")
+    default = fact.get("default")
+    if len(ends) == 2 and _is_number(default) and not (ends["min"] - 1e-9 <= default <= ends["max"] + 1e-9):
+        c.warn("limit-excludes-default", path,
+               f"{name!r} starts at its default, {default!r}, outside its limit, until something sets it")
 
 
 def _check_control_against_facts(

@@ -325,16 +325,37 @@ def test_the_proc_tables_are_read_by_port_and_state():
     assert amp_group.parent_of("123 (carla (x) y) S 77 123 123 0") == 77
 
 
-def test_the_proc_readers_find_this_process_holding_a_port_it_binds():
-    import os
+def _udp_and_tcp_on_one_port():
+    """A UDP socket and a listening TCP one on the same loopback port, as a
+    Carla's OSC port is. The UDP port is the system's choice and TCP's may
+    be held already (an EADDRINUSE seen in a full gate, about 1 in 70 alone
+    here), so another pair is tried, as carla_fake's is."""
     import socket
 
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, \
-            socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp:
+    for _ in range(20):
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp.bind(("127.0.0.1", 0))
         port = udp.getsockname()[1]
-        tcp.bind(("127.0.0.1", port))
-        tcp.listen()
+        tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            # listen too: beside a socket bound to the port and not listening,
+            # SO_REUSEADDR lets the bind through and the listen refuses.
+            tcp.bind(("127.0.0.1", port))
+            tcp.listen()
+        except OSError:
+            tcp.close()
+            udp.close()
+            continue
+        return udp, tcp, port
+    raise OSError("no loopback port was free for both UDP and TCP in 20 tries")
+
+
+def test_the_proc_readers_find_this_process_holding_a_port_it_binds():
+    import os
+
+    udp, tcp, port = _udp_and_tcp_on_one_port()
+    with udp, tcp:
         assert os.getpid() in amp_group.socket_holders("udp", port)
         assert os.getpid() in amp_group.socket_holders("tcp", port)
     assert os.getpid() in amp_group.process_tree(os.getppid())

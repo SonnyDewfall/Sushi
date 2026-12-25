@@ -124,11 +124,26 @@ export function plainScale(min, max, toggled) {
 // judgement: its unit, whether it is whole-numbered or a toggle, and its
 // named values. A hidden parameter shown by a card's All is drawn from these
 // alone, "plainly", as a plugin with no profile would be, but in its units.
+// And its limit (#178), which is a judgement but not one of how it is drawn:
+// a hidden parameter shown is capped as a shown one is, since the agent
+// refuses past it either way.
 export function plainEntry(entry) {
   if (!entry) return null;
   const points = Array.isArray(entry.scale_points) && entry.scale_points.length ? entry.scale_points : null;
   return { plain: true, unit: entry.unit || null, integer: !!entry.integer, toggled: !!entry.toggled,
-    ...(points ? { scale_points: points } : {}) };
+    ...(points ? { scale_points: points } : {}), ...(entry.limit ? { limit: entry.limit } : {}) };
+}
+
+// A profile's limit (#178, profile.py "Limits") as the part of the range a
+// control may set, in its own units, or null: none, not two numbers with min
+// below max, or a control with no range from Sushi to hold it in. Each end
+// inside the range.
+export function limitOf(entry, min, max) {
+  const l = entry && entry.limit;
+  if (!l || !isNumber(l.min) || !isNumber(l.max) || !(l.min < l.max)) return null;
+  if (!isNumber(min) || !isNumber(max) || !(max > min)) return null;
+  const lo = Math.max(min, l.min), hi = Math.min(max, l.max);
+  return lo < hi ? { min: lo, max: hi } : null;
 }
 
 export function makeControl(name, info, entry) {
@@ -155,12 +170,14 @@ export function makeControl(name, info, entry) {
   if (!control) control = scale === "toggle" ? "toggle" : (scale === "enum" && choices ? "selector" : "knob");
   if (control === "selector" && !choices) control = "knob"; // nothing to select from
   if (!hasRange && info) notes.push("Sushi gave no range: the value is normalised, 0 to 1");
+  const limit = limitOf(entry, min, max);
+  if (limit) notes.push(`held to ${limit.min} to ${limit.max}${entry.unit ? " " + entry.unit : ""} by its profile`);
   return {
     name,
     label: (entry && entry.label) || name,
     description: (entry && entry.description) || null,
     unit: (entry && entry.unit) || null,
-    scale, control, min, max, hasRange, choices,
+    scale, control, min, max, hasRange, choices, limit,
     integer: !!(entry && entry.integer),
     group: entry && !entry.plain ? (entry.group ?? null) : null,
     visibility: (entry && !entry.plain && entry.visibility) || "primary",
@@ -334,7 +351,12 @@ export function realOf(ctrl, v) {
   return ctrl.hasRange ? ctrl.min + v * (ctrl.max - ctrl.min) : v;
 }
 
+// A real value as Sushi's normalised one, clamped to the range and, for a
+// control with a profile's limit (#178), to the limit: every value the page
+// makes for a control (a drag, a step, a scroll, a typed value, a toggle) is
+// made here, so none goes past it, and a knob turned further stays there.
 export function normalisedOf(ctrl, real) {
+  if (ctrl.limit && isNumber(real)) real = Math.min(ctrl.limit.max, Math.max(ctrl.limit.min, real));
   return ctrl.hasRange ? clamp01((real - ctrl.min) / (ctrl.max - ctrl.min)) : clamp01(real);
 }
 
@@ -702,11 +724,30 @@ export function primaryControls(panel) {
 // with its plugin, so a unit's neighbours here are the neighbours a move
 // steps past. `chain` keeps Sushi's whole chain, copies included, because
 // the agent's log records chains that way.
+// A recording group's track (#400), as rigfile.is_group_chain tells one: a
+// name of the compiler's, a chain of its return and then its send, and both
+// Sushi's own by their uids in `plugins` (GET /live/plugins). By name alone
+// a channel a rig without that group called `group_x`, with a plugin called
+// `group_x_return`, would be taken for one and lose its strip (#416's
+// re-review): without the uids, no track is taken for a group's.
+export const GROUP_PREFIX = "group_";
+export const SEND_UID = "sushi.testing.send";
+export const RETURN_UID = "sushi.testing.return";
+export function isGroupTrack(track, chain, plugins) {
+  if (!(typeof track === "string" && track.startsWith(GROUP_PREFIX) && Array.isArray(chain)
+    && chain.length === 2 && chain[0] === track + "_return" && chain[1] === track + SEND_SUFFIX)) return false;
+  const uid = (name) => (plugins && plugins[name] ? plugins[name].uid : null);
+  return uid(chain[0]) === RETURN_UID && uid(chain[1]) === SEND_UID;
+}
+
 export function rackModel(live, plugins, profiles) {
   const info = (live && live.parameter_info) || {};
   const processors = (live && live.processors) || {};
   const tracks = [];
   for (const [track, chain] of Object.entries((live && live.tracks) || {})) {
+    // A recording group's track (#400) is the compiler's and no channel: the
+    // agent leaves it out of /live, and a reading that has one gets no strip.
+    if (isGroupTrack(track, chain, plugins)) continue;
     const units = [];
     let send = null, ret = null, limiter = null;
     for (const name of chain) {
@@ -4789,6 +4830,14 @@ export function pedalOutcome(what, answer) {
 // it. The history is the agent's (history.py), shared by every page and
 // kept until the agent restarts, so a reload keeps it.
 export const UNDO_CALL = { path: "/undo", json: {} };
+// Whether this page's writes in flight hold GET /undo back (the review of
+// #357): each is waited for, as the read would be stale until it lands,
+// but only for `waitMs` from when it was sent (`starts`, ms, as `now`). One
+// that hangs (a POST stuck on a dead phone connection, a long switch) no
+// longer keeps the Undo key stale for as long as the agent takes.
+export function writesHoldUndo(starts, now, waitMs) {
+  return (starts || []).some((at) => isNumber(at) && now - at < waitMs);
+}
 // A press, for the step the button showed (`next`, GET /undo's): its `seq`,
 // so a step another page or a later change put on top is refused
 // (`changed`), not undone in its place. `restart: false` until "Restart?"

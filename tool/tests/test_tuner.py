@@ -369,6 +369,14 @@ def run(body):
     return asyncio.run(body())
 
 
+async def keep_asking(client):
+    """GET /tuner a quarter of the lease apart, as a page open on the tuner
+    asks (once a second, on a two-second lease), until cancelled."""
+    while True:
+        await client.get("/tuner")
+        await asyncio.sleep(tuner.TUNER_LEASE_S / 4)
+
+
 async def until(check, timeout=3.0):
     began = time.monotonic()
     while not check():
@@ -783,29 +791,44 @@ def test_a_save_or_any_command_but_a_start_stop_or_switch_leaves_the_reader_read
     async def body():
         async with TestClient(TestServer(agent.app())) as client:
             await client.get("/tuner")
-            await until(lambda: fake.reads >= 2)
-            # A save, as the agent does one: the lifecycle lock, `busy` "save".
-            async with agent._lock:
-                agent.busy = "save"
-                try:
-                    reads = fake.reads
-                    await asyncio.sleep(0.25)
-                    said = await (await client.get("/tuner")).json()
-                    assert said["state"] == "note", said
-                    assert fake.reads > reads and fake.opened == [1] and fake.closed == [], "still on its connection"
-                finally:
-                    agent.busy = None
-            # A restart: the reader stands back, connection closed, until it is done.
-            restart = asyncio.ensure_future(agent._lifecycle_steps([["restart"]]))
-            await held.wait()
-            await until(lambda: 1 in fake.closed)
-            said = await (await client.get("/tuner")).json()
-            assert said["state"] == "busy" and "starting, stopping or switching" in said["reason"]
-            let_go.set()
-            await restart
-            await until(lambda: len(fake.opened) == 2 and fake.reads > 0)
-            said = await (await client.get("/tuner")).json()
-            assert said["state"] == "note"
+            # A page open on the tuner asks on and keeps the reader's lease:
+            # the test's own waits, run out on a slow thread, closed the
+            # connection and had the next ask say "starting".
+            asking = asyncio.ensure_future(keep_asking(client))
+            try:
+                await steps(client)
+            finally:
+                asking.cancel()
+                await asyncio.gather(asking, return_exceptions=True)
+
+    async def steps(client):
+        await until(lambda: fake.reads >= 2)
+        # A save, as the agent does one: the lifecycle lock, `busy` "save".
+        async with agent._lock:
+            agent.busy = "save"
+            try:
+                reads = fake.reads
+                await asyncio.sleep(0.25)
+                said = await (await client.get("/tuner")).json()
+                assert said["state"] == "note", said
+                assert fake.reads > reads and fake.opened == [1] and fake.closed == [], "still on its connection"
+            finally:
+                agent.busy = None
+        # A restart: the reader stands back, connection closed, until it is done.
+        restart = asyncio.ensure_future(agent._lifecycle_steps([["restart"]]))
+        await held.wait()
+        await until(lambda: 1 in fake.closed)
+        said = await (await client.get("/tuner")).json()
+        assert said["state"] == "busy" and "starting, stopping or switching" in said["reason"]
+        # Standing back, it reads nothing: a read counted past this one is
+        # on the new connection, and its answer is said as it is counted
+        # (`TunerReader._tick`); the connection's opening is a step before.
+        before = agent._tuner.reads
+        let_go.set()
+        await restart
+        await until(lambda: len(fake.opened) == 2 and agent._tuner.reads > before)
+        said = await (await client.get("/tuner")).json()
+        assert said["state"] == "note"
 
     asyncio.run(body())
     agent._executor.shutdown(wait=True, cancel_futures=True)

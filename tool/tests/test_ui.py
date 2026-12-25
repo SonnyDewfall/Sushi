@@ -68,7 +68,9 @@ def test_only_what_the_browser_reads_is_sent_and_no_range():
     flat, _ = panel_profile(gxts9_profile())
     assert set(flat["parameters"][0]) == {
         "name", "label", "group", "visibility", "scale", "control", "phone", "description",
-        "unit", "integer", "toggled", "scale_points", "symbol"}
+        "unit", "integer", "toggled", "scale_points", "symbol", "limit"}
+    # A limit is sent (#178): where the page caps the knob. GxTS9 has none.
+    assert flat["parameters"][0]["limit"] is None
     # The port's symbol, a fact, which a card's All reads to leave out the
     # plugin's own bypass (R.ownSwitch).
     symbols = {p["name"]: p["symbol"] for p in gxts9_profile()["parameters"]}
