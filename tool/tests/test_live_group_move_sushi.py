@@ -508,6 +508,9 @@ def test_a_playing_channel_moves_between_groups_and_the_master_is_exact_ten_time
             time.sleep(HOLD_S)
             where = to
         held = live.read_rig(address, c)
+        # What the agent's `move_group` step checks before it points: each
+        # group's return is one, by uid in Sushi's own session (L1).
+        session = live.read_live_chains(address, c, uids=True)["uids"]
     finally:
         live.close_controller(c)
     stop = recorder.stop()
@@ -516,6 +519,8 @@ def test_a_playing_channel_moves_between_groups_and_the_master_is_exact_ten_time
     alive = sushi.poll() is None
 
     assert not recorder.full, f"the recording ran out at {RECORD_S} s: raise RECORD_S"
+    assert {group: session.get(rigfile.group_return(group)) for group in ("a", "b")} == \
+        {"a": rigfile.RETURN_UID, "b": rigfile.RETURN_UID}, session
     sends = rigfile.channel_sends("moves", pan != 0)
     assert len(step.args["sends"]) == len(sends) == (2 if pan else 1)
     for send in sends:
