@@ -4635,6 +4635,41 @@ def test_a_channel_amp_that_exits_leaves_that_channel_dry_and_the_other_amp_play
     assert after["amp_dry_channels"] == {}
 
 
+def test_a_child_of_the_agents_own_in_the_group_that_it_does_not_know_does_not_keep_the_rig_up(channel_amp_world):
+    """#439's CI: there pytest is pid 1, so a stand-in Carla's own child,
+    orphaned when that Carla is killed, became the agent's child, which no
+    one waited for; its zombie kept the group a group, `down` failed as
+    "survived SIGKILL", and the rig and its channel's dry links stayed held.
+    Forced here, whatever the machine: a child of this process, put in the
+    held group, which the watch does not know."""
+    world = channel_amp_world
+    supervisor = Supervisor(world.world, say=lambda line: None)
+    stray: list[subprocess.Popen] = []
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        pgid = supervisor.held.pgid
+        os.kill(supervisor.held.children["amp-in1-amp"].proc.pid, signal.SIGKILL)
+        await settle_until(lambda: "in1-amp" in supervisor.dry_channels)
+        stray.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                      process_group=pgid))
+        assert os.getpgid(stray[0].pid) == pgid
+        stopped = await supervisor.down()
+        return pgid, stopped, supervisor.describe()
+
+    try:
+        pgid, stopped, after = run(go())
+    finally:
+        for proc in stray:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+    assert stopped.ok, stopped
+    assert not pgid_alive(pgid)
+    assert supervisor.held is None
+    assert after["amp_dry_channels"] == {}
+
+
 def test_a_channel_amp_gone_and_not_linked_dry_is_not_sounding(channel_amp_world):
     world = channel_amp_world
     world.world = dataclasses.replace(
