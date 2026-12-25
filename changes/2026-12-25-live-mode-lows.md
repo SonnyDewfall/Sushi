@@ -16,7 +16,10 @@
   is never refused.
 - **An off that cannot be written takes the file away instead,** since no
   file is off too, as a full disk still allows. Where the removal fails as
-  well, the agent says the next agent starts in live mode again. That next
+  well, as a read-only folder refuses it even with no file there, the agent
+  reads the file. None, or one that says off, and the off holds, with
+  nothing said. Only one that says on, or cannot be read, or says neither,
+  means the agent says the next agent starts in live mode again. That next
   agent, finding the file says on and its folder cannot be written, says
   so: in `problem`, and in the `409 live` refusals.
 - **Only `bad_request` is said to be the older recorder.** Any other refusal
@@ -25,11 +28,15 @@
   that times out on its status leaves live mode off (`502 take_running`).
   One that is down lets it go on.
 
-Nine mutants, one for each fix, are all caught.
+Nine mutants, one for each fix, are all caught, and so are six of the
+read that follows a failed removal. Taking `missing_ok` from the removal on
+its own is caught by nothing, since the read then finds no file and the off
+holds the same; taken with the read, it is caught.
 
 Lane 5 made the first commit of this (24 Dec): the panel refusal, the
 plainer off message, the `bad_request` check and the two tests. The file's
-removal and the next agent saying why came after.
+removal and the next agent saying why came after, and the read after a
+failed removal (#446's review) last.
 
 Tested against the stand-in recorder and Sushi only; not run on the rig.
 *(2026-12-25)*

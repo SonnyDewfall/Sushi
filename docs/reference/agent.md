@@ -1997,8 +1997,11 @@ curl localhost:8029/health | jq '.agent.live'                # true
   on or off is taken as on, and said (`problem`); one that cannot be written
   is said too (`kept: false`), and live mode holds in the agent either way.
   An off that cannot be written takes the file away instead, since no file
-  is off too. Where that fails as well, the agent says the next agent starts
-  in live mode again, since the file still says on; the next agent, finding
+  is off too. Where that fails as well (a read-only folder refuses even to
+  remove a file that is not there), the agent reads the file: none, or one
+  that says off, and the off holds, with nothing said. Only a file that says
+  on, or cannot be read, or says neither, means the agent says the next
+  agent starts in live mode again; the next agent, finding
   the file says on and its folder cannot be written, says so in `problem`
   and in the `409 live` refusals.
   Where live mode is on because its file could not be read or written, the

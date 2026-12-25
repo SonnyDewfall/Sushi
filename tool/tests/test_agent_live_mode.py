@@ -484,6 +484,72 @@ def test_an_off_that_could_not_be_written_takes_the_file_away_and_the_next_agent
     assert again.live_mode is False and again.live_mode_status()["problem"] is None
 
 
+def test_an_off_not_written_where_no_file_is_left_holds_and_says_nothing(root, monkeypatch):
+    """#446's review, L1: the write fails and there is no file to take away
+    (gone since live mode went on): no file is off, so the off holds."""
+    from sushi_rig import state as state_module
+
+    agent, _, _, path = kept_agent(root)
+    calls(agent, ON)
+    path.unlink()
+
+    def refusing(target, text):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(state_module, "write_atomically", refusing)
+    (status, off), = calls(agent, OFF)
+    assert status == 200 and off["live"] is False and off["kept"] is True and off["problem"] is None, off
+    monkeypatch.undo()
+    again, _, _, _ = kept_agent(root)
+    assert again.live_mode is False
+
+
+@pytest.mark.parametrize("held", ["absent", "off", "on", "unreadable", "other"])
+def test_on_a_read_only_mount_what_the_file_holds_decides_whether_the_off_holds(root, monkeypatch, held):
+    """#446's review, M and L2: a read-only mount refuses the write and the
+    removal both, the removal with EROFS even for a name that is not there.
+    No file, or one that says off, and the off holds: nothing said. One
+    that says on, or cannot be read, or says neither, and the next agent
+    starts in live mode: said."""
+    import errno
+    from pathlib import Path
+
+    from sushi_rig import state as state_module
+
+    agent, _, _, path = kept_agent(root)
+    calls(agent, ON)
+    if held == "absent":
+        path.unlink()
+    elif held == "off":
+        path.write_text('{"live": false}\n')
+    elif held == "unreadable":
+        path.write_text("{not json")
+    elif held == "other":
+        path.write_text('{"live": 0}\n')  # neither on nor off, so on, as `_live_mode_init` reads it
+
+    def read_only(*args, **kwargs):
+        raise OSError(errno.EROFS, "Read-only file system")
+
+    real_unlink = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self == path:
+            raise OSError(errno.EROFS, "Read-only file system")  # missing or not, as a real mount does
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(state_module, "write_atomically", read_only)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    (status, off), = calls(agent, OFF)
+    assert status == 200 and off["live"] is False
+    if held in ("absent", "off"):
+        assert off["kept"] is True and off["problem"] is None, off
+    else:
+        assert off["kept"] is False and off["problem"].endswith("so the next agent starts in live mode again"), off
+    monkeypatch.undo()
+    again, _, _, _ = kept_agent(root)
+    assert again.live_mode is (held in ("on", "unreadable", "other"))
+
+
 def test_an_off_that_could_neither_be_written_nor_removed_is_said_and_so_is_the_next_agents_on(root, monkeypatch):
     """A folder that cannot be written: the file still says on, so the next
     agent does start in live mode, and this one says so outright; the next

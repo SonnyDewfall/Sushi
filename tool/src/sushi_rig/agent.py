@@ -7092,15 +7092,27 @@ class Agent:
             if on is None:
                 # An off not written: the file is taken away instead, since
                 # no file is off too (`_live_mode_init`), as a full disk
-                # still allows. Where that fails as well the file still says
-                # on, or cannot be read, which is on too: said outright
-                # (#420's review), and by the next agent where it can see
-                # why (`_live_mode_unkeepable`).
+                # still allows. Where that fails as well (a read-only mount
+                # refuses even a name that is not there, EROFS, whatever
+                # `missing_ok` says), what the file holds decides: none, or
+                # an off, and the off holds (#446's review). Only a file
+                # that says on, or cannot be read, which is on too, means
+                # the next agent starts in live mode: said outright (#420's
+                # review), and by that agent where it can see why
+                # (`_live_mode_unkeepable`).
                 try:
                     path.unlink(missing_ok=True)
                 except OSError:
                     pass
                 else:
+                    return None
+                try:
+                    held = json.loads(path.read_text())
+                except FileNotFoundError:
+                    return None
+                except (OSError, ValueError):
+                    held = None
+                if isinstance(held, dict) and held.get("live") is False:
                     return None
                 return (f"live mode is off, but {path} could not be written ({type(exc).__name__}: {exc}), so "
                         "the next agent starts in live mode again")
