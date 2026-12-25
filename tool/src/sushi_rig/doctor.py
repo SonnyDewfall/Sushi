@@ -361,6 +361,16 @@ def check_one_clock(nodes: dict[int, dict]) -> Check:
         props = _named(nodes, name)
         if props is not None:
             groups[name] = _as_int(props.get("node.driver-id"))
+    # Each channel's own amp (#128): a Carla and a NAM named after the
+    # channel (`amp.engine_name`, `amp.client_name`), found by those names,
+    # since a pw-dump does not carry the config. That PipeWire names them so
+    # under pw-jack is not yet seen on the rig.
+    from .amp import CLIENT_PREFIX, ENGINE_PREFIX
+
+    for props in sorted(nodes.values(), key=lambda p: str(p.get("node.name"))):
+        name = props.get("node.name")
+        if isinstance(name, str) and name.startswith((ENGINE_PREFIX, CLIENT_PREFIX)) and name not in groups:
+            groups[name] = _as_int(props.get("node.driver-id"))
     if len(groups) == 1:
         return Check(
             "one-clock", OK,

@@ -214,7 +214,9 @@ a fault that says the right side will be quiet or silent, with the commands
 that fix it, to run with the rig down and in the guide's order, the rule
 first; doctor never changes them itself (`alsactl store` needs root).
 No iD14 in the machine file, or none attached, is unchecked. `/health`
-carries the fault as a warning (`agent.id14`). **Not yet run on the laptop**:
+carries the fault as a warning (`agent.id14`), looked at once a minute at most,
+on the `pw-dump` the agent's and the supervisor's looks share while a rig plays
+(`patchbay.SHARED`), and on one of its own when none does. **Not yet run on the laptop**:
 the `amixer` and `pw-dump` it reads are tested against output written to
 amixer's and pw-dump's shapes, not captured.
 
