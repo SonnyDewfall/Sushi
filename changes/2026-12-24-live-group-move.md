@@ -19,12 +19,13 @@ the change ran; before it points, the agent checks the destination is a
 return by its uid in Sushi's session, and fails the step (a restart) if not.
 A keep buffer armed with `keep: stems` is no take, so a move goes ahead
 with one, and the switch's answer says "the keep buffer's group stems have
-a cut at the move" (`notes`). A run started from the panel, which the agent
+a cut at the move" (`notes`), which the page adds to its switch notice. A run started from the panel, which the agent
 cannot ask about takes, is taken as recording nothing.
 
 On Sushi 1.3.0 on a dummy JACK, ten moves a run, a centred channel (one
 send) and a panned one (two, each side measured): the master exact to
 2.2e-8 throughout, the stems cut cleanly, no xruns. Untested: the rig
-itself, a real take's stems across a move, and the page showing `notes`
-(it does not show them yet).
+itself, a real take's stems across a move, and the notice's test in a
+browser (the text was checked with node; the container's Chromium is not
+the build the browser tests want).
 *(2026-12-24)*

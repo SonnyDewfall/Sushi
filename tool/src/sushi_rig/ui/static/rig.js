@@ -1928,8 +1928,12 @@ export function lifecycleOutcome(op, name, answer) {
   const tagged = (title, text) => (tag ? { title: `${title} · ${tag.text}`, text: `${text} Warnings: ${body.warnings.join("; ")}` } : { title, text });
   if (op === "switch") {
     if (answer.ok) {
+      // `notes`: what a live switch did that nothing else shows, a channel
+      // moved while the keep buffer holds every stem (#400's review, L2).
+      const notes = (body.notes || []).filter((n) => typeof n === "string");
       return body.how === "live"
-        ? { ok: true, title: `Switched to ${name}`, text: `Switched to ${name} live${secs}: Sushi was not restarted.` }
+        ? { ok: true, title: `Switched to ${name}`,
+          text: `Switched to ${name} live${secs}: Sushi was not restarted.${notes.length ? ` Note: ${notes.join("; ")}.` : ""}` }
         : { ok: true, ...tagged(`Switched to ${name}`, `Switched to ${name} by restart${secs}, because ${why || "the agent gave no reason"}.`) };
     }
     return { ok: false, title: `Not switched to ${name}${body.how === "restart" ? " (by restart)" : ""}`,
