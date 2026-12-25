@@ -502,6 +502,76 @@ def test_a_refused_add_says_the_take_it_finished_and_not_that_nothing_changed(ro
     assert "nothing was changed" not in body["reason"].lower()
 
 
+def finishing_a_take(agent, monkeypatch, remembered=None):
+    """A take running when the switch starts: `_finish_take` finishes it,
+    as before every switch; and, with `remembered`, each reason the agent
+    remembers for /health, by command."""
+    async def finish(origin, by):
+        return {"name": "riff-idea", "by": by, "problems": []}
+
+    monkeypatch.setattr(agent, "_finish_take", finish)
+    if remembered is not None:
+        original = agent._remember
+
+        def remember(command, reason, kind="request"):
+            remembered.append((tuple(command or ()), reason))
+            return original(command, reason, kind)
+
+        monkeypatch.setattr(agent, "_remember", remember)
+
+
+TAKE_SAID = "the take 'riff-idea' that was recording was finished first"
+
+
+def test_the_switchs_own_refusal_names_the_take_it_finished(root, monkeypatch):
+    """#428's re-review, Low A: the switch's not_wired reason (remembered for
+    /health under the switch) says the take was finished, as the add's does."""
+    agent, world, fake, runner = agent_with_links(root, problems=["not linked: a -> b: refused"])
+    remembered = []
+    finishing_a_take(agent, monkeypatch, remembered)
+    status, body = add(agent, VOX2)
+    assert status == 409 and body["code"] == "not_wired", body
+    (switch,) = [reason for command, reason in remembered if command[:1] == ("switch",)]
+    assert "not switched to guitar_vocal" in switch and TAKE_SAID in switch, switch
+    assert "The rig was not changed" in switch
+
+
+def test_an_undo_refused_for_its_link_names_the_take_it_finished_and_carries_it(root, monkeypatch):
+    """#428's re-review, Low A: the Undo's not_wired refusal says the take
+    was finished, and carries it (`take`), as the add's refusal does."""
+    agent, world, fake, runner = agent_with_links(root)
+    status, body = call(agent, "POST", "/rig/channels/vocal/remove", json={"restart": False})
+    assert status == 200 and body["how"] == "live", body
+    agent.channel_links = FakeLinks(fake, ["not linked: a -> b: refused"]).links()
+    finishing_a_take(agent, monkeypatch)
+    status, body = call(agent, "POST", "/undo", json={"restart": False})
+    assert status == 409 and body["code"] == "not_wired", body
+    assert TAKE_SAID in body["reason"], body["reason"]
+    assert body["take"] == {"name": "riff-idea", "by": "switch", "problems": []}, body
+
+
+def test_a_refused_add_puts_the_file_back_atomically(root, monkeypatch):
+    """Low 3: the file goes back by `saves.restore` (a scratch file, then a
+    rename), never written over in place, where a crash halfway would leave
+    half a rig file."""
+    from sushi_rig import saves
+
+    agent, world, fake, runner = agent_with_links(root, problems=["not linked: a -> b: refused"])
+    path = rig_file(root, "guitar_vocal")
+    before = path.read_bytes()
+    restored = []
+    original = saves.restore
+
+    def restore(where, data):
+        restored.append(Path(where))
+        return original(where, data)
+
+    monkeypatch.setattr(saves, "restore", restore)
+    status, body = add(agent, VOX2)
+    assert status == 409 and body["code"] == "not_wired", body
+    assert restored == [path] and path.read_bytes() == before
+
+
 def test_a_refused_add_keeps_no_revert_point_and_a_made_one_keeps_it(root):
     """Low 3: the file as it was is kept for Revert once the add stands; a
     refused add puts the file back (`saves.restore`) and keeps none."""
