@@ -3353,6 +3353,78 @@ def test_a_switch_the_live_operations_can_make_is_made_live_and_verified():
     assert fake.one_connection_per_request_all_closed() and len(fake.opened) == 1
 
 
+def _counting_clears(monkeypatch):
+    from sushi_rig import midi_listener
+
+    cleared = []
+    real = midi_listener.clear_by_hand
+    monkeypatch.setattr(midi_listener, "clear_by_hand", lambda: (cleared.append(True), real())[1])
+    return cleared
+
+
+def test_a_switch_lifts_every_hold_on_a_link_taken_down_by_hand(monkeypatch):
+    """#424's review (M1): the switched-to rig links its pedal again, as the
+    link's reason says, so a switch lifts the holds before its listeners
+    stop (`midi_listener.clear_by_hand`)."""
+    cleared = _counting_clears(monkeypatch)
+    agent, *_ = switch_agent("electric-delay")
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "electric-octave-up"})
+    assert status == 200 and body["how"] == "live", body
+    assert cleared == [True]
+
+
+@pytest.mark.parametrize("command", ["up", "restart", "down"])
+def test_up_a_restart_and_a_down_lift_every_hold_on_a_link_taken_down_by_hand(monkeypatch, command):
+    cleared = _counting_clears(monkeypatch)
+    agent = Agent(describe=lambda: dict(UP if command != "up" else DOWN), run=FakeRunner())
+    status, body = call(agent, "POST", f"/rig/{command}", json={"config_name": "guitar_vocal"} if command == "up" else {})
+    assert status == 200, body
+    assert cleared == [True]
+
+
+@pytest.mark.parametrize("command", ["up", "restart"])
+def test_a_lifecycle_command_that_changed_nothing_keeps_the_holds(monkeypatch, command):
+    """#424's re-review (N-L1): an `up` refused for a rig already running,
+    or a restart that failed before taking the rig down, leaves the run as
+    it was, and a link taken down by hand down with it."""
+    cleared = _counting_clears(monkeypatch)
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner(Outcome(False, 1, "", "already running\n")))
+    status, body = call(agent, "POST", f"/rig/{command}", json={"config_name": "guitar_vocal"} if command == "up" else {})
+    assert cleared == [], (status, body)
+
+
+def test_every_stop_of_the_listeners_retires_their_ports(monkeypatch):
+    """A listener's thread left reading past its stop must only read
+    (`midi_listener.retire_ports`): the agent retires them at each stop."""
+    from sushi_rig import midi_listener
+
+    retired = []
+    real = midi_listener.retire_ports
+    monkeypatch.setattr(midi_listener, "retire_ports", lambda: (retired.append(True), real())[1])
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner())
+
+    async def go():
+        await agent._midi_stop("one")
+        await agent._midi_stop("two")
+
+    asyncio.run(go())
+    assert retired == [True, True]
+
+
+def test_the_listener_following_the_rig_keeps_the_holds(monkeypatch):
+    """A refresh (`_midi_sync`: a re-plan, a listener restarted) keeps a
+    link taken down by hand down: it does not lift the holds."""
+    cleared = _counting_clears(monkeypatch)
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner())
+
+    async def go():
+        await agent._midi_sync()
+        await agent._midi_stop("the test is done")
+
+    asyncio.run(go())
+    assert cleared == []
+
+
 def test_a_switch_that_removes_adds_and_moves_reaches_the_next_rigs_chains():
     """electric-chorus to electric-delay: two removed, three added (the delay
     a different plugin under the same name), two moved."""
