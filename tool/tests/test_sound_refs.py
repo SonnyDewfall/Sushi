@@ -160,8 +160,10 @@ def _rendered_views(raw):
 
 
 NOT_RENDERED_CHANGES = {
-    "the amp's levels": lambda raw: raw.setdefault("amp", {}).setdefault("parameters", {}).update(
-        {"Output Lvl": 7.0, "Input Lvl": -3.0}),
+    # On a rig with a shared amp: one made here would have no model, which
+    # the compiler refuses as it refuses a channel amp with none (#445).
+    "the amp's levels": lambda raw: raw["amp"].setdefault("parameters", {}).update(
+        {"Output Lvl": 7.0, "Input Lvl": -3.0}) if raw.get("amp") else None,
     "no amp": lambda raw: raw.pop("amp", None),
     "the description": lambda raw: raw.update(description="something else"),
     "the meta": lambda raw: raw.update(meta={"version": "9.9", "status": "draft"}),
