@@ -188,10 +188,12 @@ today's rig-level one (`plugin`, `model`, `parameters`).
     A machine file that gives the guitar no port leaves the amp unwired,
     as another role does (part 4): Sushi's first input is then another
     role's, and NAM by position would amp it.
-  - The rig-level amp's plugin, keys and knobs are checked when the rig is
+  - The shared amp's plugin, model and knobs are checked when the rig is
     compiled, as a channel amp's are: a knob past its range, which was sent
-    clamped, or a name NAM does not have, is refused (part 4). A rig amp
-    naming no model still compiles and starts no amp, as before.
+    clamped, or a name NAM does not have, is refused (part 4, #445). So is
+    a shared amp naming no model, which used to compile and start no amp,
+    leaving the user's guitar dry with nothing said: a rig with no amp
+    leaves `amp:` out, or gives a channel `amp: none` (decided 25 Dec).
   - **Two inputs never share one amp** (decided by Sonny, 24 Dec). The
     shared amp sits on one role, and only channels on that role use it.
     Nothing mixes two inputs into one NAM. Converting amps on two inputs to

@@ -211,7 +211,7 @@ def shared_role(amp: Any) -> str:
     return role if isinstance(role, str) and role else GUITAR_ROLE
 
 
-def amp_problems(where: str, raw: Any, *, model_required: bool = True) -> list[str]:
+def amp_problems(where: str, raw: Any) -> list[str]:
     """What is wrong with a channel's `amp:` as written, each problem named.
 
     The same shape as a rig-level `amp:`, which `write_amp` writes: `plugin`
@@ -219,11 +219,7 @@ def amp_problems(where: str, raw: Any, *, model_required: bool = True) -> list[s
     `parameters` (any of `DEFAULTS`' names, each a number inside its range;
     the rest take their defaults). Whether the model is there is the run's
     to say (`resolve_model`), as it is for a rig-level amp: a file naming a
-    model this machine lacks still compiles.
-
-    `model_required` False is the rig-level amp's check (#417's review,
-    M4): its plugin, keys and knobs, as a channel's; a rig amp naming no
-    model starts none (`prepare` returns `{}`), as it always has."""
+    model this machine lacks still compiles."""
     if raw == NO_AMP:
         return []
     if not isinstance(raw, dict):
@@ -235,7 +231,7 @@ def amp_problems(where: str, raw: Any, *, model_required: bool = True) -> list[s
     if plugin not in PLUGIN_URIS:
         problems.append(f"{where}: amp: plugin must be one of {', '.join(PLUGIN_URIS)} (got {plugin!r})")
     model = raw.get("model")
-    if (model_required or model is not None) and (not isinstance(model, str) or not model.strip()):
+    if not isinstance(model, str) or not model.strip():
         problems.append(f"{where}: amp: model must name a .nam file (got {model!r})")
     parameters = raw.get("parameters", {})
     if not isinstance(parameters, dict):

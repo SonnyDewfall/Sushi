@@ -22,12 +22,20 @@
 #              tests/test_amp_e2e.py uses them: it plays a sine through Carla
 #              hosting NAM on a dummy JACK server and measures that what comes
 #              out is amped. NAM is deliberately not in plugins/ (see there).
+#   Sushi on JACK  the same jackd, and a stand-in for ALSA's sequencer built
+#              into /opt/alsa-seq-standin (#400): Sushi's JACK frontend will
+#              not start without /dev/snd/seq, which a container has not.
+#              Only tests/test_live_add_sushi.py uses it, preloaded into
+#              Sushi alone, to add channels to a running Sushi on JACK.
 #
 # What it deliberately does NOT contain, and what that costs:
 #   - PipeWire, `pw-jack` and qpwgraph. The rig runs Carla and Sushi under
-#     PipeWire; here the amp's test runs them under a jackd and makes the
-#     amp patchbay's links itself. Sushi and the amp are never run together
-#     here: the amp's output in that test goes to a stand-in, not to Sushi.
+#     PipeWire; here the amp's test and the live-add test run them under a
+#     jackd and make the links themselves. Sushi and the amp are never run
+#     together here: the amp's output in that test goes to a stand-in, not to
+#     Sushi.
+#   - ALSA's sequencer. Sushi on JACK gets the stand-in, which never delivers
+#     a MIDI event, so nothing here plays MIDI into Sushi.
 #
 # VERIFIED: CI (.github/workflows/rig-container.yml) builds this image with the
 # real Sushi 1.3.0, then runs the full suite and `sushi-rig verify --all` in
@@ -109,6 +117,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY scripts/build-nam.sh /build/build-nam.sh
 RUN /build/build-nam.sh /opt/nam
+
+# --- a stand-in for ALSA's sequencer, built (#400) ---------------------------
+#
+# Sushi's JACK frontend opens ALSA's sequencer for MIDI and fails to start
+# without /dev/snd/seq. tool/spikes/tuner/alsa_seq_standin.c answers those
+# calls with a sequencer that never has an event; it is preloaded into Sushi
+# alone by tests/test_live_add_sushi.py and tests/test_live_group_move_sushi.py,
+# which look for it here by default. Built in a stage of its own so the
+# compiler stays out of the image. A second or so.
+FROM ubuntu:24.04 AS seq-standin
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY tool/spikes/tuner/alsa_seq_standin.c /build/alsa_seq_standin.c
+RUN mkdir -p /opt/alsa-seq-standin \
+    && gcc -shared -fPIC -O2 -Wall -Werror -o /opt/alsa-seq-standin/alsa_seq_standin.so \
+        /build/alsa_seq_standin.c
 
 FROM ubuntu:24.04
 
@@ -273,6 +298,7 @@ COPY --from=string-machine-chorus /opt/string-machine-chorus/lv2 /opt/string-mac
 COPY --from=bluesbreaker /opt/bluesbreaker/lv2 /opt/bluesbreaker/lv2
 COPY --from=glitchshifter /opt/glitchshifter/lv2 /opt/glitchshifter/lv2
 COPY --from=nam /opt/nam /opt/nam
+COPY --from=seq-standin /opt/alsa-seq-standin /opt/alsa-seq-standin
 RUN sushi-rig plugins assemble --from /opt/rubberband-4.0.0/lv2 \
         --from /opt/string-machine-chorus/lv2 --from /opt/bluesbreaker/lv2 \
         --from /opt/glitchshifter/lv2 --from /usr/lib/lv2 \
@@ -319,6 +345,11 @@ RUN grep -q 'neural-amp-modeler-lv2 v0.2.5, commit e9a4e4ad12f3464fe6f3bf8583ea2
     && LV2_PATH=/opt/nam/lv2 lv2ls | grep -qx "$NAM_URI" \
     && test -f /opt/nam/model/test.nam \
     && command -v carla && command -v jackd
+
+# The live-add and group-move tests' (#400): the sequencer stand-in, with the
+# calls Sushi makes. Without it tests/test_live_add_sushi.py and
+# tests/test_live_group_move_sushi.py skip, which fails the job.
+RUN python3 -c "import ctypes; ctypes.CDLL('/opt/alsa-seq-standin/alsa_seq_standin.so').snd_seq_open"
 
 WORKDIR /rig/tool
 CMD ["python", "-m", "pytest", "-rs"]

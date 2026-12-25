@@ -40,7 +40,7 @@ from typing import Any
 
 from .dump import collect_parameter_names, dump_plugins
 from .paths import checkout_root
-from .procs import port_is_open, stop_group, stop_signals_preexec
+from .procs import is_reaper, port_is_open, reap_group, stop_group, stop_signals_preexec
 
 def sushi_env(root: Path, base: dict[str, str] | None = None) -> dict[str, str]:
     """The environment every Sushi this module starts runs in.
@@ -437,11 +437,14 @@ def _stop(process: subprocess.Popen) -> None:
         return
     try:
         # `process.poll` reaps it: it is our own child, and a zombie would
-        # otherwise count as a live member of its group.
+        # otherwise count as a live member of its group. Under pid 1 or a
+        # subreaper, Sushi's own orphans in the group are ours too, and are
+        # reaped with it, its status kept by its Popen (L2).
+        poll = (lambda: reap_group(pgid, (process,))) if is_reaper() else process.poll
         stop_group(
             pgid,
             ((signal.SIGINT, STOP_TIMEOUT / 2), (signal.SIGKILL, STOP_TIMEOUT / 2)),
-            poll=process.poll, interval=0.05,
+            poll=poll, interval=0.05,
         )
     except PermissionError:
         pass

@@ -592,23 +592,15 @@ def test_a_channel_amp_on_a_stereo_channel_is_refused():
     (lambda a: a.pop("model"), "model must name a .nam file"),
 ])
 def test_the_rig_amps_knobs_are_refused_at_compile_as_a_channel_amps_are(change, said):
-    """#417's review, M4, as a follow-up (#128 part 4): a rig amp whose knobs
-    a channel's amp may not have is refused when the rig is compiled. A rig
-    amp with no model is the run's to say, as before: it starts none."""
+    """#417's review, M4, as a follow-up (#128 part 4): a shared amp whose
+    knobs a channel's amp may not have is refused when the rig is compiled,
+    in the words a channel's is (#445). So is one naming no model: it would
+    have started no amp and played the guitar dry, and `amp: none` is how a
+    rig says it has none (decided 25 Dec)."""
     document = _two_on_guitar()
     change(document["amp"])
-    if said.startswith("model"):
-        assert not [p for p in problems_of_or_none(document) if p.startswith("rig: amp:")]
-        return
-    assert any(p.startswith("rig: amp: ") and said in p for p in problems_of(document)), problems_of(document)
-
-
-def problems_of_or_none(document) -> list[str]:
-    try:
-        parse_rig(document)
-    except RigFileError as exc:
-        return exc.problems
-    return []
+    said_now = problems_of(document)
+    assert any(p.startswith("the shared amp: amp: ") and said in p for p in said_now), said_now
 
 
 @pytest.mark.parametrize("change, said", [
@@ -618,8 +610,7 @@ def problems_of_or_none(document) -> list[str]:
 ])
 def test_amp_per_channel_refuses_a_shared_amp_the_compiler_would_refuse_in_a_channel(change, said):
     """M4: it copied them into channel amps the compiler then refused. The
-    rig-level amp itself is still checked where it was, by the fixtures'
-    `valid` (test_rig_fixtures.py pins those messages), not at compile."""
+    shared amp itself is refused at compile too now (the test above)."""
     document = _two_on_guitar()
     change(document["amp"])
     with pytest.raises(RigFileError) as caught:
