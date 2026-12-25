@@ -94,6 +94,9 @@ its listener are retired (#139, #218); the page is the control surface.
     POST /rigs/{name}/channels/add              {"name", "input", "width", "from"?}
     POST /rigs/{name}/channels/{channel}/input  {"input"?, "width"?} -- each written, never committed
     POST /rigs/{name}/channels/{channel}/move   {"direction": "up"|"down"} -- the channel one place up or down
+    POST /rigs/{name}/amps  {"form": "none"|"shared"|"per_channel", "rig"?, "model"?, "keep"?} -- the rig file, or
+                        the draft `rig`, in that amp form, as `rigfile.with_amp_form` converts it, or why not;
+                        writes nothing
     GET  /rig/reload    whether the running rig's file differs from what plays, and what a reload would do (#142)
     POST /rig/reload    {"rig"?, "discard"?, "restart"?} -- play the running rig's file as it is now: live where
                         the switch can, by restart (asked first with `"restart": false`) where it cannot
@@ -2314,6 +2317,11 @@ class Live:
     # the left (`live.add_live_right_send`). None (or a stand-in without
     # it) is "only by the rig file and a restart".
     add_send: Callable[[Any, str, float, float, bool], None] | None = None
+    # -- a channel moved to another recording group by a live switch (#400):
+    # (c, its sends, the return they go to) -> None, each send pointed as
+    # it plays (`live.move_live_sends`). None (or a stand-in without it) is
+    # a switch step that fails, and so a restart.
+    move_group: Callable[[Any, list[str], str], None] | None = None
 
     @classmethod
     def at(cls, address: str = DEFAULT_GRPC_ADDRESS) -> "Live":
@@ -2358,6 +2366,7 @@ class Live:
             answers=functools.partial(m.answers, address),  # B2c
             add_send=lambda c, track, left, right, bypassed: m.add_live_right_send(  # #141
                 track, left, right, bypassed, address, c),
+            move_group=lambda c, sends, destination: m.move_live_sends(sends, destination, address, c),  # #400
         )
 
 
@@ -8020,9 +8029,12 @@ class Agent:
         """`POST /rig/switch {"config_name"}`: switch the running rig to rig
         `config_name` of config/rigs, live where `rigfile.diff` says it can
         be and by restart where not (`_switch`). 200 with `how` ("live" or
-        "restart") and, for a restart, `why`; 409 for a refusal that left the
+        "restart") and, for a restart, `why`; `notes` for a live one that
+        moved a channel between recording groups while the keep buffer holds
+        every stem (`KEEP_CUT_NOTE`); 409 for a refusal that left the
         running rig as it was (`code`: `busy`, `no_rig`, `rig_problem`,
-        `plugins_missing`), or a
+        `plugins_missing`, `take_running`: a channel would move between
+        recording groups while a take records, #400), or a
         restart that failed (with `reason`, and the previous rig brought back
         if it could be); 504 if the agent gave up waiting on a command."""
         try:
@@ -8209,6 +8221,18 @@ class Agent:
                 self._remember(["switch", name], reason, kind="lifecycle")
                 raise SwitchRefused(reason, "rig_problem")
 
+        # A channel moved between recording groups live cuts both groups'
+        # stems (`live.move_live_sends`), and finishing the take for it, or
+        # restarting, would end the take: refused while one records (#400),
+        # with nothing changed. Asked here, before the take is touched.
+        keep_cut = False
+        if isinstance(decided, rigfile.SwitchPlan) and any(s.op == "move_group" for s in decided.steps):
+            recording, keep_cut = await self._take_now()
+            if recording is not None:
+                reason = ("a take is recording; move the channel after it stops, or stop the take "
+                          f"({recording})")
+                self._remember(["switch", name], reason, kind="lifecycle")
+                raise SwitchRefused(reason, "take_running")
         # Decided on, so a take recording from the web UI is finished before
         # the rig under it changes, live or by restart (`_finish_take`).
         take = await self._finish_take(origin, "switch")
@@ -8234,6 +8258,11 @@ class Agent:
                 refused.take, refused.detail = take, failure.detail
                 raise refused
             answer.update(tried)
+            if tried["ok"] and keep_cut:
+                # A keep buffer of every stem goes on through a live move
+                # (#400's review, L2): said, since nothing else shows the
+                # cut. Only of a move made live: a restart is no cut.
+                answer["notes"] = [KEEP_CUT_NOTE]
             if tried["ok"]:
                 entry = self._record("rig", {
                     "rig": name, "how": "live", **({"program": program} if program is not None else {}),
@@ -8648,6 +8677,36 @@ class Agent:
             after = await self._sushi(origin, self.live.walk, controller, reading=False)
             confirm_chain((after or {}).get("chains") or {}, track, [p["name"] for p in step.args["plugins"]],
                           f"added track {track!r}")
+        elif step.op == "move_group":
+            # A channel moved to another recording group (#400): its sends,
+            # each on the channel's own track as the plan says, pointed at
+            # the next rig's return. Where each points is checked after the
+            # switch with everything else (`diff_state`, `unapplied`).
+            move = getattr(self.live, "move_group", None)
+            if move is None:
+                raise AgentError("this agent's Sushi link cannot point a send at another return, so a channel "
+                                 "moved between recording groups needs a restart")
+            track, sends, destination = args["track"], list(args["sends"]), args["destination"]
+            reading = await self._sushi(origin, self.live.walk, controller, True, reading=True)
+            chain = ((reading or {}).get("chains") or {}).get(track) or []
+            missing = [send for send in sends if send not in chain]
+            if missing:
+                raise Unconfirmed(f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} not on {track!r}, "
+                                  "so the rig is not the one the plan was made from")
+            # The return must be Sushi's, by uid in its session, before the
+            # sends are pointed: Sushi stores a destination's name whether
+            # or not it finds a return of that name (`SendPlugin::
+            # _change_return_destination` only warns), so the property read
+            # back after shows the change ran, not that the send moved
+            # (#400's review, L1). A return the session holds by that name
+            # is one Sushi's lookup (`SendReturnFactory::lookup_return_plugin`,
+            # by name over every return made) finds.
+            uid = ((reading or {}).get("uids") or {}).get(destination)
+            if uid != rigfile.RETURN_UID:
+                raise Unconfirmed(f"{destination!r} is not a return on the rig (Sushi's session gives it "
+                                  f"{'no processor' if uid is None else 'uid ' + repr(uid)}), so the sends are "
+                                  "not pointed at it")
+            await self._sushi(origin, move, controller, sends, destination, reading=False)
         elif step.op == "amp":
             # The call POST /amp/parameter makes, with its checks: Carla must
             # answer, or the step fails and the switch restarts.
@@ -9891,6 +9950,7 @@ class Agent:
         app.router.add_post("/rigs/{name}/channels/add", self.add_channel_route)
         app.router.add_post("/rigs/{name}/channels/{channel}/input", self.channel_input_route)
         app.router.add_post("/rigs/{name}/channels/{channel}/move", self.channel_move_route)
+        app.router.add_post("/rigs/{name}/amps", self.amp_form_route)
 
     async def _rigfile_run(self, *, look: bool = True) -> dict[str, Any]:
         """What the rig files routes need of the run, read now: `described`,
@@ -9973,6 +10033,55 @@ class Agent:
                      "machine file does not say. Whether a channel can use a role is the compiler's answer, "
                      "given when the rig is written"),
         })
+
+    async def amp_form_route(self, request):
+        """`POST /rigs/{name}/amps {"form": "none" | "shared" | "per_channel",
+        "rig"?, "model"?, "keep"?}`: the rig in that amp form, converted by
+        `rigfile.with_amp_form`, so the set-up screen converts as the rig
+        file's own code does and is refused where it refuses: `rig`, the
+        screen's draft, or else the rig file as it is. `model` is the shared
+        amp's for a rig with no amp; `keep`, the channel whose amp a shared
+        amp keeps. Writes nothing: the screen saves the draft it shows.
+
+        200 with `rig` (the converted data), `form`, `was` (the form it had)
+        and `notes`, what to tell the user. 409 `amp_form`, with `problems`,
+        when the conversion is refused (amps on two inputs to share, two
+        models and no `keep`, nothing to convert). 404 for a rig not in
+        config/rigs/; 400 for a body of the wrong shape."""
+        body = await self._json_body(request)
+        keys = ("form", "rig", "model", "keep")
+        if not isinstance(body, dict) or any(k not in keys for k in body):
+            raise web.HTTPBadRequest(reason='give {"form": "none"|"shared"|"per_channel", "rig"?, "model"?, "keep"?}')
+        form = body.get("form")
+        if form not in rigfile.AMP_FORMS:
+            raise web.HTTPBadRequest(reason=f"form must be one of {', '.join(rigfile.AMP_FORMS)} (got {form!r})")
+        for key in ("model", "keep"):
+            if body.get(key) is not None and not isinstance(body[key], str):
+                raise web.HTTPBadRequest(reason=f"{key} must be a string")
+        path = self._rigfile_path(request.match_info["name"])
+        raw = body.get("rig")
+        if raw is None:
+            def read() -> Any:
+                import yaml
+
+                return yaml.safe_load(path.read_text())
+
+            try:
+                raw = await asyncio.to_thread(read)
+            except Exception as exc:  # noqa: BLE001 -- a file that will not read is said, as GET channels says it
+                raise _conflict(" ".join(f"{path.name} could not be read: {type(exc).__name__}: {exc}".split()),
+                                "rig_problem")
+        if not isinstance(raw, dict):
+            raise web.HTTPBadRequest(reason="rig must be a rig file's data, as an object")
+        try:
+            converted, notes = rigfile.with_amp_form(raw, form, model=body.get("model"), keep=body.get("keep"))
+        except rigfile.RigFileError as exc:
+            problems = list(exc.problems)
+            refused = _conflict("; ".join(problems), "amp_form")
+            refused.agent_extra = {"problems": problems}
+            raise refused
+        return web.json_response({"ok": True, "rig": converted, "form": form,
+                                  "was": rigfile.amp_form_of(raw), "notes": notes})
 
     async def rig_channels_route(self, request):
         """`GET /rigs/{name}/channels`: a rig file's channels as the file has
@@ -12323,9 +12432,15 @@ class Agent:
                 if exc.take is not None:
                     out["take"] = exc.take
                 return out
+            # A `SwitchRefused` is refused before the switch touches the rig
+            # (#442's no-plan refusal: nothing was sent), and says what
+            # plays itself ("Nothing was stopped: ..."): no part-way, which
+            # only another failure can be (#428's review of #442's merge).
+            playing = ("Restart the rig to play the file as it is now." if isinstance(exc, SwitchRefused) else
+                       "It keeps playing as it was, unless the switch got part-way; restart it to play the file "
+                       "as it is now.")
             reason = " ".join((f"{name}'s file was {done} ({said['what']}), but the rig was not switched to it: "
-                               f"{why}. It keeps playing as it was, unless the switch got part-way; restart it to play "
-                               "the file as it is now").split())
+                               f"{_sentence(why)} {playing}").split())
             self._remember(command or ["revert", name], reason, kind="lifecycle")
             return {"ok": False, "code": "not_switched", "reason": reason, "written": True,
                     **({"take": exc.take} if getattr(exc, "take", None) else {})}
@@ -14506,6 +14621,46 @@ class Agent:
             self._remember([origin.method, origin.path], " ".join(str(answer.get("reason")).split()), kind="live")
         return {**answer, "entry": entry}
 
+    async def _take_now(self) -> tuple[str | None, bool]:
+        """`(recording, keep_stems)` for a live move between recording groups
+        (#400), from one status of the recorder's.
+
+        `recording`: whether a take of the agent's may be recording, said for
+        a refusal (`take_running`), or None when none is: no take can be made
+        from here, no recorder answers, or the recorder says it is idle. A
+        recorder that does not answer in time, or refuses the question, may
+        be recording, and is said so: what is refused for a take is then
+        refused, rather than risked.
+
+        A run no take can be made from (`record_refusal`: one started with
+        the panel or `up --direct`, or before the recorder existed) is taken
+        as recording nothing, though a take may be running in a recorder
+        the agent did not start: this agent cannot ask it, and refusing every
+        move on such a run would refuse them for good (#400's review, L3).
+
+        `keep_stems`: the keep buffer (#225) is armed for every stem
+        (`recorder: keep: stems`), so a "keep that" after the move holds the
+        cut in each group's stem; it is no take, so the move goes ahead, and
+        the switch's answer says so."""
+        async with self._record_lock:
+            state, _, refused = await self._record_state()
+            if refused is not None:
+                return None, False
+            run = recorder_run(state, self._midi_root(), self.takes_dir)
+            try:
+                answer = await self._ask_recorder({"op": "status", "run": run}, STATUS_TIMEOUT)
+            except RecorderDown:
+                return None, False
+            except RecorderTimeout as exc:
+                return f"the recorder did not say whether one is: {exc}", False
+        if not answer.get("ok"):
+            return f"the recorder would not say whether one is: {answer.get('reason') or answer.get('code')}", False
+        keep = answer.get("keep") if isinstance(answer.get("keep"), dict) else {}
+        keep_stems = keep.get("mode") == "stems" and keep.get("state") in ("filling", "ready")
+        if answer.get("state") == "recording":
+            return f"take {answer.get('name')!r} is recording", keep_stems
+        return None, keep_stems
+
     async def _finish_take(self, origin, why: str) -> dict[str, Any] | None:
         """Before `why` (a stop, restart, switch or model change) changes the
         rig under a take: finish the take cleanly, log it (`by: why`), and
@@ -14863,10 +15018,15 @@ def _absolute_machine(machine: Any) -> str | None:
 # Switching rigs live (#93): the decisions, pure, and the world they reach
 # =========================================================================== #
 
+# What a live switch that moved a channel between recording groups says
+# while the keep buffer holds every stem (#400's review, L2).
+KEEP_CUT_NOTE = "the keep buffer's group stems have a cut at the move"
+
+
 class SwitchRefused(AgentError):
     """A switch not made, with the running rig left as it was: answered 409
-    with `code` (`no_rig`, `rig_problem`, `plugins_missing`) by the route,
-    and said in /health by the Program Change path."""
+    with `code` (`no_rig`, `rig_problem`, `plugins_missing`, `take_running`) by
+    the route, and said in /health by the Program Change path."""
 
     def __init__(self, reason: str, code: str):
         super().__init__(reason)

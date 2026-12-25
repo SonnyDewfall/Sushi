@@ -50,4 +50,8 @@ than the guitar's alone, so one added on vocal-in behind a shared amp there
 is a restart; a load's amp note already followed it. With #442 in, the note on a take a refused switch finished
 is worded in one place for both forms, and a switch refused after a live
 attempt that sent nothing (its restart check refusing) carries the take in
-the switch's, the add's and the undo's answers, as `not_wired` does. *(2026-12-24)*
+the switch's, the add's and the undo's answers, as `not_wired` does. A refused switch behind a file written (an add's, a revert's)
+now reads as one sentence after another, with no "unless the switch got
+part-way" after a refusal that touched nothing. With master's group moves
+in, a channel added in the same switch as another's group move is planned
+live, the move first; the moves look only at the tracks that stay. *(2026-12-24)*

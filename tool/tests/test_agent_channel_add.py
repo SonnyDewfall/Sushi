@@ -654,18 +654,45 @@ def refusing_restart(monkeypatch):
     monkeypatch.setattr(agent_module, "_restart_switch_check", check)
 
 
-def test_an_add_whose_live_switch_sent_nothing_and_would_not_come_up_carries_the_take(root, monkeypatch):
+NOTHING_SENT = (
+    "guitar_vocal's file was written (with vox2), but the rig was not switched to it: not switched to "
+    "guitar_vocal: its live switch failed (failed: Sushi: RuntimeError: Sushi would not answer (test)), and it "
+    "would not come up by restart: guitar_vocal.yaml cannot be wired on this machine: a port went (test). "
+    "Nothing was stopped: guitar_vocal plays on.{take} Restart the rig to play the file as it is now.")
+
+
+@pytest.mark.parametrize("take", [False, True], ids=["no take", "a take"])
+def test_an_add_whose_live_switch_sent_nothing_and_would_not_come_up_says_so_whole(root, monkeypatch, take):
     """The live add fails before a step is planned (Sushi cannot be read),
-    and the restart's check refuses the rig: nothing is stopped, and the
-    add's answer carries the take the switch finished, as not_wired's does."""
+    and the restart's check refuses the rig: nothing is stopped. The 409's
+    whole text: one full stop between sentences, no "unless the switch got
+    part-way" after "Nothing was stopped", and the take the switch finished
+    named, and carried, as not_wired's is."""
     agent, world, fake, runner = agent_with_links(root)
-    finishing_a_take(agent, monkeypatch)
+    if take:
+        finishing_a_take(agent, monkeypatch)
     refusing_restart(monkeypatch)
     fake.fail = RuntimeError("Sushi would not answer (test)")
     status, body = add(agent, VOX2)
     assert status == 409 and body["code"] == "not_switched" and runner.calls == [], body
-    assert "Nothing was stopped" in body["reason"] and TAKE_SAID.capitalize() in body["reason"], body["reason"]
-    assert body["take"]["name"] == "riff-idea", body
+    said = (" The take 'riff-idea' that was recording was finished first, as before any switch: start another "
+            "to go on recording.") if take else ""
+    assert body["reason"] == NOTHING_SENT.format(take=said), body["reason"]
+    assert (body.get("take") or {}).get("name") == ("riff-idea" if take else None), body
+
+
+def test_a_not_wired_refusal_names_the_take_as_a_clause(root, monkeypatch):
+    """The other form of the one wording (`_take_note`): after a reason that
+    does not end a sentence, "; but the take ...", the whole 409 text."""
+    agent, world, fake, runner = agent_with_links(root, problems=["not linked: a -> b: refused"])
+    finishing_a_take(agent, monkeypatch)
+    status, body = add(agent, VOX2)
+    assert status == 409 and body["code"] == "not_wired", body
+    assert body["reason"] == (
+        "vox2 was not added: its input could not be linked (not linked: a -> b: refused after 0 of 1 steps had "
+        "been applied), so guitar_vocal.yaml is as it was and the rig plays on untouched; but the take "
+        "'riff-idea' that was recording was finished first, as before any switch: start another to go on "
+        "recording"), body["reason"]
 
 
 def test_an_undo_whose_live_switch_sent_nothing_and_would_not_come_up_carries_the_take(root, monkeypatch):

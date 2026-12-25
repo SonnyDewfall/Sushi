@@ -2203,6 +2203,93 @@ def add_live_right_send(
             raise
 
 
+def _destination_of(c, processor_id: int) -> tuple[int, Any]:
+    """A send's `destination_name` property: its id, and what Sushi holds."""
+    prop = next((p.id for p in c.parameters.get_processor_properties(processor_id)
+                 if p.name == "destination_name"), None)
+    if prop is None:
+        raise LiveError(f"processor {processor_id} has no destination_name: it is not a send")
+    return prop, c.parameters.get_property_value(processor_id, prop)
+
+
+def move_live_sends(
+    sends: list[str], destination: str, address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+) -> None:
+    """A channel moved to another recording group live (#400): its sends,
+    `sends` (one, or a panned channel's two), pointed at `destination`, a
+    group's return or the master's, each read back as the property, on one
+    connection, as they play. A send already there is left; a muted one is
+    pointed and stays muted.
+
+    The read-back shows that Sushi ran the change, not that the send moved:
+    `SendPlugin::set_property_value` stores the name whatever
+    `_change_return_destination` found, and a name no return has leaves the
+    send where it was with only a warning in Sushi's log (#400's review).
+    Nothing over gRPC says which return a send writes into. So the caller
+    makes sure `destination` is a return first (the agent's `move_group`
+    step reads Sushi's session for its uid).
+
+    What Sushi 1.3.0 does with it, from its source (elk-audio/sushi at the
+    1.3.0 tag): gRPC's `ParameterControlService::SetPropertyValue` calls
+    `ParameterController::set_property_value`, which posts a
+    `PropertyChangeEvent`, an `EngineEvent` run on the event dispatcher's
+    worker thread (`Worker::_worker`), not the audio thread. Its `execute`
+    calls `SendPlugin::set_property_value`, then `_change_return_destination`:
+    the return is looked up by name under `SendReturnFactory`'s mutex, and
+    `_set_destination` takes the send off the old return's `_senders` and
+    onto the new one's (a vector neither the audio thread nor anything but
+    a return's destructor reads) and sets `_destination`, a plain pointer,
+    not atomic and not behind a lock or an RT event. The audio thread reads
+    `_destination` in `SendPlugin::process_audio` and writes into that
+    return with `send_audio` under the return's own `SpinLock`. So the
+    change is a one-block hard switch: a block goes wholly to one return or
+    the other (both stay alive, and a pointer store is one write on x86-64
+    and AArch64), formally a data race in C++ but nothing the audio thread
+    can trip on. Both returns are on tracks after every channel's, so either
+    takes the block in the same chunk: the master, which hears every group,
+    does not change at all, and each group's stem is cut (measured in
+    test_live_group_move_sushi.py). So the agent makes no move while a take
+    records (`take_running`), and this is the whole move.
+
+    A panned channel's sides are pointed a call apart (a few ms), so for a
+    block or two one side is in each group: the master hears no difference.
+
+    On a failure after a send was pointed, the sends pointed are put back,
+    so the channel is in its group as before, and the failure is raised. If
+    that fails too, `LiveError` says both, and that the channel's sides may
+    be in either group until the rig is restarted."""
+    if isinstance(sends, (str, bytes)) or not sends:
+        raise TypeError(f"sends is a list of a channel's sends, not {sends!r}")
+    with _connection(address, controller) as c:
+        ids = {send: c.audio_graph.get_processor_id(send) for send in sends}
+        props: dict[str, int] = {}
+        before: dict[str, Any] = {}
+        for send, proc_id in ids.items():
+            props[send], before[send] = _destination_of(c, proc_id)
+
+        def point(send: str, where: Any) -> None:
+            proc_id, prop = ids[send], props[send]
+            _wait(c.parameters.set_property_value(proc_id, prop, where), strict=True,
+                  applied=lambda: c.parameters.get_property_value(proc_id, prop) == where)
+
+        pointed: list[str] = []
+        try:
+            for send in sends:
+                if before[send] != destination:
+                    pointed.append(send)
+                    point(send, destination)
+        except Exception as exc:
+            try:
+                for send in pointed:
+                    point(send, before[send])
+            except Exception as again:  # noqa: BLE001 -- both said
+                raise LiveError(
+                    f"moving {', '.join(sends)} to {destination}: {type(exc).__name__}: {exc}; and putting "
+                    f"them back failed too ({type(again).__name__}: {again}): the channel's sides may be in "
+                    "either group until the rig is restarted") from exc
+            raise
+
+
 def remove_live_processor(
     processor_id: int, track_id: int,
     address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,

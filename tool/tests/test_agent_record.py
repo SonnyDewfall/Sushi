@@ -35,7 +35,7 @@ from sushi_rig import midi_listener  # noqa: E402
 from sushi_rig.agent import (  # noqa: E402
     Agent, AgentError, Switching, pick_undo, record_refusal, record_request, recorder_run, take_rig_name,
 )
-from sushi_rig.recorder_process import RecorderCore, RecorderLink  # noqa: E402
+from sushi_rig.recorder_process import RecorderCore, RecorderDown, RecorderLink, RecorderTimeout  # noqa: E402
 from sushi_rig.rig import QUANTUM  # noqa: E402
 from sushi_rig.rigfile import load_rig  # noqa: E402
 from sushi_rig.supervisor import AmpRestart, Outcome  # noqa: E402
@@ -666,6 +666,51 @@ def test_a_restart_switch_the_wiring_check_refuses_leaves_the_take_recording(roo
     assert "a port went (test)" in refused["reason"] and "take" not in refused, refused
     assert now["state"] == "recording", "a switch the check refuses leaves the take alone"
     assert world.ran == []
+
+
+def test_the_agent_tells_a_take_recording_from_none(root):
+    """What a live move between recording groups is refused for (#400,
+    `take_running`): asked of the recorder, idle and then recording."""
+    agent, _, _, _ = record_agent(root)
+    assert asyncio.run(agent._take_now()) == (None, False)
+    assert call(agent, *START[:2], **START[2])[0] == 200
+    assert asyncio.run(agent._take_now()) == ("take 'riff-idea' is recording", False)
+
+
+class _Asked:
+    """A recorder link whose status times out, or is refused."""
+
+    def __init__(self, answer):
+        self.answer = answer
+
+    def ask(self, request, timeout):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.mark.parametrize("answer, said", [
+    (RecorderTimeout("no answer in 2 s (test)"), "the recorder did not say whether one is: no answer in 2 s (test)"),
+    ({"ok": False, "code": "refused", "reason": "busy (test)"}, "the recorder would not say whether one is: busy (test)"),
+])
+def test_a_recorder_that_times_out_or_refuses_may_be_recording(root, answer, said):
+    agent, _, _, _ = record_agent(root, link=_Asked(answer))
+    assert asyncio.run(agent._take_now()) == (said, False)
+
+
+def test_a_recorder_that_is_down_records_nothing(root):
+    agent, _, _, _ = record_agent(root, link=_Asked(RecorderDown("no socket (test)")))
+    assert asyncio.run(agent._take_now()) == (None, False)
+
+
+@pytest.mark.parametrize("keep, held", [
+    ({"state": "ready", "mode": "stems"}, True), ({"state": "filling", "mode": "stems"}, True),
+    ({"state": "ready", "mode": "mix"}, False), ({"state": "off", "mode": "off"}, False),
+    ({"state": "error", "mode": "stems"}, False), (None, False),
+])
+def test_a_keep_buffer_of_every_stem_is_told_from_any_other(root, keep, held):
+    agent, _, _, _ = record_agent(root, link=_Asked({"ok": True, "state": "idle", "keep": keep}))
+    assert asyncio.run(agent._take_now()) == (None, held)
 
 
 def test_a_model_change_finishes_the_take_first(root):

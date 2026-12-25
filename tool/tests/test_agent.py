@@ -3148,10 +3148,10 @@ class RigLive(FakeLive):
             self.values[entry["processor"]].update(entry.get("parameters") or {})
             if "bypassed" in entry:
                 self.bypassed[entry["processor"]] = entry["bypassed"]
-            # A send's destination, as the config loads it: a recording
-            # group's return in a grouped rig (#400), the master's otherwise.
-            if entry.get("properties") and entry["processor"] in self.properties:
-                self.properties[entry["processor"]].update(entry["properties"])
+            if entry["processor"] in self.properties:
+                # A send's destination as the config points it: a recording
+                # group's return in a grouped rig (#400).
+                self.properties[entry["processor"]].update(entry.get("properties") or {})
         # A synth channel's keyboard connections (#286), as Sushi holds them.
         self.keyboard = [dict(c) for c in (config.get("midi") or {}).get("track_connections") or []]
         self.ignore = None  # (processor, parameter or "bypassed") whose set is confirmed and not applied
@@ -3309,9 +3309,17 @@ class RigLive(FakeLive):
                 self.bypassed[processor] = state["bypassed"]
         self.keyboard += [{**k, "track": name} for k in spec["keyboard"]]
 
+    def move_group(self, connection, sends, destination):
+        # A channel moved between recording groups (#400), as
+        # `live.move_live_sends` leaves it: each send pointed at the return,
+        # its bypass as it was (the bypass in between is Sushi's, not here).
+        self._enter("move_group", connection, list(sends), destination)
+        for send in sends:
+            self.properties[send]["destination_name"] = destination
+
     def writes(self):
         return [c for c in self.calls if c[0] in ("set_parameter", "set_bypass", "move", "add", "remove",
-                                                  "remove_track", "add_track")]
+                                                  "remove_track", "add_track", "move_group")]
 
 
 HEADLESS = {"supervisor_pid": 4242, "pgid": 4242, "config_name": "electric-delay",

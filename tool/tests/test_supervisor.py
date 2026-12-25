@@ -63,13 +63,17 @@ def crash_when(go: Path, code: int) -> list[str]:
 class Spawner:
     """`World.spawn` for real, with each command the plan names swapped for a
     stand-in: a sleeper unless `scripts` says otherwise for that program. The
-    holder (this Python) runs as itself. Records what it was asked to start,
-    and every process it started, so the test can stop them by group."""
+    holder (this Python) runs as itself. Records what it was asked to start
+    (`asked`, a refused command too), every process it started (`started`),
+    and each of those with the command it was started for (`spawned`): after
+    a refusal, `asked` has one more than `started`, so the two cannot be
+    paired by position."""
 
     def __init__(self, scripts: dict[str, list[str]] | None = None) -> None:
         self.scripts = scripts or {}
         self.asked: list[tuple[list[str], int]] = []
         self.started: list[subprocess.Popen] = []
+        self.spawned: list[tuple[list[str], subprocess.Popen]] = []
         self.refuse: set[str] = set()
 
     def __call__(self, command, *, cwd, env, log, process_group):
@@ -80,6 +84,7 @@ class Spawner:
         real = command if command[0] == sys.executable else self.scripts.get(command[0], SLEEPER)
         proc = supervisor_module._spawn(real, cwd=cwd, env=env, log=log, process_group=process_group)
         self.started.append(proc)
+        self.spawned.append((command, proc))
         return proc
 
     def commands(self) -> list[str]:
@@ -465,8 +470,10 @@ def test_a_crash_shows_in_health(world):
 def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
     world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        _gone(world, "qpwgraph")  # gone during startup, however slow the machine
+        gone.append(_gone(world, "qpwgraph"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -479,6 +486,7 @@ def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
         return outcome, crashed
 
     outcome, crashed = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok
     assert "warning: qpwgraph exited during startup (status 1)" in outcome.stderr
     assert [(c["name"], c["phase"]) for c in crashed] == [("qpwgraph", "startup")]
@@ -524,8 +532,10 @@ def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machin
     _with_sleep_lock(world)
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        _gone(world, "systemd-inhibit")  # gone during startup, however slow the machine
+        gone.append(_gone(world, "systemd-inhibit"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -540,6 +550,7 @@ def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machin
         return outcome, playing, described
 
     outcome, playing, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok and playing
     assert "warning: sleep-lock exited during startup (status 1)" in outcome.stderr
     assert described["crashed"] == [] and described["problems"] == []
@@ -620,13 +631,16 @@ def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(worl
     _with_sleep_lock(world)
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        _gone(world, "systemd-inhibit")  # gone while starting, so it could be listed: it must not be
+        gone.append(_gone(world, "systemd-inhibit"))  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     supervisor = Supervisor(world.world, say=lambda m: None)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "sleep-lock" not in outcome.stderr, outcome.stderr
@@ -710,27 +724,57 @@ def _with_power_hold(world, base: str = "power-saver", *, daemon: bool = True) -
     return folder
 
 
-def _gone(world, *command: str, timeout: float = 10.0) -> None:
+def _gone(world, *command: str, timeout: float = 10.0) -> bool:
     """Block until the stand-in started last for `command` (the first words
     of what was asked, e.g. "pw-jack", "carla") has exited, for a step that
     must come after it, in place of a sleep long enough for it to have gone.
     Never reaped here (`WNOWAIT`), so the agent sees the exit as its own; the
     agent's watch may have reaped it already, and then its Popen has the code
     (or will have, a moment after `waitid` says there is no such child). One
-    that never exits is left to the test's own assertions, after `timeout`."""
+    that never exits is left to the test's own assertions, after `timeout`.
+    Whether it exited is returned, for the test to assert where nothing
+    swallows it; with nothing started for `command`, which every caller has
+    started by then, that is False at once, not after `timeout`."""
+    procs = [proc for asked, proc in world.spawner.spawned if asked[:len(command)] == list(command)]
+    if not procs:
+        return False
+    proc = procs[-1]
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        procs = [proc for (asked, _), proc in zip(world.spawner.asked, world.spawner.started)
-                 if asked[:len(command)] == list(command)]
-        if procs:
-            if procs[-1].returncode is not None:
-                return  # the agent reaped it
-            try:
-                if os.waitid(os.P_PID, procs[-1].pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
-                    return
-            except ChildProcessError:
-                pass  # being reaped by the agent this moment: its code comes next
+        if proc.returncode is not None:
+            return True  # the agent reaped it
+        try:
+            if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
+                return True
+        except ChildProcessError:
+            pass  # being reaped by the agent this moment: its code comes next
         time.sleep(0.01)
+    return False
+
+
+def test_gone_waits_on_the_command_it_is_given_after_a_refused_spawn(tmp_path):
+    """A refused spawn is asked and never started: `_gone` still waits on
+    the process started for the command it names, not on the one beside it
+    by position."""
+    spawner = Spawner(scripts={"quick": [sys.executable, "-c", "pass"]})
+    spawner.refuse.add("refused")
+    made = type("W", (), {"spawner": spawner})()
+    def spawn(command):
+        return spawner(command, cwd=tmp_path, env=dict(os.environ), log=None, process_group=None)
+
+    with pytest.raises(FileNotFoundError):
+        spawn(["refused"])
+    slow, quick = spawn(["slow"]), spawn(["quick"])
+    try:
+        assert len(spawner.asked) == len(spawner.started) + 1, "the refusal is asked, not started"
+        assert [c for c, _ in spawner.spawned] == [["slow"], ["quick"]]
+        assert _gone(made, "quick") is True, "the quick one exits"
+        assert _gone(made, "slow", timeout=0.3) is False, "the slow one is still running"
+        assert slow.poll() is None
+    finally:
+        for proc in (slow, quick):
+            proc.kill()
+            proc.wait()
 
 
 async def _held_until(what, timeout: float = 5.0):
@@ -817,11 +861,13 @@ def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_
     daemon = _with_power_hold(world, "power-saver")
     (daemon / "refuse").write_text("")
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
         # Ready once the hold has gone, so that it went during startup: a
         # 0.3 s sleep was not always long enough on a loaded machine, and
         # the exit then came after.
-        _gone(world, "powerprofilesctl")
+        gone.append(_gone(world, "powerprofilesctl"))
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -836,6 +882,7 @@ def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_
         return outcome, playing, described
 
     outcome, playing, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok and playing, outcome
     assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
     assert "the performance power profile is not held" in outcome.stderr
@@ -854,8 +901,10 @@ def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
     one does. A rig that plays, a warning, no crash."""
     _with_power_hold(world, daemon=False)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        _gone(world, "powerprofilesctl")  # gone during startup, however slow the machine
+        gone.append(_gone(world, "powerprofilesctl"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -868,6 +917,7 @@ def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
         return outcome, described
 
     outcome, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok, outcome
     assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
     assert described["crashed"] == [] and described["power_hold_lost"]["name"] == "power-hold"
@@ -929,13 +979,16 @@ def test_a_failed_start_does_not_list_the_power_holds_exit_beside_its_cause(worl
     daemon = _with_power_hold(world)
     (daemon / "refuse").write_text("")
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        _gone(world, "powerprofilesctl")  # gone while starting, so it could be listed: it must not be
+        gone.append(_gone(world, "powerprofilesctl"))  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     supervisor = Supervisor(world.world, say=lambda m: None)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "power-hold" not in outcome.stderr, outcome.stderr
@@ -2043,14 +2096,17 @@ def test_a_start_whose_group_will_not_stop_keeps_it_held_and_says_which_pids_are
 def test_a_child_that_exits_during_a_failed_start_is_the_failures_not_a_crash(world):
     world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        _gone(world, "qpwgraph")  # gone while starting, however slow the machine
+        gone.append(_gone(world, "qpwgraph"))  # gone while starting, however slow the machine
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     lines: list[str] = []
     supervisor = Supervisor(world.world, say=lines.append)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "qpwgraph exited with status 1 while starting; see " in outcome.reason
@@ -2104,6 +2160,7 @@ class Carlas(Spawner):
             self.asked.append((command, process_group))
             proc = supervisor_module._spawn(script, cwd=cwd, env=env, log=log, process_group=process_group)
             self.started.append(proc)
+            self.spawned.append((command, proc))
             return proc
         return super().__call__(command, cwd=cwd, env=env, log=log, process_group=process_group)
 
@@ -2744,10 +2801,12 @@ def test_a_carla_that_exits_on_its_new_model_is_said_and_the_previous_one_comes_
     world = amp_world
     world.spawner.carlas = [CARLA, crasher(1, after=0.0), CARLA]
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_replay(values):
         world.replays.append(dict(values))
         if len(world.spawner.carla_starts()) == 2:
-            _gone(world, "pw-jack", "carla")  # the new model's Carla has exited, however slow the machine
+            gone.append(_gone(world, "pw-jack", "carla"))  # the new model's Carla has exited, however slow the machine
 
     world.world = dataclasses.replace(world.world, replay_amp=slow_replay)
     supervisor = Supervisor(world.world, say=lambda m: None)
@@ -2760,6 +2819,7 @@ def test_a_carla_that_exits_on_its_new_model_is_said_and_the_previous_one_comes_
         return result, crashed
 
     result, crashed = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not result.ok and result.restored is True
     assert "Carla exited as it started (status 1)" in result.reason and "amp.log" in result.reason
     assert crashed == []
@@ -2975,7 +3035,7 @@ def tap_world(world, **over):
 
 
 def taps_started(world) -> list[subprocess.Popen]:
-    return [p for p, (command, _) in zip(world.spawner.started, world.spawner.asked) if command[0] == "pw-loopback"]
+    return [p for command, p in world.spawner.spawned if command[0] == "pw-loopback"]
 
 
 def test_up_never_starts_a_tap(world):
@@ -4823,3 +4883,58 @@ def test_a_down_that_lands_while_a_channel_is_being_linked_dry_leaves_no_dry_rec
     assert dry == {}, "the gone rig's channel is not recorded as dry"
     assert not any("AMP IS GONE" in line for line in lines), lines
     assert crashed and all("dry" not in record for record in crashed), crashed
+
+
+# --- #439's review of the down fix: its two Lows ----------------------------------
+
+def test_the_agents_reap_keeps_a_killed_known_childs_status_through_the_group_wait():
+    """L1: a child the watch knows that is killed between its own poll and
+    the look at the rest of the held group: its Popen waits for it, so its
+    exit record says killed, not "exited with status 0" (the group wait had
+    reaped it from under its Popen)."""
+    from types import SimpleNamespace
+
+    from test_reap_group import ExitsAfterItsPoll
+
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], process_group=0)
+    carla = ExitsAfterItsPoll([sys.executable, "-c", "import time; time.sleep(60)"], process_group=holder.pid)
+    held = SimpleNamespace(pgid=holder.pid, holder=holder, children={"carla": SimpleNamespace(proc=carla)})
+    try:
+        Supervisor._reap(held)
+        assert carla.returncode == -signal.SIGKILL, carla.returncode
+        record = supervisor_module.exit_record("carla", carla.pid, carla.returncode, at="now",
+                                               phase="running", config_name="t", log=None)
+        assert supervisor_module.how_it_ended(record) == "was killed by SIGKILL"
+        assert holder.poll() is None
+    finally:
+        for proc in (carla, holder):
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_down_of_a_rig_the_agent_does_not_hold_reaps_its_orphan_under_a_subreaper(world, runtime):
+    """L2: a rig started --direct, or by an agent before this one, is stopped
+    through its state file with no `poll`. Where the agent is a reaper (pid 1
+    in CI's container, or a subreaper) a crashed member's orphan in that
+    group is the agent's child, and its zombie made `down` fail as "survived
+    SIGKILL"; now `stop_group` reaps the group itself there."""
+    from test_reap_group import Orphaning, _set_subreaper
+
+    from sushi_rig.procs import is_reaper
+
+    was = is_reaper()
+    _set_subreaper(True)
+    group = Orphaning()
+    try:
+        group.orphan()
+        state_file.write_state({"supervisor_pid": group.pgid, "pgid": group.pgid, "config_name": "t",
+                                "started_at": "2026-12-25T00:00:00+00:00"})
+        supervisor = Supervisor(world.world, say=lambda m: None)
+        assert supervisor.held is None
+        stopped = run(supervisor.down(force=True))
+        assert stopped.ok, stopped
+        assert not pgid_alive(group.pgid)
+    finally:
+        group.clean()
+        _set_subreaper(was and os.getpid() != 1)

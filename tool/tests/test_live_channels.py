@@ -252,6 +252,29 @@ def test_a_channel_on_a_shared_amps_input_other_than_the_guitars_is_a_restart(ch
                       rigfile.SwitchPlan), "mic-in, away from the amp: live"
 
 
+def test_a_channel_added_while_another_moves_group_is_one_live_plan(checkout):
+    """#428 with master's group moves (#400): one switch that moves the
+    vocal from group b to a and adds a channel in group b is planned live,
+    the move first and the add after, and the added track (which has no
+    running send to move) is not looked for among the moves."""
+    raw = rig(checkout, change=grouped)
+    running = compiled(checkout, raw)
+    moved = copy.deepcopy(raw)
+    moved["channels"][1]["group"] = "a"
+    upcoming = compiled(checkout, plus(moved, dict(VOX2, group="b")))
+    plan = rigfile.diff(running, upcoming, add_tracks=("vox2",))
+    assert isinstance(plan, rigfile.SwitchPlan), plan
+    ops = [s.op for s in plan.steps]
+    assert ops.count("move_group") == 1 and ops.count("add_track") == 1, ops
+    assert ops.index("move_group") < ops.index("add_track"), ops
+    (move,) = [s for s in plan.steps if s.op == "move_group"]
+    assert move.args["track"] == "vocal" and move.args["destination"] == "group_a_return", move.args
+    (added,) = [s for s in plan.steps if s.op == "add_track"]
+    sends = {name: e["properties"]["destination_name"] for name, e in added.args["state"].items()
+             if (e.get("properties") or {}).get("destination_name")}
+    assert set(sends.values()) == {"group_b_return"}, sends
+
+
 def test_a_channel_with_an_amp_of_its_own_is_a_restart(checkout):
     """An amp per channel (#417): the channel's NAM is run and wired by a
     start alone, so a channel added with one is a restart (its `_amps`
