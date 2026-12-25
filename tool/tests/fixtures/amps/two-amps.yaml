@@ -1,0 +1,36 @@
+# Two amps at once (#128, ADR-0003): iD14 input 1 through its own NAM and
+# dry beside it, and iD14 input 2 through a NAM of its own. Each channel is
+# named by its input and whether it has an amp, not for an instrument. On the
+# frozen machine (machines/sonny-dewfall-XPS-9320.yaml), guitar-in is iD14
+# input 1 (capture_AUX0) and vocal-in input 2 (capture_AUX1). Three channels,
+# the most a rig has until #400's recording groups. Test data, written for
+# #128, not a rig of config/rigs/; pinned by test_rig_fixtures.py's CHECKSUMS.
+kind: rig
+schema_version: 1
+name: two-amps
+channels:
+  - name: in1-amp
+    input: guitar-in
+    width: mono
+    amp:
+      plugin: nam
+      model: amp/models/Neve 2.nam
+      parameters: {Input Lvl: 2.0, Output Lvl: -3.0, Quality: 1.0}
+    chain:
+      - {name: in1_eq, uri: "http://distrho.sf.net/plugins/3BandEQ"}
+  - name: in1-dry
+    input: guitar-in
+    width: mono
+    chain:
+      - {name: in1_delay, uri: "http://drobilla.net/plugins/mda/Delay"}
+    level: -6.0
+  - name: in2-amp
+    input: vocal-in
+    width: mono
+    amp:
+      model: amp/models/Neve 1.nam
+    chain:
+      - {name: in2_drive, uri: "http://drobilla.net/plugins/mda/Overdrive"}
+master:
+  output: monitor-out
+  chain: []

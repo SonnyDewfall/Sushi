@@ -611,6 +611,7 @@ from . import live as live_module
 from . import midi_listener
 from . import top as top_module  # GET /rig/load (#111)
 from . import amp_live  # the amp: GET /amp, POST /amp/parameter and /amp/model
+from . import amp as amp_module  # where the shared amp sits (#128)
 from . import stereo  # the compiler's copy to stereo after a mono plugin
 from . import ramp  # the master's dip around a live structural edit (#137)
 from . import history as history_module  # One Undo (#209): the history POST /undo steps back through
@@ -7780,6 +7781,22 @@ class Agent:
             decided = rigfile.NeedsRestart(tuple(blockers) + (
                 decided.reasons if isinstance(decided, rigfile.NeedsRestart) else ()))
 
+        if isinstance(decided, rigfile.NeedsRestart):
+            # A restart takes the running rig down for an `up` of the next:
+            # asked first whether that `up` would refuse it, before anything
+            # is touched, against the graph as it is now (a device unplugged
+            # is `up`'s refusal too). Not for a live switch, which wires
+            # nothing: a hand edit of the machine file since the rig started
+            # does not hold up a pedal's Next (#426's review, M1).
+            try:
+                await asyncio.to_thread(world.check_restart, name, root, state.get("machine"))
+            except Exception as exc:  # noqa: BLE001 -- every failure to check is a refusal, said
+                why = str(exc) if isinstance(exc, RigError) else f"{type(exc).__name__}: {exc}"
+                reason = " ".join(f"not switched to {name}, which would not come up: {_unrepeated(why)}. "
+                                  f"Nothing was stopped: {previous or 'the rig'} plays on".split())
+                self._remember(["switch", name], reason, kind="lifecycle")
+                raise SwitchRefused(reason, "rig_problem") from exc
+
         # Decided on, so a take recording from the web UI is finished before
         # the rig under it changes, live or by restart (`_finish_take`).
         take = await self._finish_take(origin, "switch")
@@ -8062,6 +8079,8 @@ class Agent:
         # GET /amp's model view for one (run, model): polled every second by
         # every page, it is read once per run and model, not per poll.
         self._amp_model_view: tuple[tuple, Any] | None = None
+        # `(run, amp_live.role_view)`: the running config's, read once a run.
+        self._amp_role_view: tuple[Any, dict[str, Any]] | None = None
         # The last look at the amp's links (#246, `_amp_wiring`): (the run
         # and Carla's pid, clock, `amp_live.wiring_said`'s answer).
         self._amp_wiring_seen: tuple[tuple, float, dict[str, Any]] | None = None
@@ -8201,6 +8220,12 @@ class Agent:
             model = await asyncio.to_thread(amp_live.model_view, amp.model, self._amp_root(), self._amp_shelf)
             self._amp_model_view = (key, model)
         view = amp_live.amp_view(amp, state, self._amp_model_view[1])
+        if self._amp_role_view is None or self._amp_role_view[0] != amp.run:
+            config = await asyncio.to_thread(self._read_running_config, state)
+            self._amp_role_view = (amp.run, amp_live.role_view(config))
+        # Where the amp sits (#128's review, M3): the page places its card
+        # and the desk its offer by this, not by guitar-in.
+        view.update(self._amp_role_view[1])
         view["carla"] = (described.get("children") or {}).get("amp")
         view["held"] = self._amp_held()
         view["wiring"] = await self._amp_wiring(described)
@@ -8227,7 +8252,10 @@ class Agent:
             config = await asyncio.to_thread(self._read_running_config, state)
             has = bool(((config or {}).get("_amp") or {}).get("model"))
         rig = switching_from(state, self.describe()) if has or add else None
-        return {"amp_on": has, "add_amp": add, "rig": rig}
+        # Where Amp on would put it (#128's review, M3): the role of the
+        # config's amp; Add amp's is the guitar's, as `with_amp` writes none.
+        return {"amp_on": has, "add_amp": add, "rig": rig,
+                **amp_live.role_view(config if has else None)}
 
     def _amp_addable(self, state: dict[str, Any], described: dict[str, Any]) -> bool:
         """Whether the running rig's file has no `amp:` and is one `POST
@@ -9811,16 +9839,16 @@ class Agent:
         app.router.add_post("/machine", self.machine_save_route)
 
     @staticmethod
-    def _graph_directions(edit: dict[str, Any]) -> dict[str, str] | None:
+    def _graph_directions() -> dict[str, str] | None:
         """The graph's ports and which way each goes (alias -> "out" for one
-        that sends, "in" for one that takes), for `iosetup.kind_problems`;
-        read only when the edit gives a role's kind or ports, and None when
-        there is no graph to read (offline: nothing is checked)."""
+        that sends, "in" for one that takes), for `iosetup.kind_problems`,
+        or None when there is no graph to read (offline: the kind is not
+        checked, and a warning says so). A pw-dump: `iosetup.machine_edit`
+        calls it only for a role whose kind or ports change and that has a
+        kind written (`iosetup.kind_roles`)."""
         from . import devices as devices_module
         from . import patchbay
 
-        if not any(isinstance(v, dict) and ("kind" in v or "ports" in v) for v in edit["roles"].values()):
-            return None
         try:
             found = devices_module.from_pw_dump(patchbay.read_pw_dump(), include_monitors=True)
         except Exception:  # noqa: BLE001 -- no graph, or one that will not read: nothing to check against
@@ -9923,9 +9951,9 @@ class Agent:
         def check() -> dict[str, Any]:
             with tempfile.TemporaryDirectory(prefix="sushi-rig-layout-") as scratch:
                 done = iosetup.machine_edit(text, edit, root, self._save_shown(machine_file), Path(scratch),
-                                            self._graph_directions(edit))
+                                            self._graph_directions)
                 answer: dict[str, Any] = {"machine_problems": done["problems"], "rig_problems": [],
-                                          "layout": None}
+                                          "layout": None, "warnings": done["warnings"]}
                 if rig is not None and done["text"] is not None:
                     laid = iosetup.check_layout(rig, done["text"], root, Path(scratch))
                     answer["rig_problems"], answer["layout"] = laid["refused"], laid["layout"]
@@ -9964,9 +9992,18 @@ class Agent:
             raise web.HTTPBadRequest(reason="give the hash GET /machine answered, so a file changed since "
                                             "is not overwritten")
         root = self._midi_root()
-        # Read before the lock: pw-dump is a second or so at worst, and the
-        # graph is what it is whichever save goes first.
-        directions = await asyncio.to_thread(self._graph_directions, edit)
+        # Before the lock (#432's review): a stale hash refused at once, and
+        # the graph read here, when the edit needs it (a kind, or its role's
+        # ports, changed), so a slow pw-dump holds no start, switch or pedal
+        # up. Under the lock the hash is asked again, so the graph read is
+        # of the file the edit is made on.
+        machine_now, text_now = await self._machine_text()
+        if iosetup.text_hash(text_now) != seen:
+            raise _conflict(f"{self._save_shown(machine_now)} changed since it was read: nothing was written. "
+                            "Read it again and make the change on that", "stale")
+        directions = None
+        if await asyncio.to_thread(iosetup.graph_wanted, text_now, edit):
+            directions = await asyncio.to_thread(self._graph_directions)
 
         async def write(run: dict[str, Any]) -> dict[str, Any]:
             machine_file = run["machine"]
@@ -9980,14 +10017,15 @@ class Agent:
                 if iosetup.text_hash(text) != seen:
                     raise RigFileRefused(f"{shown} changed since it was read: nothing was written. Read it "
                                          "again and make the change on that", "stale")
-                done = iosetup.machine_edit(text, edit, root, shown, directions=directions)
+                # The graph as read before the lock, for the same file.
+                done = iosetup.machine_edit(text, edit, root, shown, graph=lambda: directions)
                 if done["problems"]:
                     raise RigFileRefused("nothing was written: " + "; ".join(done["problems"]), "machine",
                                          {"problems": done["problems"]})
                 changed = done["text"] != text
                 if changed:
                     write_atomically(machine_file, done["text"])
-                return {"changed": changed, "hash": iosetup.text_hash(done["text"])}
+                return {"changed": changed, "hash": iosetup.text_hash(done["text"]), "warnings": done["warnings"]}
 
             return await asyncio.to_thread(edit_file)
 
@@ -12361,7 +12399,8 @@ class Agent:
             "raw": edited, "source": source,
             "names": {e["name"]: n["name"] for e, n in zip(source.chain, entry["chain"])},
             "followed": followed, "dropped": dropped, "width": width,
-            "amp": channelcopy.amp_note(source, channel, str(old.get("input")), rig_amp),
+            "amp": channelcopy.amp_note(source, channel, str(old.get("input")), rig_amp,
+                                    amp_role=amp_module.shared_role(edited.get("amp")), own_amp=entry.get("amp")),
             "amp_copied": ({"from": source.rig, "model": copied_amp["model"],
                             "parameters": copy.deepcopy(copied_amp.get("parameters"))}
                            if copied_amp is not None else None),
@@ -14049,6 +14088,38 @@ def place_switch_add(
     )
 
 
+def _restart_switch_check(name: str, root: Path, machine: "str | None") -> None:
+    """`Switching.check_restart`: rig `name` as `up` would check it before
+    it starts, compiled and wired against the live graph, or `RigError` in
+    `up`'s words: a rig the patchbay refuses (a stereo channel on a
+    one-port role, after the machine file changed), or one whose device is
+    unplugged (no live port with the alias the machine file gives)."""
+    from .rig import check_rig
+
+    check_rig(name, root, Path(machine) if machine else None)
+
+
+_ENGINE_CHANNELS = re.compile(r"engine channel\(s\) \([0-9, ]+\)")
+
+
+def _unrepeated(why: str) -> str:
+    """`why`, a check's words a problem a line, with each problem said once:
+    one that differs from a line before it only in the engine channels it
+    names is left out. The hidden tuner track listens to the guitar's role
+    as the guitar's channel does, so the patchbay refuses a stereo channel
+    on a one-port role twice, "(0, 1)" and again "(6, 7)", and the second
+    is a track the user never made (#426's review, L1)."""
+    seen: set[str] = set()
+    kept = []
+    for line in why.split("\n"):
+        key = _ENGINE_CHANNELS.sub("engine channel(s)", line)
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def _read_compiled(path: Any) -> dict[str, Any]:
     import json
 
@@ -14080,6 +14151,16 @@ class Switching:
 
     compile: Callable[[str, Path, "str | None"], dict[str, Any]] = (
         lambda name, root, machine: compile_named_rig(name, root, Path(machine) if machine else None))
+    # A switch decided as a restart asks this of the next rig before it
+    # stops anything: `up`'s own check, compiled and wired against the live
+    # graph (`rig.check_rig`, as `restart_plugins_refusal` asks of a plain
+    # restart), or `RigError`. Every switch (the route, a pedal's Next/Back
+    # or Program Change, a setlist's song, a revert, a reload) goes through
+    # `_switch_held`, which asks it. A live switch does not: it touches no
+    # wiring. Looked up when called, so the tests' conftest can keep it off
+    # the machine's PipeWire.
+    check_restart: Callable[[str, Path, "str | None"], Any] = (
+        lambda name, root, machine: _restart_switch_check(name, root, machine))
     read_config: Callable[[Any], dict[str, Any]] = _read_compiled
     write_config: Callable[[str, dict[str, Any]], Any] = _write_compiled
     read_state: Callable[[], "dict[str, Any] | None"] = read_state
