@@ -19,6 +19,10 @@ its listener are retired (#139, #218); the page is the control surface.
     GET  /midi          the machine's MIDI devices, what each control may take, the running rig's assignments (#191)
     POST /rig/mute      {"muted": true|false} -- Mute all (#224): the master out to the monitors, the takes
                         still recording; kept in the state file through switches and restarts; not an Undo step
+    GET  /live-mode     live mode: `{live, since, by, kept, problem}`
+    POST /live-mode     {"live": true|false} -- recording off for the night: takes, Keep that and the keep
+                        buffer refused or let go, the sound untouched; a take running is finished first; kept
+                        in the state directory through restarts and crashes; not an Undo step
     GET  /setlists      config/setlists/ (#224): each setlist's count and missing songs, and which plays
     GET  /setlists/{name}  one setlist's songs, each with `missing` (its rig not in config/rigs/)
     POST /setlists/new  {"name"} -- an empty setlist; POST /setlists/{name}/songs {"songs", "song"?} the whole
@@ -2468,6 +2472,7 @@ class Agent:
         allow_hosts: Sequence[str] = (),
         bound: str | None = None,
         playlog: "playlog_module.PlayLog | None" = None,
+        live_mode_path: Path | None = None,
     ) -> None:
         self.root = root
         # Pushed changes (#139): the open /events streams. First, since
@@ -2569,6 +2574,7 @@ class Agent:
         self.switching = switching or Switching()  # the live switch (#93): see its section
         self._amp_init(carla)  # the amp: see its block
         self._record_init(recorder, takes_dir)  # recording (S7): see its block
+        self._live_mode_init(live_mode_path)  # live mode: recording off for the night, see its block
         self._tuner: tuner_module.TunerReader | None = None  # the guitar's tuner (#58): GET /tuner
         # How many starts, stops, restarts or switches of the rig are under
         # way (`_changes_sushi`): what the tuner's reader stands back for.
@@ -2682,6 +2688,7 @@ class Agent:
         self._amp_routes(app)  # the amp: see its block
         self._save_routes(app)  # saving the running rig (S4): see its block
         self._record_routes(app)  # recording from the web UI (S7): see its block
+        self._live_mode_routes(app)  # live mode: GET and POST /live-mode
         self._rigfile_routes(app)  # the New rig screen's rig files: see its block
         self._setup_routes(app)  # setting up inputs, amps and recording (#408): see its block
         self._revert_routes(app)  # revert to a previous save: see its block
@@ -2736,6 +2743,10 @@ class Agent:
                 # "page" or the pedal's control, or None since the agent
                 # started. Whether the rig is muted is `rig.muted`.
                 "mute": self._mute_last,
+                # Live mode: recording off for the night, whatever rig plays.
+                # `live_mode` says since when, by whom, and whether it is kept.
+                "live": self.live_mode,
+                "live_mode": self.live_mode_status(),
                 "midi": self._midi_status(),
                 # What `up` warned of as the running rig came up (#246), and
                 # whether its amp is wired (`_amp_wiring`): an amp that is
@@ -6890,6 +6901,187 @@ class Agent:
         except Exception as exc:  # noqa: BLE001 -- said: Sushi holds it either way
             return (f"Sushi's master is {word}, but the state file could not be written ({type(exc).__name__}: "
                     f"{exc}), so a restart comes back as the file says")
+        return None
+
+    # ======================================================================= #
+    # Live mode: recording off for the night (Sonny, 24 Dec: "a switch on the
+    # desk"). GET and POST /live-mode
+    # ======================================================================= #
+    #
+    # Agent state, not a rig's: it holds through every switch, restart and
+    # `down`, whichever rig plays. While it is on, a take and a Keep that are
+    # refused (`live`), GET /record says unavailable with that code, and the
+    # recorder keeps no buffer (`keep_arm` sends `arm` with `live`, which
+    # disarms one armed before). Nothing of the sound moves: no track, send,
+    # output or link of Sushi's, and the recorder, a child of the rig, still
+    # runs, idle on its socket.
+    #
+    # Kept in `live-mode.json` in the state directory (`paths.state_dir`,
+    # ~/.local/state/sushi-rig), not the runtime directory, which is tmpfs: a
+    # crash of the agent, or of the laptop, mid-gig comes back in live mode,
+    # never recording. A file that cannot be read is taken as live mode on,
+    # and said, for the same reason. An Agent made without a path (every
+    # test's but its own) keeps it in memory alone.
+    #
+    # Turned on while a take records, the take is stopped and finished first,
+    # as a switch or a restart finishes one (`_finish_take`'s reasons), and
+    # the answer names it; a take that could not be confirmed stopped leaves
+    # live mode off, refused, since "live" beside a take still recording
+    # would be the one thing the switch promises is not so.
+
+    def _live_mode_init(self, path: Path | None) -> None:
+        self._live_mode_path = Path(path) if path is not None else None
+        self._live_mode: dict[str, Any] | None = None  # {since, by} while on
+        self._live_mode_problem: str | None = None  # why the file was not read or written
+        if self._live_mode_path is None:
+            return
+        try:
+            raw = json.loads(self._live_mode_path.read_text())
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as exc:
+            self._live_mode = {"since": None, "by": "unreadable"}
+            self._live_mode_problem = (f"{self._live_mode_path} could not be read ({type(exc).__name__}: {exc}), "
+                                       "so live mode is on until it is turned off")
+            return
+        if isinstance(raw, dict) and raw.get("live") is True:
+            self._live_mode = {"since": raw.get("since"), "by": raw.get("by")}
+        elif not (isinstance(raw, dict) and raw.get("live") is False):
+            self._live_mode = {"since": None, "by": "unreadable"}
+            self._live_mode_problem = (f"{self._live_mode_path} does not say whether live mode is on (it holds "
+                                       f"{raw!r}), so it is on until it is turned off")
+
+    def _live_mode_routes(self, app) -> None:
+        app.router.add_get("/live-mode", self.live_mode_route)
+        app.router.add_post("/live-mode", self.live_mode_set_route)
+
+    @property
+    def live_mode(self) -> bool:
+        """Whether live mode is on: no take, no Keep that, no keep buffer."""
+        return self._live_mode is not None
+
+    def live_mode_status(self) -> dict[str, Any]:
+        """`{live, since, by, kept, problem}`: `kept` whether the state
+        directory holds it as it is (always false for an Agent with no path),
+        `problem` why not, when it should, and why a keep buffer is still
+        held in live mode, when a recorder refused to let it go."""
+        on = self._live_mode or {}
+        problem = self._live_mode_problem
+        armed = getattr(self, "_keep_armed", None) or {}
+        if self.live_mode and armed.get("state") == "error" and armed.get("live"):
+            # A recorder that would not let its keep buffer go (`keep_arm`).
+            problem = f"{problem}; and {armed['reason']}" if problem else armed["reason"]
+        return {"live": self.live_mode, "since": on.get("since"), "by": on.get("by"),
+                "kept": self._live_mode_path is not None and self._live_mode_problem is None,
+                "problem": problem}
+
+    def _live_mode_refusal(self) -> str:
+        """Why a take or a keep is refused in live mode: `LIVE_MODE_REFUSAL`,
+        and, where live mode is on because its file could not be read or
+        written, that problem with it (#420's review), so the record bar
+        says why when nobody turned it on."""
+        if self._live_mode_problem is not None:
+            return f"{LIVE_MODE_REFUSAL}. {self._live_mode_problem}"
+        return LIVE_MODE_REFUSAL
+
+    def _refuse_in_live_mode(self) -> None:
+        if self.live_mode:
+            raise _conflict(self._live_mode_refusal(), "live")
+
+    async def live_mode_route(self, request):
+        """`GET /live-mode`: `live_mode_status`. A read: no lock, no rig."""
+        return web.json_response({"ok": True, **self.live_mode_status()})
+
+    async def live_mode_set_route(self, request):
+        """`POST /live-mode {"live": true|false}`: live mode on or off, with
+        or without a rig up. Answers `{"ok", "was", **live_mode_status(),
+        "stopped"?}`: `stopped` the answer of the take finished to turn it
+        on (`_finish_take`), when one was recording. 400 for any other body;
+        502 `take_running` when a take could not be confirmed stopped, live
+        mode left off. Not an Undo step, and not refused while a lifecycle
+        command runs: it changes nothing of the rig."""
+        body = await self._json_body(request)
+        if not isinstance(body, dict) or set(body) != {"live"} or not isinstance(body["live"], bool):
+            raise web.HTTPBadRequest(reason='the body of a live mode change is {"live": true} or {"live": false}')
+        return web.json_response({"ok": True, **await self._set_live_mode(request, body["live"], by="page")})
+
+    async def _set_live_mode(self, origin, want: bool, *, by: str) -> dict[str, Any]:
+        """Live mode to `want`, kept in the state directory. Under the record
+        lock, so no start or keep lands between the take being stopped and
+        live mode being on: each checks it under the same lock."""
+        was = self.live_mode
+        said: dict[str, Any] = {}
+        async with self._record_lock:
+            if want and not was:
+                stopped = await self._stop_for_live_mode(origin)
+                if stopped is not None:
+                    if not stopped.get("ok") and not stopped.get("stopped"):
+                        error = web.HTTPBadGateway(reason=" ".join(
+                            f"live mode is still off: {stopped.get('reason') or 'the take could not be stopped'}"
+                            .split())[:500])
+                        error.agent_code = "take_running"
+                        raise error
+                    said["stopped"] = stopped
+            if want != was:
+                self._live_mode = ({"since": datetime.now(timezone.utc).isoformat(timespec="seconds"), "by": by}
+                                   if want else None)
+            if self._live_mode_path is not None and (want != was or self._live_mode_problem is not None):
+                self._live_mode_problem = await asyncio.to_thread(self._keep_live_mode)
+        if want != was:
+            self.keep_nudge()  # disarm a keep buffer now, or arm it again, not at the next tick
+            self.events.publish("live_mode")
+        if self._live_mode_problem is not None:
+            print(f"sushi-rig agent: {self._live_mode_problem}", file=sys.stderr, flush=True)
+        return {"was": was, **self.live_mode_status(), **said}
+
+    async def _stop_for_live_mode(self, origin) -> dict[str, Any] | None:
+        """The running take stopped and finished, as `_finish_take` does it
+        (held under the record lock, which the caller has): its answer, None
+        when none was recording, or `{"ok": False, "reason"}` when it could
+        not be confirmed stopped.
+
+        Where no take can be started from here (`record_refusal`: no rig,
+        the retired panel, a v1 run), a recorder the state file still names
+        may yet hold one, Sushi having crashed under it mid-take, say: it is
+        asked for its status anyway, and a take it holds is stopped (#420's
+        review)."""
+        state, described, refused = await self._record_state()
+        if refused is not None:
+            if "recorder" not in (state.get("children") or {}):
+                return None
+            try:
+                status = await self._ask_recorder({"op": "status"}, STATUS_TIMEOUT)
+            except RecorderDown:
+                return None  # no recorder answering, so none holding a take
+            except RecorderTimeout as exc:
+                return {"ok": False, "reason": f"a take may still be recording: the recorder did not say "
+                                               f"whether it holds one: {exc}"}
+            if not (isinstance(status, dict) and status.get("state") == "recording"):
+                return None
+        try:
+            return await self._stop_take(origin, state, described, "live mode")
+        except web.HTTPException as exc:
+            if getattr(exc, "agent_code", None) in ("not_recording", "no_recorder"):
+                return None
+            return {"ok": False, "reason": f"a take may still be recording: it could not be stopped: {exc.reason}"}
+
+    def _keep_live_mode(self) -> str | None:
+        """Write live mode into the state directory, or say why it could not
+        be: None when the file says what is so. On: `{"live": true, "since",
+        "by"}`. Off: `{"live": false}`, rather than no file, so an off that
+        was written is told from one never set."""
+        from .state import write_atomically
+
+        path = self._live_mode_path
+        on = self._live_mode
+        text = json.dumps({"live": True, **on} if on is not None else {"live": False}) + "\n"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_atomically(path, text)
+        except Exception as exc:  # noqa: BLE001 -- said: the agent holds it either way
+            word = "on" if on is not None else "off"
+            return (f"live mode is {word}, but {path} could not be written ({type(exc).__name__}: {exc}), so the "
+                    f"next agent starts as that file says")
         return None
 
     def _midi_routes(self, app) -> None:
@@ -13007,6 +13199,8 @@ class Agent:
         its code means (`RECORD_CODES`), and one that answers without a
         state is 502, never passed on."""
         state, described, refused = await self._record_state()
+        if refused is None and self.live_mode:
+            refused = (self._live_mode_refusal(), "live")
         if refused is not None:
             reason, code = refused
             return web.json_response({"ok": True, "state": "unavailable", "code": code, "reason": reason})
@@ -13132,6 +13326,7 @@ class Agent:
         async with self._amp_lock:
             async with self._record_lock:
                 self._refuse_while_busy()  # a lifecycle command may have begun while this waited
+                self._refuse_in_live_mode()
                 state, described, refused = await self._record_state()
                 if refused is not None:
                     raise _conflict(*refused)
@@ -13202,6 +13397,7 @@ class Agent:
         waits for the keep to be written (the recorder's own lock is held
         only while it checks and makes the take's folder)."""
         self._refuse_while_busy()
+        self._refuse_in_live_mode()
         async with self._amp_lock:
             self._refuse_while_busy()
             _, _, refused = await self._record_state()
@@ -13210,6 +13406,7 @@ class Agent:
             amp, amp_said = await self._take_amp()
         async with self._record_lock:
             self._refuse_while_busy()
+            self._refuse_in_live_mode()  # turned on while this waited for the lock
             state, described, refused = await self._record_state()
             if refused is not None:
                 raise _conflict(*refused)
@@ -13242,6 +13439,9 @@ class Agent:
         record, or a machine file that keeps it off: with keep off the
         recorder hears nothing new. The recorder's answer, or None. Never
         raises: a recorder that cannot be asked is said in /health."""
+        if not self._keep_sent_on and self.live_mode:
+            # Live mode, and nothing armed: nothing to ask the recorder.
+            return None
         if not self._keep_sent_on and not self._keep_full and self._keep_still_off():
             # Keep off, and the machine file not touched since it said so:
             # one stat, and not the rig's description, every `KEEP_ARM_S`
@@ -13254,16 +13454,35 @@ class Agent:
                 self._keep_armed = None
                 return None
             run = recorder_run(state, self._midi_root(), self.takes_dir)
-            wanted = await asyncio.to_thread(self._keep_wanted, run)
+            live = self.live_mode
+            # In live mode nothing is kept, whatever the machine file says:
+            # a buffer armed before is disarmed, its client and memory let go.
+            wanted = False if live else await asyncio.to_thread(self._keep_wanted, run)
             if not wanted and not self._keep_sent_on:
                 return None
-            answer = await self._ask_recorder({"op": "arm", "run": run}, STATUS_TIMEOUT)
+            answer = await self._ask_recorder({"op": "arm", "run": run, **({"live": True} if live else {})},
+                                              STATUS_TIMEOUT)
         except (RecorderDown, RecorderTimeout) as exc:
             self._keep_armed = {"state": "error", "reason": f"the recorder could not be asked to keep: {exc}"}
             return None
         except Exception as exc:  # noqa: BLE001 -- said in /health, the loop carries on
             self._keep_armed = {"state": "error", "reason": f"{type(exc).__name__}: {exc}"}
             return None
+        if not isinstance(answer, dict) or answer.get("ok") is not True:
+            # Refused (#420's review): a recorder older than this agent
+            # answers an arm with `live` as `bad_request`, and its buffer,
+            # armed before, stays held. Said in /health, and in live mode's
+            # own problem, rather than taken as nothing armed; sent again at
+            # each tick, in case the recorder is restarted under it.
+            said = answer if isinstance(answer, dict) else {}
+            why = said.get("reason") or repr(answer)
+            reason = f"the recorder refused the arm ({said.get('code') or 'no code'}: {why})"
+            if live:
+                reason = (f"live mode is on, but {reason}, so a keep buffer it armed before is still held: it is "
+                          "older than this agent. Restart the rig to let it go")
+            self._keep_sent_on = True
+            self._keep_armed = {"state": "error", "reason": reason, "live": live}
+            return answer
         keep = answer.get("keep") if isinstance(answer.get("keep"), dict) else None
         # Sent again until the recorder says the buffer is off: turned off
         # while a take reads it, the recorder only notes it, and disarms at
@@ -14401,6 +14620,10 @@ def saved_as_state(state: dict[str, Any], name: str, config: Any) -> dict[str, A
 
 # What each refusal the recorder gives is answered with. `failed` (a take
 # tried that did not start, or an unexpected error) is 502, the default.
+# Why a take, a Keep that and GET /record are refused in live mode.
+LIVE_MODE_REFUSAL = ("live mode is on: recording is off until it is turned off (POST /live-mode "
+                     '{"live": false}), and nothing of the sound changes either way')
+
 RECORD_CODES = {
     "recording": web.HTTPConflict if web else None,
     "not_recording": web.HTTPConflict if web else None,
@@ -15344,7 +15567,10 @@ def _serve_on(host: str, port: int, sockets: list, root: Path | None, allow_host
     if play_log["enabled"]:
         playlog = playlog_module.PlayLog(playlog_module.default_dir(), interval=play_log["interval"],
                                          why_settings=play_log.get("why"))
-    agent = Agent(root=root, allow_hosts=allow_hosts, bound=host, playlog=playlog)
+    from .paths import live_mode_path
+
+    agent = Agent(root=root, allow_hosts=allow_hosts, bound=host, playlog=playlog,
+                  live_mode_path=live_mode_path())
     app = agent.app()
 
     # Where this agent listens, beside the state file, so the CLI finds it on
