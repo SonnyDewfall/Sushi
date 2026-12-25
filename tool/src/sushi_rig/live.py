@@ -1265,7 +1265,7 @@ def plan_live_move(
     """
     with _connection(address, controller) as c:
         chains, ids = _walk_chains(c)
-        known = session_uids(c) if uids else None
+        known = session_uids(c, address) if uids else None
         return decide_move(chains, ids, processor, direction, known)
 
 
@@ -1735,16 +1735,114 @@ def read_live_chains(
         chains, ids = _walk_chains(c)
         reading: dict[str, Any] = {"chains": chains, "ids": ids}
         if uids:
-            reading["uids"] = session_uids(c)
+            reading["uids"] = session_uids(c, address)
         return reading
 
 
-def session_uids(controller) -> dict[str, str | None]:
-    """`{processor name: uid or None}` for everything Sushi's session lists."""
-    return {name: plugin["uid"] for name, plugin in _session_plugins(controller).items()}
+# Sushi 1.3.0 without its OSC frontend (`-d`, the dummy frontend, or
+# `--no-osc`) answers SaveSession with an OSC state whose one bool,
+# `enable_all_processor_outputs`, it never set: `SessionController::
+# _save_osc_state` returns a `control::OscState` it did not initialise when
+# there is no OSC frontend (src/engine/controller/session_controller.cpp,
+# include/sushi/control_interface.h). Whatever byte was there is sent as the
+# bool, and one of 0x80 or more is not a varint that ends: Python's protobuf
+# refuses the whole reply ("Wire format was corrupt", gRPC INTERNAL
+# "Exception deserializing response!"). Seen here on the test Sushi, one run
+# in forty and then every run after a restart of the machine. The rig runs
+# Sushi on JACK with OSC (`rig.py`), where the bool is set; this is for a
+# Sushi run without it, as the tests and `verify` run one. Nothing here reads
+# the OSC state, so the reply is decoded again without field 3.
+SAVE_SESSION = "/sushi_rpc.SessionController/SaveSession"
+SESSION_OSC_STATE = 3  # `SessionState.osc_state`, elkpy's sushi_rpc.proto
+SESSION_READ_DEADLINE = 10.0
 
 
-def _session_plugins(controller) -> dict[str, dict[str, Any]]:
+def _undecodable(exc: BaseException) -> bool:
+    """Whether `exc` is gRPC's for a reply it could not decode."""
+    code = getattr(exc, "code", None)
+    details = getattr(exc, "details", None)
+    if not callable(code) or not callable(details):
+        return False
+    try:
+        import grpc
+    except ImportError:
+        return False
+    try:
+        return code() == grpc.StatusCode.INTERNAL and "deserializ" in str(details() or "")
+    except Exception:  # noqa: BLE001 -- an error that will not say is not this one
+        return False
+
+
+def _varint(raw: bytes, at: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        if at >= len(raw) or shift > 63:
+            raise ValueError("a varint that does not end")
+        byte = raw[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if byte < 0x80:
+            return value, at
+
+
+def without_field(raw: bytes, number: int) -> bytes:
+    """`raw`, a serialised message, with every top-level field `number` taken
+    out, whatever is inside it. ValueError if `raw` is not one."""
+    kept = bytearray()
+    at = 0
+    while at < len(raw):
+        start = at
+        key, at = _varint(raw, at)
+        wire = key & 7
+        if wire == 0:
+            _, at = _varint(raw, at)
+        elif wire == 1:
+            at += 8
+        elif wire == 2:
+            size, at = _varint(raw, at)
+            at += size
+        elif wire == 5:
+            at += 4
+        else:
+            raise ValueError(f"wire type {wire}")
+        if at > len(raw):
+            raise ValueError("a field past the end")
+        if key >> 3 != number:
+            kept += raw[start:at]
+    return bytes(kept)
+
+
+def _session_without_osc(address: str, read: Callable[[str], bytes] | None = None) -> Any:
+    """Sushi's session, asked for again and decoded without its OSC state
+    (`SESSION_OSC_STATE`). `read(address)` gives the reply's bytes (a call by
+    name, with a deadline, as `GET_SUSHI_VERSION` is); the message class is
+    the one elkpy registered, so this works whichever elkpy is installed."""
+    from google.protobuf import descriptor_pool, message_factory
+
+    raw = (read or _raw_session)(address)
+    kind = message_factory.GetMessageClass(descriptor_pool.Default().FindMessageTypeByName("sushi_rpc.SessionState"))
+    return kind.FromString(without_field(raw, SESSION_OSC_STATE))
+
+
+def _raw_session(address: str) -> bytes:
+    import grpc
+
+    channel = grpc.insecure_channel(address)
+    try:
+        ask = channel.unary_unary(SAVE_SESSION, request_serializer=lambda _: b"", response_deserializer=lambda raw: raw)
+        return ask(None, timeout=SESSION_READ_DEADLINE)
+    finally:
+        channel.close()
+
+
+def session_uids(controller, address: str | None = None) -> dict[str, str | None]:
+    """`{processor name: uid or None}` for everything Sushi's session lists
+    (`_session_plugins`, `address` as there)."""
+    return {name: plugin["uid"] for name, plugin in _session_plugins(controller, address).items()}
+
+
+def _session_plugins(controller, address: str | None = None) -> dict[str, dict[str, Any]]:
     """`{processor name: {"track", "uri", "uid", "type"}}` from Sushi's session,
     for every processor on a chain: the one walk of it, for the add, the
     remove and the web UI.
@@ -1760,11 +1858,19 @@ def _session_plugins(controller) -> dict[str, dict[str, Any]]:
     change, never by a fader's stream of parameter changes. If Sushi 1.3.0
     does not answer SaveSession (unverified), those fail loudly (502) rather
     than fall back to names alone.
+
+    A session whose OSC state cannot be decoded is read again without it,
+    from `address` (`_session_without_osc`): see `SESSION_OSC_STATE`.
     """
     from elkpy import sushi_info_types as info
 
     plugins: dict[str, dict[str, Any]] = {}
-    session = controller.session.get_session()
+    try:
+        session = controller.session.get_session()
+    except Exception as exc:
+        if address is None or not _undecodable(exc):
+            raise
+        session = _session_without_osc(address)
     for track in getattr(session, "tracks", None) or []:
         for plugin in getattr(track, "processors", None) or []:
             try:
@@ -1784,7 +1890,7 @@ def read_live_plugins(address: str = DEFAULT_GRPC_ADDRESS, controller: Any = Non
     processors or the rig change, not on every poll. Not run against a live
     Sushi, as for the add and the remove."""
     with _connection(address, controller) as c:
-        return _session_plugins(c)
+        return _session_plugins(c, address)
 
 
 def read_live_removal(
@@ -1798,7 +1904,7 @@ def read_live_removal(
     with _connection(address, controller) as c:
         chains, ids = _walk_chains(c)
         on_a_chain = any(processor in chain for chain in chains.values())
-        plugins = _session_plugins(c) if on_a_chain else {}
+        plugins = _session_plugins(c, address) if on_a_chain else {}
         return {
             "chains": chains, "ids": ids,
             "uids": {name: plugin["uid"] for name, plugin in plugins.items()},
