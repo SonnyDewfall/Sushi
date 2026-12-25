@@ -35,9 +35,10 @@ held to UNDO_READ_MS after every landing, refused or not (still failing
 3 runs in 3 without the stop), a poll's only while an answered write has
 landed since the last read, and the read at rest is counted from the last
 answered write. Under 20 busy loops (load average about 24) the test as it
-was failed 2 runs in 20, both the reviewer's case; as it is now it passed
-30 in 30, and once failed on the read at rest, the case it now counts
-right. A write landing beside
+was failed 2 runs in 20, both the reviewer's case. With the poll's rule
+alone it failed 1 in 20, on the read at rest after a refused last write;
+with that counted from the last answered write too it passed 30 in 30. A
+write landing beside
 one hung past 3 s has Undo read once the writes pause, UNDO_READ_MS after
 it, not at the next poll (`undoReadLater` asks `undoHeld`, not whether any
 write is in flight): a new test fails 3 runs in 3 with the in-flight check
