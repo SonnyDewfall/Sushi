@@ -151,6 +151,19 @@ def test_an_undone_add_takes_its_places_others_off_and_they_are_put_back():
     assert sushi.names() == names(MIX, FEEDBACK)
 
 
+def test_an_undo_puts_back_only_at_the_places_it_touched():
+    """#431's review, `lost`'s scope: a mapping of `was` at a place the
+    change and its undo never touched, which Sushi does not list, is not
+    connected by the undo; the read-back after says the map is not known."""
+    was = [MIX, FEEDBACK, OTHER_PLUGIN]
+    sushi = Sushi([MIX, FEEDBACK], ignore=["Spread"])
+    failure, unknown = change(sushi, [MIX], [SPREAD], was)
+    assert "not there" in failure, failure
+    assert ("connect", "gain") not in sushi.calls, sushi.calls
+    assert sushi.names() == names(MIX, FEEDBACK)
+    assert unknown is not None and "gain" in unknown and "not the running config's" in unknown, unknown
+
+
 def test_the_read_back_is_exact_where_a_remove_reached():
     """A sibling Sushi no longer lists once the change is made (here, taken
     off by something after its reconnect) is not answered as live: the
@@ -202,11 +215,33 @@ def test_a_place_a_remove_reached_listing_more_than_the_change_leaves_is_not_ans
 
 def test_a_change_with_no_remove_is_read_back_as_before():
     """Only an add: no place a remove reached, so a mapping the config does
-    not name elsewhere on Sushi is not this change's to judge."""
+    not name on Sushi, even at the add's own place, is not this change's to
+    judge (#431's review: one rule, whether or not a remove happened)."""
     stray = mapping("Spread", cc=9)
     sushi = Sushi([stray])
     assert change(sushi, [], [FEEDBACK], []) == (None, None)
     assert sushi.calls == [("connect", "Feedback")]
+    beside = mapping("Spread")  # at FEEDBACK's own place
+    sushi = Sushi([beside])
+    assert change(sushi, [], [FEEDBACK], []) == (None, None)
+    assert sushi.names() == names(beside, FEEDBACK)
+
+
+def test_an_adds_place_is_not_read_exactly_when_a_remove_is_elsewhere():
+    """The same rule with a remove at another place: that place is exact,
+    the add's is not, so a stray at the add's place does not undo it."""
+    beside = mapping("Spread")  # at FEEDBACK's place, which the config does not name
+    was = [OTHER_CC]
+    sushi = Sushi([OTHER_CC, beside])
+    assert change(sushi, [OTHER_CC], [FEEDBACK], was) == (None, None)
+    assert sushi.names() == names(beside, FEEDBACK)
+    # Where the remove reached, a stray still refuses the change.
+    stray = mapping("Spread", cc=8)
+    sushi = Sushi([OTHER_CC])
+    sushi.disconnect = lambda c, m: (sushi.calls.append(("disconnect", m["parameter_name"])),
+                                     setattr(sushi, "held", [stray]))
+    failure, unknown = change(sushi, [OTHER_CC], [], was)
+    assert failure is not None and "there and not in it" in failure, failure
 
 
 def test_cc_where_and_cc_unlisted():
@@ -222,6 +257,8 @@ def test_cc_where_and_cc_unlisted():
     assert cc_unlisted([FEEDBACK], [unnamed]) == [], "an unnamed entry at its place may be it: not connected over"
     assert cc_unlisted([FEEDBACK], [dict(unnamed, cc_number=8)]) == [FEEDBACK], "another place is not it"
     assert cc_unlisted([FEEDBACK], [dict(FEEDBACK, plugin_name="processor 4")]) == []
+    # #431's review: an unnamed parameter on another, named processor is not it.
+    assert cc_unlisted([FEEDBACK], [dict(FEEDBACK, plugin_name="other", parameter_name="parameter 3")]) == [FEEDBACK]
 
 
 def test_a_sibling_sushi_lists_unnamed_is_not_connected_over_and_the_map_is_said_not_known():

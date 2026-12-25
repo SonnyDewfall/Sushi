@@ -1329,6 +1329,9 @@ def test_an_unnamed_mapping_is_alike_only_on_the_same_cc_input_and_channel():
     assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3", port=1))
     assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3", channel=2))
     assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3x"))
+    # #431's review: the parameter unnamed, the processor named and another.
+    assert not cc_unnamed_alike(m, dict(m, plugin_name="other", parameter_name="parameter 3"))
+    assert cc_unnamed_alike(m, dict(m, plugin_name="processor 12", parameter_name="parameter 3"))
 
 
 def test_sushis_list_of_whole_number_ranges_is_read_as_sushi_writes_it():

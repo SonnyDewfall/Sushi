@@ -672,7 +672,11 @@ Sushi's list and connects again each mapping of the running config that stays
 at a place a remove reached and that Sushi no longer lists (never a second of
 one it still lists), before the adds; the read-back is then exact at each such
 place: Sushi must list there what the change leaves, and nothing else. An
-undo's disconnect takes siblings too, so after an undo the running config's
+add's own place is read back as an add, not exactly, whether or not a remove
+happened elsewhere. An entry Sushi lists at a sibling's place without a name
+it could read stands for that sibling (so it is not connected beside it) only
+when its processor is unnamed, or is the sibling's with its parameter
+unnamed. An undo's disconnect takes siblings too, so after an undo the running config's
 mappings at the places it touched are connected again where Sushi no longer
 lists them, before the list is checked against the running config. A sibling
 is unmapped for the two gRPC calls between, so a pedal moved in that moment

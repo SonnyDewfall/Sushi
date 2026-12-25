@@ -7310,8 +7310,9 @@ class Agent:
         `was` that stays and shares a removed one's processor, input, CC and
         channel (`cc_where`) and that Sushi's list no longer shows is
         connected again (`restored`), before the adds; and the read-back is
-        exact on each place a change touched: Sushi must list there what
-        the change leaves, and nothing else. An undo's disconnect drops
+        exact on each place a remove reached: Sushi must list there what
+        the change leaves, and nothing else. An add's place elsewhere is
+        read back as an add, not exactly. An undo's disconnect drops
         siblings too, so after an undo every mapping of `was` on a place it
         touched that Sushi no longer lists is connected again, before the
         list is checked against `was`. Between the remove and its
@@ -7363,12 +7364,16 @@ class Agent:
                         flight = None
                         held = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
                         wrong = cc_disagreement(held or [], adds, removes)
-                        # Exact where a remove reached: Sushi's disconnect
-                        # takes the place's other mappings too (#425).
-                        at = removed_at | {cc_where(m) for m in adds}
+                        # Exact where a remove reached, and only there:
+                        # Sushi's disconnect takes the place's other
+                        # mappings too (#425). An add's own place is read
+                        # as any add is (above), with or without a remove
+                        # elsewhere: what else Sushi holds there is not
+                        # this change's to judge (#431's review).
+                        at = removed_at
                         wrong += cc_disagreement([h for h in held or [] if cc_where(h) in at],
                                                  [m for m in staying + list(adds) if cc_where(m) in at],
-                                                 [], exact=True) if removed_at else []
+                                                 [], exact=True) if at else []
                         if wrong:
                             raise MidiError("Sushi's own list of its CC mappings does not show the change ("
                                             + "; ".join(dict.fromkeys(wrong)) + ")")
@@ -14842,16 +14847,21 @@ _UNNAMED_PARAMETER = re.compile(r"parameter \d+")
 
 
 def cc_unnamed_alike(mapping: dict[str, Any], held: dict[str, Any]) -> bool:
-    """Whether `held`, an entry of Sushi's own list, is on `mapping`'s CC,
-    input and channel with a processor or parameter `live.read_live_cc`
-    could not name ("processor N", "parameter N"): it may be `mapping`, and
-    the list cannot say. Pure."""
+    """Whether `held`, an entry of Sushi's own list, may be `mapping` though
+    `live.read_live_cc` could not name all of it: on `mapping`'s CC, input
+    and channel, with its processor unnamed ("processor N"), or with
+    `mapping`'s processor and its parameter unnamed ("parameter N"). An
+    unnamed parameter on another, named processor is not `mapping` (#431's
+    review). Pure."""
     def where(m: dict[str, Any]) -> tuple:
         return cc_identity(m)[2:5]
 
-    unnamed = (_UNNAMED_PROCESSOR.fullmatch(str(held.get("plugin_name"))) is not None
-               or _UNNAMED_PARAMETER.fullmatch(str(held.get("parameter_name"))) is not None)
-    return unnamed and where(mapping) == where(held)
+    if where(mapping) != where(held):
+        return False
+    if _UNNAMED_PROCESSOR.fullmatch(str(held.get("plugin_name"))) is not None:
+        return True
+    return (held.get("plugin_name") == mapping.get("plugin_name")
+            and _UNNAMED_PARAMETER.fullmatch(str(held.get("parameter_name"))) is not None)
 
 
 def cc_same(a: dict[str, Any], b: dict[str, Any]) -> bool:
@@ -14887,27 +14897,21 @@ def cc_where(mapping: dict[str, Any]) -> tuple:
     return (identity[0], *identity[2:5])
 
 
-# How `live.read_live_cc` says a processor or parameter it could not name.
-_CC_UNNAMED = re.compile(r"(processor|parameter) \d+")
-
-
 def cc_unlisted(mappings: list[dict[str, Any]], held: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The mappings of `mappings` that Sushi's own list (`held`) does not
     show, each entry of it counting for one mapping at most, read as Sushi
     lists it (`cc_held_as`): what to connect again, with no second of one
     Sushi still has (Sushi 1.3.0 connects a second of a mapping it holds,
     #233). An entry at the mapping's place (`cc_where`'s CC, input and
-    channel) whose processor or parameter the list could not name may be
-    it, so the mapping is not counted as missing: the exact read-back after
-    says what Sushi holds is not known. Pure."""
+    channel) that the list could not name all of may be it
+    (`cc_unnamed_alike`), so the mapping is not counted as missing: the
+    exact read-back after says what Sushi holds is not known. Pure."""
     unclaimed = list(held)
     out = []
     for mapping in mappings:
         claim = next((h for h in unclaimed if cc_same(mapping, h)), None) or next(
             (h for h in unclaimed if cc_held_as(mapping, h)), None) or next(
-            (h for h in unclaimed if cc_where(h)[1:] == cc_where(mapping)[1:]
-             and (_CC_UNNAMED.fullmatch(str(h.get("plugin_name"))) or
-                  _CC_UNNAMED.fullmatch(str(h.get("parameter_name"))))), None)
+            (h for h in unclaimed if cc_unnamed_alike(mapping, h)), None)
         if claim is None:
             out.append(mapping)
         else:

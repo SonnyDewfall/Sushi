@@ -28,4 +28,11 @@ Run here on Sushi 1.3.0 (the release's AppImage, approved by Sonny for
 local tests; CI's Sushi is what counts): the three slow tests passed three
 runs in three. Against master's agent the same tests fail: the change is
 answered live with `eq`'s gain gone from Sushi's list. Not run on the rig.
+
+From the review: an unnamed entry at a sibling's place counts for it only
+when its processor is unnamed, or is the sibling's with its parameter
+unnamed (the rule #424's `cc_unnamed_alike` now takes too, and
+`cc_unlisted` calls it); the read-back is exact only where a remove reached,
+an add's place never; and a test pins that an undo connects nothing at a
+place it did not touch.
 *(2026-12-24)*
