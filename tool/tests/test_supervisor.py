@@ -710,6 +710,29 @@ def _with_power_hold(world, base: str = "power-saver", *, daemon: bool = True) -
     return folder
 
 
+def _gone(world, program: str, timeout: float = 10.0) -> None:
+    """Block until the stand-in started for `program` has exited, for a step
+    that must come after it, in place of a sleep long enough for it to have
+    gone. Never reaped here (`WNOWAIT`), so the agent sees the exit as its
+    own; the agent's watch may have reaped it already, and then its Popen
+    has the code (or will have, a moment after `waitid` says there is no such
+    child). One that never exits is left to the test's own assertions, after
+    `timeout`."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        procs = [proc for (command, _), proc in zip(world.spawner.asked, world.spawner.started)
+                 if command[0] == program]
+        if procs:
+            if procs[0].returncode is not None:
+                return  # the agent reaped it
+            try:
+                if os.waitid(os.P_PID, procs[0].pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
+                    return
+            except ChildProcessError:
+                pass  # being reaped by the agent this moment: its code comes next
+        time.sleep(0.01)
+
+
 async def _held_until(what, timeout: float = 5.0):
     """`what()` once it is truthy, or its last answer after `timeout`."""
     deadline = time.monotonic() + timeout
@@ -795,7 +818,10 @@ def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_
     (daemon / "refuse").write_text("")
 
     def slow_ready(alive):
-        time.sleep(0.3)  # long enough for the hold to have gone
+        # Ready once the hold has gone, so that it went during startup: a
+        # 0.3 s sleep was not always long enough on a loaded machine, and
+        # the exit then came after.
+        _gone(world, "powerprofilesctl")
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
