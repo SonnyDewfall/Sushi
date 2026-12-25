@@ -1,20 +1,35 @@
-**A refused power hold is waited for, not slept for.** The test of a power
-hold that polkit refuses checks that `up` warns the hold exited during
-startup. It let Sushi be ready after a 0.3 s sleep, "long enough for the
-hold to have gone". Under load that was not long enough. The hold's
-stand-in then exited after startup, and the warning, rightly, was not given.
+**Stand-ins that exit at once are waited for, not slept for.** Ten tests
+in the supervisor's tests let a step go on after 0.3 s, "long enough" for
+a stand-in to have exited, or for the agent to have seen it. Under load
+that was not always long enough. The first found was the refused power
+hold's: its stand-in exited after startup, and the warning, rightly, was
+not given. That test failed 19 times in 60 with 40 busy processes on four
+cores, and passed 80 in 80 once it waited.
 
-**Before:** with 40 busy processes on four cores, it failed 19 times in 60.
-A stand-in started 0.5 s late fails it every time.
+**Now:** a helper waits for the stand-in to exit without reaping it, so the
+agent still sees the exit itself. Each of these was made 0.5 s late and
+failed, then waited and passed, with the late start too:
 
-**Now:** Sushi is ready once the stand-in has exited, so it always exits
-during startup. The test waits for the exit without reaping the process,
-so the agent still sees the exit itself. It passed 80 times in 80 under the
-same load, and with the late start. A hold whose startup exit is not warned
-of, or is taken as a crash, still fails it.
+- the refused power hold's startup warning;
+- the warning when the power hold has no daemon at all;
+- the warning when logind refuses the sleep lock;
+- an optional qpwgraph that dies at start: a warning and a crash;
+- a child that exits during a failed start, listed with the failure;
+- a Carla that exits on its new model, said, and the old one back.
 
-Nine other tests in the same file sleep 0.3 s for something to have gone.
-They are unchanged here.
+Each still fails when the agent does not say what it tests.
+
+**Left as they were**, since lateness cannot make them fail:
+
+- **Two failed starts** that check neither hold is listed beside the cause.
+  A late exit is not seen at all, so the test then passes without testing
+  its point.
+- **A tap killed once linked**, refused as not started. Late watches leave
+  the start to see it first, which is refused the same way.
+- **An impostor pid never signalled.** The sleep is a wait for nothing to
+  happen, so no event can stand in for it.
+- **A restart's failed start**, whose 0.3 s is time for a stand-in to write
+  its log, not for one to exit.
 
 Test only; the agent is unchanged.
 *(2026-12-25)*
