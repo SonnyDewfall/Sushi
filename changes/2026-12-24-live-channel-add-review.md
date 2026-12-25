@@ -44,4 +44,7 @@ atomically. Tests pin that only a link refused with no step applied is
 refused (one after a bypass step restarts), that a graph check that raises
 is a restart, that the load is read again when another add went in during
 the reading, and that the tuner's input alone is no blend while an engine
-bus counts its two channels. *(2026-12-24)*
+bus counts its two channels. With the amp per channel in (#417), a channel added live
+behind a shared amp is told by the amp's own input (`amp.shared_role`) rather
+than the guitar's alone, so one added on vocal-in behind a shared amp there
+is a restart; a load's amp note already followed it. *(2026-12-24)*

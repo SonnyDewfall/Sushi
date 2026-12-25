@@ -3889,7 +3889,7 @@ def diff(
     wired_r = wiring_r if isinstance(wiring_r, dict) else {}
     for name in tracks_added:
         source = (wiring_of.get(name) or {}).get("source") if isinstance(wiring_of.get(name), dict) else None
-        if _amp_runs(running, next_config, amp_off) and source == _amp_role():
+        if _amp_runs(running, next_config, amp_off) and source == _amp_role(next_config):
             need("channel_amp", f"channel {name!r} is on {source}, which the amp is wired in front of")
         # A blend (two channels on one input) made live: the new one a chunk
         # behind the one playing, summed into a notch near 375 Hz at 48 kHz
@@ -4169,10 +4169,13 @@ def _addable_track(track: dict[str, Any]) -> bool:
     return name not in (MASTER, TUNER_TRACK) and not is_group_track(track)
 
 
-def _amp_role() -> str:
-    from .patchbay import GUITAR_ROLE
+def _amp_role(config: dict[str, Any]) -> str:
+    """The role compiled config `config`'s shared amp sits on
+    (`amp.shared_role`: its `input:`, the guitar's when it names none), so
+    a shared amp on another input is followed (#428's review, L2)."""
+    from .amp import shared_role
 
-    return GUITAR_ROLE
+    return shared_role(config.get("_amp"))
 
 
 def _amp_runs(running: dict[str, Any], next_config: dict[str, Any], amp_off: bool) -> bool:

@@ -228,6 +228,30 @@ def test_a_channel_on_the_amps_input_while_the_amp_runs_is_a_restart(checkout):
     assert isinstance(rigfile.diff(running, other, add_tracks=("vox2",)), rigfile.SwitchPlan)
 
 
+def test_a_channel_on_a_shared_amps_input_other_than_the_guitars_is_a_restart(checkout):
+    """#428's review, L2, now that #417 lets the shared amp sit on another
+    input (its `input:`): the amp on vocal-in stands in front of a channel
+    added there, which only a start wires through it; one added on the
+    guitar's input is then not behind the amp (a blend still, `shared_input`)."""
+    def on_vocal_in(raw):
+        raw["amp"] = {"model": "amp/models/a.nam", "input": "vocal-in"}
+
+    raw = rig(checkout, change=on_vocal_in)
+    running = compiled(checkout, raw)
+    assert running["_amp"]["input"] == "vocal-in", running["_amp"]
+    behind = compiled(checkout, plus(raw, dict(VOX2, input="vocal-in")))
+    decided = rigfile.diff(running, behind, add_tracks=("vox2",))
+    assert isinstance(decided, rigfile.NeedsRestart) and decided.codes == ["channel_amp", "shared_input"], decided
+    assert "channel 'vox2' is on vocal-in, which the amp is wired in front of" in decided.reasons[0].detail
+    assert rigfile.diff(running, behind, add_tracks=("vox2",), amp_off=True).codes == ["shared_input"], \
+        "a run with no amp: not channel_amp"
+    on_guitar = rigfile.diff(running, compiled(checkout, plus(raw, dict(VOX2, input="guitar-in"))),
+                             add_tracks=("vox2",))
+    assert on_guitar.codes == ["shared_input"], on_guitar
+    assert isinstance(rigfile.diff(running, compiled(checkout, plus(raw, VOX2)), add_tracks=("vox2",)),
+                      rigfile.SwitchPlan), "mic-in, away from the amp: live"
+
+
 def test_a_channel_with_an_amp_of_its_own_is_a_restart(checkout):
     """An amp per channel (#417): the channel's NAM is run and wired by a
     start alone, so a channel added with one is a restart (its `_amps`
