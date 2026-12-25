@@ -1653,6 +1653,13 @@ def parse_rig(raw: Any) -> Rig:
         elif role == MIDI_INPUT:
             problems.append("amp: input must be an audio role: a NAM takes audio, and midi is "
                             "the synth channels' (#286)")
+    if isinstance(raw.get("amp"), dict) and raw["amp"]:
+        # The shared amp's plugin, model and knobs, checked as a channel's
+        # own amp is (#445's review, M1): a knob that is not a number, not
+        # one of NAM's, or out of its range was compiled and sent to Carla.
+        from .amp import SHARED_INPUT_KEY, amp_problems
+
+        problems += amp_problems("the shared amp", {k: v for k, v in raw["amp"].items() if k != SHARED_INPUT_KEY})
     for key in ("name", "description"):
         if isinstance(raw.get("meta"), dict) and key in raw["meta"]:
             problems.append(f"meta: {key!r} is the rig's own {key}, set at the top of the file")
@@ -1921,6 +1928,91 @@ def shared_amp(raw: dict[str, Any], keep: str | None = None, *,
         notes.append(f"the model{'s' if len(lost) > 1 else ''} {', '.join(lost)} {'are' if len(lost) > 1 else 'is'} "
                      f"not kept: the shared amp plays {first.get('name')}'s, as asked")
     return rig, notes
+
+
+AMP_FORMS = ("none", "shared", "per_channel")
+
+
+def amp_form_of(raw: dict[str, Any]) -> str:
+    """A rig file's amp form (ADR-0003, one per rig): "shared" for a
+    rig-level `amp:`, "per_channel" when a channel has an amp of its own,
+    else "none". `amp: none` on a channel is not an amp."""
+    from .amp import NO_AMP
+
+    if isinstance(raw.get("amp"), dict) and raw["amp"]:
+        return "shared"
+    if any(isinstance(c, dict) and "amp" in c and c["amp"] != NO_AMP for c in raw.get("channels") or []):
+        return "per_channel"
+    return "none"
+
+
+def with_amp_form(raw: dict[str, Any], form: str, *, model: str | None = None,
+                  keep: str | None = None) -> tuple[dict[str, Any], list[str]]:
+    """A rig file switched to amp form `form`, one of `AMP_FORMS`: `(the new
+    file's mapping, what to tell the user)`, or `RigFileError` with why. The
+    set-up screen's conversion (the agent's `POST /rigs/{name}/amps`), so
+    that it converts as the CLI's and the tests' `amp_per_channel` and
+    `shared_amp` do, and is refused where they refuse.
+
+    - "per_channel" from a shared amp is `amp_per_channel`: each channel
+      behind it gets a copy, plugin, model and every knob. From no amp, the
+      file as it is: the user gives each channel its amp.
+    - "shared" from amps per channel is `shared_amp` (`keep`, the channel
+      whose amp to keep): refused for amps on two inputs (Sonny, 24 Dec)
+      and for different models with no `keep`. From no amp, a shared amp
+      of `model` on the guitar's input, refused without one.
+    - "none": every amp goes, the rig's and each channel's, `amp: none`
+      too, since there is nothing left to be dry behind: so also on a rig
+      already of no amp whose channels say `amp: none`.
+
+    An amp that is not one (a channel's `amp:` a list, a knob out of its
+    range) is refused, not converted, for any form but "none", which takes
+    it away. Otherwise the form the file already has is the file as it is.
+    Pure: `raw` is untouched."""
+    from .amp import NO_AMP, SHARED_INPUT_KEY, amp_problems
+
+    if form not in AMP_FORMS:
+        raise RigFileError([f"the amp form must be one of {', '.join(AMP_FORMS)} (got {form!r})"])
+    was = amp_form_of(raw)
+    if form == "none":
+        rig = copy.deepcopy(raw)
+        rig.pop("amp", None)
+        lost = []
+        for channel in rig.get("channels") or []:
+            if isinstance(channel, dict) and "amp" in channel:
+                if channel["amp"] != NO_AMP:
+                    lost.append(str(channel.get("name")))
+                del channel["amp"]
+        notes = (["the shared amp is gone: every channel is dry"] if was == "shared"
+                 else [f"{', '.join(lost)}: no amp of {'its' if len(lost) == 1 else 'their'} own now, dry"]
+                 if lost else [])
+        return rig, notes
+    problems = []
+    if isinstance(raw.get("amp"), dict) and raw["amp"]:
+        problems += amp_problems("the shared amp", {k: v for k, v in raw["amp"].items() if k != SHARED_INPUT_KEY})
+    for channel in raw.get("channels") or []:
+        if isinstance(channel, dict) and "amp" in channel:
+            problems += amp_problems(f"channel {channel.get('name')!r}", channel["amp"])
+    if problems:
+        # Before a conversion, which would carry the bad amp along or meet
+        # it as a TypeError (#445's review, L1: a channel's amp a list).
+        raise RigFileError(problems)
+    if form == was:
+        return copy.deepcopy(raw), []
+    if form == "per_channel":
+        if was == "none":
+            return copy.deepcopy(raw), []
+        return amp_per_channel(raw)
+    if was == "per_channel":
+        return shared_amp(raw, keep)
+    if not isinstance(model, str) or not model:
+        raise RigFileError(["the rig has no amp to share: give the shared amp's model"])
+    problems = amp_problems("the shared amp", {"model": model})
+    if problems:
+        raise RigFileError(problems)
+    rig = copy.deepcopy(raw)
+    rig["amp"] = {"model": model}
+    return rig, ["a shared amp of that model, on the guitar's input, in front of every channel on it"]
 
 
 def check_rig(rig: Rig) -> list[str]:
