@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import time
 
 import pytest
 
@@ -358,25 +357,45 @@ def test_a_position_moves_no_seq_and_is_no_change():
 
 def test_a_rocked_pedal_sends_its_newest_position_at_most_every_gap():
     """A hundred CCs in a burst go as the first and then the newest, the
-    second no sooner than `POSITION_GAP` after the first."""
+    second no sooner than `POSITION_GAP` after the first.
+
+    The gap is timed where the agent keeps it: on the loop's clock, from the
+    first `pedal` write's end to the second's start. Timed from when this
+    side has read the first, it came up short whenever anything held the
+    process up between the two (85 ms in CI, 44 ms on a loaded machine),
+    while the agent's own gap was never under 100 ms."""
     async def go():
         async with served() as server:
             agent = server.agent
             agent._midi_plan = Plan(None, feeds=(board(),))
+            clock = asyncio.get_running_loop().time
+            pedal_writes = []
+            send = agent._events_send
+
+            async def timed(response, data):
+                pedal = data.startswith(b"event: pedal")
+                began = clock()
+                await send(response, data)
+                if pedal:
+                    pedal_writes.append((began, clock()))
+
+            agent._events_send = timed
             stream = await opened(server)
             generation = agent._midi_generation
             agent._midi_heard(generation, Message("cc", 0, 7, 0))
             first = await next_pedal(stream)
-            began = time.monotonic()
             for value in range(1, 101):
                 agent._midi_heard(generation, Message("cc", 0, 7, value))
             second = await next_pedal(stream)
-            took = time.monotonic() - began
             assert first["data"]["pedals"][0]["position"] == 0.0
             assert second["data"]["pedals"] == [
                 {"controller": "fbv", "control": "pedal", "position": round(100 / 127, 3)}]
             assert events_module.POSITION_GAP == 0.1, "the throttle agent.md documents: ten a second"
-            assert took >= events_module.POSITION_GAP * 0.9
+            (_, first_ended), (second_began, _) = pedal_writes
+            # The agent sends only once its clock reaches the first write's
+            # end plus the gap, and both are read on that same clock just
+            # outside its own reads: the whole gap, nothing forgiven.
+            assert second_began >= first_ended + events_module.POSITION_GAP, (first_ended, second_began)
             # Nothing more was waiting: no third position comes.
             agent.events.publish("marker")
             said = []
