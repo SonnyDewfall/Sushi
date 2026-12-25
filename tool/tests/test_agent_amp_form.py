@@ -225,3 +225,11 @@ def test_a_shared_amp_from_no_amp_with_no_model_to_name_is_refused(checkout, mod
     assert status == 409 and body["code"] == "amp_form", body
     assert body["problems"] == (["the rig has no amp to share: give the shared amp's model"] if not model
                                 else ["the shared amp: amp: model must name a .nam file (got '   ')"])
+
+
+def test_none_on_a_rig_with_no_amp_at_all_says_nothing_dry():
+    """C7: no amp to take away, so no "dry" note: the rig as it was."""
+    raw = doc(FROZEN / "guitar_vocal.yaml")
+    assert "amp" not in raw and all("amp" not in c for c in raw["channels"])
+    out, notes = rigfile.with_amp_form(raw, "none")
+    assert out == raw and notes == []
