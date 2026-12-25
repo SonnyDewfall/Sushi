@@ -3813,22 +3813,22 @@ def test_a_switch_to_a_rig_whose_plugins_are_not_all_in_plugins_is_refused_with_
     takes the same `_switch`."""
     from rig_fixtures import declaring, fake_lv2_system, stand_in_plugins
 
-    detune = "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
-    declaring(fake_lv2_system(tmp_path, monkeypatch), "gx_detune", detune)
-    partial = stand_in_plugins(tmp_path / "plugins", leave_out=(detune,))
+    octave = "http://breakfastquay.com/rdf/lv2-rubberband#livemono"
+    declaring(fake_lv2_system(tmp_path, monkeypatch), "rubberband", octave)
+    partial = stand_in_plugins(tmp_path / "plugins", leave_out=(octave,))
     agent, fake, world, runner = switch_agent()
     agent.switching = dataclasses.replace(agent.switching, plugins=lambda root: partial)
     status, body = call(agent, "POST", "/rig/switch", json={"config_name": "electric-octave-up"})
     assert status == 409 and body["code"] == "plugins_missing", body
     reason = body["reason"]
     assert reason.startswith(f"Not switched to electric-octave-up: 1 plugin(s) it loads are not in {partial}")
-    assert f"{detune}: installed in {tmp_path / 'lv2-system' / 'usr' / 'lib' / 'x86_64-linux-gnu' / 'lv2'}" in reason
+    assert f"{octave}: installed in {tmp_path / 'lv2-system' / 'usr' / 'lib' / 'x86_64-linux-gnu' / 'lv2'}" in reason
     assert "Nothing was changed: electric-delay plays on." in reason
     assert reason.endswith("then switch to it again: sushi-rig plugins add")
     assert runner.calls == [] and fake.calls == [] and world.written_states == []
     assert call(agent, "GET", "/live/log")[1]["log"] == []
     error = call(agent, "GET", "/health")[1]["agent"]["last_error"]
-    assert error["kind"] == "lifecycle" and detune in error["message"]
+    assert error["kind"] == "lifecycle" and octave in error["message"]
 
 
 def test_a_switch_to_a_rig_that_does_not_compile_is_refused_with_the_rig_left_playing():
