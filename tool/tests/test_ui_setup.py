@@ -485,6 +485,35 @@ def test_a_conversion_answered_after_another_edit_does_not_undo_it(browser, shar
     page.close()
 
 
+def test_of_two_conversions_asked_in_a_row_the_second_is_kept(browser, shared_served):
+    """#445's review, J4: two picks of the Amps dropdown, the first not yet
+    answered when the second is made, answered in order. The first's answer
+    is not the newest asked for, and is dropped; kept, it would replace the
+    draft the second was asked from, and the second's answer, the one meant,
+    would then be dropped as stale."""
+    page, p = opened(browser, shared_served)
+    held = []
+    p.route("**/rigs/*/amps", lambda route: held.append(route))
+    pick(p, "amp-form", "channel")
+    for _ in range(50):
+        if held:
+            break
+        p.wait_for_timeout(100)
+    pick(p, "amp-form", "none")
+    for _ in range(50):
+        if len(held) == 2:
+            break
+        p.wait_for_timeout(100)
+    assert len(held) == 2, "both conversions were asked"
+    held[0].continue_()
+    p.wait_for_timeout(300)
+    held[1].continue_()
+    checked(p)
+    expect(p.locator(f'{SETUP} select[data-setup="amp-form"]')).to_have_value("none")
+    expect(p.locator(f'{SETUP} [data-setup-amp-said="ok"]')).to_contain_text("the shared amp is gone")
+    page.close()
+
+
 def test_a_recording_group_is_a_dropdown_once_the_rig_has_one(browser, setup_served):
     page, p = opened(browser, setup_served)
     p.locator(f'{SETUP} [data-track="board"]').click()
