@@ -14,5 +14,11 @@ wait for the quick one returns once it exits, and the wait for the slow one
 does not. Paired by position, the wait for the quick one finds no process
 of its own and runs out.
 
+Each test that waits for a stand-in now records what the wait saw, and
+asserts it in its own body: inside the callback the agent calls, a failed
+assert is swallowed as a failed step. With nothing started for the command,
+the wait says so at once, not after its ten seconds. A spawner that stopped
+recording its processes now fails those tests in under a second each.
+
 Test only; the agent is unchanged.
 *(2026-12-25)*

@@ -470,8 +470,10 @@ def test_a_crash_shows_in_health(world):
 def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
     world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        _gone(world, "qpwgraph")  # gone during startup, however slow the machine
+        gone.append(_gone(world, "qpwgraph"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -484,6 +486,7 @@ def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
         return outcome, crashed
 
     outcome, crashed = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok
     assert "warning: qpwgraph exited during startup (status 1)" in outcome.stderr
     assert [(c["name"], c["phase"]) for c in crashed] == [("qpwgraph", "startup")]
@@ -529,8 +532,10 @@ def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machin
     _with_sleep_lock(world)
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        _gone(world, "systemd-inhibit")  # gone during startup, however slow the machine
+        gone.append(_gone(world, "systemd-inhibit"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -545,6 +550,7 @@ def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machin
         return outcome, playing, described
 
     outcome, playing, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok and playing
     assert "warning: sleep-lock exited during startup (status 1)" in outcome.stderr
     assert described["crashed"] == [] and described["problems"] == []
@@ -625,13 +631,16 @@ def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(worl
     _with_sleep_lock(world)
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        _gone(world, "systemd-inhibit")  # gone while starting, so it could be listed: it must not be
+        gone.append(_gone(world, "systemd-inhibit"))  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     supervisor = Supervisor(world.world, say=lambda m: None)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "sleep-lock" not in outcome.stderr, outcome.stderr
@@ -722,19 +731,23 @@ def _gone(world, *command: str, timeout: float = 10.0) -> bool:
     Never reaped here (`WNOWAIT`), so the agent sees the exit as its own; the
     agent's watch may have reaped it already, and then its Popen has the code
     (or will have, a moment after `waitid` says there is no such child). One
-    that never exits is left to the test's own assertions, after `timeout`:
-    whether it exited is returned, for a test of this helper."""
+    that never exits is left to the test's own assertions, after `timeout`.
+    Whether it exited is returned, for the test to assert where nothing
+    swallows it; with nothing started for `command`, which every caller has
+    started by then, that is False at once, not after `timeout`."""
+    procs = [proc for asked, proc in world.spawner.spawned if asked[:len(command)] == list(command)]
+    if not procs:
+        return False
+    proc = procs[-1]
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        procs = [proc for asked, proc in world.spawner.spawned if asked[:len(command)] == list(command)]
-        if procs:
-            if procs[-1].returncode is not None:
-                return True  # the agent reaped it
-            try:
-                if os.waitid(os.P_PID, procs[-1].pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
-                    return True
-            except ChildProcessError:
-                pass  # being reaped by the agent this moment: its code comes next
+        if proc.returncode is not None:
+            return True  # the agent reaped it
+        try:
+            if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
+                return True
+        except ChildProcessError:
+            pass  # being reaped by the agent this moment: its code comes next
         time.sleep(0.01)
     return False
 
@@ -848,11 +861,13 @@ def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_
     daemon = _with_power_hold(world, "power-saver")
     (daemon / "refuse").write_text("")
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
         # Ready once the hold has gone, so that it went during startup: a
         # 0.3 s sleep was not always long enough on a loaded machine, and
         # the exit then came after.
-        _gone(world, "powerprofilesctl")
+        gone.append(_gone(world, "powerprofilesctl"))
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -867,6 +882,7 @@ def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_
         return outcome, playing, described
 
     outcome, playing, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok and playing, outcome
     assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
     assert "the performance power profile is not held" in outcome.stderr
@@ -885,8 +901,10 @@ def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
     one does. A rig that plays, a warning, no crash."""
     _with_power_hold(world, daemon=False)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        _gone(world, "powerprofilesctl")  # gone during startup, however slow the machine
+        gone.append(_gone(world, "powerprofilesctl"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -899,6 +917,7 @@ def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
         return outcome, described
 
     outcome, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok, outcome
     assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
     assert described["crashed"] == [] and described["power_hold_lost"]["name"] == "power-hold"
@@ -960,13 +979,16 @@ def test_a_failed_start_does_not_list_the_power_holds_exit_beside_its_cause(worl
     daemon = _with_power_hold(world)
     (daemon / "refuse").write_text("")
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        _gone(world, "powerprofilesctl")  # gone while starting, so it could be listed: it must not be
+        gone.append(_gone(world, "powerprofilesctl"))  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     supervisor = Supervisor(world.world, say=lambda m: None)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "power-hold" not in outcome.stderr, outcome.stderr
@@ -2074,14 +2096,17 @@ def test_a_start_whose_group_will_not_stop_keeps_it_held_and_says_which_pids_are
 def test_a_child_that_exits_during_a_failed_start_is_the_failures_not_a_crash(world):
     world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        _gone(world, "qpwgraph")  # gone while starting, however slow the machine
+        gone.append(_gone(world, "qpwgraph"))  # gone while starting, however slow the machine
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     lines: list[str] = []
     supervisor = Supervisor(world.world, say=lines.append)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "qpwgraph exited with status 1 while starting; see " in outcome.reason
@@ -2776,10 +2801,12 @@ def test_a_carla_that_exits_on_its_new_model_is_said_and_the_previous_one_comes_
     world = amp_world
     world.spawner.carlas = [CARLA, crasher(1, after=0.0), CARLA]
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_replay(values):
         world.replays.append(dict(values))
         if len(world.spawner.carla_starts()) == 2:
-            _gone(world, "pw-jack", "carla")  # the new model's Carla has exited, however slow the machine
+            gone.append(_gone(world, "pw-jack", "carla"))  # the new model's Carla has exited, however slow the machine
 
     world.world = dataclasses.replace(world.world, replay_amp=slow_replay)
     supervisor = Supervisor(world.world, say=lambda m: None)
@@ -2792,6 +2819,7 @@ def test_a_carla_that_exits_on_its_new_model_is_said_and_the_previous_one_comes_
         return result, crashed
 
     result, crashed = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not result.ok and result.restored is True
     assert "Carla exited as it started (status 1)" in result.reason and "amp.log" in result.reason
     assert crashed == []
