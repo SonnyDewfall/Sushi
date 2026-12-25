@@ -6478,7 +6478,12 @@ class Agent:
                                     self._midi_silenced.discard(mine)
                             if self._midi_pedal.get(key, (value, count))[1] != count:
                                 continue  # values came while it was setting: the latest, once
-                            if not blend or not await self._midi_pedal_waits(mine, key, count):
+                            # Reassigned live while it set: `_midi_swap` woke
+                            # no waiting task then, so it lets go of Sushi now
+                            # rather than linger for a value that is no longer
+                            # its binding's to set.
+                            bound = self._midi_still_bound(feed, self._midi_acting.get(mine, action).binding)
+                            if not blend or not bound or not await self._midi_pedal_waits(mine, key, count):
                                 break
                     # Closing the connection awaits Sushi: a value that came
                     # meanwhile found this task still running, so only this

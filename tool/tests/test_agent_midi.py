@@ -2016,6 +2016,50 @@ def test_a_blend_reassigned_live_to_a_volume_never_sets_the_old_curve_again(monk
     served(agent, test)
 
 
+def test_a_blend_reassigned_live_while_its_set_is_with_sushi_lets_go_once_it_is_answered(monkeypatch):
+    """The test above failed on CI (#409), the task ending 0.508 s after the
+    reassignment: that landed while the blend's set was still with Sushi,
+    recorded and not yet answered, so no task was waiting for `_midi_swap`
+    to wake. Answered, and with no value since, the task lingered its whole
+    MIDI_PEDAL_LINGER, connected, for a pedal no longer its binding's. The
+    set is held here until the swap is done, with a linger well past the
+    wait: it lets go of Sushi once the set is answered."""
+    monkeypatch.setattr(agent_module, "MIDI_PEDAL_LINGER", 5.0)
+    agent, fake, world = blend_agent()
+    with_sushi, answered = threading.Event(), threading.Event()
+    made = [0]
+
+    def during():
+        made[0] += 1
+        if made[0] == 2:  # the blend's second send: the set is with Sushi
+            with_sushi.set()
+            assert answered.wait(5), "the test never let the set be answered"
+
+    fake.during = during
+
+    async def test(client):
+        await agent.midi_adopt()
+        await until(lambda: agent._midi["state"] == "listening")
+        world.named[FBV_PORT].send(0xB0, 7, 0)
+        await until(with_sushi.is_set)
+        plan = agent._midi_plan
+        feed = plan.feeds[0]
+        volume = dict(SNAP, channel=0)
+        others = tuple(b for b in feed.bindings.controls if b.control != "pedal")
+        new = Bindings(parse_bindings([volume]).controls + others, feed.bindings.programs)
+        import dataclasses
+
+        agent._midi_swap(midi_listener.Plan(plan.rig, feeds=(dataclasses.replace(feed, bindings=new),)))
+        assert agent._midi_snapping, "still setting"
+        answered.set()
+        await until(lambda: not agent._midi_snapping, timeout=2.0)
+        await settle(agent)
+        assert sends(fake) == curve(0), "nothing on the old curve after the reassignment"
+        assert fake.one_connection_per_request_all_closed()
+
+    served(agent, test)
+
+
 def test_a_stop_while_a_blend_sets_lets_go_of_sushi_at_once(monkeypatch):
     """#267's review: a `_midi_stop` (a down, a switch) landing while a set
     is in Sushi must not leave the task lingering, connected, while Sushi
