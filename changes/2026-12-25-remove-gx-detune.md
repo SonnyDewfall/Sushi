@@ -55,8 +55,12 @@ shifter (`lv2-rubberband#livemono`). Their names and bypass are as they
 were, and each is set as config/rigs/ sets the shifter: an octave down or
 up, the octave alone. There are two exceptions:
 
-- **electric-octave-up's octave_up**, the one that plays, has a mix of 0.62.
-  That keeps the same share of dry as its WET 0.44 under DRY 0.73 did.
+- **The octave_up with WET 0.44 under DRY 0.73**, electric-octave-up's
+  (the one that plays) and electric-spacey-delay's (bypassed), has a mix
+  of 0.62. That keeps the same share of dry as WET 0.44 under DRY 0.73 did.
+  For spacey-delay's bypassed one it changes nothing: rendered with 0.0
+  and with 0.62 in the CI image, the two renders are bit for bit the same,
+  so its sound reference stands; only its two fixtures' sha256s changed.
 - **electric_board's pair** set nothing and still sets nothing, so it plays
   at the plugin's defaults, no shift.
 
@@ -92,7 +96,11 @@ What changed in each reference, old to new:
   - The 8–20 kHz band went up 10.8 dB.
 - **Both of those** had a hand-set 0.01 dB tolerance for gx_detune_'s FFT
   plans. The shifter rendered identically twice, so they are now held to
-  0.0001 dB like the rest.
+  0.0001 dB like the rest. The spread table in the CI image
+  (`SUSHI_RIG_SPREAD=1 pytest -m spread`, 40 renders each, Rubber Band
+  4.0.0 from `plugins/`) shows a spread of 0.00000 dB in every column for
+  both, every render bit for bit the same, and 0 of 40 outside the
+  tolerance, so it stays 0.0001.
 
 **Untested:** CI has not rendered the new references yet. They were made in
 a local copy of the CI image (built 30 Nov, whose `plugins/` was copied

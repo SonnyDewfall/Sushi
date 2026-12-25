@@ -72,7 +72,7 @@ channels:
       Semitones: 0.5
       Octaves: 0.75
       Formant Preserving: 0.0
-      Wet-Dry Mix: 0.0
+      Wet-Dry Mix: 0.62
   - name: chorus
     uri: http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo
     bypassed: false
