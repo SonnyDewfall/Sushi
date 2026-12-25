@@ -32,7 +32,7 @@ pytest.importorskip("aiohttp")
 
 from test_ui import blank, browser, expect, rigjs  # noqa: E402,F401
 from test_ui_desk import desk_page  # noqa: E402
-from ui_fake import Served, nam  # noqa: E402
+from ui_fake import RIG_FILE, Served, nam  # noqa: E402
 
 from rig_fixtures import FROZEN_LAPTOP  # noqa: E402
 from sushi_rig import patchbay  # noqa: E402
@@ -55,25 +55,22 @@ RAW = {"name": "r", "channels": [
     "master": {"output": "monitor-out"}}
 
 
-def test_the_amp_form_switches_without_changing_what_is_amped(blank):
+def test_the_amp_form_is_read_from_the_file_and_its_switch_is_the_agents(blank):
+    """The page reads the form; the conversion is the agent's (POST
+    /rigs/{rig}/amps, `rigfile.with_amp_form`, tests/test_agent_amp_form.py),
+    so the body is the draft as it is, in the agent's name for the form."""
     got = rigjs(blank, """
       const raw = arg;
-      const channel = R.setupWithForm(raw, 'channel');
-      const back = R.setupWithForm(channel, 'shared');
-      const none = R.setupWithForm(raw, 'none');
-      const fresh = R.setupWithForm({channels: [{name: 'a', input: 'guitar-in'}]}, 'shared', 'amp/models/y.nam');
-      return {forms: [R.setupAmpForm(raw), R.setupAmpForm(channel), R.setupAmpForm(none), R.setupAmpForm(none, 'channel')],
-        channel, back, none, fresh, untouched: raw};
+      const own = {channels: [{name: 'a', input: 'guitar-in', amp: {model: 'amp/models/x.nam'}}]};
+      return {forms: [R.setupAmpForm(raw), R.setupAmpForm(own), R.setupAmpForm({channels: []}),
+                      R.setupAmpForm({channels: []}, 'channel'), R.setupAmpForm({channels: [{name: 'b', amp: 'none'}]})],
+        bodies: [R.setupFormBody(raw, 'channel'), R.setupFormBody(raw, 'shared', 'amp/models/y.nam'), R.setupFormBody(raw, 'none')],
+        untouched: raw};
     """, RAW)
-    assert got["forms"] == ["shared", "channel", "none", "channel"]
-    # Behind the shared amp, a: its own amp of the shared model; b (amp: none) and c (elsewhere) dry.
-    assert [c.get("amp") for c in got["channel"]["channels"]] == [{"model": "amp/models/x.nam"}, None, None]
-    assert "amp" not in got["channel"]
-    # Back: a's model shared, on a's input; b, dry on that input, says amp: none.
-    assert got["back"]["amp"] == {"model": "amp/models/x.nam"}
-    assert [c.get("amp") for c in got["back"]["channels"]] == [None, "none", None]
-    assert "amp" not in got["none"] and all("amp" not in c for c in got["none"]["channels"])
-    assert got["fresh"]["amp"] == {"model": "amp/models/y.nam"}
+    assert got["forms"] == ["shared", "channel", "none", "channel", "none"]
+    assert got["bodies"] == [{"form": "per_channel", "rig": RAW},
+                             {"form": "shared", "rig": RAW, "model": "amp/models/y.nam"},
+                             {"form": "none", "rig": RAW}]
     assert got["untouched"] == RAW
 
 
@@ -101,7 +98,9 @@ def test_a_channels_amp_shared_amp_and_layout_body(blank):
         "channels": [{"name": "a", "input": "guitar-in", "amp": None, "group": "g"},
                      {"name": "b", "input": "guitar-in", "amp": "none", "group": None},
                      {"name": "c", "input": "vocal-in", "amp": None, "group": None}],
-        "amp": {"model": "amp/models/x.nam"}, "master_output": "monitor-out", "groups": ["g"]}
+        # The shared amp's plugin and knobs too: the save writes them as given (a conversion's).
+        "amp": {"model": "amp/models/x.nam", "plugin": "nam", "parameters": {"Input Lvl": 1.0}},
+        "master_output": "monitor-out", "groups": ["g"]}
     assert got["added"] == {"name": "ch1", "input": "vocal-in", "width": "mono", "chain": []}
 
 
@@ -316,6 +315,88 @@ def test_an_amp_per_channel_and_its_model_are_dropdowns(browser, setup_served):
     checked(p)
     expect(p.locator(f'{SETUP} [data-input="0"]')).to_contain_text("its own amp: Edge")
     expect(p.locator(f'{SETUP} [data-setup-cpu]')).to_have_text("1 NAM, a process each")
+    page.close()
+
+
+# An amp per channel from one shared amp, and back (#128): the agent's
+# conversion. electric_board with a shared amp whose knobs are not the
+# defaults; and with an amp on each of its two inputs, which one shared amp
+# may not take (Sonny, 24 Dec).
+KNOBS = {"Input Lvl": 1.5, "Output Lvl": 4.0, "Quality": 1.0}
+SHARED_AMP = ("amp:\n  plugin: nam\n  model: amp/models/Clean Room.nam\n"
+              "  parameters: {Input Lvl: 1.5, Output Lvl: 4.0, Quality: 1.0}\n")
+
+
+def amp_served(monkeypatch, rig_file):
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda timeout=None: CAPTURED)
+    served = Served(save=True, rig_file=rig_file)
+    served.__enter__()
+    served.save.machine.write_text(FROZEN_LAPTOP.read_text())
+    models = served.save.root / "amp" / "models"
+    models.mkdir(parents=True)
+    nam(models / "Clean Room.nam", "Invented Twin Clean Room Mic")
+    nam(models / "Edge.nam", "Invented Edge Drive 2")
+    return served
+
+
+@pytest.fixture
+def shared_served(monkeypatch):
+    rig = RIG_FILE.replace("channels:\n", SHARED_AMP + "channels:\n", 1)
+    assert SHARED_AMP in rig
+    served = amp_served(monkeypatch, rig)
+    yield served
+    served.__exit__(None, None, None)
+
+
+@pytest.fixture
+def two_inputs_served(monkeypatch):
+    own = "  amp:\n    model: amp/models/Clean Room.nam\n"
+    rig = RIG_FILE.replace("  width: mono\n  chain:\n  - name: overdrive", "  width: mono\n" + own
+                           + "  chain:\n  - name: overdrive", 1)
+    rig = rig.replace("  level: -6.0\n", "  level: -6.0\n" + own, 1)
+    assert rig.count(own) == 2
+    served = amp_served(monkeypatch, rig)
+    yield served
+    served.__exit__(None, None, None)
+
+
+def test_to_an_amp_per_channel_the_channel_keeps_the_shared_amps_plugin_and_knobs(browser, shared_served):
+    """Output Lvl 4.0 on the shared amp is 4.0 on board's own after the
+    switch and the Save: not the model alone at the default 0, which the
+    page's own conversion wrote (a level change on conversion)."""
+    page, p = opened(browser, shared_served)
+    expect(p.locator(f'{SETUP} select[data-setup="amp-form"]')).to_have_value("shared")
+    pick(p, "amp-form", "channel")
+    checked(p)
+    expect(p.locator(f'{SETUP} select[data-setup="amp-form"]')).to_have_value("channel")
+    expect(p.locator(f'{SETUP} [data-setup-amp-said="ok"]')).to_contain_text(
+        "board: each now has the shared amp's model and settings as its own amp")
+    expect(p.locator(f'{SETUP} [data-input="0"]')).to_contain_text("its own amp: Clean Room")
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(p.locator(SAID)).to_contain_text("Saved electric_board.", timeout=10000)
+    saved = yaml.safe_load(rig_file(shared_served).read_text())
+    assert "amp" not in saved
+    by = {c["name"]: c for c in saved["channels"]}
+    assert by["board"]["amp"] == {"plugin": "nam", "model": "amp/models/Clean Room.nam", "parameters": KNOBS}
+    assert "amp" not in by["vocal"]  # on vocal-in, never behind the shared amp: dry as it was
+    page.close()
+
+
+def test_two_inputs_amps_made_one_shared_amp_is_refused_on_the_amps_line(browser, two_inputs_served):
+    """Two channels on different inputs never share one amp (Sonny, 24
+    Dec): the agent's refusal, said on the Amps line; the draft is as it
+    was, the dropdown still on an amp per channel, nothing to save."""
+    page, p = opened(browser, two_inputs_served)
+    before = rig_file(two_inputs_served).read_bytes()
+    expect(p.locator(f'{SETUP} select[data-setup="amp-form"]')).to_have_value("channel")
+    pick(p, "amp-form", "shared")
+    said = p.locator(f'{SETUP} [data-setup-amp-said="refused"]')
+    expect(said).to_contain_text("Not converted:")
+    expect(said).to_contain_text("two channels on different inputs may not use the same shared amp")
+    expect(p.locator(f'{SETUP} select[data-setup="amp-form"]')).to_have_value("channel")
+    expect(p.locator(f'{SETUP} [data-setup-cpu]')).to_have_text("2 NAMs, a process each: their CPU on the rig is not measured yet")
+    expect(p.locator(f'{SETUP} [data-setup="save"]')).to_be_disabled()
+    assert rig_file(two_inputs_served).read_bytes() == before
     page.close()
 
 

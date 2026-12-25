@@ -658,6 +658,28 @@ def test_the_shared_amp_keeps_its_levels_for_its_model_and_writes_its_input_only
     assert "amp" not in iosetup.with_layout(raw, {"amp": None})
 
 
+def test_an_amp_that_gives_its_knobs_is_written_with_them():
+    """A conversion between the amp forms (`rigfile.with_amp_form`) gives a
+    channel the shared amp's knobs, which the file does not have on that
+    channel yet: the save writes them, and the plugin, as given; an amp
+    given no knobs is as before."""
+    raw = rig("accustomed")
+    shared = raw["amp"]
+    assert shared.get("parameters"), shared
+    name = raw["channels"][0]["name"]
+    out = iosetup.with_layout(raw, {"amp": None, "channels": [{"name": name, "amp": copy.deepcopy(shared)}]})
+    assert "amp" not in out and out["channels"][0]["amp"] == shared
+    back = iosetup.with_layout(out, {"amp": {**shared, "input": "vocal-in"}, "channels": [{"name": name, "amp": None}]})
+    assert back["amp"] == {**shared, "input": "vocal-in"} and "amp" not in back["channels"][0]
+    knobs = {"model": shared["model"], "parameters": {"Output Lvl": 4.0}}
+    assert iosetup.with_layout(raw, {"amp": knobs})["amp"] == knobs  # as given: the file's others are not merged in
+    out["channels"][0]["amp"] = {**shared, "parameters": {"Input Lvl": 1.0, "Quality": 0.0}}
+    given = iosetup.with_layout(out, {"channels": [{"name": name, "amp": knobs}]})
+    assert given["channels"][0]["amp"] == knobs  # a channel's too
+    assert iosetup.layout_request({"layout": {"amp": {**shared, "input": "vocal-in"},
+                                              "channels": [{"name": "a", "amp": shared}]}})
+
+
 def test_the_master_and_the_recording_groups():
     out = iosetup.with_layout(rig("guitar_vocal"), {"master_output": "monitor-out", "groups": ["a", "b"]})
     assert out["master"]["output"] == "monitor-out" and out["recording"] == {"groups": ["a", "b"]}
@@ -669,7 +691,11 @@ def test_the_master_and_the_recording_groups():
                                   {"layout": {"channels": [{"name": "a"}, {"name": "a"}]}},
                                   {"layout": {"channels": [{"name": "a", "width": "stereo"}]}},
                                   {"layout": {"amp": {"input": "x"}}}, {"layout": {"amp": {"model": "m", "x": 1}}},
-                                  {"layout": {"master_output": 3}}, {"layout": {"groups": "a"}}])
+                                  {"layout": {"master_output": 3}}, {"layout": {"groups": "a"}},
+                                  {"layout": {"amp": {"model": "m", "parameters": [1]}}},
+                                  {"layout": {"amp": {"model": "m", "plugin": 3}}},
+                                  {"layout": {"channels": [{"name": "a", "amp": {"model": "m", "input": "x"}}]}},
+                                  {"layout": {"channels": [{"name": "a", "amp": {"parameters": {}}}]}}])
 def test_a_layout_request_of_the_wrong_shape_is_refused(body):
     with pytest.raises(iosetup.EditRequestError):
         iosetup.layout_request(body)

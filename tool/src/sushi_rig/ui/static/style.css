@@ -1751,6 +1751,7 @@ button.setup-row:focus-visible { outline: 2px solid var(--accent); outline-offse
 .setup-line > label { flex: none; }
 .setup-line .desk-lib-select, .setup-line .desk-lib-field { height: 32px; }
 .setup-line.warn { color: var(--accent); }
+.setup-line.refused { color: var(--refused); }
 .setup-stale { opacity: var(--fade); }
 /* A channel's settings, over the tracks' rows while it is open. */
 .setup-channel { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); }

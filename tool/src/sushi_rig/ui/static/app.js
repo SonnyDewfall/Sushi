@@ -8575,7 +8575,7 @@ function renderDesk(regions, model = null, unsaved = null) {
 const setupBlank = () => ({
   open: false, view: "io", rig: null, raw: null, draft: null, running: false, machine: null,
   edit: { roles: {}, controllers: {} }, devices: null, models: [], check: null, layout: null, checkSeq: 0,
-  checking: false, said: null, saving: false, channel: null, device: null, form: null, group: "", reading: false,
+  checking: false, said: null, ampSaid: null, saving: false, channel: null, device: null, form: null, group: "", reading: false,
   showAll: false, devicesAt: 0,
 });
 state.setup = setupBlank();
@@ -8641,6 +8641,7 @@ async function setupRead({ devices: readDevices = false } = {}) {
   S.models = models.ok ? models.body.models || [] : [];
   S.edit = { roles: {}, controllers: {} };
   S.form = null;
+  S.ampSaid = null;
   render();
   await setupCheck();
 }
@@ -8674,6 +8675,7 @@ function setupChange({ draft = undefined, edit = undefined } = {}) {
   if (draft !== undefined) S.draft = draft;
   if (edit !== undefined) S.edit = edit;
   S.said = null;
+  S.ampSaid = null;
   render();
   setupCheck();
 }
@@ -8753,7 +8755,7 @@ function setupDraw(s) {
   const S = state.setup;
   s.el.hidden = !S.open;
   if (!S.open) { s.drawn = null; return; }
-  const key = JSON.stringify([S.view, S.rig, S.draft, S.edit, S.check, S.layout, S.checking, S.said, S.saving, S.channel,
+  const key = JSON.stringify([S.view, S.rig, S.draft, S.edit, S.check, S.layout, S.checking, S.said, S.ampSaid, S.saving, S.channel,
     S.device, S.form, S.reading, S.showAll, S.devicesAt, state.locked, S.machine && S.machine.hash, !!S.devices, S.models.length,
     state.rigs && state.rigs.ok ? state.rigs.body.rigs : null]);
   if (s.drawn === key) return;
@@ -8952,10 +8954,12 @@ function setupAmpFoot(S, roles, form) {
   const forms = ["none", ...((S.check && S.check.options && S.check.options.amp_forms) || ["shared", "channel"])];
   const lines = [h("div", { class: "setup-line" }, h("label", {}, "Amps"),
     setupSelect("amp-form", "Amps", { options: forms.map((f) => ({ value: f, label: R.SETUP_FORM_WORDS[f] })), value: form,
-      onchange: (v) => {
-        S.form = v === "channel" ? "channel" : null;
-        setupChange({ draft: R.setupWithForm(S.draft, v, setupFirstModel(S)) });
-      } }))];
+      onchange: (v) => setupToForm(S, v) }))];
+  if (S.ampSaid) {
+    lines.push(h("div", { class: `setup-line${S.ampSaid.refused ? " refused" : ""}`, role: S.ampSaid.refused ? "alert" : "status",
+      "data-setup-amp-said": S.ampSaid.refused ? "refused" : "ok" },
+      S.ampSaid.refused ? `Not converted: ${S.ampSaid.lines.join("; ")}.` : `${S.ampSaid.lines.join("; ")}.`));
+  }
   if (form === "shared") {
     lines.push(h("div", { class: "setup-line" }, h("label", {}, "On"),
       setupSelect("shared-input", "The shared amp's input", { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "from"),
@@ -8968,6 +8972,26 @@ function setupAmpFoot(S, roles, form) {
       `${n} NAM${n === 1 ? "" : "s"}, a process each${n > 1 ? ": their CPU on the rig is not measured yet" : ""}`));
   }
   return h("div", { class: "setup-foot" }, lines);
+}
+
+// The Amps dropdown: the draft in amp form `v`, converted by the agent
+// (POST /rigs/{rig}/amps: the rig file's own conversion, not one of the
+// page's), its notes said on the Amps line; or its refusal said there, the
+// draft left as it was, so the dropdown shows the form the rig still has.
+async function setupToForm(S, v) {
+  const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/amps`, R.setupFormBody(S.draft, v, setupFirstModel(S)));
+  if (state.setup !== S) return;
+  if (!answer.ok) {
+    const problems = answer.body && Array.isArray(answer.body.problems) ? answer.body.problems : [answer.reason];
+    S.ampSaid = { refused: true, lines: problems };
+    render();
+    return;
+  }
+  S.form = v === "channel" ? "channel" : null;
+  setupChange({ draft: answer.body.rig });
+  const notes = answer.body.notes || [];
+  S.ampSaid = notes.length ? { refused: false, lines: notes } : null;
+  render();
 }
 
 function setupAddChannel(S, roles) {

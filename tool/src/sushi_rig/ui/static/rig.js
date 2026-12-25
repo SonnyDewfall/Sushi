@@ -8972,43 +8972,17 @@ export function setupWithChannelGroup(raw, name, group) {
   return setupWithChannel(raw, name, (c) => { if (group) c.group = group; else delete c.group; });
 }
 
-// The draft switched to amp form `form` (ADR-0003: one form per rig, never
-// both), changing no channel between amped and dry where it can:
-// - to "channel": each channel through the shared amp gets an amp of its
-//   own of the shared model; the rest stay dry; the rig-level amp goes;
-// - to "shared": the first own amp's model, on that channel's input, is the
-//   shared amp; a dry channel on that input says `amp: none`; every own
-//   amp goes (one on another input is dry after: the shared amp serves one
-//   input, Sonny, 24 Dec); a rig with no amp gets `model`'s;
-// - to "none": every amp goes.
-export function setupWithForm(raw, form, model = null) {
-  const out = setupClone(raw);
-  const was = setupAmpForm(out);
-  const channels = (out.channels || []).filter((c) => c && typeof c === "object");
-  if (form === was) return out;
-  if (form === "channel") {
-    const on = setupSharedInput(out);
-    const sharedModel = out.amp && out.amp.model;
-    for (const c of channels) {
-      if (was === "shared" && c.input === on && c.amp !== "none" && sharedModel) c.amp = { model: sharedModel };
-      else delete c.amp;
-    }
-    delete out.amp;
-  } else if (form === "shared") {
-    const first = channels.find((c) => c.amp && typeof c.amp === "object");
-    const on = first ? first.input : SETUP_SHARED_AMP_INPUT;
-    const chosen = first ? first.amp.model : model;
-    for (const c of channels) {
-      const own = c.amp && typeof c.amp === "object";
-      delete c.amp;
-      if (first && c.input === on && !own) c.amp = "none";
-    }
-    if (chosen) out.amp = on === SETUP_SHARED_AMP_INPUT ? { model: chosen } : { model: chosen, input: on };
-  } else {
-    for (const c of channels) delete c.amp;
-    delete out.amp;
-  }
-  return out;
+// The body of POST /rigs/{rig}/amps for the Amps dropdown's `form`
+// ("none", "shared" or "channel"): the draft, in the agent's name for the
+// form, and the model a shared amp takes where the rig has none. The
+// conversion is the agent's (`rigfile.with_amp_form`), not the page's, so
+// it is the rig file's own: to an amp per channel each channel behind the
+// shared amp keeps its plugin and knobs, and amps on two inputs are refused
+// one shared amp (Sonny, 24 Dec), the refusal said on the Amps line.
+export function setupFormBody(raw, form, model = null) {
+  const body = { form: form === "channel" ? "per_channel" : form, rig: setupClone(raw) };
+  if (model) body.model = model;
+  return body;
 }
 
 // The draft with the shared amp's model, or the role it sits on, set. A
@@ -9139,14 +9113,26 @@ export function setupGroupRows(raw, layout) {
 export function setupLayoutBody(draft) {
   const channels = (draft.channels || []).filter((c) => c && typeof c === "object").map((c) => ({
     name: c.name, input: c.input,
-    amp: c.amp && typeof c.amp === "object" ? { model: c.amp.model } : c.amp === "none" ? "none" : null,
+    amp: c.amp && typeof c.amp === "object" ? setupAmpBody(c.amp) : c.amp === "none" ? "none" : null,
     group: typeof c.group === "string" ? c.group : null,
   }));
   const amp = draft.amp && typeof draft.amp === "object"
-    ? { model: draft.amp.model, ...(draft.amp.input ? { input: draft.amp.input } : {}) } : null;
+    ? { ...setupAmpBody(draft.amp), ...(draft.amp.input ? { input: draft.amp.input } : {}) } : null;
   const out = { channels, amp };
   if (draft.master && typeof draft.master.output === "string") out.master_output = draft.master.output;
   out.groups = draft.recording && Array.isArray(draft.recording.groups) ? [...draft.recording.groups] : null;
+  return out;
+}
+
+// An amp of the draft as the layout save takes it: its model, and its
+// plugin and knobs where the draft has them (an amp per channel converted
+// from the shared amp has the shared amp's, which the file does not yet
+// have on that channel); a model changed on the screen has none, and the
+// save keeps the file's knobs only while the model stays.
+function setupAmpBody(amp) {
+  const out = { model: amp.model };
+  if (typeof amp.plugin === "string") out.plugin = amp.plugin;
+  if (amp.parameters && typeof amp.parameters === "object") out.parameters = { ...amp.parameters };
   return out;
 }
 
