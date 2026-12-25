@@ -4745,3 +4745,112 @@ def test_a_down_that_lands_while_a_channel_is_being_linked_dry_leaves_no_dry_rec
     assert dry == {}, "the gone rig's channel is not recorded as dry"
     assert not any("AMP IS GONE" in line for line in lines), lines
     assert crashed and all("dry" not in record for record in crashed), crashed
+
+
+# --- one channel amp's model changed alone (#128 part 5) -------------------------
+
+def test_a_channel_amps_model_change_starts_it_on_the_new_project_and_records_it_for_restart(channel_amp_world):
+    """POST /channels/<name>/amp/model's work: the channel's project file is
+    the new one when its Carla starts again, the other channel's Carla plays
+    on, and the state file and the held launch record the new model and the
+    override, so `restart` brings it back (`restart_arguments`)."""
+    world = _restartable(channel_amp_world)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+    project = world.amps[0]["project"]
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        other = supervisor.held.children["amp-in2-amp"].proc.pid
+        result = await supervisor.restart_channel_amp("in1-amp", {"Output Lvl": 2.0}, project="<new/>",
+                                                      model="amp/models/New.nam", override="New.nam")
+        state = state_file.read_state()
+        same = supervisor.held.children["amp-in2-amp"].proc.pid == other
+        launch = supervisor.held.launch
+        await supervisor.down()
+        return result, state, same, launch
+
+    result, state, same, launch = run(go())
+    assert result.ok, result
+    assert project.read_text() == "<new/>"
+    assert same, "the other channel's Carla played on"
+    assert state["children"]["amp-in1-amp"] == result.pid
+    assert state["channel_amp_models"] == {"in1-amp": "amp/models/New.nam", "in2-amp": "amp/models/M.nam"}
+    assert state["channel_amp_models_requested"] == {"in1-amp": "New.nam"}
+    assert rig.restart_arguments(state)[1]["channel_amp_models"] == {"in1-amp": "New.nam"}
+    assert launch.channel_amp_models_requested == {"in1-amp": "New.nam"}
+    assert [a["model"] for a in launch.channel_amps] == ["amp/models/New.nam", "amp/models/M.nam"]
+
+
+def test_a_channel_carla_that_exits_on_its_new_model_gets_the_previous_project_back(channel_amp_world):
+    world = _restartable(channel_amp_world)
+    world.spawner.carlas = [CARLA, CARLA, crasher(1, after=0.0), CARLA]
+    project = world.amps[0]["project"]
+
+    def slow_replay(amp):
+        world.channel_replays.append(amp["child"])
+        time.sleep(0.3)  # long enough for the stand-in to have exited
+
+    world.world = dataclasses.replace(world.world, replay_channel_amp=slow_replay)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        result = await supervisor.restart_channel_amp("in1-amp", {}, project="<new/>",
+                                                      model="amp/models/New.nam", override="New.nam")
+        state = state_file.read_state()
+        running = supervisor.held.children["amp-in1-amp"].proc.poll() is None
+        await supervisor.down()
+        return result, state, running
+
+    result, state, running = run(go())
+    assert not result.ok and result.restored is True and result.code == "did_not_start", result
+    assert "previous model was brought back" in result.reason and running
+    assert project.read_text() == "<project/>", "the previous model's project, back"
+    assert state["children"]["amp-in1-amp"] == result.pid
+    assert state["channel_amp_models"]["in1-amp"] == "amp/models/M.nam"
+    assert "channel_amp_models_requested" not in state
+
+
+def test_a_channel_amps_model_change_is_refused_when_its_project_cannot_be_read(channel_amp_world):
+    world = _restartable(channel_amp_world)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        world.amps[0]["project"].unlink()
+        pid = supervisor.held.children["amp-in1-amp"].proc.pid
+        result = await supervisor.restart_channel_amp("in1-amp", {}, project="<new/>",
+                                                      model="amp/models/New.nam", override="New.nam")
+        same = supervisor.held.children["amp-in1-amp"].proc.pid == pid
+        await supervisor.down()
+        return result, same
+
+    result, same = run(go())
+    assert (result.ok, result.code, result.refused) == (False, "project_unreadable", True) and same
+
+
+def test_a_restart_asks_up_for_the_models_chosen_for_channel_amps(world):
+    """#128 part 5: a model changed on one channel's amp alone is kept in
+    the state file as chosen (`channel_amp_models_requested`), and a restart
+    asks `up` for it, so the rig file's own does not silently come back."""
+    asked = []
+    base = world.world.prepare
+
+    def prepare(config_name, *, channel_amp_models=None, **kwargs):
+        asked.append(channel_amp_models)
+        return dataclasses.replace(base(config_name, **kwargs),
+                                   channel_amp_models_requested=dict(channel_amp_models or {}))
+
+    supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare), say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        state_file.write_state({**state_file.read_state(), "channel_amp_models_requested": {"in1-amp": "New.nam"}})
+        assert (await supervisor.restart()).ok
+        after = state_file.read_state()
+        await supervisor.down()
+        return after
+
+    after = run(go())
+    assert asked == [None, {"in1-amp": "New.nam"}]
+    assert after["channel_amp_models_requested"] == {"in1-amp": "New.nam"}

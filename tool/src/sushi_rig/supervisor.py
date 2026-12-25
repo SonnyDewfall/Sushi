@@ -897,7 +897,7 @@ class Supervisor:
         amp: bool = True, amp_model: str | None = None,
         machine: str | None = None, visualiser_tap: bool = True, muted: bool = False,
         setlist: str | None = None, song: int = 0, rig_bytes: bytes | None = None,
-        quantum: int | None = None,
+        quantum: int | None = None, channel_amp_models: dict[str, str] | None = None,
     ) -> Outcome:
         """Start a rig and hold it. Refused, compiled and planned by
         `rig.prepare_launch`, which refuses a second rig (the agent's own
@@ -923,6 +923,7 @@ class Supervisor:
                 **({"setlist": setlist, "song": song} if setlist else {}),
                 **({"rig_bytes": rig_bytes} if rig_bytes is not None else {}),
                 **({"quantum": quantum} if quantum is not None else {}),
+                **({"channel_amp_models": channel_amp_models} if channel_amp_models else {}),
             )
         except Exception as exc:
             if not _plain(exc):
@@ -1385,7 +1386,10 @@ class Supervisor:
 
     # ------------------------------------------- one channel's own amp (#128)
 
-    async def restart_channel_amp(self, channel: str, values: dict[str, float]) -> AmpRestart:
+    async def restart_channel_amp(
+        self, channel: str, values: dict[str, float], *, project: str | None = None,
+        model: str | None = None, override: str | None = None,
+    ) -> AmpRestart:
         """Restart one channel's own Carla alone (#128 part 4), on the model it
         plays, in the held group: the rest of the rig plays on, the other
         channels' amps included, and that channel's sound stops only while
@@ -1411,8 +1415,18 @@ class Supervisor:
            one that plays unlinked is stopped again (`not_linked`).
         6. On success the state file's children name the new pid.
         On any failure after its Carla was stopped, the channel is linked dry
-        again. No model change: a channel's model is its rig file's
-        (ADR-0003). The caller holds the agent's lifecycle lock."""
+        again.
+
+        With `project` (amp.carla_project's text for the channel's plugin
+        name), a model change of that channel's amp alone (#128 part 5): its
+        planned project file is read first (to put back; unreadable refuses,
+        `project_unreadable`) and replaced once its Carla has stopped. On
+        success `model` (stored as `prepare` stores it) is recorded as what
+        the channel runs, and `override` as what `restart` brings back (None:
+        the rig file's own model, so none is kept), in the state file and in
+        the held launch. A new Carla that does not start has the previous
+        project put back and started the same way; `restored` says whether
+        that worked. The caller holds the agent's lifecycle lock."""
         from .amp import amp_child
 
         held = self.held
@@ -1434,6 +1448,15 @@ class Supervisor:
                 "the state file does not name the rig this agent holds (it is gone, or names group "
                 f"{(recorded or {}).get('pgid')} and not {held.pgid}), so the new Carla could not be "
                 "recorded: not restarted. POST /rig/restart writes it again"), code="no_state")
+        path = Path(str((planned.get("command") or [""])[-1])) if project is not None else None
+        previous = None
+        if path is not None:
+            try:
+                previous = await asyncio.to_thread(path.read_text)
+            except OSError as exc:
+                return AmpRestart(False, f"channel {channel}'s amp's project {path} cannot be read ({exc}), so "
+                                         "the model it plays could not be put back: not restarted",
+                                  code="project_unreadable")
         world = self.world
         env = _rig_env(held.launch)
         client = str(amp.get("client") or CLIENT_PREFIX + channel)
@@ -1462,10 +1485,28 @@ class Supervisor:
                     f"channel {channel}'s Carla would not stop: pid(s) {', '.join(map(str, left))} are still "
                     "running, so no new Carla was started over it: POST /rig/restart"),
                     restored=False, code="would_not_stop")
-            failure, problems = await self._start_channel_amp(held, planned, amp, env, values)
+            failure, problems = None, []
+            if path is not None:
+                try:
+                    await asyncio.to_thread(path.write_text, project)
+                except OSError as exc:
+                    failure = f"its new project could not be written ({exc})"
+            if failure is None:
+                failure, problems = await self._start_channel_amp(held, planned, amp, env, values)
+            if failure is not None and path is not None and previous is not None:
+                back = await self._channel_amp_put_back(held, planned, amp, env, values, path, previous,
+                                                        recorded, client)
+                if back is not None:
+                    said = (f"channel {channel}'s amp's model was not changed ({failure}): its previous model "
+                            "was brought back")
+                    self._say(said)
+                    return AmpRestart(False, said, pid=back, restored=True, problems=tuple(problems),
+                                      code="did_not_start")
             if failure is None:
                 problems += await self._amp_links(held, leave=name)
-                await self._record_channel_amp(held, recorded, name)
+                await self._record_channel_amp(held, recorded, name,
+                                               **({"model": model, "override": override}
+                                                  if project is not None else {}))
                 unwired = await self._channel_amp_unwired(held, name, client)
                 if unwired is None:
                     self._healed(held, name)
@@ -1585,19 +1626,62 @@ class Supervisor:
             return None
         return list(said.get("problems") or ["its links were not made"])
 
-    async def _record_channel_amp(self, held: Held, recorded: dict[str, Any], name: str) -> None:
+    async def _record_channel_amp(self, held: Held, recorded: dict[str, Any], name: str, *,
+                                  model: str | None = None, override: str | None = None) -> None:
         """The state file after a channel's Carla was restarted: its new pid,
-        over the run as it is now (`_record_amp`'s rule)."""
+        over the run as it is now (`_record_amp`'s rule). With `model`, a
+        model change (`rig.channel_amp_restarted_state`), which the held
+        launch follows, so a restart keeps it."""
         pid = held.children[name].proc.pid
+        channel = next((a.get("channel") for a in held.launch.channel_amps if a.get("child") == name), None)
 
         def write() -> dict[str, Any]:
             now = read_state()
             base = now if now and now.get("pgid") == held.pgid else recorded
-            updated = {**base, "children": {**(base.get("children") or {}), name: pid}}
+            if model is not None and channel is not None:
+                updated = rig_module.channel_amp_restarted_state(base, channel=channel, child=name, model=model,
+                                                                 override=override, pid=pid)
+            else:
+                updated = {**base, "children": {**(base.get("children") or {}), name: pid}}
             write_state(updated)
             return updated
 
         held.record = await asyncio.to_thread(write)
+        if model is not None and channel is not None:
+            requested = dict(held.launch.channel_amp_models_requested or {})
+            if override:
+                requested[channel] = override
+            else:
+                requested.pop(channel, None)
+            held.launch = dataclasses.replace(
+                held.launch, channel_amp_models_requested=requested,
+                channel_amps=tuple({**a, "model": model} if a.get("child") == name else a
+                                   for a in held.launch.channel_amps))
+
+    async def _channel_amp_put_back(
+        self, held: Held, planned: dict[str, Any], amp: dict[str, Any], env: dict[str, str],
+        values: dict[str, float], path: Path, previous: str, recorded: dict[str, Any], client: str,
+    ) -> int | None:
+        """After a model change's new Carla did not start: the previous
+        project put back and started the same way, linked, and its pid
+        recorded. Its pid once it plays linked, or None, with what started
+        stopped again (the caller then links the channel dry)."""
+        name = planned["name"]
+        try:
+            await asyncio.to_thread(path.write_text, previous)
+        except OSError:
+            return None
+        failure, _ = await self._start_channel_amp(held, planned, amp, env, values)
+        if failure is not None:
+            return None
+        await self._amp_links(held, leave=name)
+        await self._record_channel_amp(held, recorded, name)
+        if await self._channel_amp_unwired(held, name, client) is not None:
+            await asyncio.to_thread(stop_child, held.children[name].proc, self.world.shutdown_steps)
+            self._sweep(held)
+            return None
+        self._healed(held, name)
+        return held.children[name].proc.pid
 
     def keep_muted(self, muted: bool) -> None:
         """Mute all (#224) in the agent's own record of the rig it holds, as
