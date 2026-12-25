@@ -3746,21 +3746,26 @@ class Agent:
         track is. Read from the session (`Live.plugins`) only when those
         tracks' chains change, since GET /live is polled and a session read
         is the heaviest there is: a rig's group tracks change only with the
-        rig, and every start, stop and switch forgets them (`_midi_sync`).
-        None too where the `Live` cannot say which plugin a processor
-        is; then no track is taken for a group's."""
+        rig. Kept for the run as well as the tracks (`_run_identity`, read
+        from the state file each time), so a rig started, restarted or
+        switched from the command line while the agent runs, which no
+        `_midi_sync` of the agent's sees, is read again (#416's re-review);
+        and every start, stop and switch of the agent's forgets them
+        (`_midi_sync`). None too where the `Live` cannot say which plugin a
+        processor is; then no track is taken for a group's."""
         shaped = tuple(sorted((name, tuple(chain)) for name, chain in (chains or {}).items()
                               if rigfile.group_shaped(name, chain))) if isinstance(chains, dict) else ()
         plugins = getattr(self.live, "plugins", None)
         if not shaped or plugins is None:
             return None
+        key = (_run_identity(self.describe()), shaped)
         cached = getattr(self, "_group_uids_seen", None)
-        if cached is not None and cached[0] == shaped:
+        if cached is not None and cached[0] == key:
             return cached[1]
         found = await self._sushi(origin, plugins, controller, reading=True)
         names = {p for _, chain in shaped for p in chain}
         uids = {name: (plugin or {}).get("uid") for name, plugin in (found or {}).items() if name in names}
-        self._group_uids_seen = (shaped, uids)
+        self._group_uids_seen = (key, uids)
         return uids
 
     def _hide_dip(self, processors: Any, before: float | None, dips_before: int) -> Any:
