@@ -376,6 +376,10 @@ def amp_problems(config: dict, root: Path) -> list[str]:
             resolve_model(amp["model"], root)
         except AmpError as exc:
             found.append(str(exc).split("\n", 1)[0])
+    # The knob checks below are a backstop behind the compiler's own
+    # (`rigfile.parse_rig` runs `amp.amp_problems` on the shared amp, #445):
+    # no rig that parses reaches them now. Kept for a compiled config made
+    # some other way, and in case the compiler's check is ever loosened.
     parameters = amp.get("parameters") or {}
     if not isinstance(parameters, dict):
         return found + ["the amp's parameters are not a mapping"]

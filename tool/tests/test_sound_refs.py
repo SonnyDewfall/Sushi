@@ -160,10 +160,11 @@ def _rendered_views(raw):
 
 
 NOT_RENDERED_CHANGES = {
-    # On a rig with a shared amp: one made here would have no model, which
-    # the compiler refuses as it refuses a channel amp with none (#445).
+    # A rig with no shared amp is given one, with a model: one with none is
+    # refused by the compiler, as a channel amp with none is (#445).
     "the amp's levels": lambda raw: raw["amp"].setdefault("parameters", {}).update(
-        {"Output Lvl": 7.0, "Input Lvl": -3.0}) if raw.get("amp") else None,
+        {"Output Lvl": 7.0, "Input Lvl": -3.0}) if raw.get("amp") else raw.update(
+        amp={"model": "amp/models/Neve 2.nam", "parameters": {"Output Lvl": 7.0, "Input Lvl": -3.0}}),
     "no amp": lambda raw: raw.pop("amp", None),
     "the description": lambda raw: raw.update(description="something else"),
     "the meta": lambda raw: raw.update(meta={"version": "9.9", "status": "draft"}),
@@ -195,7 +196,7 @@ def test_what_the_hash_leaves_out_changes_nothing_sushi_renders(change):
         tried += 1
         assert _rendered_views(changed) == _rendered_views(raw), f"{name}: {change} reached the render"
         assert rig_hash(changed) == rig_hash(raw), name
-    assert tried >= 9, f"{change} was tried on {tried} frozen rigs"
+    assert tried >= (11 if change == "the amp's levels" else 9), f"{change} was tried on {tried} frozen rigs"
 
 
 def test_what_the_hash_keeps_does_reach_the_render():
