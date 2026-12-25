@@ -1107,7 +1107,10 @@ class Playing:
     the same place in `levels` (dBFS; None for silence; a column past the
     list's end at the last one). A test changes `levels` while it plays.
     Nothing here is PipeWire: the blocks are made up, the pace is the
-    thread's sleep."""
+    thread's clock. Each block is due a quantum's time after the one before
+    by the clock, as a device's are, and one late goes at once: a wait of a
+    quantum after each push drifted, and under load a second's take held
+    0.4 to 0.9 s of frames."""
 
     levels: "list[float | None]" = [-12.0]
 
@@ -1124,12 +1127,15 @@ class Playing:
         self._stop.clear()
 
         def play():
+            period = self.quantum / self.rate
+            due = time.monotonic()
             while not self._stop.is_set():
                 levels = list(Playing.levels) or [None]
                 row = [0.0 if level is None else 10 ** (level / 20)
                        for level in (levels[min(i, len(levels) - 1)] for i in range(columns))]
                 push(np.tile(np.array(row, dtype=np.float32), (self.quantum, 1)))
-                self._stop.wait(self.quantum / self.rate)
+                due += period
+                self._stop.wait(max(0.0, due - time.monotonic()))
 
         self._thread = threading.Thread(target=play, name="playing-engine", daemon=True)
         self._thread.start()
