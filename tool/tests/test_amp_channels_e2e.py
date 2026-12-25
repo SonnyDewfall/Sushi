@@ -246,3 +246,33 @@ def test_a_channel_carla_started_again_from_its_plan_gets_its_own_names_and_port
         assert second.poll() is None and again.poll() is None
     finally:
         _stop_group(pgid)
+
+
+def test_a_channel_carla_started_again_on_a_new_project_loads_its_new_model_under_its_own_names(server, amps):
+    """#128 part 5: a model change of one channel's amp rewrites that
+    channel's planned project (`amp.carla_project` of the new model, under
+    its plugin name) and starts its Carla again from its plan. Started so,
+    it comes back as itself, names and OSC port, with the other playing on.
+    Not shown: that the new model is the one heard, or the supervisor's
+    steps around it (test_supervisor.py, with a stand-in Carla)."""
+    entries, children, tmp_path = amps
+    first = _start(children["amp-in1-amp"], tmp_path, group=None)
+    pgid = first.pid
+    try:
+        second = _start(children["amp-in2-amp"], tmp_path, group=pgid)
+        _wait(lambda: _ready(server, entries), "both Carlas' ports and OSC")
+        project = Path(children["amp-in1-amp"]["command"][-1])
+        new = tmp_path / "amp" / "models" / "Changed.nam"
+        shutil.copy(MODEL, new)
+        first.kill()
+        first.wait(timeout=10)
+        _wait(lambda: not any(p.startswith("NAM-in1-amp:") for p in _ports(server)), "the first amp's ports to go")
+        project.write_text(amp.carla_project(new, entries[0]["client"]))
+        again = _start(children["amp-in1-amp"], tmp_path, group=pgid)
+        _wait(lambda: _ready(server, entries), "the restarted Carla's ports and OSC")
+        assert amp_group.port_problems(entries, _ports(server)) == []
+        assert _osc(entries, {"amp-in1-amp": again, "amp-in2-amp": second}) == []
+        assert str(new) in project.read_text()
+        assert second.poll() is None and again.poll() is None
+    finally:
+        _stop_group(pgid)
