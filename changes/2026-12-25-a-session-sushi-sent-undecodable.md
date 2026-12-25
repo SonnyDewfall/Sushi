@@ -32,4 +32,4 @@ New tests in tool/tests/test_live_session.py:
 - each read passing its address.
 
 The code was broken 11 ways on purpose, and the tests caught every
-break. *(2026-12-25)*
+break. Fixes #435. *(2026-12-25)*
