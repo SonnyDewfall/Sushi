@@ -3411,6 +3411,29 @@ def test_every_stop_of_the_listeners_retires_their_ports(monkeypatch):
     assert retired == [True, True]
 
 
+def test_a_port_left_reading_after_the_agents_stop_makes_no_link(monkeypatch):
+    """#441's review: what `retire_ports` is for, through the agent. A
+    listener's port still reading after `_midi_stop` (its thread not yet
+    gone) sees Sushi come up and makes no link; a port opened after the
+    stop, the next listener's, links the same Sushi."""
+    from sushi_rig import midi_listener
+    from test_midi_listener import FBV_NAME, SUSHI_IN, FakeAlsa, fake_alsa
+
+    alsa = fake_alsa(monkeypatch, sushi=False)
+    left = midi_listener.AlsaPort(FBV_NAME, sushi_port=0)  # opened before the stop, read after it
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner())
+    asyncio.run(agent._midi_stop("a test"))
+    alsa.inputs.append(SUSHI_IN)
+    alsa.events.put(FakeAlsa.PortStartEvent())
+    left.read(0.01)
+    assert alsa.subscribe_calls == [] and alsa.links == []
+    assert left.linked is False and "has stopped, so it makes no link" in left.link_reason, left.link_reason
+    left.close()
+    nxt = midi_listener.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))] and nxt.linked is True, nxt.link_reason
+    nxt.close()
+
+
 def test_the_listener_following_the_rig_keeps_the_holds(monkeypatch):
     """A refresh (`_midi_sync`: a re-plan, a listener restarted) keeps a
     link taken down by hand down: it does not lift the holds."""

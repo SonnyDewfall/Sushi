@@ -2107,6 +2107,68 @@ def test_a_port_retired_by_a_stop_records_no_hold(monkeypatch):
     assert alsa.links[-1] == ((20, 0), (129, 0)) and fresh.linked is True, fresh.link_reason
 
 
+def _run_listener(listener) -> None:
+    listener.start()
+    listener.thread.join(2)
+    assert not listener.thread.is_alive()
+
+
+def test_a_port_opened_after_its_listeners_stop_makes_no_link(monkeypatch):
+    """#424's review (the era's Low): the agent stops a listener and retires
+    its ports (`retire_ports`) while the listener's thread is in its open.
+    The port that open makes is that listener's, retired: it makes no link,
+    and says why, rather than taking the current era and linking for a
+    listener that has gone. Forced here: the opener sets the stop and
+    retires the ports before it makes the port."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    opened = []
+
+    def open_port(name, link=None):
+        listener._stop.set()
+        ml.retire_ports()  # the agent's `_midi_stop`, as the thread opens
+        opened.append(ml.AlsaPort(name, sushi_port=link))
+        return opened[-1]
+
+    listener = ml.Listener(FBV_NAME, open_port, post=lambda fn, *a: fn(*a), on_open=lambda: None,
+                           on_message=lambda m: None, on_failure=lambda e, o: None, link=0, poll=0.01)
+    _run_listener(listener)
+    assert len(opened) == 1, "opened once, in the stop"
+    assert alsa.subscribe_calls == [] and alsa.links == []
+    assert opened[0].linked is False and "has stopped, so it makes no link" in opened[0].link_reason
+    fresh = ml.AlsaPort(FBV_NAME, sushi_port=0)  # off any listener's thread: the current era
+    assert alsa.links == [((20, 0), (129, 0))] and fresh.linked is True, fresh.link_reason
+
+
+def test_a_listener_made_after_a_stop_links_its_pedal(monkeypatch):
+    """The other side: the next listener, made after the stop retired the
+    last one's ports, is of the current era, and its port links."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    ml.retire_ports()
+    opened = []
+
+    def open_port(name, link=None):
+        listener._stop.set()  # read no further once open
+        opened.append(ml.AlsaPort(name, sushi_port=link))
+        return opened[-1]
+
+    listener = ml.Listener(FBV_NAME, open_port, post=lambda fn, *a: fn(*a), on_open=lambda: None,
+                           on_message=lambda m: None, on_failure=lambda e, o: None, link=0, poll=0.01)
+    _run_listener(listener)
+    assert alsa.links == [((20, 0), (129, 0))] and opened[0].linked is True, opened[0].link_reason
+
+
+def test_a_listener_stopped_before_its_thread_runs_opens_nothing():
+    opened = []
+    listener = ml.Listener(FBV_NAME, lambda name, link=None: opened.append(name), post=lambda fn, *a: fn(*a),
+                           on_open=lambda: None, on_message=lambda m: None,
+                           on_failure=lambda e, o: opened.append(("failed", e)), link=0)
+    listener._stop.set()
+    _run_listener(listener)
+    assert opened == []
+
+
 def test_a_hold_is_on_the_input_taken_down_not_every_input_of_that_sushi(monkeypatch):
     """The link to Sushi's input 0 taken down by hand; a re-plan onto input
     1 of the same Sushi is another link, and is made."""
