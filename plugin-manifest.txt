@@ -51,7 +51,6 @@ http://github.com/mikeoliphant/neural-amp-modeler-lv2
 http://guitarix.sourceforge.net/plugins/gx_bmp_#_bmp_
 http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo
 http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor
-http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_
 http://guitarix.sourceforge.net/plugins/gx_echo_stereo#_echo_stereo
 http://guitarix.sourceforge.net/plugins/gx_flanger#_flanger
 http://guitarix.sourceforge.net/plugins/gx_oc_2_#_oc_2_

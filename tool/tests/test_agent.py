@@ -1509,6 +1509,18 @@ def test_the_load_is_the_running_rigs_nodes_from_one_pw_top_sample():
     assert timeouts == [agent_module.LOAD_TIMEOUT], "always with a deadline"
 
 
+def test_the_load_tile_counts_each_channel_amp_as_its_own_nodes():
+    """#128 part 3's review, M1: LOAD and XRUNS read each channel's own amp,
+    `NAM-<channel>` and `Carla-<channel>`, owned by its child."""
+    sample = PW_TOP_SAMPLE.replace(" Carla\n", " Carla-in1-amp\n").replace(" NAM\n", " NAM-in1-amp\n")
+    agent = load_agent(lambda timeout: sample, rig={**UP, "children": {"sushi": 1, "amp-in1-amp": 2}})
+    status, body = call(agent, "GET", "/rig/load")
+    assert status == 200 and body["ok"], body
+    assert [(n["name"], n["child"]) for n in body["nodes"]] == [
+        ("NAM-in1-amp", "amp-in1-amp"), ("Carla-in1-amp", "amp-in1-amp"), ("sushi", "sushi")]
+    assert body["total_load"] == pytest.approx(0.26) and body["missing"] == []
+
+
 def test_no_load_is_read_with_no_rig_up():
     asked = []
     status, body = call(load_agent(lambda t: asked.append(t), rig=DOWN), "GET", "/rig/load")
@@ -3052,6 +3064,8 @@ def test_the_agent_runs_the_lifecycle_itself_through_its_supervisor():
         "holds": None, "crashed": [], "problems": [], "note": None,
         # The guitar linked dry after the amp exited (the rig review's B1): not.
         "amp_dry": None,
+        # The same for each channel's own amp (#128), by channel: none.
+        "amp_dry_channels": {},
         # The sleep lock's exit (B6), kept out of `crashed`: none.
         "sleep_lock_lost": None,
         # The power hold's exit, kept out of `crashed` too: none.
@@ -3421,6 +3435,29 @@ def test_every_stop_of_the_listeners_retires_their_ports(monkeypatch):
 
     asyncio.run(go())
     assert retired == [True, True]
+
+
+def test_a_port_left_reading_after_the_agents_stop_makes_no_link(monkeypatch):
+    """#441's review: what `retire_ports` is for, through the agent. A
+    listener's port still reading after `_midi_stop` (its thread not yet
+    gone) sees Sushi come up and makes no link; a port opened after the
+    stop, the next listener's, links the same Sushi."""
+    from sushi_rig import midi_listener
+    from test_midi_listener import FBV_NAME, SUSHI_IN, FakeAlsa, fake_alsa
+
+    alsa = fake_alsa(monkeypatch, sushi=False)
+    left = midi_listener.AlsaPort(FBV_NAME, sushi_port=0)  # opened before the stop, read after it
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner())
+    asyncio.run(agent._midi_stop("a test"))
+    alsa.inputs.append(SUSHI_IN)
+    alsa.events.put(FakeAlsa.PortStartEvent())
+    left.read(0.01)
+    assert alsa.subscribe_calls == [] and alsa.links == []
+    assert left.linked is False and "has stopped, so it makes no link" in left.link_reason, left.link_reason
+    left.close()
+    nxt = midi_listener.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))] and nxt.linked is True, nxt.link_reason
+    nxt.close()
 
 
 def test_the_listener_following_the_rig_keeps_the_holds(monkeypatch):
@@ -3802,22 +3839,22 @@ def test_a_switch_to_a_rig_whose_plugins_are_not_all_in_plugins_is_refused_with_
     takes the same `_switch`."""
     from rig_fixtures import declaring, fake_lv2_system, stand_in_plugins
 
-    detune = "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
-    declaring(fake_lv2_system(tmp_path, monkeypatch), "gx_detune", detune)
-    partial = stand_in_plugins(tmp_path / "plugins", leave_out=(detune,))
+    octave = "http://breakfastquay.com/rdf/lv2-rubberband#livemono"
+    declaring(fake_lv2_system(tmp_path, monkeypatch), "rubberband", octave)
+    partial = stand_in_plugins(tmp_path / "plugins", leave_out=(octave,))
     agent, fake, world, runner = switch_agent()
     agent.switching = dataclasses.replace(agent.switching, plugins=lambda root: partial)
     status, body = call(agent, "POST", "/rig/switch", json={"config_name": "electric-octave-up"})
     assert status == 409 and body["code"] == "plugins_missing", body
     reason = body["reason"]
     assert reason.startswith(f"Not switched to electric-octave-up: 1 plugin(s) it loads are not in {partial}")
-    assert f"{detune}: installed in {tmp_path / 'lv2-system' / 'usr' / 'lib' / 'x86_64-linux-gnu' / 'lv2'}" in reason
+    assert f"{octave}: installed in {tmp_path / 'lv2-system' / 'usr' / 'lib' / 'x86_64-linux-gnu' / 'lv2'}" in reason
     assert "Nothing was changed: electric-delay plays on." in reason
     assert reason.endswith("then switch to it again: sushi-rig plugins add")
     assert runner.calls == [] and fake.calls == [] and world.written_states == []
     assert call(agent, "GET", "/live/log")[1]["log"] == []
     error = call(agent, "GET", "/health")[1]["agent"]["last_error"]
-    assert error["kind"] == "lifecycle" and detune in error["message"]
+    assert error["kind"] == "lifecycle" and octave in error["message"]
 
 
 def test_a_switch_to_a_rig_that_does_not_compile_is_refused_with_the_rig_left_playing():

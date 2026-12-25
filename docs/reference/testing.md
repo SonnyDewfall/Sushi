@@ -142,7 +142,12 @@ workflows because no single runner has everything:
   do what they say, and that the same Carla with no model passes the sine
   dry. Its jackd runs without realtime scheduling, so each take is played in
   JACK's freewheel mode, where no cycle can be missed, and one with an xrun
-  reported while freewheeling is taken again, up to three times. Elsewhere it needs `SUSHI_RIG_NAM=DIR`, `DIR` as the script was
+  reported while freewheeling is taken again, up to three times.
+  `tests/test_amp_channels_e2e.py` starts two Carlas, an amp per channel
+  (#128), as the rig plans them, in one process group, and checks each has
+  its exact JACK ports and holds its own OSC port, that killing one leaves
+  the other, and that a Carla given another's name and port is caught.
+  Elsewhere each needs `SUSHI_RIG_NAM=DIR`, `DIR` as the script was
   given, and `carla` and `jackd` on `PATH`; without them it skips.
 - The same job runs `nulltest --all --only frozen`, so **a change in the
   code or a plugin that alters the sound fails the build**. `--only frozen`
@@ -240,29 +245,20 @@ workflows because no single runner has everything:
   phone and muted, in Chromium). What the dummy frontend cannot show, and
   nothing here does: the JACK frontend's input 7 under PipeWire, a real
   string, and the amp in front of the guitar and not the tuner.
-- **One config did not render the same twice**: the v1 config
-  `electric_board.json` (retired to `config/retired/v1/`, #218), the only one
-  that still runs gx_detune_ unbypassed
-  (no rig in `config/rigs/` has it since #152; electric-octave-up, which had
-  the other, is retired). The plugin plans its FFTs by timing them
-  (`FFTW_MEASURE`), so each Sushi rounds a little differently; inside that
-  chain that is at most a few thousandths of a dB, and its reference
-  (`electric_board.v1-mono.yaml`) carries a hand-set 0.01 dB tolerance for it.
-  Every other plugin of electric-octave-up's chain, rendered alone, came out
-  bit for bit the same (CI, 2026-11-03, 40 renders each:
-  `tests/test_render_spread.py`, which renders the frozen copy of that rig and
-  whose table prints at the end of the run). An octave up, as
-  electric-octave-up's was, also reads past the end of
-  two of the plugin's arrays, and one or two loads in a hundred render NaN
-  from some point on (`tool/spikes/gx_detune_nan/`). The null tests render
-  such a NaN once more, and only that NaN (a config running gx_detune_, starting on
-  its hop grid): any other NaN, or the same one twice, fails. A retry is never
-  quiet: `nulltest` prints "retried after a NaN" beside the channel and a
-  `RETRIED-NAN:` line per retry in a summary at the end, pytest prints the same
-  lines at the end of the run, and the job counts those lines and puts them on
-  the check run as a warning. The 520-render table that found all this is
-  opt-in (marker `spread`, deselected unless `SUSHI_RIG_SPREAD=1`); every run
-  has a five-render guard of the octave up instead. To print the table again:
+- **A NaN render fails, the first time.** Nothing is rendered twice. Until
+  #423 there was one exception: gx_detune_, the octave pair's plugin, reads
+  past the end of two of its arrays, and one or two loads in a hundred
+  rendered NaN from some point on (`tool/spikes/gx_detune_nan/`), so the null
+  tests rendered that one NaN once more and the jobs counted each retry.
+  #423 removed the plugin, and the retry and its counting went with it: the
+  compiler refuses a rig that loads gx_detune_, and the frozen test rigs that
+  had it run Rubber Band's live shifter in its place.
+  `tests/test_render_spread.py` renders the frozen electric-octave-up and
+  electric_board, the two that ran the plugin unbypassed, and each plugin of
+  electric-octave-up's chain alone, again and again, and fails on any render
+  that is not finite. Its table is opt-in (marker `spread`, deselected unless
+  `SUSHI_RIG_SPREAD=1`); every run has a five-render guard of the octave up
+  instead. To print the table again:
   `docker run --rm -e SUSHI_RIG_SPREAD=1 sushi-rig-ci python -m pytest -rs -m spread`.
 
 Only `-m slow` used to run in the container, so the lilv- and Sushi-guarded
