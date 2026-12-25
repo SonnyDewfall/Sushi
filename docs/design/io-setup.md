@@ -341,13 +341,22 @@ master:
     input only: the compiler refuses two inputs through it (#128), and
     `POST /layout/check` returns that refusal as the compiler words it;
   - per channel: No amp is a channel without `amp:`, as ADR-0003 has it;
+  - the conversions are the agent's, `POST /rigs/{name}/amps {"form"}`
+    (`rigfile.with_amp_form`), not the screen's own, so the screen converts
+    as `rigfile.amp_per_channel` and `rigfile.shared_amp` do and is refused
+    where they refuse, the refusal shown on the Amps line (25 Dec: the
+    screen's own conversion dropped the knobs, and shared two inputs). The
+    layout save writes an amp's plugin and knobs where the screen gives
+    them, so a converted amp keeps its levels;
   - shared to per channel: each channel playing through the shared amp gets
-    an `amp:` of the shared model, the rig-level `amp:` goes, and every
-    other channel stays dry;
-  - per channel to shared: the first channel amp's model becomes the
-    rig-level `amp:`, every channel `amp:` goes, and a dry channel on the
-    guitar role gets `amp: none`, so no channel changes between
-    amped and dry;
+    an `amp:` that is a copy of the shared one, plugin, model and every
+    knob, the rig-level `amp:` goes, and every other channel stays dry;
+  - per channel to shared: the first channel amp (model and knobs) becomes
+    the rig-level `amp:`, every channel `amp:` goes, and a dry channel on
+    its role gets `amp: none`, so no channel changes between amped and dry.
+    Refused when the amped channels are on two inputs (Sonny, 24 Dec: two
+    channels on different inputs never share one amp), or play two models
+    and none is named to keep;
   - **the CPU warning**: per channel with more than one amp, the screen
     warns that each NAM is a process of its own and its load at the rig's
     quantum is not yet measured. A warning, never a refusal: the measurement
