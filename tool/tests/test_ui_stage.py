@@ -519,10 +519,10 @@ def test_a_switch_from_the_dropdown_refused_for_plugins_missing_says_which_and_t
     from rig_fixtures import declaring, fake_lv2_system
     from sushi_rig.rig import plugins_refusal
 
-    detune = "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
-    declaring(fake_lv2_system(tmp_path, monkeypatch), "gx_detune", detune)
+    octave = "http://breakfastquay.com/rdf/lv2-rubberband#livemono"
+    declaring(fake_lv2_system(tmp_path, monkeypatch), "rubberband", octave)
     (tmp_path / "plugins").mkdir()
-    refusal, _ = plugins_refusal({"tracks": [{"name": "board", "plugins": [{"name": "octave", "uri": detune}]}]},
+    refusal, _ = plugins_refusal({"tracks": [{"name": "board", "plugins": [{"name": "octave", "uri": octave}]}]},
                                  tmp_path, "electric-delay", amp=False, switch_from="electric_board")
     served.lifecycle.refuse_switch = (" ".join(refusal.split()), "plugins_missing")
     page = stage_at(browser, served, 390)
@@ -536,7 +536,7 @@ def test_a_switch_from_the_dropdown_refused_for_plugins_missing_says_which_and_t
     # The few words say what is wrong; the whole refusal is the title (#209).
     expect(alert.locator(".said")).to_have_count(1)
     expect(alert.locator(".said")).not_to_have_text("Not switched to electric-delay")
-    expect(alert).to_have_attribute("title", re.compile(re.escape(f"{detune}: installed in ")))
+    expect(alert).to_have_attribute("title", re.compile(re.escape(f"{octave}: installed in ")))
     expect(alert).to_have_attribute("title", re.compile(re.escape("Nothing was changed: electric_board plays on.")))
     expect(alert).to_have_attribute("title", re.compile(re.escape("then switch to it again: sushi-rig plugins add")))
     expect(rig).to_have_value("electric_board")

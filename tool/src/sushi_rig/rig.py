@@ -1342,7 +1342,8 @@ def _wanted_links(patchbay: Path, running: set[str]) -> list:
 
 
 def patchbay_links_now(patchbay: Path, running: set[str],
-                       dump: Callable[[], str] | None = None) -> dict[str, Any]:
+                       dump: Callable[[], str] | None = None,
+                       listing: Callable[[], Any] | None = None) -> dict[str, Any]:
     """One look at the loaded patchbay's links, with no waiting (the rig
     review's B2e): `{"linked": True, "missing": []}`, `{"linked": False,
     "missing": [[out, in], ...]}` naming each link the graph lacks once, by
@@ -1354,13 +1355,15 @@ def patchbay_links_now(patchbay: Path, running: set[str],
     link dropped while qpwgraph is not running is never made again and the
     channel it fed is silent. Never raises. Blocking: a `pw-link -l` and a
     `pw-dump` (`dump`, `read_pw_dump` when None; the supervisor's look
-    passes the shared one, `patchbay.SHARED`)."""
+    passes the shared one, `patchbay.SHARED`), and the `pw-link -l` likewise
+    (`listing`, `patchbay.SHARED_LINKS`)."""
     from .patchbay import PatchbayError, live_port_names, read_pw_dump
     from .qpwgraph import wait_for_links
 
     try:
         wanted = _wanted_links(patchbay, running)
-        found = wait_for_links(wanted, lambda: live_port_names((dump or read_pw_dump)()), settle=0)
+        found = wait_for_links(wanted, lambda: live_port_names((dump or read_pw_dump)()), settle=0,
+                               listing=listing)
     except (OSError, ValueError, subprocess.TimeoutExpired, PatchbayError) as exc:
         return {"linked": None, "missing": [],
                 "problem": f"could not look at {patchbay.name}'s links: {' '.join(str(exc).split())}"}

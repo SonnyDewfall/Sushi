@@ -3854,11 +3854,12 @@ def test_a_supervisor_looks_at_the_links_through_patchbay_links_now_by_default(m
     asked = []
     dumps = []
     monkeypatch.setattr(rig, "patchbay_links_now",
-                        lambda patchbay, running, dump=None: dumps.append(dump) or asked.append((patchbay, running)) or DROPPED)
+                        lambda patchbay, running, dump=None, listing=None: dumps.append((dump, listing))
+                        or asked.append((patchbay, running)) or DROPPED)
     monkeypatch.setattr(supervisor_module, "_links_now", _REAL_LINKS_NOW)
     assert World().links_look(tmp_path / "p.qpwgraph", {"sushi"}) == DROPPED
     assert asked == [(tmp_path / "p.qpwgraph", {"sushi"})]
-    assert callable(dumps[0]), "on the dump the looks share (test_shared_dump.py)"
+    assert callable(dumps[0][0]) and callable(dumps[0][1]), "on the dump and listing the looks share (test_shared_dump.py)"
     assert World().links_every == supervisor_module.LINKS_EVERY == 10.0
 
 

@@ -2967,8 +2967,11 @@ class Agent:
         return seen[1]
 
     def _id14_now(self) -> Any:
-        """`doctor.id14_now` for this machine's file, as doctor finds it."""
-        from .doctor import id14_now
+        """`doctor.id14_now` for this machine's file, as doctor finds it, on
+        the `pw-dump` the graph's looks share (`patchbay.SHARED`) while a rig
+        plays: at most `ID14_REFRESH` old, and its own when none is. Only
+        where the monitor output is an iD14's, as `id14_now` reads only then."""
+        from .doctor import id14_now, monitor_on_id14
         from .machine import MachineError, MachineSpec, machine_path
         from .paths import checkout_root
 
@@ -2977,7 +2980,13 @@ class Agent:
             spec = MachineSpec.load(machine_path(root))
         except MachineError:
             spec = None  # doctor's `machine-file` says why; this has nothing to look at
-        return id14_now(spec, None, root=root)
+        dump = None
+        if monitor_on_id14(spec):
+            try:
+                dump = patchbay_module.shared_pw_dump("id14", self.ID14_REFRESH)
+            except patchbay_module.PatchbayError:
+                dump = None  # id14_now reads, and says why, itself
+        return id14_now(spec, dump, root=root)
 
     def _id14_look(self) -> None:
         """One look at the iD14's volume fix, on its own thread (`id14_status`)."""
