@@ -1579,9 +1579,11 @@ def test_a_restart_abandoned_while_bringing_the_rig_back_still_says_why_it_was(w
     assert hung_at is not None and loops[0].held is not None, "the bringing back, its deadline held for it"
     assert outcome.abandoned
     # At the deadline, from the hang: not before it (a deadline other than
-    # the one held, gone already), nor at twice it.
+    # the one held, gone already), and under 1.0 s, the length of
+    # `slow_back`'s sleep: the answer came while the prepare was still hung,
+    # not once it had finished.
     (given_up,) = answered
-    assert 0.6 <= given_up - hung_at < 1.2, given_up - hung_at
+    assert 0.6 <= given_up - hung_at < 1.0, given_up - hung_at
     assert "Before that, the restart's own start had failed, and the rig was being brought back as it was: " \
            "sushi did not start" in outcome.reason
 
