@@ -454,3 +454,121 @@ def test_a_name_the_rig_has_is_the_compilers_refusal(root):
     agent, world, fake, runner = agent_with_links(root)
     status, body = add(agent, dict(VOX2, name="vocal", chain=[]))
     assert status == 409 and body["code"] == "rig_problem" and "appears twice" in body["reason"], body
+
+
+# --------------------------------------------------------------------------- #
+# #428's re-review
+# --------------------------------------------------------------------------- #
+
+def test_an_undo_whose_channel_cannot_be_relinked_puts_the_file_back_and_keeps_the_step(root):
+    """Low 1: the Undo of a live removal puts the channel back live; the
+    graph refusing its link, before Sushi changed, is refused as the add's
+    route refuses it. Before, it answered 200 "Undone" with `how: restart`
+    and said nothing was changed, with the file holding the channel again."""
+    agent, world, fake, runner = agent_with_links(root)
+    path = rig_file(root, "guitar_vocal")
+    status, body = call(agent, "POST", "/rig/channels/vocal/remove", json={"restart": False})
+    assert status == 200 and body["how"] == "live", body
+    removed = path.read_bytes()
+    agent.channel_links = FakeLinks(fake, ["not linked: a -> b: refused"]).links()
+    fake.calls.clear()
+    status, body = call(agent, "POST", "/undo", json={"restart": False})
+    assert status == 409 and body["code"] == "not_wired", body
+    assert "could not have its input linked" in body["reason"] and "not linked: a -> b: refused" in body["reason"]
+    assert "plays on untouched" in body["reason"] and body["written"] is False, body
+    assert path.read_bytes() == removed, "the file is what the rig plays again"
+    assert runner.calls == [] and "add_track" not in ops(fake) and "vocal" not in fake.chains
+    status, undo = call(agent, "GET", "/undo")
+    assert undo["next"]["label"] == "remove channel vocal", "the step stays, to be tried again"
+    agent.channel_links = FakeLinks(fake).links()
+    status, body = call(agent, "POST", "/undo", json={"restart": False})
+    assert status == 200 and fake.chains.get("vocal"), body
+
+
+def test_a_refused_add_says_the_take_it_finished_and_not_that_nothing_changed(root, monkeypatch):
+    """Low 2: every switch finishes a take recording before it touches the
+    rig (`_finish_take`), and the link is refused after that: the refusal
+    says so rather than "nothing was changed"."""
+    agent, world, fake, runner = agent_with_links(root, problems=["not linked: a -> b: refused"])
+
+    async def finish(origin, by):
+        return {"name": "riff-idea", "by": by, "problems": []}
+
+    monkeypatch.setattr(agent, "_finish_take", finish)
+    status, body = add(agent, VOX2)
+    assert status == 409 and body["code"] == "not_wired", body
+    assert body["take"]["name"] == "riff-idea", body
+    assert "the take 'riff-idea' that was recording was finished first" in body["reason"], body["reason"]
+    assert "nothing was changed" not in body["reason"].lower()
+
+
+def test_a_refused_add_keeps_no_revert_point_and_a_made_one_keeps_it(root):
+    """Low 3: the file as it was is kept for Revert once the add stands; a
+    refused add puts the file back (`saves.restore`) and keeps none."""
+    from sushi_rig import saves
+
+    agent, world, fake, runner = agent_with_links(root, problems=["not linked: a -> b: refused"])
+    before = saves.snapshots(root, "guitar_vocal")[0]
+    status, body = add(agent, VOX2)
+    assert status == 409 and "kept_before" not in body, body
+    assert saves.snapshots(root, "guitar_vocal")[0] == before
+    agent.channel_links = FakeLinks(fake).links()
+    status, body = add(agent, VOX2)
+    assert status == 200 and body["kept_before"]["how"] == "before adding vox2", body
+    after = saves.snapshots(root, "guitar_vocal")[0]
+    assert len(after) == len(before) + 1 and after[0]["how"] == "before adding vox2"
+
+
+def test_a_link_refused_after_a_step_was_applied_restarts_rather_than_refuses(root):
+    """M1's line: only a link refused at the switch's first step, with
+    nothing applied, is refused. Here the file also bypasses a plugin of
+    the guitar's, a step before the add (bypass on comes first): Sushi has
+    changed, so the switch restarts, as one that fails part-way does."""
+    agent, world, fake, runner = agent_with_links(root, problems=["not linked: a -> b: refused"])
+    path = rig_file(root, "guitar_vocal")
+    raw = yaml.safe_load(path.read_text())
+    first = raw["channels"][0]["chain"][0]
+    first["bypassed"] = True
+    rigfile.write_rig(path, raw)
+    status, body = add(agent, VOX2)
+    assert body.get("how") == "restart", {k: body.get(k) for k in ("code", "reason")}
+    assert runner.calls[0][0] == "down", runner.calls
+    assert [s["op"] for s in body["plan"]] == ["bypass", "add_track"], body["plan"]
+    assert ("set_bypass", first["name"], True) in [c[:3] for c in fake.calls], "the step before was applied"
+    assert "not linked: a -> b: refused after 1 of 2 steps had been applied" in body["why"][0]["detail"]
+
+
+def test_a_graph_check_that_cannot_be_made_is_a_restart_asked(root):
+    agent, world, fake, runner = make_agent(root)
+    links = FakeLinks(fake)
+
+    def check(track, source, machine):
+        raise RuntimeError("pw-dump would not answer (test)")
+
+    agent.channel_links = livechannel.Links(link=links.link, unlink=links.unlink, check=check)
+    status, body = add(agent, VOX2)
+    assert status == 409 and body["code"] == "restarts", body
+    assert [r["code"] for r in body["why"]] == ["not_in_graph"]
+    assert "the graph could not be read: RuntimeError: pw-dump would not answer (test)" in body["why"][0]["detail"]
+    assert fake.calls == [] and runner.calls == []
+
+
+def test_the_load_is_read_again_under_the_lock_when_an_add_went_in_meanwhile(root):
+    """M3: a reading made while another add went in (`_load_gen` moved) is
+    of the rig without it, so it is read again, and that one decides."""
+    sample = (Path(__file__).parent / "fixtures" / "pw-top-b-n2.txt").read_text(encoding="utf-8")
+    agent, world, fake, runner = agent_with_links(root)
+    reads = []
+
+    def pw_top(timeout):
+        reads.append(timeout)
+        if len(reads) == 1:
+            agent._load_gen += 1  # another add went in during this reading
+            return sample
+        return sample.replace("0.00  0.03    0", "0.00  0.85    0")
+
+    agent.pw_top = pw_top
+    before = rig_file(root, "guitar_vocal").read_bytes()
+    status, body = add(agent, VOX2)
+    assert status == 409 and body["code"] == "over_budget", body
+    assert len(reads) == 2 and rig_file(root, "guitar_vocal").read_bytes() == before

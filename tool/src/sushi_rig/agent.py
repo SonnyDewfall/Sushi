@@ -7682,8 +7682,8 @@ class Agent:
                 # Nothing was changed (`NotWired` at the first step): refused,
                 # the running rig playing on as it was, rather than a restart
                 # that stops the sound to wire a channel (#428's review, M1).
-                reason = " ".join((f"not switched to {name}: {failure.detail}. Nothing was changed: "
-                                   f"{previous or 'the rig'} plays on as it was").split())
+                reason = " ".join((f"not switched to {name}: {failure.detail}. The rig was not changed: "
+                                   f"{previous or 'the rig'} plays on as it was" + _take_finished(take)).split())
                 self._remember(["switch", name], reason, kind="lifecycle")
                 refused = SwitchRefused(reason, "not_wired")
                 refused.take, refused.detail = take, failure.detail
@@ -8626,14 +8626,18 @@ class Agent:
         self._rigfile_plugins(compiled, path.stem, run, "given an amp", "add it again")
         return {"raw": edited, "compiled": compiled}
 
-    def _write_planned(self, path: Path, planned: dict[str, Any], how: str, what: str) -> dict[str, Any]:
+    def _write_planned(self, path: Path, planned: dict[str, Any], how: str, what: str, *,
+                       keep: bool = True) -> dict[str, Any] | None:
         """Write `planned["raw"]` over rig file `path` in place (`write_rig`,
         comments kept), and keep the file as it was for Revert… once it is
         written (`_keep_for_revert`), as a load does; the bytes before and
         after go in `planned`, for the one Undo (#209). An amp added's and a
         channel removal's (`_write_removal`) one path; a load's is its own
         (`_write_load`: `replace_chains` and the provenance line). Off the
-        loop, under the live lock."""
+        loop, under the live lock. With `keep=False` the revert point is
+        not kept yet: `planned["kept_as"]` is what `_keep_for_revert` is
+        given once the caller knows the write stands (a live add, whose
+        refusal puts the file back, #428's re-review), and None is returned."""
         from . import saves
 
         root = self._midi_root()
@@ -8646,6 +8650,9 @@ class Agent:
         except rigfile.RigFileError as exc:
             raise RigFileRefused("nothing was written: " + "; ".join(exc.problems), "rig_problem") from exc
         planned["before"], planned["after"] = before, path.read_bytes()
+        if not keep:
+            planned["kept_as"] = kept_as
+            return None
         return self._keep_for_revert(path, before, kept_as, how, what)
 
     async def _change_model(self, origin, override: str, path: Path, *, undoing: tuple | None = None,
@@ -11969,10 +11976,13 @@ class Agent:
                 if running and not same_run and apply in ("none", "restart"):
                     apply = "restart"  # the run now was started from what was written
 
+                undone_from: dict[str, bytes | None] = {}
+
                 def put_back() -> None:
                     now = path.read_bytes() if path.exists() else None
                     if history_module.digest(now) != entry["after"]:
                         raise CantUndo(f"{path.name} has changed since")
+                    undone_from["bytes"] = now
                     if entry["before"] is None:
                         if running:
                             raise CantUndo(f"{name} is the running rig")
@@ -12016,6 +12026,22 @@ class Agent:
                     switched = await self._revert_switch(
                         request, name, {"id": "undo", "what": "as it was before"}, mark=mark, done="put back",
                         discarded=discarded, command=["undo", name], **tracks)
+                    if switched.get("refused") == "not_wired" and undone_from.get("bytes") is not None:
+                        # A channel put back live whose input the graph would
+                        # not link, before Sushi changed (#428's re-review,
+                        # Low 1): the file goes back to what the rig plays,
+                        # the step stays to be tried again, and the refusal
+                        # is the answer, as the add's route answers it.
+                        from . import saves
+
+                        await self._rigfile_thread(request, path, lambda: saves.restore(path, undone_from["bytes"]))
+                        reason = " ".join((f"the channel it puts back could not have its input linked "
+                                           f"({switched.get('detail')}), "
+                                           f"so {path.name} is as it was and the rig plays on untouched"
+                                           + _take_finished(switched.get("take"))).split())
+                        self._remember(["undo", name], reason, kind="lifecycle")
+                        raise UndoHeld(reason, "not_wired", {"written": False, **(
+                            {"take": switched["take"]} if switched.get("take") else {})})
                     if not switched.get("ok", True):
                         # The file is back whatever the switch did: a restart plays it.
                         return {"how": "restart", "offer": "restart", "rig": name, "reason": switched.get("reason")}
@@ -12826,16 +12852,18 @@ class Agent:
                                 f"nothing was written: {channel} cannot be added live, and adding it restarts "
                                 "Sushi: " + "; ".join(f"{r['code']}: {r['detail']}" for r in restarts)
                                 + '; add it with "restart": true to go ahead', "restarts", {"why": restarts})
-                        kept = await self._rigfile_thread(
+                        # The revert point is kept once the write stands: a
+                        # refused add puts the file back, and leaves none.
+                        await self._rigfile_thread(
                             request, path, lambda: self._write_planned(
-                                path, planned, f"before adding {channel}", f"the add of {channel}"))
+                                path, planned, f"before adding {channel}", f"the add of {channel}", keep=False))
                 except RigFileRefused as exc:
                     error = _conflict(" ".join(str(exc).split()), exc.code)
                     if exc.extra:
                         error.agent_extra = exc.extra
                     raise error
                 answer = {"ok": True, "rig": path.stem, "file": self._save_shown(path), "channel": channel,
-                          "written": True, "discarded": bool(discarded), "kept_before": kept, "load": load}
+                          "written": True, "discarded": bool(discarded), "load": load}
                 # One Undo (#209): the file put back, and the channel taken
                 # out again, live as it came in (`live_channel`).
                 self._history_file(path, planned["before"], planned["after"], f"add channel {channel}",
@@ -12855,15 +12883,23 @@ class Agent:
                     add_tracks=(channel,) if live_add else ()))
                 if answer.pop("refused", None) == "not_wired":
                     # Its input was not linked, before Sushi changed (#428's
-                    # review, M1): the file is put back, its Undo with it,
-                    # and the rig plays on untouched.
-                    await self._rigfile_thread(request, path, lambda: path.write_bytes(planned["before"]))
+                    # review, M1): the file is put back (atomically, as an
+                    # Undo puts one back), its Undo with it, no revert point
+                    # is kept, and the rig plays on untouched.
+                    from . import saves
+
+                    await self._rigfile_thread(request, path, lambda: saves.restore(path, planned["before"]))
                     if undo_entry is not None:
                         self.history.drop(undo_entry)
                     answer.update(written=False, reason=" ".join((
                         f"{channel} was not added: its input could not be linked ({answer.pop('detail', '')}), "
-                        f"so nothing was changed: {path.name} is as it was, and the rig plays on untouched").split()))
+                        f"so {path.name} is as it was and the rig plays on untouched"
+                        + _take_finished(answer.get("take"))).split()))
                     self._remember(["add", f"{channel} to {path.stem}"], answer["reason"], kind="lifecycle")
+                else:
+                    answer["kept_before"] = await self._rigfile_thread(request, path, lambda: self._keep_for_revert(
+                        path, planned["before"], planned["kept_as"], f"before adding {channel}",
+                        f"the add of {channel}"))
                 if discarded:
                     answer["discard"] = discard_said(discarded, answer)
             finally:
@@ -14319,6 +14355,16 @@ def _restart_switch_check(name: str, root: Path, machine: "str | None") -> None:
     from .rig import check_rig
 
     check_rig(name, root, Path(machine) if machine else None)
+
+
+def _take_finished(take: dict[str, Any] | None) -> str:
+    """What a switch refused after it was decided says of a take it
+    finished first (`_finish_take`, which every switch runs before it
+    touches the rig): "" when none was recording (#428's re-review, Low 2)."""
+    if not take:
+        return ""
+    return (f"; but the take {take.get('name')!r} that was recording was finished first, as before any "
+            "switch: start another to go on recording")
 
 
 _ENGINE_CHANNELS = re.compile(r"engine channel\(s\) \([0-9, ]+\)")

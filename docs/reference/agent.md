@@ -2632,7 +2632,9 @@ playing go on untouched, and the master is not dipped.
     send's destination on a plugin of it (`plugin_type`, `program`,
     `properties`).
 - **One Undo**, `act: "add_channel"`: the file's bytes put back and the
-  channel taken out live. Undo of a removal adds it back live.
+  channel taken out live. Undo of a removal adds it back live; if the graph
+  will not link its input, the Undo is refused as an add is (409
+  `not_wired`): the file goes back to what plays, and the step stays.
 
 **What Sushi is sent**, in order (`live.add_live_track`, ADR-0002's
 order, which the probe found):
@@ -2651,8 +2653,10 @@ The graph's link into Sushi's inputs is made before that
 (`livechannel.link_track`, `pw-link`, as the patchbay would link it at a
 start). A link the graph refuses, before Sushi is asked for the track, is
 **refused, not restarted into** (409 `not_wired`, `written: false`): the
-file is put back, no Undo is kept, any link made is taken away, and the
-rig plays on untouched. A restart then would stop the sound mid-song to
+file is put back (atomically), no Undo and no revert point are kept, any
+link made is taken away, and the rig plays on untouched. A take that was
+recording has been finished by then, as before any switch, and the refusal
+says so (`take`). A restart then would stop the sound mid-song to
 wire one channel. A step that fails later restarts into the file, as any
 live switch does. An agent with no way to link the graph plans the add as
 a restart (`track_added`), asked.

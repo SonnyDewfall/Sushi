@@ -30,4 +30,18 @@ the old restart and now pins the refusal, on purpose; its channels and
 USB mic added to the test's machine file), as a blend is now a restart.
 Tests added for each change, for `pw-link -d` on a link already gone, and
 for `link_track` trying a source's second name. **Not run:** any of it on
-the rig, or against PipeWire. *(2026-12-24)*
+the rig, or against PipeWire.
+
+From the re-review: the Undo of a live removal whose channel cannot be
+relinked answered 200 "Undone" with `how: restart` while the file held
+the channel again; it now puts the file back (`saves.restore`), keeps the
+step, and answers 409 `not_wired` as the add does. A refused add finished a
+running take before it was refused, as every switch does, and said nothing
+was changed; it now says the take was finished. A refused add left its
+"before adding" revert point and put the file back with a plain write; the
+point is now kept only once the add stands, and the file goes back
+atomically. Tests pin that only a link refused with no step applied is
+refused (one after a bypass step restarts), that a graph check that raises
+is a restart, that the load is read again when another add went in during
+the reading, and that the tuner's input alone is no blend while an engine
+bus counts its two channels. *(2026-12-24)*

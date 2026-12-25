@@ -187,6 +187,32 @@ def test_a_channel_on_an_input_a_running_channel_plays_is_a_restart_that_says_wh
                       rigfile.SwitchPlan)
 
 
+def test_a_channel_on_the_tuners_input_alone_is_no_blend_and_an_engine_bus_is_counted(checkout):
+    """#428's re-review: the tuner's track reads its input and plays nothing
+    into the mix, so a channel on an input only it reads is live; and an
+    input entry by engine bus is its two channels, so one on the bus a
+    running channel's channel is in is a blend."""
+    raw = rig(checkout)
+    running = compiled(checkout, raw)
+    upcoming = compiled(checkout, plus(raw, VOX2))
+    tuner_r = next(t for t in running["tracks"] if t["name"] == rigfile.TUNER_TRACK)
+    tuner_n = next(t for t in upcoming["tracks"] if t["name"] == rigfile.TUNER_TRACK)
+    vox2 = next(t for t in upcoming["tracks"] if t["name"] == "vox2")
+    taken = {e.get("engine_channel") for t in running["tracks"] if t["name"] != rigfile.TUNER_TRACK
+             for e in t.get("inputs") or []}
+    free = next(c for c in range(8) if c not in taken and c not in {e.get("engine_channel") for e in vox2["inputs"]})
+    for tuner in (tuner_r, tuner_n):
+        tuner["inputs"] = [{"engine_channel": free, "track_channel": 0}]
+    vox2["inputs"] = [{"engine_channel": free, "track_channel": 0}, {"engine_channel": free, "track_channel": 1}]
+    assert isinstance(rigfile.diff(running, upcoming, add_tracks=("vox2",)), rigfile.SwitchPlan), \
+        "only the tuner reads it"
+    vocal = next(t for t in running["tracks"] if t["name"] == "vocal")
+    channel = next(e["engine_channel"] for e in vocal["inputs"] if "engine_channel" in e)
+    vox2["inputs"] = [{"engine_bus": channel // 2, "track_bus": 0}]
+    decided = rigfile.diff(running, upcoming, add_tracks=("vox2",))
+    assert isinstance(decided, rigfile.NeedsRestart) and "shared_input" in decided.codes, decided
+
+
 def test_a_channel_on_the_amps_input_while_the_amp_runs_is_a_restart(checkout):
     raw = rig(checkout)
     running, upcoming = compiled(checkout, raw), compiled(checkout, plus(raw, dict(VOX2, input="guitar-in")))
@@ -200,6 +226,19 @@ def test_a_channel_on_the_amps_input_while_the_amp_runs_is_a_restart(checkout):
     other = compiled(checkout, plus(raw, VOX2))
     other["_amp"] = {"model": "amp/models/a.nam"}
     assert isinstance(rigfile.diff(running, other, add_tracks=("vox2",)), rigfile.SwitchPlan)
+
+
+def test_a_channel_with_an_amp_of_its_own_is_a_restart(checkout):
+    """An amp per channel (#417): the channel's NAM is run and wired by a
+    start alone, so a channel added with one is a restart (its `_amps`
+    differ), rather than a track added live with no amp in front of it."""
+    raw = rig(checkout)
+    running = compiled(checkout, raw)
+    upcoming = compiled(checkout, plus(raw, dict(VOX2, width="mono", amp={"model": "amp/models/a.nam"})))
+    assert [a["channel"] for a in upcoming["_amps"]] == ["vox2"]
+    decided = rigfile.diff(running, upcoming, add_tracks=("vox2",))
+    assert isinstance(decided, rigfile.NeedsRestart) and decided.codes == ["config_section"], decided
+    assert decided.reasons[0].detail == "'_amps' differs"
 
 
 @pytest.mark.parametrize("change, code", [
