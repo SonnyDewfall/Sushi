@@ -442,3 +442,67 @@ def test_a_take_carries_each_running_channel_amp_as_last_sent_and_a_dead_one_as_
     amp, said = asyncio.run(agent._take_amp())
     assert set(amp["channels"]) == {"in1-amp"}
     assert said["channels"]["in2-amp"]["saved"] is False and "as the rig was compiled" in said["channels"]["in2-amp"]["why"]
+
+
+# --- whether each channel amp is wired (#128 part 5) -----------------------------
+
+def wired_agent(tmp_path, said):
+    """`said`: {client: what one look at its links answers}. `looked` records
+    each look, by client."""
+    world = World()
+    looked = []
+
+    def links(client):
+        looked.append(client)
+        return said.get(client)
+
+    agent = Agent(root=tmp_path, describe=world.described, switching=world.switching(),
+                  carla=FakeCarla().carla(), channel_carla=world.channel_carla, channel_links=links, run=_runner)
+    return agent, world, looked
+
+
+def test_get_a_channel_amp_says_whether_its_own_links_are_made(tmp_path):
+    """As GET /amp's `wiring` for the shared amp: one look at that channel's
+    client, kept for the next GET, not each channel's."""
+    unwired = {"wired": False, "problems": ["no link guitar:out -> NAM-in2-amp:Input"]}
+    agent, _, looked = wired_agent(tmp_path, {"NAM-in1-amp": {"wired": True, "problems": []},
+                                              "NAM-in2-amp": unwired})
+    (_, first), (_, again), (_, second) = calls(
+        agent, ("GET", "/channels/in1-amp/amp", {}), ("GET", "/channels/in1-amp/amp", {}),
+        ("GET", "/channels/in2-amp/amp", {}))
+    assert first["wiring"] == {"wired": True, "problems": []} and again["wiring"] == first["wiring"]
+    assert second["wiring"] == unwired
+    assert looked == ["NAM-in1-amp", "NAM-in2-amp"], "one look per Carla run, kept"
+
+
+def test_a_dead_channel_amp_has_no_wiring_to_look_at(tmp_path):
+    agent, world, looked = wired_agent(tmp_path, {})
+    world.alive = False
+    status, body = call(agent, "GET", "/channels/in1-amp/amp")
+    assert status == 200 and body["wiring"] is None and looked == []
+
+
+def test_health_says_each_channel_amps_wiring_and_drops_its_start_warning_once_a_later_look_finds_it_made(tmp_path):
+    """The start's "THE AMP OF CHANNEL in2-amp IS NOT WIRED" was true when
+    said; a look taken after it, finding the links made, takes it out of
+    /health's warnings, as the shared amp's is. The other's stays."""
+    agent, world, _ = wired_agent(tmp_path, {"NAM-in1-amp": {"wired": False, "problems": ["x"]},
+                                             "NAM-in2-amp": {"wired": True, "problems": []}})
+    started = {**world.described(), "pgid": 10, "started_at": world.state["started_at"]}
+    world.described = lambda: started
+    agent.describe = world.described
+    warnings = ["THE AMP OF CHANNEL in1-amp IS NOT WIRED: rig-amp.qpwgraph has no link",
+                "THE AMP OF CHANNEL in2-amp IS NOT WIRED: rig-amp.qpwgraph has no link"]
+    agent._start_warnings = (agent_module_warned_run(started), warnings)
+    agent._start_warnings_at = agent.clock() - 1
+    status, body = call(agent, "GET", "/health")
+    assert status == 200, body
+    assert body["agent"]["channel_amp_wiring"] == {"in1-amp": {"wired": False, "problems": ["x"]},
+                                          "in2-amp": {"wired": True, "problems": []}}
+    assert [w for w in body["agent"]["warnings"] if "OF CHANNEL" in w] == warnings[:1]
+
+
+def agent_module_warned_run(described):
+    from sushi_rig.agent import _warned_run
+
+    return _warned_run(described)

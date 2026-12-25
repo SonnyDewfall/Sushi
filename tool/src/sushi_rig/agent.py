@@ -2462,6 +2462,7 @@ class Agent:
         pw_top: Callable[[float], str] | None = None,
         carla: "amp_live.Carla | None" = None,
         channel_carla: "Callable[[int], amp_live.Carla] | None" = None,
+        channel_links: "Callable[[str], dict[str, Any] | None] | None" = None,
         recorder: Any = None,
         takes_dir: Path | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -2568,7 +2569,7 @@ class Agent:
         self._midi_init(midi)  # the MIDI listener's state: see the MIDI section
         self.switching = switching or Switching()  # the live switch (#93): see its section
         self._amp_init(carla)  # the amp: see its block
-        self._channel_amp_init(channel_carla)  # each channel's own amp: see its block
+        self._channel_amp_init(channel_carla, channel_links)  # each channel's own amp: see its block
         self._record_init(recorder, takes_dir)  # recording (S7): see its block
         self._tuner: tuner_module.TunerReader | None = None  # the guitar's tuner (#58): GET /tuner
         # How many starts, stops, restarts or switches of the rig are under
@@ -2744,11 +2745,14 @@ class Agent:
                 # missing or unwired looks healthy by every other measure.
                 # And the power profile, when a rig is up, its power hold
                 # runs, and the profile is not performance (`power_status`).
-                "warnings": self._run_warnings(rig, wiring := await self._amp_wiring(rig, wait=False))
+                "warnings": self._run_warnings(rig, wiring := await self._amp_wiring(rig, wait=False),
+                                               channel_wiring := await self._channel_amps_wiring(rig))
                 + ([power["warning"]] if (power := self.power_status(rig)).get("warning") else [])
                 + ([id14["warning"]] if (id14 := self.id14_status()).get("warning") else []),
                 # The last look, without waiting on a new one (`wait`).
                 "amp_wiring": wiring,
+                # Each channel's own amp's (#128 part 5), the same way.
+                "channel_amp_wiring": channel_wiring,
                 # The rig this agent holds, and its children that exited with
                 # no `down` asking them to: what a phone reads after a crash.
                 "supervisor": self.supervisor.describe(rig),
@@ -8162,7 +8166,8 @@ class Agent:
         self._start_warnings = (run, [w for w in warnings if not amp_warning(w)] + problems)
         self._start_warnings_at = self.clock()
 
-    def _run_warnings(self, described: dict[str, Any], wiring: dict[str, Any] | None = None) -> list[str]:
+    def _run_warnings(self, described: dict[str, Any], wiring: dict[str, Any] | None = None,
+                      channel_wiring: dict[str, Any] | None = None) -> list[str]:
         """What `up` warned of as the rig that is up now came up, or [] when
         the warnings kept are another run's (#246). Less the amp's links not
         made (`amp_unwired_warning`) once `wiring`, a look at them taken
@@ -8179,7 +8184,15 @@ class Agent:
         seen = self._amp_wiring_seen
         if (wiring is not None and wiring.get("wired") is True and seen is not None and seen[2] is wiring
                 and seen[1] >= self._start_warnings_at):
-            return [w for w in warnings if not amp_unwired_warning(w)]
+            warnings = [w for w in warnings if not amp_unwired_warning(w)]
+        # A channel amp's "THE AMP OF CHANNEL <name> IS NOT WIRED" (#128
+        # part 5), by the same rule: a look at its links taken after the
+        # warnings were kept found them made.
+        for channel, said in (channel_wiring or {}).items():
+            kept = self._channel_wiring_seen.get(channel)
+            if (said is not None and said.get("wired") is True and kept is not None and kept[2] is said
+                    and kept[1] >= self._start_warnings_at):
+                warnings = [w for w in warnings if not w.startswith(f"THE AMP OF CHANNEL {channel} IS NOT WIRED")]
         return list(warnings)
 
     def _amp_held(self) -> bool:
@@ -8679,9 +8692,18 @@ class Agent:
     # channel's Carla again alone, on the model it plays
     # (`Supervisor.restart_channel_amp`); a model change is the rig file's.
 
-    def _channel_amp_init(self, carla: "Callable[[int], amp_live.Carla] | None") -> None:
+    def _channel_amp_init(self, carla: "Callable[[int], amp_live.Carla] | None",
+                          links: "Callable[[str], dict[str, Any] | None] | None" = None) -> None:
         # The agent's sender for a Carla on an OSC port.
         self._channel_carla = carla or (lambda port: amp_live.Carla.at(port=port))
+        # One look at a channel amp's links by its client (#128 part 5),
+        # `amp_live.read_links` of the run's amp patchbay, as the shared
+        # amp's `Carla.links` is; blocking. None is "cannot tell".
+        self._channel_links_look = links or _channel_links
+        # {channel: (Carla run key, when the look began, what it said)} and
+        # {channel: (key, the look in flight)}: `_amp_wiring`'s, per channel.
+        self._channel_wiring_seen: dict[str, tuple[tuple, float, dict[str, Any]]] = {}
+        self._channel_wiring_looks: dict[str, tuple[tuple, "asyncio.Future"]] = {}
         # Each channel's link: {channel: [port, its Carla, the run (pid) its
         # UDP client was used with, (run, clock) of the last probe that
         # answered]}.
@@ -8850,7 +8872,59 @@ class Agent:
         view = amp_live.channel_amp_view(channel, amp, entry, model, role)
         view["carla"] = (described.get("children") or {}).get(amp_child(channel))
         view["held"] = self._amp_held()
+        # Whether its links are made (#128 part 5), as GET /amp's `wiring`.
+        view["wiring"] = await self._channel_amp_wiring(described, channel)
         return web.json_response(view)
+
+    async def _channel_amp_wiring(self, described: dict[str, Any], channel: str, *, fresh: bool = False,
+                                  wait: bool = True) -> dict[str, Any] | None:
+        """`_amp_wiring` for `channel`'s own amp (#128 part 5): `{"wired",
+        "problems"}` for its client's links (`NAM-<channel>`), or None when
+        its Carla is not alive or there is no way to tell. One look per
+        Carla run and `amp_live.WIRING_EVERY`, shared by the callers, as the
+        shared amp's is; `wait` False answers the last look, if there is one."""
+        from .amp import amp_child, client_name
+
+        child = (described.get("children") or {}).get(amp_child(channel)) if described.get("running") else None
+        if not child or child.get("alive") is not True:
+            return None
+        key = (described.get("pgid"), described.get("started_at"), described.get("config"), child.get("pid"))
+        seen = self._channel_wiring_seen.get(channel)
+        kept = seen if seen is not None and seen[0] == key else None
+        if kept is not None and not fresh and self.clock() - kept[1] < amp_live.WIRING_EVERY:
+            return kept[2]
+        look = self._channel_wiring_looks.get(channel)
+        if look is None or look[0] != key or look[1].done():
+            look = (key, asyncio.ensure_future(self._channel_amp_wiring_once(channel, client_name(channel), key)))
+            self._channel_wiring_looks[channel] = look
+        if not wait and kept is not None:
+            return kept[2]
+        return await asyncio.shield(look[1])
+
+    async def _channel_amp_wiring_once(self, channel: str, client: str, key: tuple) -> dict[str, Any] | None:
+        began = self.clock()
+        try:
+            said = await asyncio.to_thread(self._channel_links_look, client)
+        except Exception as exc:  # noqa: BLE001 -- a look that fails is "cannot tell", said
+            said = amp_live.wiring_said(None, checked=False, why=(
+                f"channel {channel}'s amp's links could not be looked at: {type(exc).__name__}: {exc}"))
+        if said is not None:
+            self._channel_wiring_seen[channel] = (key, began, said)
+        return said
+
+    async def _channel_amps_wiring(self, described: dict[str, Any]) -> dict[str, Any]:
+        """/health's `channel_amp_wiring` (#128 part 5): for each channel amp
+        child of the running rig, the last look at its links, without waiting
+        on a new one once there is one (None while its Carla is not alive,
+        or when its links cannot be told). Empty for a rig with none."""
+        from .amp import is_amp_child
+
+        out: dict[str, Any] = {}
+        for name in (described.get("children") or {}) if described.get("running") else ():
+            if is_amp_child(name) and name != "amp":
+                channel = name[len("amp-"):]
+                out[channel] = await self._channel_amp_wiring(described, channel, wait=False)
+        return out
 
     async def channel_amp_parameter_route(self, request):
         """`POST /channels/<name>/amp/parameter {"name", "value"}`: send one
@@ -14266,6 +14340,14 @@ def switch_request(body: Any) -> str:
     if "config_name" not in body:
         raise AgentError("config_name is required: the name of a rig in config/rigs/")
     return lifecycle_arguments("up", {"config_name": body["config_name"]})[1]
+
+
+def _channel_links(client: str) -> dict[str, Any] | None:
+    """One look at a channel amp's links (#128 part 5): `amp_live.read_links`
+    of the run's amp patchbay for its client. Blocking."""
+    from .paths import runtime_dir
+
+    return amp_live.read_links(runtime_dir() / amp_live.AMP_PATCHBAY, client)
 
 
 def state_blockers(state: dict[str, Any]) -> list[rigfile.RestartReason]:
