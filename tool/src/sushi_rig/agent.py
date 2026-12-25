@@ -3172,6 +3172,10 @@ class Agent:
                     # already running, a restart that failed before taking
                     # the rig down) leaves the run, and them, as they were.
                     self.history.drop_live()
+                    # So too a link taken down by hand: the next run makes it
+                    # again (#233), and a command that did nothing leaves it
+                    # down (#424's re-review). The stop has retired the ports.
+                    midi_listener.clear_by_hand()
                 await self._midi_sync()
         return outcome, args, take
 
@@ -6171,6 +6175,8 @@ class Agent:
         let go of the ports; a thread stuck in ALSA past that is said and left,
         as a daemon, rather than holding up a `down`."""
         self._midi_generation += 1
+        # A listener's thread left reading past its stop records no hold (#424's review).
+        midi_listener.retire_ports()
         self._midi_switches = {}
         self._midi_pedal = {}
         self._midi_silenced = set()
@@ -7360,7 +7366,9 @@ class Agent:
         done is undone as far as Sushi lets it, the call that was in flight
         when it failed (a connect Sushi may have made before it timed out or
         refused to say) is taken back too, best effort, and the list is read
-        once more. `unknown` is None when Sushi then holds what `was` says,
+        once more. A disconnect in flight is taken back, connected again,
+        only where Sushi's list says it took the mapping off: Sushi 1.3.0
+        connects a second of one it has (#233). `unknown` is None when Sushi then holds what `was` says,
         else why its mappings are not known, for the caller to mark the
         running config with (`rigfile.MIDI_UNCONFIRMED`), so the next switch
         restarts rather than trust it. A call that timed out leaves them not
@@ -7404,8 +7412,28 @@ class Agent:
                                             + "; ".join(wrong) + ")")
                     except BaseException:
                         back = list(reversed(done))
-                        if flight is not None:
-                            back.insert(0, ("added" if flight[0] == "adding" else "removed", flight[1]))
+                        if flight is not None and flight[0] == "adding":
+                            back.insert(0, ("added", flight[1]))
+                        elif flight is not None:
+                            # A disconnect that failed may have taken nothing off, and
+                            # Sushi 1.3.0 connects a second of a mapping it already
+                            # has (#233): connected again only once its list says the
+                            # mapping is gone.
+                            try:
+                                listed = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
+                            except Exception as again:  # noqa: BLE001 -- not known, and said so
+                                unknown.append(f"whether {said(flight[1])} came off is not known "
+                                               f"(Sushi's list could not be read: {again})")
+                            else:
+                                unnamed = [h for h in listed or [] if cc_unnamed_alike(flight[1], h)]
+                                if unnamed:
+                                    # Sushi lists one on that CC it cannot name
+                                    # (`read_live_cc`): it may be this one (#424's review).
+                                    unknown.append(f"whether {said(flight[1])} came off is not known (Sushi "
+                                                   f"lists {unnamed[0].get('plugin_name')}'s "
+                                                   f"{unnamed[0].get('parameter_name')} on its CC)")
+                                elif not any(cc_held_as(flight[1], h) for h in listed or []):
+                                    back.insert(0, ("removed", flight[1]))
                         for what, mapping in back:
                             undo = self.live.connect_cc if what == "removed" else self.live.disconnect_cc
                             try:
@@ -7668,6 +7696,7 @@ class Agent:
         # Decided on, so a take recording from the web UI is finished before
         # the rig under it changes, live or by restart (`_finish_take`).
         take = await self._finish_take(origin, "switch")
+        midi_listener.clear_by_hand()  # the switched-to rig links its pedal again (#233)
         await self._midi_stop("stopped while a rig switch runs")
         answer: dict[str, Any] = {"rig": name, "previous": previous}
         if dropped is not None:
@@ -15255,6 +15284,23 @@ def cc_identity(mapping: dict[str, Any]) -> tuple:
     return (mapping.get("plugin_name"), mapping.get("parameter_name"), mapping.get("cc_number"),
             mapping.get("port", 0), channel if isinstance(channel, int) and not isinstance(channel, bool) else "all",
             "relative" if mapping.get("mode") == "relative" else "absolute")
+
+
+_UNNAMED_PROCESSOR = re.compile(r"processor \d+")
+_UNNAMED_PARAMETER = re.compile(r"parameter \d+")
+
+
+def cc_unnamed_alike(mapping: dict[str, Any], held: dict[str, Any]) -> bool:
+    """Whether `held`, an entry of Sushi's own list, is on `mapping`'s CC,
+    input and channel with a processor or parameter `live.read_live_cc`
+    could not name ("processor N", "parameter N"): it may be `mapping`, and
+    the list cannot say. Pure."""
+    def where(m: dict[str, Any]) -> tuple:
+        return cc_identity(m)[2:5]
+
+    unnamed = (_UNNAMED_PROCESSOR.fullmatch(str(held.get("plugin_name"))) is not None
+               or _UNNAMED_PARAMETER.fullmatch(str(held.get("parameter_name"))) is not None)
+    return unnamed and where(mapping) == where(held)
 
 
 def cc_same(a: dict[str, Any], b: dict[str, Any]) -> bool:

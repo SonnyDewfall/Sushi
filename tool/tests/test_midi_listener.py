@@ -1451,6 +1451,10 @@ class FakeAlsa:
         self.subscribe_error = None
         self.events: queue.Queue = queue.Queue()
         self.subscribed = []
+        # Each client's process, as ALSA's client info gives it (`pid`);
+        # a client not in it has none known, as an older ALSA says.
+        self.pids: dict = {}
+        self.info_fails = 0  # this many client-info reads raise ALSAError, then they answer
         alsa = self
 
         class Port:
@@ -1464,6 +1468,12 @@ class FakeAlsa:
             def list_ports(self, input=None, output=None, type=1):
                 listed = alsa.inputs if output else alsa.ports
                 return [SimpleNamespace(client_name=c, name=n, client_id=i, port_id=j) for c, n, i, j in listed]
+
+            def get_client_info(self, client_id):
+                if alsa.info_fails:
+                    alsa.info_fails -= 1
+                    raise alsa.ALSAError("No such device", -19)
+                return SimpleNamespace(client_id=client_id, pid=alsa.pids.get(client_id))
 
             def list_port_subscribers(self, port, type=None):
                 assert type == FakeAlsa.SubscriptionQueryType.READ, "who the pedal sends to"
@@ -1687,7 +1697,8 @@ def fake_alsa(monkeypatch, pedal=True, sushi=True):
     alsa.ALSAError = type("ALSAError", (Exception,), {"__init__": lambda self, message, errnum: (
         Exception.__init__(self, message), setattr(self, "errnum", errnum))[0]})
     monkeypatch.setitem(sys.modules, "alsa_midi", alsa)
-    monkeypatch.setattr(ml, "_MADE", set())  # the links this process made: none, for each test
+    monkeypatch.setattr(ml, "_MADE", {})  # the links this process made: none, for each test
+    monkeypatch.setattr(ml, "_BY_HAND", {}, raising=False)  # and none taken down by hand (#233)
     if pedal:
         alsa.ports.append(FBV_ALSA)
     alsa.inputs.append(("sushi-rig agent", "pedals in", 130, 0))
@@ -1895,6 +1906,270 @@ def test_a_replan_takes_down_only_the_agents_own_link(monkeypatch):
     ml.AlsaPort(FBV_NAME, sushi_port=0).close()
     moved = ml.AlsaPort(FBV_NAME, sushi_port=1)
     assert alsa.links == [((20, 0), (129, 1))] and moved.linked is True, moved.link_reason
+
+
+# --------------------------------------------------------------------------- #
+# #233: the agent's own links, and one taken down by hand, across listeners
+# --------------------------------------------------------------------------- #
+
+def test_a_link_the_agent_made_to_a_sushi_now_gone_does_not_make_the_next_sushis_link_its_own(monkeypatch):
+    """#233 (1): the agent links the pedal to Sushi, then Sushi stops while
+    no listener is up to hear it go, so the record of the link stays. ALSA
+    gives the next Sushi the same client number, and a link to it is made
+    by hand. A listener asked for no link must leave that one alone: it is
+    another process's Sushi (ALSA's client info says which), not the one
+    the agent linked."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    ml.AlsaPort(FBV_NAME, sushi_port=0).close()
+    assert alsa.links == [((20, 0), (129, 0))]
+    alsa.links.clear()  # Sushi stops, its link with it; no listener reads the exit
+    alsa.pids[129] = 4200  # the next Sushi, the same client number
+    alsa.links.append(((20, 0), (129, 0)))  # aconnect, by hand
+    port = ml.AlsaPort(FBV_NAME)
+    assert alsa.unsubscribe_calls == [], "a link the agent did not make is never taken down"
+    assert alsa.links == [((20, 0), (129, 0))]
+    assert port.linked is True and "not by this agent" in port.link_reason, port.link_reason
+
+
+def test_a_link_the_agent_made_is_still_its_own_for_the_same_sushi(monkeypatch):
+    """The other side of #233 (1): the same Sushi (its process the same), a
+    listener asked for no link takes the agent's own link down, as before."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    ml.AlsaPort(FBV_NAME, sushi_port=0).close()
+    port = ml.AlsaPort(FBV_NAME)
+    assert alsa.unsubscribe_calls == [((20, 0), (129, 0))] and alsa.links == []
+    assert port.linked is False and "taken down" in port.link_reason, port.link_reason
+
+
+def test_a_link_taken_down_by_hand_stays_down_when_the_listener_opens_the_port_again(monkeypatch):
+    """#233 (2): a link taken down by hand while that Sushi runs, then the
+    listener's port opened again (a read error's reopen, or a refresh that
+    restarts the listener): the same Sushi is still running, so the new
+    port leaves the link down too, and says why."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    alsa.links.clear()
+    alsa.events.put(FakeAlsa.PortUnsubscribedEvent((20, 0), (129, 0)))  # aconnect -d
+    first.read(0.01)
+    assert first.linked is False and "taken down" in first.link_reason
+    first.close()
+    again = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert len(alsa.subscribe_calls) == 1 and alsa.links == [], "not made again for the same Sushi"
+    assert again.linked is False and "taken down" in again.link_reason, again.link_reason
+
+
+def test_a_link_taken_down_by_hand_is_made_for_the_next_sushi_though_no_listener_saw_the_first_go(monkeypatch):
+    """#233 (2), its end: Sushi restarted while no listener was up (the
+    same client number, another process): that is the next Sushi, and the
+    next port links it."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    alsa.links.clear()
+    alsa.events.put(FakeAlsa.PortUnsubscribedEvent((20, 0), (129, 0)))
+    first.read(0.01)
+    first.close()
+    alsa.pids[129] = 4200
+    port = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))], port.link_reason
+    assert port.linked is True and port.link_reason.startswith("linked by the agent"), port.link_reason
+
+
+def _taken_down_by_hand(alsa, port):
+    alsa.links.clear()
+    alsa.events.put(FakeAlsa.PortUnsubscribedEvent((20, 0), (129, 0)))  # aconnect -d
+    port.read(0.01)
+    assert port.linked is False and "taken down" in port.link_reason, port.link_reason
+
+
+def test_a_hold_is_lifted_by_up_a_restart_or_a_switch(monkeypatch):
+    """#424's review (M1): `clear_by_hand`, which the agent calls on `up`,
+    a restart and a switch, lifts the hold: the same Sushi still running,
+    the next port links the pedal again, as the reason has always said."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    _taken_down_by_hand(alsa, first)
+    assert "when the rig is next brought up, restarted or switched" in first.link_reason
+    first.close()
+    ml.clear_by_hand()
+    again = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))] and again.linked is True, again.link_reason
+
+
+def test_a_hold_with_no_pid_known_is_the_ports_that_saw_it(monkeypatch):
+    """#424's review (M2): with no pid from ALSA a hold cannot say which
+    Sushi it was, so it lifts where in doubt: the port that saw the link go
+    leaves it down (as before #233), and the next port links it."""
+    alsa = fake_alsa(monkeypatch)  # no pids
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    _taken_down_by_hand(alsa, first)
+    alsa.events.put(FakeAlsa.PortStartEvent())
+    first.read(0.01)
+    assert first.linked is False and len(alsa.subscribe_calls) == 1, "still down for that port"
+    first.close()
+    again = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))] and again.linked is True, again.link_reason
+
+
+@pytest.mark.parametrize("pid", [None, 4100], ids=["no-pid", "pid-unreadable"])
+def test_a_hold_is_not_the_next_ports_though_it_has_the_last_ones_address(monkeypatch, pid):
+    """#424's re-review (N-M1): a re-plan drops one port and opens the
+    next, which CPython often puts at the freed address, so an `id()` makes
+    the next port the one that saw the link go. Each port has its own
+    token: the first gone, the next links the pedal. With the pid known
+    when the link went, a client-info read failing at the next look comes
+    to the same comparison.
+
+    "Often" is not always (#424's CI, once): every other re-plan here makes
+    the next port in the last one's own memory, by opening it again on the
+    same object, so a port at the last one's address is there every run,
+    not when the allocator obliges. The others are new objects, as a
+    re-plan's are."""
+    import gc
+
+    alsa = fake_alsa(monkeypatch)
+    if pid is not None:
+        alsa.pids[129] = pid
+    port = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    reused = 0
+    for replan in range(20):
+        _taken_down_by_hand(alsa, port)
+        port.close()
+        gone = id(port)
+        if pid is not None:
+            alsa.info_fails = 1
+        if replan % 2 == 0:
+            port.__init__(FBV_NAME, sushi_port=0)  # the next port, at the last one's address
+        else:
+            del port
+            gc.collect()
+            port = ml.AlsaPort(FBV_NAME, sushi_port=0)
+        reused += id(port) == gone
+        assert port.linked is True and alsa.links == [((20, 0), (129, 0))], port.link_reason
+    assert reused >= 10, "a port at the last one's address every other re-plan"
+
+
+def test_a_hold_whose_sushis_pid_cannot_be_read_now_is_lifted(monkeypatch):
+    """#424's review (M2): the pid known when the link went, and the client
+    info failing as the next port looks: not known to be the same Sushi, so
+    linked."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    _taken_down_by_hand(alsa, first)
+    first.close()
+    alsa.info_fails = 1
+    again = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))] and again.linked is True, again.link_reason
+
+
+def test_a_client_info_alsa_will_not_give_is_no_pid(monkeypatch):
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    port = ml.AlsaPort(FBV_NAME)
+    alsa.info_fails = 1
+    assert port._pid(129) is None
+    assert port._pid(129) == 4100
+    alsa.pids[129] = 0
+    assert port._pid(129) is None, "0 is libasound's no pid"
+
+
+def test_the_agents_own_link_is_still_its_own_when_sushis_pid_cannot_be_read_now(monkeypatch):
+    """The other side of `_same_sushi` (#424's review): a link the agent
+    made with the pid known, and the client info failing at the next look,
+    is still the agent's, by its address, and a re-plan takes it down."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    ml.AlsaPort(FBV_NAME, sushi_port=0).close()
+    alsa.info_fails = 1
+    port = ml.AlsaPort(FBV_NAME)
+    assert alsa.unsubscribe_calls == [((20, 0), (129, 0))] and alsa.links == []
+    assert port.linked is False and "taken down" in port.link_reason, port.link_reason
+
+
+def test_a_port_retired_by_a_stop_records_no_hold(monkeypatch):
+    """#424's review (L4): a listener's thread left reading past its stop
+    (`retire_ports`, at each stop of the agent's listeners) sees the link
+    go and records no hold, so the listener after it links the pedal."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    stale = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    ml.retire_ports()
+    alsa.links.clear()
+    alsa.events.put(FakeAlsa.PortUnsubscribedEvent((20, 0), (129, 0)))
+    stale.read(0.01)
+    assert ml._BY_HAND == {}
+    fresh = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links[-1] == ((20, 0), (129, 0)) and fresh.linked is True, fresh.link_reason
+
+
+def test_a_hold_is_on_the_input_taken_down_not_every_input_of_that_sushi(monkeypatch):
+    """The link to Sushi's input 0 taken down by hand; a re-plan onto input
+    1 of the same Sushi is another link, and is made."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    alsa.inputs.append(("Sushi", "listen:in 2", 129, 1))
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    _taken_down_by_hand(alsa, first)
+    first.close()
+    moved = ml.AlsaPort(FBV_NAME, sushi_port=1)
+    assert alsa.links == [((20, 0), (129, 1))] and moved.linked is True, moved.link_reason
+
+
+def test_clear_by_hand_retires_the_ports_open_then(monkeypatch):
+    """`clear_by_hand` moves the era on, as `retire_ports` does: a port
+    opened before it that sees its link go records no hold."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    stale = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    ml.clear_by_hand()
+    alsa.links.clear()
+    alsa.events.put(FakeAlsa.PortUnsubscribedEvent((20, 0), (129, 0)))
+    stale.read(0.01)
+    assert ml._BY_HAND == {}
+
+
+def test_a_retired_port_only_reads_and_reports_its_links(monkeypatch):
+    """#424's re-review (N-L3): `_MADE` is the process's, so a port left
+    reading past its listener's stop and the one after it would undo each
+    other's links. A retired port makes none and takes none down; it says
+    what it sees."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    alsa.inputs.append(("Sushi", "listen:in 2", 129, 1))
+    stale = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    ml.retire_ports()
+    fresh = ml.AlsaPort(FBV_NAME, sushi_port=1)  # the re-plan: input 1, and input 0 taken down
+    assert alsa.links == [((20, 0), (129, 1))] and fresh.linked is True, fresh.link_reason
+    made, unmade = len(alsa.subscribe_calls), len(alsa.unsubscribe_calls)
+    alsa.events.put(FakeAlsa.PortStartEvent())
+    stale.read(0.01)
+    assert (len(alsa.subscribe_calls), len(alsa.unsubscribe_calls)) == (made, unmade), "the stale port changed links"
+    assert alsa.links == [((20, 0), (129, 1))]
+    assert "stopped, so it makes no link" in stale.link_reason, stale.link_reason
+
+
+def test_a_hold_goes_once_the_pedal_is_linked_elsewhere(monkeypatch):
+    """#424's re-review (N-L2): input 0's link taken down by hand, a re-plan
+    to input 1, then one back to input 0. Input 0 is linked again, and the
+    agent's own link to input 1 taken down: the pedal is never left with no
+    link."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    alsa.inputs.append(("Sushi", "listen:in 2", 129, 1))
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    _taken_down_by_hand(alsa, first)
+    first.close()
+    moved = ml.AlsaPort(FBV_NAME, sushi_port=1)
+    assert alsa.links == [((20, 0), (129, 1))] and moved.linked is True
+    assert ml._BY_HAND == {}, "linked elsewhere: the hold has gone"
+    moved.close()
+    back = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))] and back.linked is True, back.link_reason
 
 
 def test_the_listener_says_each_change_of_the_link():
