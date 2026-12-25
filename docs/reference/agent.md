@@ -1999,6 +1999,14 @@ curl localhost:8029/health | jq '.agent.live'                # true
   mid-gig comes back in live mode, never recording. A file that does not say
   on or off is taken as on, and said (`problem`); one that cannot be written
   is said too (`kept: false`), and live mode holds in the agent either way.
+  An off that cannot be written takes the file away instead, since no file
+  is off too. Where that fails as well (a read-only folder refuses even to
+  remove a file that is not there), the agent reads the file: none, or one
+  that says off, and the off holds, with nothing said. Only a file that says
+  on, or cannot be read, or says neither, means the agent says the next
+  agent starts in live mode again; the next agent, finding
+  the file says on and its folder cannot be written, says so in `problem`
+  and in the `409 live` refusals.
   Where live mode is on because its file could not be read or written, the
   `409 live` refusals and `GET /record`'s reason say that problem too.
 - **One agent per rig.** Live mode is the agent's, held in its memory and
@@ -2007,10 +2015,17 @@ curl localhost:8029/health | jq '.agent.live'                # true
 - **A recorder older than the agent** answers an arm carrying `live` with
   `bad_request`, and its buffer, armed before, stays held. `/health`'s
   `agent.keep.buffer` then says `error` with the recorder's refusal, and
-  live mode's `problem` says so and to restart the rig.
+  live mode's `problem` says so and to restart the rig. A refusal with any
+  other code is given in the recorder's own words, with no guess at its age.
 - **With no take to start from here** (no rig, a v1 run), a recorder the
   state file still names is asked for its status when live mode is turned
   on, and a take it still holds (Sushi crashed mid-take, say) is stopped.
+  One that does not answer at all is holding none, and live mode goes on;
+  one that answers too late leaves it off, `502 take_running`.
+- **Refused beside the retired panel**: a run an older `up` started with
+  the Open Stage Control panel (`rig.started_with_panel`) has a record bar
+  of its own, outside the agent, so turning live mode on is `409 panel`
+  until the rig is restarted. Turning it off is never refused.
 - **Not an Undo step**, and not refused while a lifecycle command runs: it
   changes nothing of the rig. `400` for a body other than
   `{"live": true|false}`. Each change is pushed as `live_mode` (#139).

@@ -7226,6 +7226,7 @@ class Agent:
             return
         if isinstance(raw, dict) and raw.get("live") is True:
             self._live_mode = {"since": raw.get("since"), "by": raw.get("by")}
+            self._live_mode_problem = _live_mode_unkeepable(self._live_mode_path)
         elif not (isinstance(raw, dict) and raw.get("live") is False):
             self._live_mode = {"since": None, "by": "unreadable"}
             self._live_mode_problem = (f"{self._live_mode_path} does not say whether live mode is on (it holds "
@@ -7277,8 +7278,9 @@ class Agent:
         or without a rig up. Answers `{"ok", "was", **live_mode_status(),
         "stopped"?}`: `stopped` the answer of the take finished to turn it
         on (`_finish_take`), when one was recording. 400 for any other body;
-        502 `take_running` when a take could not be confirmed stopped, live
-        mode left off. Not an Undo step, and not refused while a lifecycle
+        409 `panel` turning it on beside a run holding the retired panel,
+        whose record bar is not the agent's; 502 `take_running` when a take
+        could not be confirmed stopped, live mode left off. Not an Undo step, and not refused while a lifecycle
         command runs: it changes nothing of the rig."""
         body = await self._json_body(request)
         if not isinstance(body, dict) or set(body) != {"live"} or not isinstance(body["live"], bool):
@@ -7293,6 +7295,13 @@ class Agent:
         said: dict[str, Any] = {}
         async with self._record_lock:
             if want and not was:
+                # A run still holding the retired panel: its own record bar
+                # records outside the agent, so live mode on beside it would
+                # say recording is off while it is not (#420's review).
+                state = await asyncio.to_thread(self.switching.read_state) or {}
+                refused = panel_run_refusal(state, "turn live mode on")
+                if refused is not None:
+                    raise _conflict(*refused)
                 stopped = await self._stop_for_live_mode(origin)
                 if stopped is not None:
                     if not stopped.get("ok") and not stopped.get("stopped"):
@@ -7349,7 +7358,8 @@ class Agent:
         """Write live mode into the state directory, or say why it could not
         be: None when the file says what is so. On: `{"live": true, "since",
         "by"}`. Off: `{"live": false}`, rather than no file, so an off that
-        was written is told from one never set."""
+        was written is told from one never set; an off that cannot be
+        written takes the file away instead, which is off too."""
         from .state import write_atomically
 
         path = self._live_mode_path
@@ -7359,8 +7369,34 @@ class Agent:
             path.parent.mkdir(parents=True, exist_ok=True)
             write_atomically(path, text)
         except Exception as exc:  # noqa: BLE001 -- said: the agent holds it either way
-            word = "on" if on is not None else "off"
-            return (f"live mode is {word}, but {path} could not be written ({type(exc).__name__}: {exc}), so the "
+            if on is None:
+                # An off not written: the file is taken away instead, since
+                # no file is off too (`_live_mode_init`), as a full disk
+                # still allows. Where that fails as well (a read-only mount
+                # refuses even a name that is not there, EROFS, whatever
+                # `missing_ok` says), what the file holds decides: none, or
+                # an off, and the off holds (#446's review). Only a file
+                # that says on, or cannot be read, which is on too, means
+                # the next agent starts in live mode: said outright (#420's
+                # review), and by that agent where it can see why
+                # (`_live_mode_unkeepable`).
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                else:
+                    return None
+                try:
+                    held = json.loads(path.read_text())
+                except FileNotFoundError:
+                    return None
+                except (OSError, ValueError):
+                    held = None
+                if isinstance(held, dict) and held.get("live") is False:
+                    return None
+                return (f"live mode is off, but {path} could not be written ({type(exc).__name__}: {exc}), so "
+                        "the next agent starts in live mode again")
+            return (f"live mode is on, but {path} could not be written ({type(exc).__name__}: {exc}), so the "
                     f"next agent starts as that file says")
         return None
 
@@ -13769,9 +13805,14 @@ class Agent:
             said = answer if isinstance(answer, dict) else {}
             why = said.get("reason") or repr(answer)
             reason = f"the recorder refused the arm ({said.get('code') or 'no code'}: {why})"
-            if live:
+            if live and said.get("code") == "bad_request":
                 reason = (f"live mode is on, but {reason}, so a keep buffer it armed before is still held: it is "
                           "older than this agent. Restart the rig to let it go")
+            elif live:
+                # Not the older recorder's refusal (#420's review): its own
+                # reason, and no guess at why.
+                reason = (f"live mode is on, but {reason}, so whether a keep buffer it armed before is let go "
+                          "is not known")
             self._keep_sent_on = True
             self._keep_armed = {"state": "error", "reason": reason, "live": live}
             return answer
@@ -14993,6 +15034,18 @@ def record_request(body: Any) -> str | None:
     if problems:
         raise AgentError(problems[0])
     return name
+
+
+def _live_mode_unkeepable(path: Path) -> str | None:
+    """Why live mode read as on from `path` may be an off that was never
+    kept, or None: its folder cannot be written, so an off the last agent
+    was given could neither be written nor take the file away
+    (`Agent._keep_live_mode`), and the file still says on (#420's
+    re-review). Live mode stays on; this says why it may be."""
+    if os.access(path.parent, os.W_OK):
+        return None
+    return (f"live mode is on as {path} says, but its folder cannot be written, so an off given since may "
+            "not have been kept: turning it off here says whether it can be")
 
 
 def record_refusal(state: dict[str, Any], described: dict[str, Any]) -> tuple[str, str] | None:
