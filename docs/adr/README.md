@@ -68,3 +68,4 @@ What becomes easier, what becomes harder, and what has to be done.
 |---|---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted | 2026-12-24 |
 | [0002](0002-many-channels.md) | Many channels, and adding one without a restart | Accepted | 2026-12-24 |
+| [0003](0003-amp-per-channel.md) | An amp per channel, each in a Carla of its own | Accepted | 2026-12-24 |
