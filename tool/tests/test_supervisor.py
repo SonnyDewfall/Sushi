@@ -3718,9 +3718,11 @@ RESTART_PIPEWIRE = 'restart PipeWire (systemctl --user restart pipewire), then r
 def test_a_supervisor_looks_at_the_graph_through_sushi_graph_problem_by_default(monkeypatch):
     """`World()`'s look is `sushi_graph_problem`, through the module's name
     (conftest stands in for it there, so no test asks this machine)."""
-    monkeypatch.setattr(supervisor_module, "sushi_graph_problem", lambda: "asked (test)")
+    reads = []
+    monkeypatch.setattr(supervisor_module, "sushi_graph_problem", lambda read=None: reads.append(read) or "asked (test)")
     monkeypatch.setattr(supervisor_module, "_graph_now", _REAL_GRAPH_NOW)
     assert World().graph_look() == "asked (test)"
+    assert len(reads) == 1 and callable(reads[0]), "on the dump the looks share (test_shared_dump.py)"
 
 
 def test_what_the_graph_says_is_read_off_pw_dump(monkeypatch):
@@ -3889,10 +3891,13 @@ _REAL_LINKS_NOW = supervisor_module._links_now
 
 def test_a_supervisor_looks_at_the_links_through_patchbay_links_now_by_default(monkeypatch, tmp_path):
     asked = []
-    monkeypatch.setattr(rig, "patchbay_links_now", lambda patchbay, running: asked.append((patchbay, running)) or DROPPED)
+    dumps = []
+    monkeypatch.setattr(rig, "patchbay_links_now",
+                        lambda patchbay, running, dump=None: dumps.append(dump) or asked.append((patchbay, running)) or DROPPED)
     monkeypatch.setattr(supervisor_module, "_links_now", _REAL_LINKS_NOW)
     assert World().links_look(tmp_path / "p.qpwgraph", {"sushi"}) == DROPPED
     assert asked == [(tmp_path / "p.qpwgraph", {"sushi"})]
+    assert callable(dumps[0]), "on the dump the looks share (test_shared_dump.py)"
     assert World().links_every == supervisor_module.LINKS_EVERY == 10.0
 
 

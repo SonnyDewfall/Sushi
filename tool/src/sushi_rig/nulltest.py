@@ -541,6 +541,9 @@ RIG_HASH_RULE = 2
 #   connections and the host's MIDI inputs, which Sushi reads, map or none. Its
 #   `input: midi` never comes without a `device`, so a channel turned from a
 #   role to a synth, or back, changes the hash even though `input` is not in it.
+#   `recording` and a channel's `group` (#400) are the recording groups'
+#   tracks and where each channel's sends go: a channel's render goes
+#   through its group's track.
 # - Not rendered: `kind` (always "rig"); `name`, which names the references and
 #   the config's `_meta`, and no sound (a renamed rig has references of other
 #   names); `description` and `meta` (`_meta`); `amp` (`_amp`: the amp runs in
@@ -553,8 +556,8 @@ RIG_HASH_RULE = 2
 #   visualiser's look, which is drawn and never heard. Sushi ignores an
 #   underscored key.
 RENDERED = {
-    "rig": ("schema_version", "host", "channels", "master"),
-    "channel": ("name", "width", "strip", "chain", "level", "pan", "mute", "device", "midi_channels"),
+    "rig": ("schema_version", "host", "channels", "master", "recording"),
+    "channel": ("name", "width", "strip", "chain", "level", "pan", "mute", "device", "midi_channels", "group"),
     "master": ("chain", "level"),
 }
 NOT_RENDERED = {

@@ -54,6 +54,15 @@ and `MachineSpec.role_ports` (the patchbay's reading) for the inputs. A stem of
 two ports must be two consecutively numbered ones, because that is all
 `capture.numbered_ports` can link; anything else is refused, not guessed.
 
+A rig with recording groups (#400, `recording:` in the rig file) has no
+stem per channel: its channels' own outputs go nowhere. Each group that has
+a channel in it gives one stem, its track's output, `group_<name>.wav`: the
+sum of its channels at their level and pan, as the master hears them. A
+group with no channel keeps its track and its outputs, and is not recorded.
+Dry taps are as above, one per input role, whatever the groups, and a
+channel in no group is in `master.wav` alone (and its dry tap, if it has
+one).
+
 The plan names those ports as the machine file does, by PipeWire alias
 (`Audient iD14:capture_AUX0`), and takes carry them so. It is not what a JACK
 client links from: through `pw-jack` the same port is `Audient iD14
@@ -617,10 +626,16 @@ def rig_stems(rig: Any, machine: Any, config: dict[str, Any],
     for channel in rig.channels:
         sharing.setdefault(channel.input, []).append(channel)
 
+    # A rig with recording groups (#400) records no channel's own output, as
+    # it has none: each group's track is its stem, after the dry taps.
+    grouped = getattr(rig, "recording", None) is not None
     for channel in rig.channels:
-        output(channel.name)
+        if not grouped:
+            output(channel.name)
         if getattr(channel, "is_midi", False):
-            continue  # a synth channel (#286) has no audio input, so no dry tap: its stem is its sound
+            # A synth channel (#286) has no audio input, so no dry tap: its
+            # stem is its sound, or in a rig with groups its group's.
+            continue
         players = sharing[channel.input]
         if channel is not players[0]:
             continue  # its dry tap was planned with the first channel on the role
@@ -654,6 +669,14 @@ def rig_stems(rig: Any, machine: Any, config: dict[str, Any],
             problems.append(f"{label}'s dry tap cannot be recorded: {why}")
             continue
         stems.append((Stem(label, DRY, ports[0]), len(ports)))
+    if grouped:
+        from .rigfile import group_track
+
+        for group in rig.recording.groups:
+            # An empty group still has its track and outputs (the compiler
+            # keeps them fixed), but nothing is in it, so nothing is recorded.
+            if any(c.group == group for c in rig.channels):
+                output(group_track(group))
     output(MASTER)
 
     if not problems:

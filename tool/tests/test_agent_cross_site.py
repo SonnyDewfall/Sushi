@@ -476,6 +476,7 @@ GET_ROUTES = {
     # A channel's own amp (#128 part 4): reads the state file, the running
     # config and the model's file, as /amp; sends nothing to its Carla.
     "/channels/x/amp",
+    "/live-mode",  # live mode: the agent's own record of it, read from memory; asks nothing, writes nothing
 }
 
 
