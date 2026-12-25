@@ -3770,7 +3770,8 @@ function placeAmp(parts, tabs, rig, ampView) {
   if (amp.on === null) {
     const filed = !!(rig.running && rig.rig);
     const roles = state.rolesRun === run ? state.roles : null;
-    const decided = R.ampTab(tabs, roles, filed ? state.rigChannels[rig.config_name] || null : null, filed);
+    const decided = R.ampTab(tabs, roles, filed ? state.rigChannels[rig.config_name] || null : null, filed,
+                             R.ampPlace(state.amp));
     if (amp.since === null) amp.since = Date.now();
     const left = HOLD_MS - (Date.now() - amp.since);
     if (decided !== null) amp.on = decided;
@@ -9923,7 +9924,7 @@ function deskAmpOfferArmed() {
 // channels), drawn; null where there is none.
 function deskAmpOfferDraw(regions, name, filed) {
   const o = regions.chan.ampOffer;
-  const offer = filed && name === R.deskAmpChannel(filed) ? R.deskAmpOffer(R.ampCard(state.amp, state.ampModels), {
+  const offer = filed && name === R.deskAmpChannel(filed, R.ampPlace(state.amp)) ? R.deskAmpOffer(R.ampCard(state.amp, state.ampModels), {
     locked: state.locked, choice: state.deskAmp.add, arm: state.deskArm, channel: name,
     busy: !!state.ampAdd.pending || !!state.pending }) : null;
   o.el.hidden = !offer;

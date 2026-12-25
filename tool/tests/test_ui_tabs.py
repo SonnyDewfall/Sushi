@@ -1873,3 +1873,26 @@ def test_as_shipped_the_overdrive_has_no_all_since_its_profile_hides_only_its_ow
     expect(card.get_by_text("Drive", exact=True).first).to_be_visible()
     expect(card.locator(".row-act.all")).to_have_count(0)
     expect(card.get_by_role("button", name="overdrive BYPASS")).to_have_count(0)
+
+
+def test_the_amp_is_in_the_tab_of_a_channel_on_its_own_role_and_not_amp_none(blank):
+    """#128's review, M3: the card followed guitar-in, whatever role the
+    shared amp sits on (GET /amp's `role`), and to a channel with `amp:
+    none` (its `dry`)."""
+    out = rigjs(blank, """
+      const tabs = [{id: 'gtr', master: false}, {id: 'dry', master: false}, {id: 'mic', master: false},
+                    {id: 'master', master: true}];
+      const file = {ok: true, body: {channels: [{name: 'gtr', input: 'guitar-in'}, {name: 'dry', input: 'vocal-in'},
+                                                {name: 'mic', input: 'vocal-in'}]}};
+      const roles = {ok: true, body: {running: {rig: 'r'}, wiring_note: null,
+        roles: [{name: 'guitar-in', used_by: ['gtr']}, {name: 'vocal-in', used_by: ['dry', 'mic']}]}};
+      const place = R.ampPlace({ok: true, body: {role: 'vocal-in', dry: ['dry']}});
+      return [place, R.ampPlace(null), R.ampPlace({ok: false, code: 'no_amp', body: {amp_on: true}}),
+        R.ampTab(tabs, roles, file, true, place), R.ampTab(tabs, {ok: false, reason: 'x'}, file, true, place),
+        R.ampTab(tabs, roles, file, true), R.deskAmpChannel(file.body.channels, place),
+        R.deskAmpChannel([{name: 'a', input: 'guitar-in', amp: 'none'}, {name: 'b', input: 'guitar-in'}])];""")
+    assert out[0] == {"role": "vocal-in", "dry": ["dry"]}
+    assert out[1] == out[2] == {"role": "guitar-in", "dry": []}, "the guitar's while the answer does not say"
+    assert out[3] == "mic" and out[4] == "mic", "on the amp's role, past the channel with amp: none"
+    assert out[5] == "gtr", "unchanged with no place given"
+    assert out[6] == "mic" and out[7] == "b"
