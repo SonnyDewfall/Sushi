@@ -217,9 +217,25 @@ def parse_amp(raw: Any) -> dict[str, Any] | None:
     """The amp a take's config carries: `{"model", "parameters"}`, `model`
     None for a run with no amp (the take carries none), or None for an amp
     whose model is not known (the config keeps the `_amp` it was compiled
-    with, rather than a guess, and the agent's answer says so)."""
+    with, rather than a guess, and the agent's answer says so).
+
+    Or, for a rig whose channels have amps of their own (#128 part 5),
+    `{"channels": {channel: {"model", "parameters"}}}`: each named channel's
+    amp as the agent last sent it, the others kept as compiled."""
     if raw is None:
         return None
+    if isinstance(raw, dict) and set(raw) == {"channels"}:
+        channels = raw["channels"]
+        if not isinstance(channels, dict) or not all(isinstance(c, str) and c for c in channels):
+            raise RequestError(f"amp.channels must map channel names to amps, not {channels!r}")
+        out = {}
+        for channel, amp in channels.items():
+            parsed = parse_amp(amp) if isinstance(amp, dict) and "channels" not in amp else None
+            if parsed is None or parsed["model"] is None:
+                raise RequestError(f'amp.channels.{channel} must be {{"model", "parameters"}} with a model, '
+                                   f"not {amp!r}")
+            out[channel] = parsed
+        return {"channels": out}
     if not isinstance(raw, dict) or not set(raw) <= {"model", "parameters"}:
         raise RequestError(f'amp must be null or {{"model", "parameters"}}, not {raw!r}')
     model, parameters = raw.get("model"), raw.get("parameters") or {}
@@ -470,6 +486,7 @@ class RecorderCore:
             takes_dir=Path(run.takes_dir) if run.takes_dir else None,
             root=Path(run.root) if run.root else None,
             amp_model=(amp or {}).get("model"), amp_parameters=dict((amp or {}).get("parameters") or {}),
+            **({"channel_amps": amp["channels"]} if amp is not None and "channels" in amp else {}),
             engine=self._engine,
             **({"quantum": quantum} if quantum is not None else {}),
         )

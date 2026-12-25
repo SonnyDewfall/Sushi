@@ -421,3 +421,24 @@ def test_a_channel_amps_changes_are_steps_of_the_history_and_a_drag_of_one_knob_
     history.push_live(2, {"op": "channel_amp_model", "args": {"channel": "in1-amp", "model": "amp/models/x.nam"}})
     assert [(e["label"], e["indices"]) for e in history.entries] == [
         ("in1-amp amp Output Lvl", [0, 1]), ("in1-amp amp model", [2])]
+
+
+# --- a take's channel amps (#128 part 5) ----------------------------------------
+
+def test_a_take_carries_each_running_channel_amp_as_last_sent_and_a_dead_one_as_compiled(tmp_path):
+    """After a knob moved and a model changed, each running channel amp goes
+    to the take as it plays; one whose Carla is gone is said, and the take
+    keeps it as compiled."""
+    agent, world, _ = model_agent(tmp_path)
+    calls(agent, ("POST", "/channels/in1-amp/amp/parameter", {"json": {"name": "Output Lvl", "value": 3.0}}),
+          ("POST", "/channels/in1-amp/amp/model", {"json": {"model": "Second.nam"}}))
+    amp, said = asyncio.run(agent._take_amp())
+    assert amp == {"channels": {
+        "in1-amp": {"model": "amp/models/Second.nam", "parameters": {"Input Lvl": -2.0, "Output Lvl": 3.0}},
+        "in2-amp": {"model": "amp/models/in2-amp.nam", "parameters": {"Output Lvl": 1.0}}}}
+    assert said["saved"] is True and said["channels"]["in1-amp"]["known"]
+
+    world.state["children"].pop("amp-in2-amp")
+    amp, said = asyncio.run(agent._take_amp())
+    assert set(amp["channels"]) == {"in1-amp"}
+    assert said["channels"]["in2-amp"]["saved"] is False and "as the rig was compiled" in said["channels"]["in2-amp"]["why"]

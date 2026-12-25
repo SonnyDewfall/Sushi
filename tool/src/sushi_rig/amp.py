@@ -325,6 +325,23 @@ def write_amp(
     return config
 
 
+def write_channel_amps(config: dict[str, Any], channels: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Put each channel's own amp as it played into a config's `_amps`
+    (#128 part 5): `channels` is `{channel: {"model", "parameters"}}`, the
+    model and the values last sent, one never sent written as the plugin's
+    default, as `write_amp` does for the shared amp. An entry whose channel
+    is not named is left as compiled; a channel with no entry gains none."""
+    for entry in config.get(AMPS_KEY) or []:
+        given = channels.get(entry.get("channel")) if isinstance(entry, dict) else None
+        if not isinstance(given, dict):
+            continue
+        if given.get("model"):
+            entry["model"] = given["model"]
+        values = given.get("parameters") or {}
+        entry["parameters"] = {name: round(float(values.get(name, DEFAULTS[name])), 4) for name in DEFAULTS}
+    return config
+
+
 def relative_model(model_path: Path, root: Path) -> str:
     """A model path stored relative to the checkout where it can be.
 

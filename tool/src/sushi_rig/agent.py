@@ -13890,11 +13890,10 @@ class Agent:
                 config = (await asyncio.to_thread(self._read_running_config, state)
                           if state.get("amp_requested") is not False else None)
                 if (config or {}).get(amp_module.AMPS_KEY):
-                    # Its channels' own amps run (#128), which the agent
-                    # keeps no record of yet: the take keeps them as
-                    # compiled, not `{"model": None}`, which says no amp ran.
-                    return None, {"saved": False, "why": "the rig's channels have amps of their own, so the take "
-                                                         "carries them as the rig was compiled with them"}
+                    # Its channels' own amps run (#128): each as the agent
+                    # last sent it (part 5), not `{"model": None}`, which
+                    # says no amp ran.
+                    return self._take_channel_amps(state, config)
                 return {"model": None, "parameters": {}}, {
                     "saved": False, "why": f"{exc}, so the take carries no amp"}
             raise self._amp_http(exc)
@@ -13904,6 +13903,36 @@ class Agent:
         return {"model": amp.model, "parameters": dict(amp.values)}, {
             "saved": True, "model": amp.model, "parameters": dict(amp.values),
             "known": amp_live.KNOWN_SENT, "note": amp_live.KNOWN_NOTE[amp_live.KNOWN_SENT]}
+
+    def _take_channel_amps(
+        self, state: dict[str, Any], config: dict[str, Any],
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """`_take_amp` for a rig whose channels have amps of their own (#128
+        part 5): `{"channels": {channel: {"model", "parameters"}}}`, each
+        running channel amp as the agent last sent it (the model it plays,
+        the values sent), as a save writes them. One that is not running (its
+        model missing at the start, its Carla gone) is said, and the take
+        keeps it as compiled; with none running, None, and the take keeps
+        every one as compiled."""
+        described = self.describe()
+        channels: dict[str, dict[str, Any]] = {}
+        said: dict[str, dict[str, Any]] = {}
+        for channel in amp_live.channel_amps_of(config):
+            problem = amp_live.channel_amp_problem(state, described, config, channel, writing=False)
+            amp = self._channel_amp_for(state, config, channel) if problem is None else None
+            if amp is None or not amp.model:
+                why = str(problem) if problem is not None else "the model it plays is not known"
+                said[channel] = {"saved": False, "why": f"{why}, so the take carries it as the rig was compiled "
+                                                        "with it"}
+                continue
+            channels[channel] = {"model": amp.model, "parameters": dict(amp.values)}
+            said[channel] = {"saved": True, "model": amp.model, "parameters": dict(amp.values),
+                             "known": amp_live.KNOWN_SENT, "note": amp_live.KNOWN_NOTE[amp_live.KNOWN_SENT]}
+        if not channels:
+            return None, {"saved": False, "channels": said,
+                          "why": "the rig's channels have amps of their own, and none is running for the agent "
+                                 "to say how it plays, so the take carries them as the rig was compiled with them"}
+        return {"channels": channels}, {"saved": True, "channels": said}
 
     async def takes_route(self, request):
         """`GET /takes`: the takes in the takes folder, newest first, each
