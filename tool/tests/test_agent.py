@@ -3463,6 +3463,30 @@ def test_a_switch_that_differs_in_a_channel_amps_levels_is_made_live_through_tha
     assert {p["name"]: (p["value"], p["source"]) for p in amp["parameters"]}["Output Lvl"] == (4.0, "sent")
 
 
+def test_what_was_sent_a_channel_amp_before_a_live_switch_carries_into_the_next_rig(monkeypatch):
+    """#128 part 4's review, L2: the same Carlas play on through a live
+    switch, so what the agent sent a channel amp that the switch did not
+    touch is still what it plays (`_channel_amps_carry`), not reseeded from
+    the next rig's config as if `up` had replayed it."""
+    from carla_fake import FakeCarla
+
+    state = _two_amps(monkeypatch, levels={"Output Lvl": 4.0})
+    agent, fake, world, runner = switch_agent("two-amps", state=state)
+    carlas: dict = {}
+    agent._channel_carla = lambda port: carlas.setdefault(port, FakeCarla()).carla()
+    # Sent the value both rigs give it, so the switch has no step for it.
+    status, body = call(agent, "POST", "/channels/in1-amp/amp/parameter", json={"name": "Output Lvl", "value": -3.0})
+    assert status == 200, body
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "two-amps-next"})
+    assert status == 200 and body["how"] == "live", body
+    assert body["plan"] == [{"op": "channel_amp", "channel": "in2-amp", "name": "Output Lvl", "value": 4.0}]
+    status, amp = call(agent, "GET", "/channels/in1-amp/amp")
+    assert status == 200, amp
+    values = {p["name"]: (p["value"], p["source"]) for p in amp["parameters"]}
+    assert values["Output Lvl"] == (-3.0, "sent"), values
+    assert values["Input Lvl"] == (2.0, "replayed"), "what up replayed and nothing sent since stays so"
+
+
 def test_a_switch_that_changes_a_channel_amps_model_restarts_and_says_which(monkeypatch):
     state = _two_amps(monkeypatch, model="amp/models/Other.nam")
     agent, fake, world, runner = switch_agent("two-amps", state=state)

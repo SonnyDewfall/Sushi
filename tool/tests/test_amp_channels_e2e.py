@@ -222,11 +222,14 @@ def test_a_carla_given_a_name_and_port_already_taken_is_caught_by_the_checks(ser
 
 def test_a_channel_carla_started_again_from_its_plan_gets_its_own_names_and_port_back(server, amps):
     """#128 part 4: `Supervisor.restart_channel_amp` starts a channel's Carla
-    again from its plan, by `rig.start_child`, the command and environment
-    `up` gave it. Killed and started again so while the other plays, it
-    comes back as itself: its client's ports, its OSC port held by it, and
-    nothing of the other moved. Not shown: the supervisor's steps around it
-    (dry links, qpwgraph's links), which are test_supervisor.py's, with a
+    again from its plan, the command and environment `up` gave it. Here a
+    plan's Carla is started by `_start`, not by `rig.start_child`: the
+    plan's command less its `pw-jack`, with the child's environment
+    (`child_environment`), against this test's JACK server. Killed and
+    started again so while the other plays, it comes back as itself: its
+    client's ports, its OSC port held by it, and nothing of the other moved.
+    Not shown: `rig.start_child` itself, and the supervisor's steps around
+    it (dry links, qpwgraph's links), which are test_supervisor.py's, with a
     stand-in Carla."""
     entries, children, tmp_path = amps
     first = _start(children["amp-in1-amp"], tmp_path, group=None)

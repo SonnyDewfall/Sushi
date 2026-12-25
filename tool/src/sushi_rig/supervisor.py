@@ -499,6 +499,14 @@ def running(pid: int) -> bool:
         return pid_alive(pid)
 
 
+def _exited_before_its_links(child: Any) -> str:
+    """A restarted Carla that exited before its links were looked at, in
+    words: what `_amp_unwired` and `_channel_amp_unwired` answer for it."""
+    code = child.proc.poll()
+    return (f"it exited (status {code}) before its links could be looked at"
+            + (f": see {child.log}" if getattr(child, "log", None) else ""))
+
+
 def stop_child(proc: subprocess.Popen, steps: tuple) -> list[int]:
     """Stop one child of the rig, and what it started, by pid, through the
     shutdown escalation `steps`: the pids still alive afterwards, empty when
@@ -1221,12 +1229,20 @@ class Supervisor:
         the links: one look with no wait (`World.amp_links_now`), and a look
         that fails, or a patchbay file that cannot be read, is taken as
         unlinked too, since nothing would have linked it (B5's review: Carla restarted with qpwgraph dead was healed, the
-        dry links gone, the guitar silent)."""
+        dry links gone, the guitar silent).
+
+        A Carla that has exited by then is a failure too (#128 part 4's
+        review, L3): it was once read as "nothing to look at", and the
+        restart answered ok with no amp playing."""
         amp = held.children.get("amp")
         running = {name for name, child in list(held.children.items())
                    if child.exit is None and child.proc.poll() is None}
-        if amp is None or "amp" not in running:
+        if amp is None:
             return None
+        if "amp" not in running:
+            # Gone before its links were looked at (#128 part 4's review, L3):
+            # nothing plays through it, so it is no success.
+            return [_exited_before_its_links(amp)]
         patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
         if "qpwgraph" not in running:
             self.doing = "looking at the new Carla's links (no qpwgraph runs to make them)"
@@ -1265,8 +1281,11 @@ class Supervisor:
         stop and still runs (#334's review). Called inside `restart_amp`, so
         the stop is the restart's and not a crash."""
         child = held.children["amp"]
-        self.doing = f"stopping the unlinked Carla (pid {child.proc.pid})"
-        left = await asyncio.to_thread(stop_child, child.proc, self.world.shutdown_steps)
+        gone = child.proc.poll() is not None  # exited of itself: its pid is not signalled again
+        left = []
+        if not gone:
+            self.doing = f"stopping the unlinked Carla (pid {child.proc.pid})"
+            left = await asyncio.to_thread(stop_child, child.proc, self.world.shutdown_steps)
         if left:
             # A Carla that would not stop is not linked dry beside: anything
             # that links it later would double the guitar (#330's
@@ -1277,8 +1296,8 @@ class Supervisor:
         else:
             await self._go_dry(held, None)
             dry = bool((self.dry or {}).get("links"))
-            said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), so it was "
-                    "stopped again and the guitar "
+            said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), so "
+                    + ("" if gone else "it was stopped again and ") + "the guitar "
                     + ("is linked dry again, straight into Sushi" if dry else "is SILENT (it could not be linked dry)")
                     + ": POST /amp/restart tries again, POST /rig/restart restarts the rig")
         self._say(said)
@@ -1472,8 +1491,10 @@ class Supervisor:
                     return AmpRestart(True, pid=held.children[name].proc.pid, problems=tuple(problems))
                 failure = "its Carla started, but its links were not made (" + "; ".join(unwired) + ")"
                 new = held.children[name]
-                self.doing = f"stopping channel {channel}'s unlinked Carla (pid {new.proc.pid})"
-                left = await asyncio.to_thread(stop_child, new.proc, world.shutdown_steps)
+                left = []
+                if new.proc.poll() is None:  # one that exited of itself is not signalled again
+                    self.doing = f"stopping channel {channel}'s unlinked Carla (pid {new.proc.pid})"
+                    left = await asyncio.to_thread(stop_child, new.proc, world.shutdown_steps)
                 if left:
                     said = (f"{failure}, and it would not stop: pid(s) {', '.join(map(str, left))} are still "
                             f"running, so channel {channel} was not linked dry beside it and is SILENT. "
@@ -1561,11 +1582,13 @@ class Supervisor:
         had its settle (`World.amp_wired` for `client`), as `_amp_unwired`
         for the shared amp: None when wired or when a look fails; with no
         qpwgraph running, one look and no wait, unlinked unless it says
-        wired."""
+        wired. A Carla that has exited by then is said as such, a failure:
+        the channel is linked dry and the restart answers not-ok."""
         running = {n for n, child in list(held.children.items())
                    if child.exit is None and child.proc.poll() is None}
         if name not in running:
-            return None
+            # Gone before its links were looked at (#128 part 4's review, L3).
+            return [_exited_before_its_links(held.children[name])] if name in held.children else None
         patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
         if "qpwgraph" not in running:
             try:
