@@ -14,6 +14,16 @@ without a word, the second input's channel playing dry after, where
 `shared_amp` does, `409 amp_form` with the problems, for the screen to show
 on its Amps line. From no amp to shared it takes the model the screen gives.
 
+The compiler now checks the shared amp's plugin, model and knobs as it
+checks a channel's own amp (`amp.amp_problems`): a knob that is not a
+number (`"loud"`, `true`), not one of NAM's (`Bogus`) or out of its range
+(`1e9`) was compiled before, and refused only later, if at all, by the
+fixtures' own check of the compiled config. No committed rig or frozen
+fixture fails the check (all 33 rig files, on master and here). The
+conversion refuses an amp that is not one (a channel's `amp:` a list was a
+500) before it converts, and "none" also takes away `amp: none` on a rig
+that has no amp otherwise.
+
 Tested against frozen rigs (electric-clean's shared amp with knobs, and
 two-amps), with the real conversions; nothing here runs against a live
 Sushi or NAM, and none of it changes what a running rig plays. *(2026-12-25)*

@@ -152,3 +152,76 @@ def test_the_conversion_is_pure():
         except rigfile.RigFileError:
             pass
     assert raw == kept
+
+
+# --- #445's review ------------------------------------------------------------------
+
+@pytest.mark.parametrize("parameters, said", [
+    ({"Input Lvl": "loud"}, "Input Lvl must be a number (got 'loud')"),
+    ({"Bogus": 1.0}, "unknown parameter 'Bogus'"),
+    ({"Input Lvl": 1e9}, "Input Lvl must be from"),
+    ({"Input Lvl": True}, "Input Lvl must be a number (got True)"),
+])
+def test_the_compiler_checks_the_shared_amps_knobs_as_a_channel_amps(parameters, said):
+    """M1: a rig-level amp's knobs were not checked, so a knob that is not
+    a number, not NAM's, or out of its range compiled."""
+    raw = doc(FROZEN / "electric-clean.yaml")
+    raw["amp"]["parameters"] = {**raw["amp"]["parameters"], **parameters}
+    with pytest.raises(rigfile.RigFileError) as caught:
+        rigfile.parse_rig(raw)
+    assert any(p.startswith("the shared amp: amp: ") and said in p for p in caught.value.problems), \
+        caught.value.problems
+    channel = doc(FROZEN_TWO_AMPS)
+    channel["channels"][0]["amp"]["parameters"] = parameters
+    with pytest.raises(rigfile.RigFileError) as same:
+        rigfile.parse_rig(channel)
+    assert any(said in p for p in same.value.problems), "the channel amp's check, which the shared amp's is"
+
+
+def test_a_channel_amp_that_is_not_one_is_refused_not_a_500(checkout):
+    """L1: a draft whose channel `amp` is a list, made shared, was a
+    TypeError in `shared_amp`, a 500."""
+    path = checkout / "config" / "rigs" / "two-amps.yaml"
+    draft = doc(path)
+    draft["channels"][2]["input"] = "guitar-in"
+    draft["channels"][2]["amp"] = ["amp/models/Neve 1.nam"]
+    for form in ("shared", "per_channel"):
+        status, body = amps(path, form, rig=draft, keep="in1-amp")
+        assert status == 409 and body["code"] == "amp_form", body
+        assert any("channel 'in2-amp': amp must be a mapping" in p for p in body["problems"]), body
+
+
+def test_none_takes_away_amp_none_too_on_a_rig_already_of_no_amp(checkout):
+    """L2: "none" on a rig whose only amps are `amp: none` takes those away
+    as well, as its docstring says, and the form was "none" (R7: `amp:
+    none` is no amp)."""
+    path = checkout / "config" / "rigs" / "two-amps.yaml"
+    draft = doc(path)
+    for channel in draft["channels"]:
+        channel["amp"] = "none"
+    assert rigfile.amp_form_of(draft) == "none"
+    status, body = amps(path, "none", rig=draft)
+    assert status == 200 and body["was"] == "none", body
+    assert all("amp" not in c for c in body["rig"]["channels"])
+    status, body = amps(path, "per_channel", rig=draft)
+    assert status == 200 and body["was"] == "none" and body["rig"] == draft, body
+
+
+def test_shared_to_none_takes_the_shared_amp_away(checkout):
+    """R2: from one shared amp, "none" leaves no rig-level amp, and says so."""
+    path = checkout / "config" / "rigs" / "electric-clean.yaml"
+    status, body = amps(path, "none")
+    assert status == 200 and body["was"] == "shared", body
+    assert "amp" not in body["rig"]
+    assert body["notes"] == ["the shared amp is gone: every channel is dry"]
+
+
+@pytest.mark.parametrize("model", ["", "   "])
+def test_a_shared_amp_from_no_amp_with_no_model_to_name_is_refused(checkout, model):
+    """R6: the model a shared amp is made of, from no amp, is checked."""
+    path = checkout / "config" / "rigs" / "two-amps.yaml"
+    _, none = amps(path, "none")
+    status, body = amps(path, "shared", rig=none["rig"], model=model)
+    assert status == 409 and body["code"] == "amp_form", body
+    assert body["problems"] == (["the rig has no amp to share: give the shared amp's model"] if not model
+                                else ["the shared amp: amp: model must name a .nam file (got '   ')"])
