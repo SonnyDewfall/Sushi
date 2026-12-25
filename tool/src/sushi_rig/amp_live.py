@@ -449,6 +449,19 @@ def amp_view(amp: AmpState, state: dict[str, Any], model: dict[str, Any] | None)
     }
 
 
+def role_view(config: Any) -> dict[str, Any]:
+    """`{"role", "dry"}` of GET /amp: the role the shared amp sits on
+    (`amp.shared_role`, the guitar's when the config names none) and the
+    channels on it that take it dry (`amp.DRY_KEY`, `amp: none`), from the
+    running config; the guitar's and none when it cannot be read. Pure."""
+    from .amp import DRY_KEY, read_amp, shared_role
+
+    config = config if isinstance(config, dict) else {}
+    dry = config.get(DRY_KEY)
+    return {"role": shared_role(read_amp(config)),
+            "dry": [n for n in dry if isinstance(n, str)] if isinstance(dry, list) else []}
+
+
 # --------------------------------------------------------------------------- #
 # Undo
 # --------------------------------------------------------------------------- #
@@ -493,6 +506,11 @@ def undo_check(entry: dict[str, Any], amp: AmpState, root: Path) -> None:
 # and a `pw-link -l`; a link qpwgraph drops is said within this. A choice,
 # not a measurement.
 WIRING_EVERY = 10.0
+# How old a `pw-dump` the amp's look takes from the supervisor's looks may be
+# (`patchbay.SHARED`): half its pace. A "wired" a switch goes on is kept for
+# `WIRING_EVERY`, so it is now of the graph at most about 15 s before, where
+# a look of its own made it 10 and a dump up to `WIRING_EVERY` old made it 20.
+AMP_SHARED_AGE = WIRING_EVERY / 2
 
 # The patchbay `amp.prepare` writes for a run with an amp, in the runtime
 # directory, and the one qpwgraph loads for it.
@@ -535,12 +553,14 @@ def wiring_said(problems: list[str] | None, *, checked: bool = True, why: str | 
     return {"wired": not problems, "problems": list(problems or [])}
 
 
-def read_links(patchbay: Path) -> dict[str, Any] | None:
+def read_links(patchbay: Path, dump: Any = None) -> dict[str, Any] | None:
     """The amp's wiring as the live graph has it now: `wiring_said`'s answer,
     or None when the run has no amp patchbay to read (a run with no amp, or
     a checkout where there was none to wire it into, which `up` warned of).
     One look, no waiting: qpwgraph has made what it will by the time a rig
-    is up (`up` waits for it). Blocking."""
+    is up (`up` waits for it). `dump` reads the graph (`read_pw_dump` when
+    None; the agent's look passes the shared one, `patchbay.SHARED`).
+    Blocking."""
     import subprocess
 
     from .patchbay import PatchbayError, live_port_names, read_pw_dump
@@ -551,7 +571,7 @@ def read_links(patchbay: Path) -> dict[str, Any] | None:
     except OSError:
         return None
     try:
-        names = live_port_names(read_pw_dump())
+        names = live_port_names((dump or read_pw_dump)())
         result = subprocess.run(["pw-link", "-l"], capture_output=True, text=True, check=False,
                                 timeout=PATCHBAY_TIMEOUT)
         if result.returncode != 0:
@@ -717,8 +737,13 @@ class Carla:
                     pass
 
         def links() -> dict[str, Any] | None:
+            from .patchbay import shared_pw_dump
             from .paths import runtime_dir
 
-            return read_links(runtime_dir() / AMP_PATCHBAY)
+            # The agent's look, every `WIRING_EVERY` while a page polls: on
+            # the dump the supervisor's looks share (`patchbay.SHARED`), at
+            # most `AMP_SHARED_AGE` old (#419's review, L1).
+            return read_links(runtime_dir() / AMP_PATCHBAY,
+                              dump=lambda: shared_pw_dump("amp", AMP_SHARED_AGE))
 
         return cls(answering=lambda: port_is_open(host, port), send=send, forget=forget, links=links)

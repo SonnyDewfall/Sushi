@@ -336,7 +336,13 @@ const PAGE_ID = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toS
 
 async function request(method, path, body) {
   const writes = method !== "GET";
-  if (writes) state.writing += 1;
+  if (writes) {
+    state.writing += 1;
+    // Undo's pause starts again once no write of this page's is in flight
+    // (`undoReadLater`, from `finally` below).
+    clearTimeout(state.undo.timer);
+    state.undo.timer = null;
+  }
   try {
     const response = await fetch(path, {
       method, cache: "no-store",
@@ -361,7 +367,7 @@ async function request(method, path, body) {
     if (writes) state.elsewhereBlindUntil = Date.now() + ELSEWHERE_BLIND_MS;
     return { ok: false, status: 0, body: null, reason: `the agent did not answer (${error.message})` };
   } finally {
-    if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); undoPressesGo(); }
+    if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); undoPressesGo(); undoReadLater(); }
   }
 }
 
@@ -706,9 +712,10 @@ async function poll() {
     // console error a second (#111). The log answers whatever the rig.
     const health = await request("GET", "/health");
     const undoWrites = state.undo.writes;
-    // Not while a burst of this page's writes goes on (a dial dragged):
-    // `readUndo` reads once they pause, and a read now would be stale.
-    const readsUndo = health.ok && !state.undo.timer;
+    // Not while a burst of this page's writes goes on (a dial dragged), nor
+    // while one is in flight: `readUndo` reads once they pause, and a read
+    // now would be stale.
+    const readsUndo = health.ok && !state.undo.timer && !state.writing;
     const [live, log, amp, record, undoNext] = await Promise.all([
       R.readsLive(health) ? request("GET", "/live") : null,
       health.ok ? request("GET", "/live/log") : null,
@@ -1727,6 +1734,9 @@ async function move(unit, direction) {
 
 // How long after the last of a burst of this page's writes GET /undo is
 // read again: a dial dragged is one read, once it rests, not one a write.
+// Timed from the last write landing with none of this page's in flight: a
+// write slower than this, sent as the one before landed, is waited for, so
+// a drag on a busy rig is not read mid-way (`undoReadLater`).
 const UNDO_READ_MS = 150;
 // How long a press waits for that read, and for a write of this page's in
 // flight (a switch's can take minutes): then it is let go, said as busy.
@@ -1743,7 +1753,17 @@ function undoWritten() {
   clearTimeout(u.timer);
   u.timer = null;
   if (u.waiting.length) readUndo();
-  else u.timer = setTimeout(() => { u.timer = null; readUndo(); }, UNDO_READ_MS);
+  // Else read once the writes pause: `request` asks as this one ends.
+}
+
+// The pause before a stale answer is read again (`UNDO_READ_MS`), begun
+// only with no write of this page's in flight; a write sent meanwhile stops
+// it (`request`), and it begins again as the last one ends. A press reads at
+// once whatever is in flight (`undo`).
+function undoReadLater() {
+  const u = state.undo;
+  if (!u.stale || u.timer || u.reading || state.writing) return;
+  u.timer = setTimeout(() => { u.timer = null; if (!state.writing) readUndo(); }, UNDO_READ_MS);
 }
 
 // The presses held for a fresh answer go on, once it is not stale and no
@@ -1783,7 +1803,7 @@ async function readUndo() {
   }
   if (u.writes === writes) undoSettled(answer);
   if (u.stale && u.waiting.length) readUndo();
-  else if (u.stale && !u.timer) u.timer = setTimeout(() => { u.timer = null; readUndo(); }, UNDO_READ_MS);
+  else undoReadLater();
   render();
 }
 
@@ -3770,7 +3790,8 @@ function placeAmp(parts, tabs, rig, ampView) {
   if (amp.on === null) {
     const filed = !!(rig.running && rig.rig);
     const roles = state.rolesRun === run ? state.roles : null;
-    const decided = R.ampTab(tabs, roles, filed ? state.rigChannels[rig.config_name] || null : null, filed);
+    const decided = R.ampTab(tabs, roles, filed ? state.rigChannels[rig.config_name] || null : null, filed,
+                             R.ampPlace(state.amp));
     if (amp.since === null) amp.since = Date.now();
     const left = HOLD_MS - (Date.now() - amp.since);
     if (decided !== null) amp.on = decided;
@@ -9923,7 +9944,7 @@ function deskAmpOfferArmed() {
 // channels), drawn; null where there is none.
 function deskAmpOfferDraw(regions, name, filed) {
   const o = regions.chan.ampOffer;
-  const offer = filed && name === R.deskAmpChannel(filed) ? R.deskAmpOffer(R.ampCard(state.amp, state.ampModels), {
+  const offer = filed && name === R.deskAmpChannel(filed, R.ampPlace(state.amp)) ? R.deskAmpOffer(R.ampCard(state.amp, state.ampModels), {
     locked: state.locked, choice: state.deskAmp.add, arm: state.deskArm, channel: name,
     busy: !!state.ampAdd.pending || !!state.pending }) : null;
   o.el.hidden = !offer;

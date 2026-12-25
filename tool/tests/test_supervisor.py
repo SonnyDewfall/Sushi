@@ -644,7 +644,10 @@ def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(worl
 # while its holder runs (`ppd_look`), and a change by hand drops them all
 # (`set_by_hand`). No folder is no daemon; a `refuse` file is polkit
 # refusing the hold. Both exit at once, as `powerprofilesctl` does when
-# HoldProfile fails, before running its command.
+# HoldProfile fails, before running its command. A hold is written under
+# another name and moved into place, as the daemon answers whole: written
+# where it is read, it was there empty for a moment, and a look then failed
+# on it (JSONDecodeError, 3 runs in 40 under load).
 FAKE_POWERPROFILESCTL = """
 import json, os, sys, time
 daemon = sys.argv[1]
@@ -654,8 +657,10 @@ if not os.path.isdir(daemon):
 if os.path.exists(os.path.join(daemon, "refuse")):
     sys.stderr.write("GDBus.Error:org.freedesktop.DBus.Error.AccessDenied\\n")
     sys.exit(1)
-with open(os.path.join(daemon, f"hold-{os.getpid()}"), "w") as f:
+writing = os.path.join(daemon, f".writing-{os.getpid()}")
+with open(writing, "w") as f:
     json.dump({"app": "sushi-rig", "profile": "performance", "reason": "a rig is up"}, f)
+os.replace(writing, os.path.join(daemon, f"hold-{os.getpid()}"))
 time.sleep(3600)
 """
 
@@ -3674,9 +3679,11 @@ RESTART_PIPEWIRE = 'restart PipeWire (systemctl --user restart pipewire), then r
 def test_a_supervisor_looks_at_the_graph_through_sushi_graph_problem_by_default(monkeypatch):
     """`World()`'s look is `sushi_graph_problem`, through the module's name
     (conftest stands in for it there, so no test asks this machine)."""
-    monkeypatch.setattr(supervisor_module, "sushi_graph_problem", lambda: "asked (test)")
+    reads = []
+    monkeypatch.setattr(supervisor_module, "sushi_graph_problem", lambda read=None: reads.append(read) or "asked (test)")
     monkeypatch.setattr(supervisor_module, "_graph_now", _REAL_GRAPH_NOW)
     assert World().graph_look() == "asked (test)"
+    assert len(reads) == 1 and callable(reads[0]), "on the dump the looks share (test_shared_dump.py)"
 
 
 def test_what_the_graph_says_is_read_off_pw_dump(monkeypatch):
@@ -3845,10 +3852,13 @@ _REAL_LINKS_NOW = supervisor_module._links_now
 
 def test_a_supervisor_looks_at_the_links_through_patchbay_links_now_by_default(monkeypatch, tmp_path):
     asked = []
-    monkeypatch.setattr(rig, "patchbay_links_now", lambda patchbay, running: asked.append((patchbay, running)) or DROPPED)
+    dumps = []
+    monkeypatch.setattr(rig, "patchbay_links_now",
+                        lambda patchbay, running, dump=None: dumps.append(dump) or asked.append((patchbay, running)) or DROPPED)
     monkeypatch.setattr(supervisor_module, "_links_now", _REAL_LINKS_NOW)
     assert World().links_look(tmp_path / "p.qpwgraph", {"sushi"}) == DROPPED
     assert asked == [(tmp_path / "p.qpwgraph", {"sushi"})]
+    assert callable(dumps[0]), "on the dump the looks share (test_shared_dump.py)"
     assert World().links_every == supervisor_module.LINKS_EVERY == 10.0
 
 
