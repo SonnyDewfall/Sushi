@@ -203,9 +203,18 @@ def amp_request(body: Any) -> dict[str, Any]:
 
 
 def has_amp(raw: Any) -> bool:
-    """Whether a rig file's document has an `amp:` at all: one that is there
-    and wrong is the compiler's to refuse, never one to write over."""
-    return isinstance(raw, dict) and raw.get("amp") is not None
+    """Whether a rig file's document has an amp at all: its `amp:`, or a
+    channel's own (#128's review, L5), since a rig has one form or the
+    other and Add amp writes the shared one. One that is there and wrong is
+    the compiler's to refuse, never one to write over. A channel's `amp:
+    none` is no amp."""
+    from .amp import NO_AMP
+
+    if not isinstance(raw, dict):
+        return False
+    channels = raw.get("channels") if isinstance(raw.get("channels"), list) else []
+    return raw.get("amp") is not None or any(
+        isinstance(c, dict) and c.get("amp") is not None and c.get("amp") != NO_AMP for c in channels)
 
 
 def new_amp(model: str) -> dict[str, Any]:
