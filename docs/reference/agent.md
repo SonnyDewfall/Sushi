@@ -1432,8 +1432,11 @@ switch wires nothing, so it is not asked first: a machine file edited since
 the rig started does not hold it up. It is asked if the live switch fails:
 a failed live switch restarts into the next rig, and where that `up` would
 refuse it, the rig it was is restarted instead, at the song it was on
-(`ok: false`, `switched_back: true`, `rig_problem`; `half_switched` if it
-could not be taken down), or, when no step had been sent, nothing is stopped.
+(`ok: false`, `switched_back: true`, `rig_problem`; `half_switched`, with
+how many steps were applied, if it could not be taken down; "nothing is
+running" if its `up` failed), or, when no step had been sent, nothing is
+stopped. A take finished before the switch is named either way. With no rig
+to go back to, the restart into the next rig goes ahead.
 So is one
 that loads a plugin `plugins/` lacks (`409 plugins_missing`, #188), with the
 words `sushi-rig up` refuses it in: each plugin, where it is instead, and the

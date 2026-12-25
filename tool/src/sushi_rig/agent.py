@@ -7650,8 +7650,10 @@ class Agent:
             # asked first, as a switch decided as a restart is, whether that
             # `up` would refuse it (#426's follow-up, L2). It would: then
             # nothing restarts into it.
-            # With no rig to bring back (`fallback`: a state file that names
-            # none), the restart into the next rig is all there is.
+            # With no rig to bring back (`fallback` None: a state file that
+            # names none, `fallback_arguments`), and steps sent, the restart
+            # into the next rig is all there is: it goes ahead, as before
+            # (test_a_failed_live_switch_with_no_rig_to_go_back_to_restarts_into_the_next).
             refused = await self._restart_check(name, root, state)
             if refused is not None and (fallback or not answer.get("plan")):
                 return await self._switch_back(name, previous, refused, reasons, answer, state, described,
@@ -7726,8 +7728,12 @@ class Agent:
         why = [reason.as_dict() for reason in reasons]
         failed = "; ".join(f"{r.code}: {r.detail}" for r in reasons)
         if not answer.get("plan"):
-            reason = _would_not_come_up(name, refused, _nothing_stopped(previous, described),
-                                        live=f"its live switch failed ({failed})")
+            # A take recording was finished first, as before any switch
+            # (`_finish_take`): said, since the stopped take is no
+            # "nothing" (#442's review, L2).
+            reason = (_would_not_come_up(name, refused, _nothing_stopped(previous, described),
+                                         live=f"its live switch failed ({failed})")
+                      + _take_said(answer.get("take")))
             self._remember(["switch", name], reason, kind="lifecycle")
             raise SwitchRefused(reason, "rig_problem")
         print(f"sushi-rig agent: switching to {name} failed live ({failed}), and {name} would not come up "
@@ -7740,16 +7746,23 @@ class Agent:
         if mark:
             mark(entry)
         half = not outcome.ok and args[:1] == ["down"]
+        applied, steps = answer.get("applied") or 0, len(answer.get("plan") or [])
         if outcome.ok:
-            back = f"{previous} was restarted, and plays"
+            back = f"So the rig it was is restarted instead of {name}: {previous} was restarted, and plays."
         elif half:
-            back = (f"the rig is HALF-SWITCHED: it could not be taken down ({outcome.reason}), so Sushi still "
-                    f"holds part of {name} under {previous}'s name; restart it")
+            # What Sushi holds is what the live switch got to: a step that
+            # failed before any was applied may have changed nothing
+            # (#442's review).
+            held = (f"Sushi may hold part of {name}" if applied == 0 else
+                    f"{applied} of {steps} steps were applied, so Sushi holds part of {name}")
+            back = (f"So {previous} was to be restarted, but it could not be taken down ({outcome.reason}): "
+                    f"the rig is HALF-SWITCHED. {held} under {previous}'s name; restart it.")
         else:
-            back = f"restarting {previous} failed too ({outcome.reason})"
+            back = (f"So {previous} was to be restarted instead, but it was taken down and its up failed "
+                    f"({outcome.reason}): nothing is running. POST /rig/up starts a rig.")
         reason = " ".join((f"not switched to {name}: its live switch failed part way ({failed}), and {name} "
-                           f"would not come up by restart: {_sentence(refused)} So the rig it was is "
-                           f"restarted instead of {name}: {back}.").split())
+                           f"would not come up by restart: {_sentence(refused)} {back}"
+                           + _take_said(answer.get("take"))).split())
         self._remember(["switch", name], reason, kind="lifecycle")
         answer.update({
             "ok": False, "how": "restart", "why": why, "switched_back": True, "rig": name, "previous": previous,
@@ -14019,6 +14032,16 @@ def _not_sounding(described: dict[str, Any]) -> list[str]:
         if isinstance(said, dict) and said.get("alive") is False:
             out.append(f"{child} (pid {said.get('pid')}) is not running")
     return out
+
+
+def _take_said(take: dict[str, Any] | None) -> str:
+    """A sentence on a take a switch finished before it touched the rig
+    (`_finish_take`, as before every switch), to end a refusal or a
+    switch back with: "" when none was recording (#442's review, L2)."""
+    if not take:
+        return ""
+    return (f" The take {take.get('name')!r} that was recording was finished first, as before any switch: "
+            "start another to go on recording.")
 
 
 _ENGINE_CHANNELS = re.compile(r"engine channel\(s\) \([0-9, ]+\)")

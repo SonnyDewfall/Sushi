@@ -46,6 +46,7 @@ from sushi_rig.rig import RigError, check_rig, compile_named_rig  # noqa: E402
 
 from rig_fixtures import whole_plugins  # noqa: E402
 
+from sushi_rig.agent import Outcome  # noqa: E402
 from test_agent import FakeRunner, RigLive  # noqa: E402
 from ui_fake import MACHINE_FILE, RIG_FILE  # noqa: E402
 
@@ -431,3 +432,116 @@ def test_a_problem_that_ends_with_a_question_takes_no_stray_full_stop(root, monk
     assert status == 409 and body["code"] == "rig_problem", body
     assert "is this its current name? Nothing was stopped: electric_board plays on." in body["reason"], body["reason"]
     assert "?." not in body["reason"]
+
+
+# --------------------------------------------------------------------------- #
+# #442's review
+# --------------------------------------------------------------------------- #
+
+class StepRunner(FakeRunner):
+    """`down` and `up` answered each as a test says: `fails`, a command's
+    first word to the stderr it fails with."""
+
+    def __init__(self, fails=None):
+        super().__init__()
+        self.fails = dict(fails or {})
+
+    async def __call__(self, args):
+        self.calls.append(list(args))
+        if args[0] in self.fails:
+            return Outcome(False, 1, "", self.fails[args[0]] + "\n")
+        return Outcome(True, 0, f"{args[0]} done\n", "")
+
+
+def failing_part_way(root, monkeypatch, *, runner=None, second_step=False):
+    """A live switch into octave_on that fails at its octave's bypass, the
+    restart check refusing octave_on. With `second_step`, the delay is
+    bypassed first (bypass on goes first), so one step of two is applied."""
+    name = octave_on(root)
+    if second_step:
+        path = root / "config" / "rigs" / f"{name}.yaml"
+        path.write_text(path.read_text().replace(
+            "  - name: delay\n    uri: http://drobilla.net/plugins/mda/Delay\n",
+            "  - name: delay\n    uri: http://drobilla.net/plugins/mda/Delay\n    bypassed: true\n", 1))
+    refusing(monkeypatch)
+    agent, world, fake, _ = make_agent(root)
+    if runner is not None:
+        agent.run = runner
+    original = fake.set_bypass
+
+    def set_bypass(connection, processor, bypassed):
+        if processor == "octave":
+            raise RuntimeError("Sushi went away (test)")
+        return original(connection, processor, bypassed)
+
+    fake.set_bypass = set_bypass
+    return name, agent, world, fake
+
+
+def test_a_switch_back_whose_down_fails_with_no_step_applied_says_sushi_may_hold_part(root, monkeypatch):
+    runner = StepRunner({"down": "could not stop the group (test)"})
+    name, agent, world, fake = failing_part_way(root, monkeypatch, runner=runner)
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": name})
+    assert body["switched_back"] is True and body["half_switched"] is True, body
+    assert [c[0] for c in runner.calls] == ["down"], "no up after a down that failed"
+    reason = body["reason"]
+    assert ("So electric_board was to be restarted, but it could not be taken down (could not stop the group "
+            "(test)): the rig is HALF-SWITCHED. Sushi may hold part of octave_on under electric_board's name") \
+        in reason, reason
+    assert "restarted instead" not in reason and "still holds" not in reason
+
+
+def test_a_switch_back_whose_down_fails_after_a_step_says_how_many_were_applied(root, monkeypatch):
+    runner = StepRunner({"down": "could not stop the group (test)"})
+    name, agent, world, fake = failing_part_way(root, monkeypatch, runner=runner, second_step=True)
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": name})
+    assert body["half_switched"] is True and body["applied"] == 1 and len(body["plan"]) == 2, body
+    assert "1 of 2 steps were applied, so Sushi holds part of octave_on" in body["reason"], body["reason"]
+
+
+def test_a_switch_back_whose_up_fails_says_nothing_is_running(root, monkeypatch):
+    """L1 and L4: the old rig taken down and its `up` failing leaves no rig:
+    said, with how to start one."""
+    runner = StepRunner({"up": "the interface went away (test)"})
+    name, agent, world, fake = failing_part_way(root, monkeypatch, runner=runner)
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": name})
+    assert body["switched_back"] is True and "half_switched" not in body, body
+    assert [c[0] for c in runner.calls] == ["down", "up"] and "electric_board" in " ".join(runner.calls[1])
+    assert ("So electric_board was to be restarted instead, but it was taken down and its up failed "
+            "(the interface went away (test)): nothing is running. POST /rig/up starts a rig.") in body["reason"], \
+        body["reason"]
+
+
+def test_a_switch_back_and_a_refusal_with_nothing_sent_name_the_take_they_finished(root, monkeypatch):
+    """L2: the take recording was finished before the live switch, as before
+    any switch: "Nothing was stopped" alone would hide it."""
+    async def finish(origin, by):
+        return {"name": "riff-idea", "by": by, "problems": []}
+
+    name = octave_on(root)
+    refusing(monkeypatch)
+    agent, world, fake, runner = make_agent(root)
+    monkeypatch.setattr(agent, "_finish_take", finish)
+    fake.fail = RuntimeError("Sushi would not answer (test)")
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": name})
+    assert status == 409 and runner.calls == [], body
+    assert body["reason"].endswith("Nothing was stopped: electric_board plays on. The take 'riff-idea' that was "
+                                   "recording was finished first, as before any switch: start another to go on "
+                                   "recording."), body["reason"]
+    name, agent, world, fake = failing_part_way(root, monkeypatch)
+    monkeypatch.setattr(agent, "_finish_take", finish)
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": name})
+    assert body["switched_back"] is True and "The take 'riff-idea' that was recording was finished first" \
+        in body["reason"], body["reason"]
+
+
+def test_a_failed_live_switch_with_no_rig_to_go_back_to_restarts_into_the_next(root, monkeypatch):
+    """L3: with no rig to bring back (`fallback_arguments` None) and steps
+    sent, the restart into the next rig is all there is: it goes ahead, as
+    before, though the check refuses it."""
+    monkeypatch.setattr(agent_module, "fallback_arguments", lambda state: None)
+    name, agent, world, fake = failing_part_way(root, monkeypatch)
+    runner = agent.run
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": name})
+    assert "switched_back" not in body, body
+    assert [c[0] for c in runner.calls[:2]] == ["down", "up"] and name in " ".join(runner.calls[1]), runner.calls
