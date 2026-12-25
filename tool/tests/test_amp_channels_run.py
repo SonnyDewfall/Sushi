@@ -339,12 +339,14 @@ def _udp_and_tcp_on_one_port():
         tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
+            # listen too: beside a socket bound to the port and not listening,
+            # SO_REUSEADDR lets the bind through and the listen refuses.
             tcp.bind(("127.0.0.1", port))
+            tcp.listen()
         except OSError:
             tcp.close()
             udp.close()
             continue
-        tcp.listen()
         return udp, tcp, port
     raise OSError("no loopback port was free for both UDP and TCP in 20 tries")
 
