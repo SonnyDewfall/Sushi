@@ -1929,6 +1929,7 @@ def _kill_group_of(pid: int) -> int | None:
 def down(
     force: bool = False, *, out: Any = None, err: Any = None,
     state: dict[str, Any] | None = None, hung: bool = False,
+    poll: Callable[[], object] | None = None,
 ) -> int:
     """Stop the rig, then verify it is actually stopped.
 
@@ -1956,6 +1957,10 @@ def down(
     never written (a start that failed and left processes). The state file is
     cleared only when it names the group that was stopped, so stopping one
     rig never erases the record of another.
+
+    `poll` is `stop_group`'s, called on every tick: for a caller some of
+    whose children are in the group, which are zombies, and members of it,
+    until it waits for them (the agent's, `Supervisor._reap`).
     """
     out = out or sys.stdout
     err = err or sys.stderr
@@ -2005,7 +2010,7 @@ def down(
              else HUNG_STEPS if hung else SHUTDOWN_STEPS)
     print(f"Stopping {state.get('config_name')}...", file=out)
     try:
-        gone = stop_group(pgid, steps)
+        gone = stop_group(pgid, steps, poll=poll)
     except PermissionError:
         # Alive, but not ours to signal: a state file from another user. A
         # message, not a traceback, and the file is kept as evidence.

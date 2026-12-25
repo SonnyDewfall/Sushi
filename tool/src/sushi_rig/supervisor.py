@@ -1041,8 +1041,13 @@ class Supervisor:
         if hung:
             print("Sushi is not answering, so it is not waited for: SIGKILL after half a second.", file=out)
         try:
+            # The children of the agent's own in the group are reaped as it
+            # is polled (`_reap`): a zombie still counts as a member, so one the
+            # watch does not know made the stop fail as "survived SIGKILL", and
+            # the rig and its dry links stayed held (#439's CI).
             code = await asyncio.to_thread(lambda: rig_module.down(
-                force, out=out, err=err, state=state, **({"hung": True} if hung else {})))
+                force, out=out, err=err, state=state, **({"hung": True} if hung else {}),
+                **({"poll": lambda: self._reap(held)} if held is not None else {})))
         finally:
             # A stop that failed, or was abandoned at LIFECYCLE_TIMEOUT (the
             # await is cancelled, so nothing after it runs), leaves the rig
@@ -1726,34 +1731,36 @@ class Supervisor:
                 task.cancel()
             self.held = None
 
+    @staticmethod
+    def _reap(held: Held) -> None:
+        """Wait for every child of the agent's own in `held`'s group that has
+        exited, for a stop of the group (`down`, `_tear_down`): a zombie still
+        counts as a member of its group. The children it knows are polled
+        first, so each one's exit status is its Popen's. Then any other: one a
+        start abandoned mid-step had just started (qpwgraph, before
+        `keep_qpwgraph` kept it or after it started it again), or one
+        orphaned in the group, which is the agent's to wait for when the
+        agent is a reaper (pid 1 in a container, or a subreaper): a Carla
+        that crashed leaves its own children so. Run in the stop's thread."""
+        for proc in [held.holder, *(child.proc for child in list(held.children.values()))]:
+            proc.poll()
+        while True:
+            try:
+                pid, _ = os.waitpid(-held.pgid, os.WNOHANG)
+            except ChildProcessError:
+                return
+            if pid == 0:
+                return
+
     async def _tear_down(self, held: Held) -> str:
         """Stop a start that failed: everything it started, at once. What to
         say about it: nothing when the group is gone; otherwise which pids are
         left, which is also kept in /health with the group still held."""
         held.stopping = True
         self.doing = f"stopping what the start had started (process group {held.pgid})"
-
-        def reap() -> None:
-            # A zombie still counts as a member of its group. The watch reaps
-            # the children it knows; a start abandoned mid-step may have just
-            # started one it does not (qpwgraph, before `keep_qpwgraph` kept
-            # it or after it started it again), so any child
-            # of ours in the group is reaped too.
-            # Its exit status is lost to its Popen, which is a teardown's
-            # to lose: these exits are the stop's.
-            for proc in [held.holder, *(child.proc for child in list(held.children.values()))]:
-                proc.poll()
-            while True:
-                try:
-                    pid, _ = os.waitpid(-held.pgid, os.WNOHANG)
-                except ChildProcessError:
-                    return
-                if pid == 0:
-                    return
-
         try:
             gone = await asyncio.to_thread(
-                self.world.stop_group, held.pgid, self.world.shutdown_steps, poll=reap)
+                self.world.stop_group, held.pgid, self.world.shutdown_steps, poll=lambda: self._reap(held))
         except PermissionError:
             gone = False
         await self._settle(held)
