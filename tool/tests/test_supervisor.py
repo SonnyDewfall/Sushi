@@ -1545,7 +1545,7 @@ def test_a_restart_abandoned_while_bringing_the_rig_back_still_says_why_it_was(w
     right to say so."""
     played, asked = playing_world(world)
     prepare = world.world.prepare
-    loops = []
+    loops, answered = [], []
 
     def slow_back(config_name, *, warn, rig_bytes=None, **kwargs):
         if rig_bytes is not None:
@@ -1563,6 +1563,10 @@ def test_a_restart_abandoned_while_bringing_the_rig_back_still_says_why_it_was(w
         supervisor.timeout = 0.6
         loops[0].hold(supervisor.timeout)
         outcome = await supervisor.run(["restart"])
+        # Given up while preparing the rig brought back, nothing of it started
+        # yet: no teardown to time, as the start's test does. Its answer is
+        # the moment, on the same clock.
+        answered.append(asyncio.get_running_loop().time())
         supervisor.timeout = 30
         await asyncio.sleep(1.0)  # the abandoned bringing back gives up
         if supervisor.held is not None:
@@ -1571,8 +1575,13 @@ def test_a_restart_abandoned_while_bringing_the_rig_back_still_says_why_it_was(w
 
     with asyncio.Runner(loop_factory=DeadlineFromTheHang) as runner:
         outcome = runner.run(go())
-    assert loops[0].hung_at is not None and loops[0].held is not None, "the bringing back, its deadline held for it"
+    hung_at = loops[0].hung_at
+    assert hung_at is not None and loops[0].held is not None, "the bringing back, its deadline held for it"
     assert outcome.abandoned
+    # At the deadline, from the hang: not before it (a deadline other than
+    # the one held, gone already), nor at twice it.
+    (given_up,) = answered
+    assert 0.6 <= given_up - hung_at < 1.2, given_up - hung_at
     assert "Before that, the restart's own start had failed, and the rig was being brought back as it was: " \
            "sushi did not start" in outcome.reason
 
