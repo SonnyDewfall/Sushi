@@ -144,7 +144,11 @@ class SwitchingRunner(FakeRunner):
         return outcome
 
 
-def midi_agent(world=None, described=RIG_UP, runner=None):
+def midi_agent(world=None, described=RIG_UP, runner=None, root=None):
+    """`root`: the checkout the agent reads, for a test whose switch
+    restarts: its check of the next rig compiles from it (conftest's
+    `_no_switch_asks_this_machines_pipewire`), and the checkout's own
+    config/rigs/ is not a test's to read."""
     world = world or FakeWorld()
     rig = Rig(described)
     runner = runner or SwitchingRunner(rig)
@@ -155,7 +159,7 @@ def midi_agent(world=None, described=RIG_UP, runner=None):
     # bypasses it (#210).
     fake.chain.append("main_send")
     fake.bypassed["main_send"] = False
-    agent = Agent(describe=rig, run=runner, live=fake, midi=world.world(), switching=world.switching())
+    agent = Agent(root=root, describe=rig, run=runner, live=fake, midi=world.world(), switching=world.switching())
     return agent, fake, world, runner, rig
 
 
@@ -515,10 +519,10 @@ def test_a_program_change_out_of_range_is_refused_and_runs_nothing():
     served(agent, test)
 
 
-def test_a_failed_switch_is_a_lifecycle_failure_in_health():
+def test_a_failed_switch_is_a_lifecycle_failure_in_health(tmp_path):
     from sushi_rig.agent import Outcome
 
-    agent, fake, world, runner, _ = midi_agent()
+    agent, fake, world, runner, _ = midi_agent(root=tmp_path)
     runner.outcome = Outcome(False, 1, "", "could not stop the running rig")
 
     async def test(client):
@@ -1189,11 +1193,11 @@ def test_c_steps_to_the_next_rig_by_the_switch_path_and_is_logged_with_its_switc
     served(agent, test)
 
 
-def test_c_on_the_last_rig_goes_round_to_the_first():
+def test_c_on_the_last_rig_goes_round_to_the_first(tmp_path):
     """#224: C on the last rig of config/rigs/ goes round to the first, as a
     set goes round; before, B there was refused."""
     world = PedalboardWorld()
-    agent, fake, _, runner, rig = midi_agent(world, described=dict(RIG_UP, config_name="lead"))
+    agent, fake, _, runner, rig = midi_agent(world, described=dict(RIG_UP, config_name="lead"), root=tmp_path)
 
     async def test(client):
         await agent.midi_adopt()

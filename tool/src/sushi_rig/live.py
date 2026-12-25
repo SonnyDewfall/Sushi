@@ -1004,7 +1004,12 @@ def disconnect_live_cc(mapping: dict[str, Any], address: str = DEFAULT_GRPC_ADDR
                        controller: Any = None) -> None:
     """Take one CC mapping off the running Sushi: elkpy's
     `MidiController.disconnect_cc`, with the mapping's own values. Strict, as
-    `connect_live_cc`. Unverified: see above."""
+    `connect_live_cc`. Unverified: see above.
+
+    Sushi 1.3.0 takes off with it every other mapping of the processor on
+    that input, CC and channel, whatever the parameter (#425, shown by
+    test_cc_siblings_sushi.py): the confirmation here is of this mapping
+    alone, and `Agent._midi_cc_live` connects the others again."""
     with _connection(address, controller) as c:
         proc_id, param_id = _cc_ids(c, mapping)
         _wait(c.midi_controller.disconnect_cc(

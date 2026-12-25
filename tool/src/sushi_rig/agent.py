@@ -638,7 +638,7 @@ from . import rigfile  # the live switch (#93)
 from .rigfile import (  # the limiter, the top and the centred pan (#137)
     limiter_problem, master_gain, master_gain_problem, master_pan_problem,
 )
-from .rig import RigError, compile_named_rig, plugins_folder, plugins_refusal
+from .rig import RigError, SOUNDING_CHILDREN, compile_named_rig, nothing_stopped, plugins_folder, plugins_refusal
 from .state import read_state, write_state
 
 # The log entries the request being answered made (`_record`), for its
@@ -7226,6 +7226,7 @@ class Agent:
             return
         if isinstance(raw, dict) and raw.get("live") is True:
             self._live_mode = {"since": raw.get("since"), "by": raw.get("by")}
+            self._live_mode_problem = _live_mode_unkeepable(self._live_mode_path)
         elif not (isinstance(raw, dict) and raw.get("live") is False):
             self._live_mode = {"since": None, "by": "unreadable"}
             self._live_mode_problem = (f"{self._live_mode_path} does not say whether live mode is on (it holds "
@@ -7277,8 +7278,9 @@ class Agent:
         or without a rig up. Answers `{"ok", "was", **live_mode_status(),
         "stopped"?}`: `stopped` the answer of the take finished to turn it
         on (`_finish_take`), when one was recording. 400 for any other body;
-        502 `take_running` when a take could not be confirmed stopped, live
-        mode left off. Not an Undo step, and not refused while a lifecycle
+        409 `panel` turning it on beside a run holding the retired panel,
+        whose record bar is not the agent's; 502 `take_running` when a take
+        could not be confirmed stopped, live mode left off. Not an Undo step, and not refused while a lifecycle
         command runs: it changes nothing of the rig."""
         body = await self._json_body(request)
         if not isinstance(body, dict) or set(body) != {"live"} or not isinstance(body["live"], bool):
@@ -7293,6 +7295,13 @@ class Agent:
         said: dict[str, Any] = {}
         async with self._record_lock:
             if want and not was:
+                # A run still holding the retired panel: its own record bar
+                # records outside the agent, so live mode on beside it would
+                # say recording is off while it is not (#420's review).
+                state = await asyncio.to_thread(self.switching.read_state) or {}
+                refused = panel_run_refusal(state, "turn live mode on")
+                if refused is not None:
+                    raise _conflict(*refused)
                 stopped = await self._stop_for_live_mode(origin)
                 if stopped is not None:
                     if not stopped.get("ok") and not stopped.get("stopped"):
@@ -7349,7 +7358,8 @@ class Agent:
         """Write live mode into the state directory, or say why it could not
         be: None when the file says what is so. On: `{"live": true, "since",
         "by"}`. Off: `{"live": false}`, rather than no file, so an off that
-        was written is told from one never set."""
+        was written is told from one never set; an off that cannot be
+        written takes the file away instead, which is off too."""
         from .state import write_atomically
 
         path = self._live_mode_path
@@ -7359,8 +7369,34 @@ class Agent:
             path.parent.mkdir(parents=True, exist_ok=True)
             write_atomically(path, text)
         except Exception as exc:  # noqa: BLE001 -- said: the agent holds it either way
-            word = "on" if on is not None else "off"
-            return (f"live mode is {word}, but {path} could not be written ({type(exc).__name__}: {exc}), so the "
+            if on is None:
+                # An off not written: the file is taken away instead, since
+                # no file is off too (`_live_mode_init`), as a full disk
+                # still allows. Where that fails as well (a read-only mount
+                # refuses even a name that is not there, EROFS, whatever
+                # `missing_ok` says), what the file holds decides: none, or
+                # an off, and the off holds (#446's review). Only a file
+                # that says on, or cannot be read, which is on too, means
+                # the next agent starts in live mode: said outright (#420's
+                # review), and by that agent where it can see why
+                # (`_live_mode_unkeepable`).
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                else:
+                    return None
+                try:
+                    held = json.loads(path.read_text())
+                except FileNotFoundError:
+                    return None
+                except (OSError, ValueError):
+                    held = None
+                if isinstance(held, dict) and held.get("live") is False:
+                    return None
+                return (f"live mode is off, but {path} could not be written ({type(exc).__name__}: {exc}), so "
+                        "the next agent starts in live mode again")
+            return (f"live mode is on, but {path} could not be written ({type(exc).__name__}: {exc}), so the "
                     f"next agent starts as that file says")
         return None
 
@@ -7775,12 +7811,33 @@ class Agent:
         restarts rather than trust it. A call that timed out leaves them not
         known whatever the read says: it may still land.
 
-        UNVERIFIED on a real Sushi (live.py's "A pedal's mapping, live"):
+        **A remove takes its siblings with it** (#425): Sushi 1.3.0's
+        `disconnect_cc_from_parameter` drops every mapping of the processor
+        on that input, CC and channel, whatever the parameter
+        (midi_dispatcher.cpp:198-206; shown on 1.3.0 by
+        test_cc_siblings_sushi.py). So after the removes, every mapping of
+        `was` that stays and shares a removed one's processor, input, CC and
+        channel (`cc_where`) and that Sushi's list no longer shows is
+        connected again (`restored`), before the adds; and the read-back is
+        exact on each place a remove reached: Sushi must list there what
+        the change leaves, and nothing else. An add's place elsewhere is
+        read back as an add, not exactly. An undo's disconnect drops
+        siblings too, so after an undo every mapping of `was` on a place it
+        touched that Sushi no longer lists is connected again, before the
+        list is checked against `was`. Between the remove and its
+        reconnect a sibling is unmapped for the length of two gRPC calls: a
+        pedal moved then does not move its parameter until it moves again.
+
+        UNVERIFIED on a real Sushi (live.py's "A pedal's mapping, live")
+        but for the siblings, which test_cc_siblings_sushi.py runs on 1.3.0:
         the fake rig cannot show that Sushi 1.3.0 honours these calls. The
         read-back is what keeps a call Sushi accepts and ignores from being
         answered as live."""
         done: list[tuple[str, dict[str, Any]]] = []
         unknown: list[str] = []
+        was = list(was or [])
+        staying = [m for m in was if m not in removes]
+        removed_at = {cc_where(m) for m in removes}
 
         def said(mapping: dict[str, Any]) -> str:
             return f"cc {mapping.get('cc_number')} to {mapping.get('plugin_name')}'s {mapping.get('parameter_name')}"
@@ -7801,6 +7858,14 @@ class Agent:
                             flight = ("removing", mapping)
                             await call(self.live.disconnect_cc, controller, mapping)
                             done.append(("removed", mapping))
+                        siblings = [m for m in staying if cc_where(m) in removed_at]
+                        if siblings:
+                            flight = None
+                            held = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
+                            for mapping in cc_unlisted(siblings, held or []):
+                                flight = ("restoring", mapping)
+                                await call(self.live.connect_cc, controller, mapping)
+                                done.append(("restored", mapping))
                         for mapping in adds:
                             flight = ("adding", mapping)
                             await call(self.live.connect_cc, controller, mapping)
@@ -7808,14 +7873,28 @@ class Agent:
                         flight = None
                         held = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
                         wrong = cc_disagreement(held or [], adds, removes)
+                        # Exact where a remove reached, and only there:
+                        # Sushi's disconnect takes the place's other
+                        # mappings too (#425). An add's own place is read
+                        # as any add is (above), with or without a remove
+                        # elsewhere: what else Sushi holds there is not
+                        # this change's to judge (#431's review).
+                        at = removed_at
+                        wrong += cc_disagreement([h for h in held or [] if cc_where(h) in at],
+                                                 [m for m in staying + list(adds) if cc_where(m) in at],
+                                                 [], exact=True) if at else []
                         if wrong:
                             raise MidiError("Sushi's own list of its CC mappings does not show the change ("
-                                            + "; ".join(wrong) + ")")
+                                            + "; ".join(dict.fromkeys(wrong)) + ")")
                     except BaseException:
-                        back = list(reversed(done))
+                        # A sibling connected again is one `was` holds: it
+                        # is not undone (its disconnect would take the
+                        # place's others with it), and it is put back below
+                        # if anything undone takes it off (#425).
+                        back = [(what, m) for what, m in reversed(done) if what != "restored"]
                         if flight is not None and flight[0] == "adding":
                             back.insert(0, ("added", flight[1]))
-                        elif flight is not None:
+                        elif flight is not None and flight[0] == "removing":
                             # A disconnect that failed may have taken nothing off, and
                             # Sushi 1.3.0 connects a second of a mapping it already
                             # has (#233): connected again only once its list says the
@@ -7835,6 +7914,7 @@ class Agent:
                                                    f"{unnamed[0].get('parameter_name')} on its CC)")
                                 elif not any(cc_held_as(flight[1], h) for h in listed or []):
                                     back.insert(0, ("removed", flight[1]))
+                        touched = {cc_where(m) for _, m in back} | ({cc_where(flight[1])} if flight else set())
                         for what, mapping in back:
                             undo = self.live.connect_cc if what == "removed" else self.live.disconnect_cc
                             try:
@@ -7847,10 +7927,23 @@ class Agent:
                                 unknown.append(f"undoing {said(mapping)} failed ({again})")
                         try:
                             held = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
+                            # An undone add's disconnect took its place's
+                            # other mappings too (#425): those `was` holds are
+                            # connected again, then the list read once more.
+                            lost = cc_unlisted([m for m in was if cc_where(m) in touched], held or [])
+                            for mapping in lost:
+                                try:
+                                    await self._sushi(origin, self.live.connect_cc, controller, mapping,
+                                                      reading=False)
+                                except Exception as again:  # noqa: BLE001 -- said, and not known
+                                    self._midi_say(f"putting back {said(mapping)} after an undo failed: {again}")
+                                    unknown.append(f"putting back {said(mapping)} failed ({again})")
+                            if lost:
+                                held = await self._sushi(origin, self.live.cc_connections, controller, reading=True)
                         except Exception as again:  # noqa: BLE001 -- not known, and said so
                             unknown.append(f"Sushi's list could not be read back ({again})")
                         else:
-                            wrong = cc_disagreement(held or [], was or [], [], exact=True)
+                            wrong = cc_disagreement(held or [], was, [], exact=True)
                             if wrong:
                                 unknown.append("after the undo, Sushi's list is not the running config's ("
                                                + "; ".join(wrong) + ")")
@@ -8078,14 +8171,11 @@ class Agent:
             # is `up`'s refusal too). Not for a live switch, which wires
             # nothing: a hand edit of the machine file since the rig started
             # does not hold up a pedal's Next (#426's review, M1).
-            try:
-                await asyncio.to_thread(world.check_restart, name, root, state.get("machine"))
-            except Exception as exc:  # noqa: BLE001 -- every failure to check is a refusal, said
-                why = str(exc) if isinstance(exc, RigError) else f"{type(exc).__name__}: {exc}"
-                reason = " ".join(f"not switched to {name}, which would not come up: {_unrepeated(why)}. "
-                                  f"Nothing was stopped: {previous or 'the rig'} plays on".split())
+            why = await self._restart_check(name, root, state)
+            if why is not None:
+                reason = _would_not_come_up(name, why, _nothing_stopped(previous, described))
                 self._remember(["switch", name], reason, kind="lifecycle")
-                raise SwitchRefused(reason, "rig_problem") from exc
+                raise SwitchRefused(reason, "rig_problem")
 
         # Decided on, so a take recording from the web UI is finished before
         # the rig under it changes, live or by restart (`_finish_take`).
@@ -8121,11 +8211,24 @@ class Agent:
 
         why = [reason.as_dict() for reason in reasons]
         said = "; ".join(f"{r.code}: {r.detail}" for r in reasons)
-        print(f"sushi-rig agent: switching to {name} by restart, not live: {said}", file=sys.stderr, flush=True)
-        steps = switch_steps(state, name)
         # The previous rig brought back, if the `up` fails, at the song it was on.
         fallback = fallback_arguments(state if setlist is KEEP_SETLIST
                                       else setlist_module.with_playing(state, was_playing))
+        if isinstance(decided, rigfile.SwitchPlan):
+            # A live switch that failed part way restarts into the next rig:
+            # asked first, as a switch decided as a restart is, whether that
+            # `up` would refuse it (#426's follow-up, L2). It would: then
+            # nothing restarts into it.
+            # With no rig to bring back (`fallback` None: a state file that
+            # names none, `fallback_arguments`), and steps sent, the restart
+            # into the next rig is all there is: it goes ahead, as before
+            # (test_a_failed_live_switch_with_no_rig_to_go_back_to_restarts_into_the_next).
+            refused = await self._restart_check(name, root, state)
+            if refused is not None and (fallback or not answer.get("plan")):
+                return await self._switch_back(name, previous, refused, reasons, answer, state, described,
+                                               fallback, program, mark, started)
+        print(f"sushi-rig agent: switching to {name} by restart, not live: {said}", file=sys.stderr, flush=True)
+        steps = switch_steps(state, name)
         outcome, args = await self._lifecycle_steps(steps, fallback)
         entry = self._record("rig", {
             "rig": name, "how": "restart", **({"program": program} if program is not None else {}),
@@ -8161,6 +8264,83 @@ class Agent:
                 print(f"sushi-rig agent: {half}", file=sys.stderr, flush=True)
                 self._remember(["switch", name], half, kind="lifecycle")
                 answer.update(reason=half, half_switched=True)
+        return answer
+
+    async def _restart_check(self, name: str, root: Path, state: dict[str, Any]) -> str | None:
+        """Why `up` would refuse rig `name` were the running rig stopped
+        for it (`Switching.check_restart`, against the graph as it is now),
+        in a problem a line said once (`_unrepeated`), or None. Every
+        failure to check is a refusal, said."""
+        try:
+            await asyncio.to_thread(self.switching.check_restart, name, root, state.get("machine"))
+        except Exception as exc:  # noqa: BLE001 -- every failure to check is a refusal, said
+            return _unrepeated(str(exc) if isinstance(exc, RigError) else f"{type(exc).__name__}: {exc}")
+        return None
+
+    async def _switch_back(self, name: str, previous: str | None, refused: str,
+                           reasons: list[rigfile.RestartReason], answer: dict[str, Any], state: dict[str, Any],
+                           described: dict[str, Any], fallback: list[str] | None, program: int | None,
+                           mark: Callable[[dict[str, Any]], None] | None, started: float) -> dict[str, Any]:
+        """A live switch into `name` failed (`reasons`), and the restart into
+        it would not come up (`refused`): not that restart (#426's
+        follow-up, L2).
+
+        - Nothing sent to Sushi (no plan: the live attempt's own reading
+          decided a restart, or no connection): the running rig is as it
+          was, so nothing is stopped, as for a switch decided as a restart
+          (`rig_problem`).
+        - Steps sent: Sushi holds part of `name` while the state file names
+          the previous rig, so the previous rig is restarted (`fallback`,
+          `up` as it ran, at the song it was on), the rig it was is what
+          plays, and the answer says so: `ok: false`, `switched_back`.
+        """
+        why = [reason.as_dict() for reason in reasons]
+        failed = "; ".join(f"{r.code}: {r.detail}" for r in reasons)
+        if not answer.get("plan"):
+            # A take recording was finished first, as before any switch
+            # (`_finish_take`): said, since the stopped take is no
+            # "nothing" (#442's review, L2).
+            reason = (_would_not_come_up(name, refused, _nothing_stopped(previous, described),
+                                         live=f"its live switch failed ({failed})")
+                      + _take_said(answer.get("take")))
+            self._remember(["switch", name], reason, kind="lifecycle")
+            raise SwitchRefused(reason, "rig_problem")
+        print(f"sushi-rig agent: switching to {name} failed live ({failed}), and {name} would not come up "
+              f"by restart: restarting {previous} instead", file=sys.stderr, flush=True)
+        outcome, args = await self._lifecycle_steps([["down"], fallback], None)
+        entry = self._record("rig", {
+            "rig": previous, "how": "restart", "why": [r.code for r in reasons], "not_switched_to": name,
+            **({"program": program} if program is not None else {}), **({} if outcome.ok else {"ok": False})},
+            previous)
+        if mark:
+            mark(entry)
+        half = not outcome.ok and args[:1] == ["down"]
+        applied, steps = answer.get("applied") or 0, len(answer.get("plan") or [])
+        if outcome.ok:
+            back = f"So the rig it was is restarted instead of {name}: {previous} was restarted, and plays."
+        elif half:
+            # What Sushi holds is what the live switch got to: a step that
+            # failed before any was applied may have changed nothing
+            # (#442's review).
+            held = (f"Sushi may hold part of {name}" if applied == 0 else
+                    f"{applied} of {steps} steps were applied, so Sushi holds part of {name}")
+            back = (f"So {previous} was to be restarted, but it could not be taken down ({outcome.reason}): "
+                    f"the rig is HALF-SWITCHED. {held} under {previous}'s name; restart it.")
+        else:
+            back = (f"So {previous} was to be restarted instead, but it was taken down and its up failed "
+                    f"({outcome.reason}): nothing is running. POST /rig/up starts a rig.")
+        reason = " ".join((f"not switched to {name}: its live switch failed part way ({failed}), and {name} "
+                           f"would not come up by restart: {_sentence(refused)} {back}"
+                           + _take_said(answer.get("take"))).split())
+        self._remember(["switch", name], reason, kind="lifecycle")
+        answer.update({
+            "ok": False, "how": "restart", "why": why, "switched_back": True, "rig": name, "previous": previous,
+            "command": args, "output": outcome.stdout, "reason": reason, "code": "rig_problem",
+            "warnings": up_warnings(outcome.stderr) if outcome.ok else [], "entry": entry,
+            "abandoned": outcome.abandoned, "seconds": round(self.clock() - started, 3), "state": self.describe(),
+        })
+        if half:
+            answer["half_switched"] = True
         return answer
 
     async def _amp_switch_blockers(
@@ -13769,9 +13949,14 @@ class Agent:
             said = answer if isinstance(answer, dict) else {}
             why = said.get("reason") or repr(answer)
             reason = f"the recorder refused the arm ({said.get('code') or 'no code'}: {why})"
-            if live:
+            if live and said.get("code") == "bad_request":
                 reason = (f"live mode is on, but {reason}, so a keep buffer it armed before is still held: it is "
                           "older than this agent. Restart the rig to let it go")
+            elif live:
+                # Not the older recorder's refusal (#420's review): its own
+                # reason, and no guess at why.
+                reason = (f"live mode is on, but {reason}, so whether a keep buffer it armed before is let go "
+                          "is not known")
             self._keep_sent_on = True
             self._keep_armed = {"state": "error", "reason": reason, "live": live}
             return answer
@@ -14439,6 +14624,57 @@ def _restart_switch_check(name: str, root: Path, machine: "str | None") -> None:
     check_rig(name, root, Path(machine) if machine else None)
 
 
+def _would_not_come_up(name: str, why: str, nothing: str, *, live: str | None = None) -> str:
+    """A switch refused because `up` would refuse rig `name`, on one line
+    (an HTTP reason carries no newline): `why`, then `nothing`
+    (`rig.nothing_stopped`'s words, as `restart_plugins_refusal` says
+    them), with no stray full stop after a `why` that ends a sentence of
+    its own ("is this its current name?", #426's follow-up, L4)."""
+    said = f"not switched to {name}, which would not come up: {_sentence(why)} {nothing}"
+    if live:
+        said = f"not switched to {name}: {live}, and it would not come up by restart: {_sentence(why)} {nothing}"
+    return " ".join(said.split())
+
+
+def _sentence(text: str) -> str:
+    """`text` ended as a sentence: a full stop added unless it ends one of
+    its own (".", "?", "!"), so "is this its current name?" takes none."""
+    text = text.rstrip()
+    return text if text.endswith((".", "?", "!")) else f"{text}."
+
+
+def _nothing_stopped(previous: str | None, described: dict[str, Any]) -> str:
+    """`rig.nothing_stopped` for the rig a refused switch leaves as it was,
+    as `restart_plugins_refusal` says it: plays on only when it does (by
+    the description the switch has: running, its sounding children alive)."""
+    return nothing_stopped(previous or "the rig", bool(described.get("running")), _not_sounding(described))
+
+
+def _not_sounding(described: dict[str, Any]) -> list[str]:
+    """What of the running rig `described` (`describe_rig`'s) is not alive
+    though the rig needs it to sound (`rig.SOUNDING_CHILDREN`), in
+    `rig.not_sounding`'s words: what `nothing_stopped` says it does not
+    play for. From the description the switch already has, so a switch
+    reads no pid of its own."""
+    children = described.get("children") if isinstance(described.get("children"), dict) else {}
+    out = []
+    for child in SOUNDING_CHILDREN:
+        said = children.get(child)
+        if isinstance(said, dict) and said.get("alive") is False:
+            out.append(f"{child} (pid {said.get('pid')}) is not running")
+    return out
+
+
+def _take_said(take: dict[str, Any] | None) -> str:
+    """A sentence on a take a switch finished before it touched the rig
+    (`_finish_take`, as before every switch), to end a refusal or a
+    switch back with: "" when none was recording (#442's review, L2)."""
+    if not take:
+        return ""
+    return (f" The take {take.get('name')!r} that was recording was finished first, as before any switch: "
+            "start another to go on recording.")
+
+
 _ENGINE_CHANNELS = re.compile(r"engine channel\(s\) \([0-9, ]+\)")
 
 
@@ -14995,6 +15231,18 @@ def record_request(body: Any) -> str | None:
     return name
 
 
+def _live_mode_unkeepable(path: Path) -> str | None:
+    """Why live mode read as on from `path` may be an off that was never
+    kept, or None: its folder cannot be written, so an off the last agent
+    was given could neither be written nor take the file away
+    (`Agent._keep_live_mode`), and the file still says on (#420's
+    re-review). Live mode stays on; this says why it may be."""
+    if os.access(path.parent, os.W_OK):
+        return None
+    return (f"live mode is on as {path} says, but its folder cannot be written, so an off given since may "
+            "not have been kept: turning it off here says whether it can be")
+
+
 def record_refusal(state: dict[str, Any], described: dict[str, Any]) -> tuple[str, str] | None:
     """`(reason, code)` for a run the agent does not record, or None. Pure
     over the state file and `describe_rig`'s answer, in the order a player
@@ -15327,16 +15575,21 @@ _UNNAMED_PARAMETER = re.compile(r"parameter \d+")
 
 
 def cc_unnamed_alike(mapping: dict[str, Any], held: dict[str, Any]) -> bool:
-    """Whether `held`, an entry of Sushi's own list, is on `mapping`'s CC,
-    input and channel with a processor or parameter `live.read_live_cc`
-    could not name ("processor N", "parameter N"): it may be `mapping`, and
-    the list cannot say. Pure."""
+    """Whether `held`, an entry of Sushi's own list, may be `mapping` though
+    `live.read_live_cc` could not name all of it: on `mapping`'s CC, input
+    and channel, with its processor unnamed ("processor N"), or with
+    `mapping`'s processor and its parameter unnamed ("parameter N"). An
+    unnamed parameter on another, named processor is not `mapping` (#431's
+    review). Pure."""
     def where(m: dict[str, Any]) -> tuple:
         return cc_identity(m)[2:5]
 
-    unnamed = (_UNNAMED_PROCESSOR.fullmatch(str(held.get("plugin_name"))) is not None
-               or _UNNAMED_PARAMETER.fullmatch(str(held.get("parameter_name"))) is not None)
-    return unnamed and where(mapping) == where(held)
+    if where(mapping) != where(held):
+        return False
+    if _UNNAMED_PROCESSOR.fullmatch(str(held.get("plugin_name"))) is not None:
+        return True
+    return (held.get("plugin_name") == mapping.get("plugin_name")
+            and _UNNAMED_PARAMETER.fullmatch(str(held.get("parameter_name"))) is not None)
 
 
 def cc_same(a: dict[str, Any], b: dict[str, Any]) -> bool:
@@ -15361,6 +15614,37 @@ def cc_held_as(mapping: dict[str, Any], held: dict[str, Any]) -> bool:
                    for k in ("min_range", "max_range"))
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def cc_where(mapping: dict[str, Any]) -> tuple:
+    """The place a cc_mapping is on in Sushi's dispatcher: its processor,
+    Sushi's input, the CC and the channel. Sushi 1.3.0's disconnect takes
+    every mapping of one place off at once, whatever the parameter (#425).
+    Pure."""
+    identity = cc_identity(mapping)
+    return (identity[0], *identity[2:5])
+
+
+def cc_unlisted(mappings: list[dict[str, Any]], held: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The mappings of `mappings` that Sushi's own list (`held`) does not
+    show, each entry of it counting for one mapping at most, read as Sushi
+    lists it (`cc_held_as`): what to connect again, with no second of one
+    Sushi still has (Sushi 1.3.0 connects a second of a mapping it holds,
+    #233). An entry at the mapping's place (`cc_where`'s CC, input and
+    channel) that the list could not name all of may be it
+    (`cc_unnamed_alike`), so the mapping is not counted as missing: the
+    exact read-back after says what Sushi holds is not known. Pure."""
+    unclaimed = list(held)
+    out = []
+    for mapping in mappings:
+        claim = next((h for h in unclaimed if cc_same(mapping, h)), None) or next(
+            (h for h in unclaimed if cc_held_as(mapping, h)), None) or next(
+            (h for h in unclaimed if cc_unnamed_alike(mapping, h)), None)
+        if claim is None:
+            out.append(mapping)
+        else:
+            unclaimed.remove(claim)
+    return out
 
 
 def cc_disagreement(held: list[dict[str, Any]], adds: list[dict[str, Any]], removes: list[dict[str, Any]],

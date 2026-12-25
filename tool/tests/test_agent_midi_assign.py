@@ -1045,12 +1045,19 @@ class LiveCC:
         if not self.ignore:
             self.held.append(dict(mapping, min_range=mapping["min_range"] + self.skew))
 
+    @staticmethod
+    def place(m):
+        return (m["plugin_name"], m["cc_number"], m.get("port", 0), m.get("channel"))
+
     def disconnect(self, controller, mapping):
         self.calls.append(("disconnect", mapping["plugin_name"], mapping["cc_number"]))
         if self.disconnect_fails:
             raise RuntimeError(self.disconnect_fails)
         if not self.stuck:
-            self.held = [m for m in self.held if self.key(m) != self.key(mapping)]
+            # As Sushi 1.3.0 does (#425, test_cc_siblings_sushi.py): every
+            # mapping of the processor on that input, CC and channel goes,
+            # whatever its parameter.
+            self.held = [m for m in self.held if self.place(m) != self.place(mapping)]
         if self.disconnect_fails_after:
             raise RuntimeError(self.disconnect_fails_after)
 
@@ -1322,6 +1329,9 @@ def test_an_unnamed_mapping_is_alike_only_on_the_same_cc_input_and_channel():
     assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3", port=1))
     assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3", channel=2))
     assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3x"))
+    # #431's review: the parameter unnamed, the processor named and another.
+    assert not cc_unnamed_alike(m, dict(m, plugin_name="other", parameter_name="parameter 3"))
+    assert cc_unnamed_alike(m, dict(m, plugin_name="processor 12", parameter_name="parameter 3"))
 
 
 def test_sushis_list_of_whole_number_ranges_is_read_as_sushi_writes_it():
