@@ -1810,9 +1810,18 @@ def test_a_burst_faster_than_sushi_answers_is_coalesced_into_its_latest_value(qu
 def test_a_blend_keeps_its_connection_for_the_next_value_and_lets_go_after(monkeypatch):
     """A connection is costly to make (`MIDI_PEDAL_LINGER`): values a while
     apart are set on the one connection, which is closed once the pedal has
-    been still that long."""
+    been still that long.
+
+    The next value is played once the task is lingering, connected, for it:
+    a fixed pause after the first sets raced the linger itself, and under
+    load (a slow CI job) the pause, its oversleep and the listener's thread
+    together outran 0.5 s, so the value rightly got a connection of its own."""
     monkeypatch.setattr(agent_module, "MIDI_PEDAL_LINGER", 0.5)
     agent, fake, world = blend_agent()
+
+    def lingering():
+        waiting = [event for event in agent._midi_waking.values() if not event.is_set()]
+        return bool(waiting) and agent._midi_snapping and not fake.closed
 
     async def test(client):
         await agent.midi_adopt()
@@ -1821,7 +1830,8 @@ def test_a_blend_keeps_its_connection_for_the_next_value_and_lets_go_after(monke
         fbv = world.named[FBV_PORT]
         fbv.send(0xB0, 7, 0)
         await until(lambda: len(sends(fake)) == 2)
-        await asyncio.sleep(0.1)
+        await until(lingering)  # the sets done, connected, waiting for the next value
+        assert len(fake.opened) == before + 1 and fake.closed == []
         fbv.send(0xB0, 7, 127)
         await until(lambda: len(sends(fake)) == 4)
         assert len(fake.opened) == before + 1, "both on one connection"
