@@ -1199,3 +1199,16 @@ def test_a_look_at_the_amps_links_is_stamped_when_it_began(root):
     agent.carla = amp_live.Carla(answering=lambda: True, send=lambda a, p: None, links=slow)
     asyncio.run(agent._amp_wiring_once(("run",)))
     assert agent._amp_wiring_seen[1] == 5.0
+
+
+def test_get_amp_says_the_role_the_shared_amp_sits_on_and_its_dry_channels(root):
+    """#128's review, M3: the page placed the card by guitar-in."""
+    agent, _ = amp_agent(root)
+    assert {k: call(agent, "GET", "/amp")[1][k] for k in ("role", "dry")} == {"role": "guitar-in", "dry": []}
+    config = copy.deepcopy(CONFIG)
+    config["_amp"] = {**config["_amp"], "input": "vocal-in"}
+    config["_amp_dry"] = ["mic2"]
+    agent, _ = amp_agent(root, world=World(root, config=config))
+    status, body = call(agent, "GET", "/amp")
+    assert status == 200 and (body["role"], body["dry"]) == ("vocal-in", ["mic2"]), body
+    assert amp_live.role_view(None) == {"role": "guitar-in", "dry": []}

@@ -545,8 +545,10 @@ def test_each_label_qpwgraph_saved_is_the_capture_nodes_description_not_its_nick
     that node's `node.description` (behind the client's application name, for
     the tuner), and the node's nick and `node.name` are both something else, so
     this tells the three apart: were the label the nick, the interface's two
-    profiles would both have been saved as `Audient iD14`. `_display_name`, the
-    chain `live_port_nodes` names a port's node by, gives the same label.
+    profiles would both have been saved as `Audient iD14`. `_display_name`
+    gives the description alone; `_node_label`, which `live_port_nodes` names
+    a port's node by, puts the application name in front as qpwgraph does,
+    and so gives the label saved (#402's review).
 
     What the capture cannot show is the fallback below the description: no
     node qpwgraph saved a label for lacks one. That half rests on qpwgraph's
@@ -575,6 +577,47 @@ def test_each_label_qpwgraph_saved_is_the_capture_nodes_description_not_its_nick
     assert telling == set(matched) - {"sushi"}
     for label, props in matched.items():
         assert patchbay._display_name(props) == props["node.description"]
+        assert patchbay._node_label(props) == label
+
+
+def test_a_port_on_a_node_with_an_application_name_is_named_by_qpwgraphs_label():
+    """#402's review: the tuner's ports, a client through PipeWire's ALSA
+    layer, are on `PipeWire ALSA [fmit]/ALSA Capture [fmit]` as qpwgraph
+    saved it, not the bare description, which no saved patchbay names; and
+    the node a role resolves to is written into the patchbay as that."""
+    nodes = {o["id"]: o["info"]["props"] for o in json.loads(CAPTURED)
+             if o.get("type") == "PipeWire:Interface:Node"}
+    (tuner,) = [i for i, p in nodes.items() if p.get("node.name") == "alsa_capture.fmit"]
+    ports = [p for found in patchbay.live_port_nodes(CAPTURED).values() for p in found]
+    on_tuner = {p.name: p.node for p in ports if p.name and p.name.startswith("alsa_capture.fmit:")}
+    # Its input on the label itself; its monitor port, not physical, on the
+    # label with ` [Monitor]` after it, as qpwgraph shows it (#430).
+    assert on_tuner == {"alsa_capture.fmit:input_MONO": "PipeWire ALSA [fmit]/ALSA Capture [fmit]",
+                        "alsa_capture.fmit:monitor_MONO": "PipeWire ALSA [fmit]/ALSA Capture [fmit] [Monitor]"}, \
+        (tuner, on_tuner)
+    # Sushi has no application name in the capture: nothing goes in front.
+    assert {p.node for p in ports if p.name and p.name.startswith("sushi:")} == {"sushi"}
+    # The JACK name a take records by is still the description's (`_jack_node_name`).
+    assert {p.jack_name.split(":")[0] for p in ports
+            if p.name and p.name.startswith("alsa_capture.fmit:") and p.jack_name} == {"ALSA Capture [fmit]"}
+
+
+@pytest.mark.parametrize("props, label", [
+    ({"node.description": "ALSA Capture [x]", "application.name": "PipeWire ALSA [x]"},
+     "PipeWire ALSA [x]/ALSA Capture [x]"),
+    ({"node.description": "sushi", "node.name": "sushi", "application.name": "sushi"}, "sushi"),
+    ({"node.nick": "dummy", "application.name": "app"}, "app/dummy"),
+    ({"node.description": "Audient iD14 Multichannel", "node.nick": "Audient iD14"}, "Audient iD14 Multichannel"),
+    ({"application.name": "app"}, None),
+    # The application name is compared with the label, not the nick or name.
+    ({"node.description": "D", "node.nick": "a", "application.name": "a"}, "a/D"),
+    ({"node.description": "D", "node.name": "a", "application.name": "a"}, "a/D"),
+    ({"node.nick": "x", "application.name": "x"}, "x"),
+])
+def test_a_nodes_label_is_qpwgraphs(props, label):
+    assert patchbay._node_label(props) == label
+    if label is not None:
+        assert label == _qpwgraph_label(props)
 
 
 def test_the_port_alias_prefix_is_shared_across_profiles_and_so_cannot_name_a_node():
@@ -1431,9 +1474,9 @@ def test_the_captures_17_monitor_ports_are_under_qpwgraphs_monitor_node():
     assert len(monitors) == 17
     assert not any(port.get("port.physical") for port, _ in monitors)
     for port, node in monitors:
-        # The node's own label as patchbay.py composes it, which #429 brings
-        # to qpwgraph's (`<application.name>/` in front): this is the suffix.
-        expected = _qpwgraph_port_node(patchbay._display_name(node), port)
+        # The node's own label as qpwgraph composes it (#429's `_node_label`,
+        # `<application.name>/` in front), and the suffix after it.
+        expected = _qpwgraph_port_node(patchbay._node_label(node), port)
         assert expected.endswith(" [Monitor]")
         nodes = {p.node for p in found[port["port.alias"]] if p.name == f"{node['node.name']}:{port['port.name']}"}
         assert nodes == {expected}, port["port.alias"]
@@ -1457,7 +1500,7 @@ def test_a_monitor_port_resolves_to_the_monitor_node_and_that_node_is_live():
     port, node = next((p, n) for p, n in _captured_ports() if p.get("port.monitor") is True)
     resolved = resolve_port(port["port.alias"], "out", live_port_nodes(CAPTURED))
     assert not isinstance(resolved, str), resolved
-    label = patchbay._display_name(node)
+    label = patchbay._node_label(node)
     assert resolved.node == f"{label} [Monitor]"
     # pw-link's and a JACK client's names for the port carry no suffix.
     assert resolved.name == f"{node['node.name']}:{port['port.name']}"

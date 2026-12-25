@@ -262,3 +262,17 @@ def test_a_rig_whose_file_name_the_name_rule_refuses_saves_in_place(rigs):
         save_rig("Guitar.Two", odd)
     with pytest.raises(SaveError, match="invalid config name"):
         save_rig("../escape", odd)
+
+
+def test_a_save_with_the_amp_keeps_the_input_the_shared_amp_sits_on(rigs):
+    """The role the shared amp sits on (#128) is the rig's: a save writes the
+    listener's model and values over the file's amp, and keeps its input."""
+    import yaml
+
+    path = rigs / "riff.yaml"
+    document = yaml.safe_load(path.read_text())
+    document["amp"]["input"] = "guitar-in"
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    save_rig("riff", path, amp_model="amp/models/Other.nam", amp_parameters={"Output Lvl": 2.0})
+    saved = yaml.safe_load(path.read_text())["amp"]
+    assert saved["input"] == "guitar-in" and saved["model"] == "amp/models/Other.nam"

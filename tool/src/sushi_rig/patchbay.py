@@ -545,6 +545,33 @@ def _display_name(props: dict) -> str | None:
     return None
 
 
+def _node_label(props: dict) -> str | None:
+    """The label qpwgraph shows a node under, and so the `node=` a saved
+    patchbay names it by: `_display_name`, with `<application.name>/` in
+    front when the application name is set and is not that name itself
+    (qpwgraph's own rule, as `_display_name`'s comment cites it). A client
+    through PipeWire's ALSA layer is the one that needs it: the capture's
+    tuner is `PipeWire ALSA [fmit]/ALSA Capture [fmit]` (#402's review).
+
+    Two more of qpwgraph's naming rules are not composed here; both are the
+    same in v0.9.9 and v1.1.0 (src/qpwgraph_pipewire.cpp and
+    src/qpwgraph_node.cpp, read 25 Dec 2026):
+
+    - `-N` after the label (`qpwgraph_node::nodeName`) numbers the nodes
+      that share a label, mode and media type (`Node::NameKey`), each given
+      the lowest number free when qpwgraph first sees it (`createNode`).
+      It depends on the order nodes appeared in, so it cannot be derived
+      from a dump. A role on such a node is written under the label without
+      it, which qpwgraph does not show, and its link is not made: untested,
+      as no capture holds two nodes with one label.
+    - ` [Monitor]` and ` [Control]` are per port, not per node, and only
+      for a port that is not physical (`findNodePort`); they are composed
+      on top of this label by `_port_node_label` (#430)."""
+    label = _display_name(props)
+    app = props.get("application.name")
+    return f"{app}/{label}" if label and app and app != label else label
+
+
 def _pw_bool(value) -> bool:
     """A PipeWire boolean property as `pw_properties_parse_bool` reads one
     (spa_atob: the string "true", or a number that is 1). pw-dump writes
@@ -738,7 +765,7 @@ def live_port_nodes(dump: str) -> dict[str, list[LivePort]]:
             continue
         props = _props(obj)
         node = nodes.get(props.get("node.id"))
-        alias, owner = props.get("port.alias"), _display_name(node) if node else None
+        alias, owner = props.get("port.alias"), _node_label(node) if node else None
         if alias and owner:
             node_name, port_name = node.get("node.name"), props.get("port.name")
             name = f"{node_name}:{port_name}" if node_name and port_name else None
