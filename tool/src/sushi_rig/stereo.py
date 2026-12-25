@@ -162,9 +162,25 @@ def reserved_problem(what: str, name: str) -> str | None:
     return None
 
 
+# Plugins the compiler takes no more, each with why, so a rig that still
+# loads one is refused by name and not as missing from the table.
+RETIRED_PLUGINS = {
+    # #423: no rig had run it since the octave moved to Rubber Band, and its
+    # pitch shifter reads past the end of two arrays and can render NaN from a
+    # hop on (tool/spikes/gx_detune_nan/).
+    "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_": (
+        "gx_detune_ was removed from the rig (#423): it can go silent, NaN to the end, an "
+        "octave up (tool/spikes/gx_detune_nan/). For an octave, use Rubber Band's live "
+        "shifter, http://breakfastquay.com/rdf/lv2-rubberband#livemono, as the rigs do"
+    ),
+}
+
+
 def plugin_problem(name: str, uri: str | None, ports: Mapping[str, Ports],
                    amp_uris: frozenset[str] = frozenset()) -> str | None:
     """Why an LV2 plugin cannot be compiled onto a stereo track, or None."""
+    if uri in RETIRED_PLUGINS:
+        return f"plugin {name!r} ({uri}): {RETIRED_PLUGINS[uri]}"
     if uri in amp_uris:
         return (f"plugin {name!r} is the amp ({uri}), which runs in Carla, not on a Sushi chain: "
                 "give it to the rig's `amp:` instead")
