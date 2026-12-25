@@ -7,13 +7,13 @@ pedals=True)`): a checkout in a temporary folder holding `ui_fake.RIG_FILE`
 file with the FBV Express MkII (`ui_fake.FBV_CONTROLLERS`), the real compiler
 (`rig.compile_rig_draft`) before every write, the real `rigfile.write_rig`,
 and the agent's real MIDI listener and `plan_for` over fake ports, into which
-a test sends what a footswitch would.
+a test sends what the board sends (#204).
 
 What stands in for what: Sushi is `ui_fake.UiRig`; the running config is
 the real compile of the rig file as it was when the fake rig "came up", and
 a restart (`UiLifecycle`) compiles the file again. Nothing here is a board,
-ALSA, or a running Sushi: that the FBV sends what its entry says is
-docs/reference/midi.md's list of what is unverified.
+ALSA, or a running Sushi; what the fake board sends is what #204's aseqdump
+capture heard the real one send.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ pytest.importorskip("aiohttp")
 from sushi_rig import agent_client  # noqa: E402
 from sushi_rig.rigfile import AGENT_BINDINGS, level_to_gain  # noqa: E402
 
-from ui_fake import FBV_CONTROLLERS, MACHINE_FILE, RIG_FILE, Served  # noqa: E402
+from ui_fake import FBV_CONTROLLERS, FBV_HEEL, MACHINE_FILE, RIG_FILE, Served  # noqa: E402
 
 RIG = "electric_board"
 
@@ -112,7 +112,7 @@ def test_a_switch_on_an_effect_is_written_with_the_controller_and_plays_now(serv
     assert "# the drive: a comment the save keeps" in after and after.startswith("# The fake rig")
     assert rig_midi(served) == {"controller": "fbv", "controls": [{"control": "a", "bypass": "board/overdrive"}]}
     assert served.save.config[AGENT_BINDINGS] == [
-        {"control": "a", "cc": 20, "channel": 0, "bypass": "board/overdrive", "switch": "momentary"}]
+        {"control": "a", "cc": 20, "channel": 0, "bypass": "board/overdrive", "switch": "single"}]
     assert served.lifecycle.calls == [], "nothing restarted"
     listening(served)
     assert any("bypass board/overdrive" in b for b in midi_health(served)["bindings"]), midi_health(served)
@@ -269,11 +269,9 @@ def test_a_second_driver_of_a_volume_is_refused(mapped):
     assert rig_text(mapped) == before
 
 
-# #222: a blend from the page, its Swap and its Undo. The fake's FBV has one
-# expression control; `with_wah` gives it the second machines/example.yaml has.
-
-def with_wah(s):
-    s.save.machine.write_text(s.save.machine.read_text() + "      wah: {cc: 11, kind: expression, range: [20, 127]}\n")
+# #222: a blend from the page, its Swap and its Undo. The fake's FBV is the
+# board's own entry (#205), with both its expression controls, the pedal and
+# the wah.
 
 
 def with_keys(s):
@@ -317,7 +315,6 @@ def test_a_blend_moved_from_a_volume_says_where_it_came_from(served):
 def test_a_blend_given_to_another_control_takes_the_first_off_it(served):
     """The page keeps a blend's channels and their order when its control
     changes, so it is the same target, and the other control comes off it."""
-    with_wah(served)
     assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
     status, body = assign(served, control="wah", blend=["board", "vocal"])
     assert status == 200, body
@@ -329,7 +326,6 @@ def test_a_blend_given_to_another_control_turned_round_takes_the_first_off_it_to
     """A blend's pair is the same target in either order: the wah on
     [vocal, board] drives the same two volumes the pedal on [board, vocal]
     did, so the pedal comes off it, as the same order would take it off."""
-    with_wah(served)
     assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
     status, body = assign(served, control="wah", blend=["vocal", "board"])
     assert status == 200, body
@@ -343,7 +339,6 @@ def test_a_blend_given_to_another_control_turned_round_takes_the_first_off_it_to
 def test_one_driver_per_channel_refuses_a_second_driver_beside_a_blend(served, second):
     """A second blend sharing one channel with the first, or a volume on
     one of its channels: two drivers of vocal's volume."""
-    with_wah(served)
     with_keys(served)
     assert assign(served, control="pedal", blend=["board", "vocal"])[0] == 200
     before = rig_text(served)
@@ -433,7 +428,9 @@ def test_each_control_heard_is_counted_bound_or_not_with_its_value(served):
     served.pedals.sweep(90)
     until(lambda: midi_health(served)["seen"].get("fbv", {}).get("pedal", {}).get("count") == 2, what="the pedal")
     seen = midi_health(served)["seen"]["fbv"]
-    assert seen["b"]["count"] == 2 and seen["b"]["value"] == 0, "a press and its release"
+    # A press of B is CC 21 = 0, its release CC 0 = 0 (#204): the press is
+    # B's, the release no control's.
+    assert seen["b"]["count"] == 1 and seen["b"]["value"] == 0, "a press, its release on CC 0"
     assert seen["pedal"]["value"] == 90 and seen["pedal"]["ago"] < 5
     assert set(seen) == {"b", "pedal"}
     served.pedals.send(0xB1, 7, 30)  # channel 1: not the board's
@@ -564,7 +561,7 @@ def test_a_re_plan_while_the_heel_is_being_silenced_keeps_the_silence_it_lands()
             return real(connection, processor, parameter, value)
 
         s.rig.set_parameter = slow
-        s.pedals.sweep(0)
+        s.pedals.sweep(FBV_HEEL)
         until(entered.is_set, what="the silencing to reach Sushi")
         # The plan changes (A given the drive, as an assignment applied live
         # leaves the running config) while that call is out.
@@ -589,7 +586,7 @@ def test_a_press_a_stopped_listener_heard_is_said_as_dropped():
         listening(s)
         on_loop(s, s.agent._midi_lock.acquire())
         s.pedals.press("a")
-        until(lambda: (midi_health(s)["last"] or {}).get("message", "").startswith("cc 20"), what="the press")
+        until(lambda: "a" in (midi_health(s)["seen"].get("fbv") or {}), what="the press")
         on_loop(s, s.agent._midi_stop("a test replacing it"))
 
         async def release():
@@ -863,7 +860,7 @@ def test_a_heel_silencing_refused_as_busy_lands_once_the_agent_is_free():
         t = threading.Thread(target=lambda: answer.update(r=assign(s, control="a", bypass="board/overdrive")))
         t.start()
         until(compiling.is_set, what="the assignment to hold the agent")
-        s.pedals.sweep(0)
+        s.pedals.sweep(FBV_HEEL)
         until(lambda: s.agent._midi_snapping, what="the silencing to start")
         assert s.rig.info["vocal_send"]["gain"]["value"] != 0.0
         gate.set()
@@ -918,7 +915,7 @@ def test_a_heel_silencing_waiting_on_a_busy_agent_stops_if_its_binding_goes():
     with Served(save=True, pedals=True, rig_file=mapped) as s:
         listening(s)
         on_loop(s, s.agent._lock.acquire())  # the agent held, as a lifecycle command holds it
-        s.pedals.sweep(0)
+        s.pedals.sweep(FBV_HEEL)
         until(lambda: s.agent._midi_snapping, what="the silencing to wait")
         config = json.loads(json.dumps(s.save.config))
         config.pop(AGENT_BINDINGS)
@@ -1026,6 +1023,8 @@ class LiveCC:
         self.made_then_failed = False  # a connect Sushi makes, then fails to say it made
         self.stuck = False  # a disconnect that takes nothing off
         self.disconnect_fails = None  # a disconnect that raises this, taking nothing off
+        self.disconnect_fails_after = None  # a disconnect that takes it off, then raises this
+        self.read_fails = None  # a read of Sushi's list that raises this
         self.skew = 0.0  # Sushi holds each connect's ranges this far off
         # Sushi 1.3.0 lists a range by its whole part (static_cast<int> in
         # midi_controller.cpp:59-60; seen on the real binary, 2026-12-08).
@@ -1059,8 +1058,12 @@ class LiveCC:
             # mapping of the processor on that input, CC and channel goes,
             # whatever its parameter.
             self.held = [m for m in self.held if self.place(m) != self.place(mapping)]
+        if self.disconnect_fails_after:
+            raise RuntimeError(self.disconnect_fails_after)
 
     def read(self, controller):
+        if self.read_fails:
+            raise RuntimeError(self.read_fails)
         if self.whole:
             return [dict(m, min_range=float(int(m["min_range"])), max_range=float(int(m["max_range"])))
                     for m in self.held]
@@ -1232,6 +1235,100 @@ def test_an_undo_sushi_refuses_marks_the_running_config_unconfirmed(served):
     said = served.save.config.get(MIDI_UNCONFIRMED)
     assert said and "Sushi refused the disconnect" in said, served.save.config
     assert midi_of_midi_route(served)["behind"]["unconfirmed"] == said
+
+
+@pytest.mark.parametrize("whole", [False, True], ids=["exact", "whole-numbers"])
+def test_a_remove_that_fails_taking_nothing_off_is_not_connected_again(served, whole):
+    """#233 (3): taking a mapping off live, the disconnect fails and Sushi
+    still has the mapping. The undo connected it again, and Sushi 1.3.0
+    connects a second of the same (`MidiDispatcher::connect_cc_to_parameter`
+    appends, midi_dispatcher.cpp:177, read, not run): two where the running
+    config says one. Sushi's list, read before the undo, says it is still
+    there, so it is left as it is: one, and Sushi known."""
+    sushi = LiveCC(served.rig)
+    # As Sushi 1.3.0 lists them, a volume's fractional ranges read as 0-0:
+    # still there by `cc_held_as`, not by `cc_same` (#424's review).
+    sushi.whole = whole
+    listening(served)
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    running_before = json.loads(json.dumps(served.save.config))
+    sushi.disconnect_fails = "Sushi refused the disconnect"
+    status, body = assign(served, control="pedal", none=True)
+    assert status == 200 and body["how"] == "restart", body
+    assert sushi.calls == [("connect", "vocal_send", 7), ("disconnect", "vocal_send", 7)], sushi.calls
+    assert [m["cc_number"] for m in sushi.held] == [7], "one, not a second connected over it"
+    assert served.save.config == running_before
+    assert midi_of_midi_route(served)["behind"]["unconfirmed"] is None
+
+
+def test_a_remove_that_takes_it_off_and_then_fails_is_connected_again(served):
+    """The other side of #233 (3): the disconnect took the mapping off and
+    then failed. Sushi's list says it is gone, so the undo connects it
+    again, and Sushi is back as the running config says."""
+    sushi = LiveCC(served.rig)
+    listening(served)
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    sushi.disconnect_fails_after = "Sushi did not confirm the disconnect"
+    status, body = assign(served, control="pedal", none=True)
+    assert status == 200 and body["how"] == "restart", body
+    assert sushi.calls == [("connect", "vocal_send", 7), ("disconnect", "vocal_send", 7),
+                           ("connect", "vocal_send", 7)], sushi.calls
+    assert [m["cc_number"] for m in sushi.held] == [7]
+    assert midi_of_midi_route(served)["behind"]["unconfirmed"] is None
+
+
+def test_a_remove_that_fails_with_sushis_list_unreadable_is_left_and_not_known(served):
+    """#233 (3): the disconnect fails and Sushi's list cannot be read, so
+    whether the mapping came off is not known: it is not connected again
+    (that could make two), and the running config is marked for the
+    restart, saying why."""
+    from sushi_rig.rigfile import MIDI_UNCONFIRMED
+
+    sushi = LiveCC(served.rig)
+    listening(served)
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    sushi.disconnect_fails = "Sushi refused the disconnect"
+    sushi.read_fails = "Sushi did not answer"
+    status, body = assign(served, control="pedal", none=True)
+    assert status == 200 and body["how"] == "restart", body
+    assert sushi.calls == [("connect", "vocal_send", 7), ("disconnect", "vocal_send", 7)], sushi.calls
+    said = served.save.config.get(MIDI_UNCONFIRMED)
+    assert said and "came off is not known" in said and "Sushi did not answer" in said, said
+
+
+def test_a_remove_that_fails_where_sushi_lists_an_unnamed_mapping_on_its_cc_is_left_and_not_known(served):
+    """#424's review (L1): Sushi's list names a parameter it cannot read
+    "parameter N" (`live.read_live_cc`), so the mapping still on may list
+    so, and not match by name. One on the same CC, input and channel that
+    is unnamed is not reconnected over: it is left, and said not known."""
+    from sushi_rig.rigfile import MIDI_UNCONFIRMED
+
+    sushi = LiveCC(served.rig)
+    listening(served)
+    assert assign(served, control="pedal", volume="vocal")[1]["how"] == "live"
+    sushi.disconnect_fails = "Sushi refused the disconnect"
+    named = sushi.read
+    sushi.read = lambda controller: [dict(m, parameter_name="parameter 3") for m in named(controller)]
+    served.rig.cc_connections = sushi.read
+    status, body = assign(served, control="pedal", none=True)
+    assert status == 200 and body["how"] == "restart", body
+    assert sushi.calls == [("connect", "vocal_send", 7), ("disconnect", "vocal_send", 7)], sushi.calls
+    said = served.save.config.get(MIDI_UNCONFIRMED)
+    assert said and "came off is not known" in said and "parameter 3" in said, said
+
+
+def test_an_unnamed_mapping_is_alike_only_on_the_same_cc_input_and_channel():
+    from sushi_rig.agent import cc_unnamed_alike
+
+    m = {"plugin_name": "vocal_send", "parameter_name": "gain", "cc_number": 7, "port": 0, "channel": "all",
+         "min_range": 0.5, "max_range": 0.8, "mode": "absolute"}
+    assert cc_unnamed_alike(m, dict(m, parameter_name="parameter 3"))
+    assert cc_unnamed_alike(m, dict(m, plugin_name="processor 12"))
+    assert not cc_unnamed_alike(m, dict(m)), "named: `cc_held_as` says"
+    assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3", cc_number=11))
+    assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3", port=1))
+    assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3", channel=2))
+    assert not cc_unnamed_alike(m, dict(m, parameter_name="parameter 3x"))
 
 
 def test_sushis_list_of_whole_number_ranges_is_read_as_sushi_writes_it():
@@ -1492,7 +1589,6 @@ def test_fades_beside_anything_but_a_blend_are_refused_as_the_wrong_shape(served
 
 
 def test_another_control_taking_the_blend_says_its_cuffs_were_dropped(served):
-    with_wah(served)
     assert assign(served, control="pedal", blend=["board", "vocal"], fades=CUFFS)[0] == 200
     status, body = assign(served, control="wah", blend=["board", "vocal"])
     assert status == 200, body
@@ -1837,7 +1933,7 @@ def test_a_line_on_c_never_stops_the_rig_c_is_next_and_drop_takes_it_out(lines):
     with Served(save=True, pedals=True, rig_file=_stale(*lines)) as s:
         listening(s)
         bindings = midi_health(s)["bindings"]
-        assert "c: cc 22 on channel 0 (momentary), step next" in bindings, bindings
+        assert "c: cc 22 on channel 0 (single), step next" in bindings, bindings
         assert not [e for e in s.save.config.get(AGENT_BINDINGS) or [] if e.get("control") == "c"]
         status, midi = ask(s, "GET", "/midi")
         assert status == 200 and midi["rig_problem"] is None, midi
@@ -1915,9 +2011,9 @@ def test_an_older_machine_files_a_previous_rig_is_refused_as_any_job():
     "Previous", and C, free on such a file, is assigned."""
     with Served(save=True, pedals=True) as s:
         old = s.save.machine.read_text().replace(
-            "a: {cc: 20, kind: switch, behaviour: momentary}",
+            "a: {cc: 20, kind: switch, behaviour: single}",
             "a: {cc: 20, kind: switch, behaviour: momentary, job: previous-rig}").replace(
-            "b: {cc: 21, kind: switch, behaviour: momentary}",
+            "b: {cc: 21, kind: switch, behaviour: single}",
             "b: {cc: 21, kind: switch, behaviour: momentary, job: next-rig}").replace(
             ", job: next}", "}").replace(", job: mute-all}", "}")
         assert old != s.save.machine.read_text()
@@ -2163,3 +2259,66 @@ def test_get_midi_answers_for_a_rig_whose_map_names_an_instrument(mapped):
     assert midi["machine_problem"] is None and "pickup" not in [c["name"] for c in midi["controllers"]]
     assert midi["assignments"]["controller"] == "pickup" and midi["ignored"] == []
 
+
+# --------------------------------------------------------------------------- #
+# The toe switch and the wah, the board as it is set up (#204, #205)
+# --------------------------------------------------------------------------- #
+
+def test_the_toe_on_an_effect_is_latching_and_plays_now_its_value_the_effects_state(served):
+    """The toe switch sends CC 43, 127 then 0, one message a press, and is
+    `latching` in the machine file: assigned to an effect's on/off it is
+    the agent's alone, so it plays now, and the effect follows its value,
+    on at 127 and bypassed at 0 (`SetBypass`), as the board's toe flips.
+    The effect is off first, so each press is seen to change it."""
+    listening(served)
+    status, body = assign(served, control="toe", bypass="board/overdrive")
+    assert status == 200 and body["how"] == "live", body
+    assert rig_midi(served) == {"controller": "fbv", "controls": [{"control": "toe", "bypass": "board/overdrive"}]}
+    assert served.save.config[AGENT_BINDINGS] == [
+        {"control": "toe", "cc": 43, "channel": 0, "bypass": "board/overdrive", "switch": "latching"}]
+    listening(served)
+    with served.rig.lock:
+        served.rig.bypassed["overdrive"] = True  # off, so the first press is seen to act
+    # The toe's first press sends 127: the effect on.
+    served.pedals.press("toe")
+    until(lambda: served.rig.bypassed["overdrive"] is False, what="the toe's 127 to bring the drive on")
+    assert served.pedals.pedal_mode == "wah", "the board's pedal is in Wah now"
+    served.pedals.press("toe")
+    until(lambda: served.rig.bypassed["overdrive"] is True, what="the toe's 0 to bypass the drive")
+    served.pedals.press("toe")
+    until(lambda: served.rig.bypassed["overdrive"] is False, what="the toe's 127 to bring it back")
+    assert midi_health(served)["seen"]["fbv"]["toe"]["count"] == 3
+
+
+def test_the_wah_on_a_parameter_is_sushis_mapping_on_cc_11_and_live_where_sushi_takes_it(served):
+    """The wah is the pedal in the toe's other mode, CC 11: on a parameter
+    it is Sushi's own cc_mapping, on CC 11, not the volume pedal's CC 7, and
+    goes live where Sushi maps CCs live."""
+    sushi = LiveCC(served.rig)
+    listening(served)
+    status, body = assign(served, control="wah", parameter="board/overdrive/Drive")
+    assert status == 200, body
+    assert rig_midi(served) == {"controller": "fbv", "controls": [{"control": "wah", "parameter": "board/overdrive/Drive"}]}
+    assert body["how"] == "live", body
+    assert sushi.calls == [("connect", "overdrive", 11)]
+    (mapping,) = served.save.config["midi"]["cc_mappings"]
+    assert (mapping["plugin_name"], mapping["cc_number"]) == ("overdrive", 11)
+
+
+def test_a_wah_sweep_is_heard_as_the_wah_after_the_toe_and_as_the_pedal_after_it_again(served):
+    """The pedal sweeps on CC 7 in Vol and on CC 11 once the toe has put it
+    in Wah; each is counted under its own control, by what the machine file
+    says it sends."""
+    listening(served)
+    served.pedals.sweep(40)
+    until(lambda: "pedal" in midi_health(served)["seen"].get("fbv", {}), what="the pedal in Vol")
+    served.pedals.press("toe")
+    served.pedals.sweep(90)
+    until(lambda: "wah" in midi_health(served)["seen"]["fbv"], what="the pedal in Wah")
+    seen = midi_health(served)["seen"]["fbv"]
+    assert seen["wah"]["value"] == 90 and seen["wah"]["count"] == 1
+    assert seen["pedal"]["value"] == 40 and seen["pedal"]["count"] == 1
+    served.pedals.press("toe")
+    served.pedals.sweep(100)
+    until(lambda: midi_health(served)["seen"]["fbv"]["pedal"]["value"] == 100, what="back in Vol")
+    assert midi_health(served)["seen"]["fbv"]["wah"]["count"] == 1
