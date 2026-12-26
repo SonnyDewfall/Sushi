@@ -644,7 +644,9 @@ def test_a_plain_save_after_a_knob_change_goes_through_whatever_amps_hash_it_bri
 
 
 def _knobless_shared(raw):
-    raw["amp"] = {"plugin": "nam", "model": raw["amp"]["model"]}  # as Add amp and `with_amp_form` write it
+    # A shared amp no rig Save has given knobs yet: `with_amp_form` from no
+    # amp writes the model alone, and a file can name its plugin by hand.
+    raw["amp"] = {"plugin": "nam", "model": raw["amp"]["model"]}
 
 
 def _knobless_own(raw):
