@@ -952,8 +952,8 @@ def test_a_reorder_leaves_every_amps_rest_as_the_file_has_it():
 
 def test_a_plain_save_writing_a_shared_amps_plugin_in_is_no_change_to_its_amps():
     """#473's third re-review, L2: a shared amp is always written with its
-    plugin, so a plain save over one naming none (as `with_amp_form` writes
-    from no amp) writes `plugin: nam` in. That is the plugin it played with,
+    plugin, so a plain save over one naming none (a file written by hand,
+    or by `with_amp_form` before it stated the plugin) writes `plugin: nam` in. That is the plugin it played with,
     so `amps_parts` reads it as no change: the save is not checked against
     the amps hash, and knobs saved since are kept."""
     raw = _changed(lambda r: r["amp"].pop("plugin"))
