@@ -749,8 +749,12 @@ def test_a_rigs_amp_form_is_the_one_the_agents_own_conversion_reads():
     for amp in ({}, None):
         raw = {"amp": amp, "channels": [{"name": "a", "input": "guitar-in"}]}
         assert amp_form_of(raw) == "shared"
-        options = iosetup.rig_options(raw)
-        assert (options["amp_form"], options["amp_input"]) == ("shared", "guitar-in"), raw
+        assert iosetup.rig_options(raw) == {
+            "amp_form": "shared", "amps": ["none", "shared"], "amp_forms": ["shared", "channel"],
+            "amp_input": "guitar-in", "groups": [None],
+            "channel_amps": {"a": [{"value": "none", "disabled": False, "reason": None},
+                                   {"value": "shared", "disabled": False, "reason": None}]},
+        }, raw
 
 
 def test_the_shared_amp_is_offered_on_its_own_role_and_greyed_with_why_elsewhere():
