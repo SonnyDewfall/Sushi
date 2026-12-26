@@ -298,6 +298,37 @@ def test_each_channel_sends_to_its_groups_return_and_each_group_to_the_masters()
     }
 
 
+def test_a_rig_with_groups_and_an_amp_on_each_input_keeps_both():
+    """#428's re-review, Low B: #416's groups and #417's channel amps in one
+    rig, Sonny's layout with an amp of its own on each input's "nam"
+    channel and `amp: none` on input 1's dry one. The merge kept both
+    fields: the sends go to the groups as before, and the amps are the two
+    channels', in channel order, the dry one without."""
+    raw = copy.deepcopy(RIG)
+    amps = {"in1_nam": "amp/models/One.nam", "in2_nam": "amp/models/Two.nam"}
+    for entry in raw["channels"]:
+        if entry["name"] in amps:
+            entry["amp"] = {"model": amps[entry["name"]]}
+        elif entry["name"] == "in1_dry":
+            entry["amp"] = "none"
+    rig = parse_rig(copy.deepcopy(raw))
+    assert {c.name: (c.group, c.amp and c.amp["model"], c.no_amp) for c in rig.channels} == {
+        "in1_nam": ("a", "amp/models/One.nam", False), "in1_dry": ("a", None, True),
+        "in2_nam": ("b", "amp/models/Two.nam", False), "in2_dry": (None, None, False),
+        "mic": ("c", None, False),
+    }
+    config = compiled(raw)
+    assert destinations(config) == {
+        "in1_nam_send": "group_a_return", "in1_dry_send": "group_a_return", "in1_dry_send_r": "group_a_return",
+        "in2_nam_send": "group_b_return", "in2_nam_send_r": "group_b_return",
+        "in2_dry_send": "master_return", "mic_send": "group_c_return",
+        "group_a_send": "master_return", "group_b_send": "master_return", "group_c_send": "master_return",
+    }
+    assert [(a["channel"], a["model"]) for a in config["_amps"]] == [
+        ("in1_nam", "amp/models/One.nam"), ("in2_nam", "amp/models/Two.nam")]
+    assert "_amp" not in config and "_amp_dry" not in config
+
+
 def test_a_groups_send_is_at_unity_so_its_stem_is_what_the_master_hears():
     state = {e["processor"]: e for e in compiled(RIG)["initial_state"]}
     for group in "abc":

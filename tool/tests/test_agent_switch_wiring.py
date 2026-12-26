@@ -545,3 +545,24 @@ def test_a_failed_live_switch_with_no_rig_to_go_back_to_restarts_into_the_next(r
     status, body = call(agent, "POST", "/rig/switch", json={"config_name": name})
     assert "switched_back" not in body, body
     assert [c[0] for c in runner.calls[:2]] == ["down", "up"] and name in " ".join(runner.calls[1]), runner.calls
+
+
+def test_a_failed_live_switch_with_no_rig_to_go_back_to_and_nothing_sent_stops_nothing(root, monkeypatch):
+    """#442's review, L3, the other half: no rig to go back to and nothing
+    sent is the refusal with nothing sent (nothing to go back from), and
+    its 409 carries the take the switch finished."""
+    async def finish(origin, by):
+        return {"name": "riff-idea", "by": by, "problems": []}
+
+    monkeypatch.setattr(agent_module, "fallback_arguments", lambda state: None)
+    name = octave_on(root)
+    refusing(monkeypatch)
+    agent, world, fake, runner = make_agent(root)
+    monkeypatch.setattr(agent, "_finish_take", finish)
+    state = copy.deepcopy(world.state)
+    fake.fail = RuntimeError("Sushi would not answer (test)")
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": name})
+    assert status == 409 and body["code"] == "rig_problem", body
+    assert runner.calls == [] and world.state == state
+    assert "Nothing was stopped: electric_board plays on." in body["reason"], body["reason"]
+    assert body["take"] == {"name": "riff-idea", "by": "switch", "problems": []}, body

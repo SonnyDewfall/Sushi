@@ -3681,7 +3681,8 @@ RESTART_REASONS = {
            "only when it starts, and is started, with the patchbay wired through it, only with the rig",
     "wiring": "a channel's input or the master's output is another role, which only the patchbay wires",
     "wiring_unknown": "a config does not say which roles its tracks are wired to (compiled before #93)",
-    "track_added": "a track would be added: the live operations make no tracks",
+    "track_added": "a track would be added that is not a channel being added live (`add_tracks`): the "
+                   "live operations make no other track",
     "track_removed": "a track would be removed: the live operations remove no tracks",
     "track_order": "the tracks are in another order, which Sushi takes only at load",
     "track": "a track's channels, inputs or outputs differ, which Sushi takes only at load",
@@ -3696,6 +3697,11 @@ RESTART_REASONS = {
     "drifted": "the running rig is no longer what its config says, so a plan made from it would be wrong",
     "stereo": "a plugin has a copy to stereo in one rig and not the other (plugin-ports.txt changed between them)",
     "stereo_missing": "the running rig was compiled before the copies to stereo existed, so a restart adds them",
+    "channel_amp": "a channel added live on the amp's input would have to be wired through the amp, which only "
+                   "a start wires (#128 part 4)",
+    "shared_input": "a channel added live would play from an input a running channel plays from: a track made "
+                    "live reaches the mix one chunk (64 samples) late, so the two would sum as a comb filter "
+                    "until the next start, which builds them together",
 }
 
 # The settings of the compiler's own processors that the next rig may leave
@@ -3954,6 +3960,7 @@ def _group_move(track: str, name: str, plugin: dict[str, Any], was: dict[str, An
 def diff(
     running: dict[str, Any], next_config: dict[str, Any], live: dict[str, Any] | None = None,
     *, root: Path | None = None, amp_off: bool = False, remove_tracks: Collection[str] = (),
+    add_tracks: Collection[str] = (),
 ) -> SwitchPlan | NeedsRestart:
     """How to turn the running rig into the next one live, or why not. Pure.
 
@@ -3981,6 +3988,27 @@ def diff(
     between two rigs removes a track live. A collection of names, never one
     name as a bare `str` (`TypeError`), whose letters would each be a name.
 
+    `add_tracks` names channel tracks the caller means to put in (a channel
+    added to the running rig, #400): one the next rig has and the running
+    rig lacks is an `add_track` step (`_track_added`), the track built whole
+    in one step, its chain, its sends, their destination and every value
+    the next rig states for them, rather than the `track_added` restart
+    every other new track is. Never the master, a recording group's track
+    or the tuner's. The rest must stay as it is, as with `remove_tracks`:
+    another track that moves (a channel's engine input or stem) is `track`,
+    a MIDI section that differs by more than the added and removed tracks'
+    own `track_connections` is `midi`, and Sushi's host config (the MIDI
+    inputs it opens) is read only at the start, so a synth channel on an
+    instrument the running rig has no input for is `host`. A channel on
+    the amp's input while the amp runs is `channel_amp`: the amp's
+    patchbay wires it at the start. One on an input a running channel plays
+    from (its role, or an engine input) is `shared_input`: the blend would
+    sum a chunk apart, a comb filter, until the next start (#428's review,
+    M2). Sushi appends a track made live after
+    the master, so until the next start such a channel reaches its return
+    one chunk (64 samples) later than the others (ADR-0002); the next start
+    builds it in the file's order.
+
     A processor survives the switch when the next rig has one of the same
     name, on the same track, of the same plugin. Its parameters and bypass are
     set where they differ. It is replaced (removed, then added fresh) where
@@ -4005,7 +4033,8 @@ def diff(
        removing or renaming a group adds or removes a track, and is a
        restart (`track_added`, `track_removed`).
     1b. **Tracks removed** (`remove_tracks`), each whole, before anything
-       else changes shape.
+       else changes shape. Each ramps its own sends out first
+       (`live.remove_live_track`), so no dip of the master goes round it.
     2. **Removes.** Sushi's processor names are one namespace, tracks
        included, so a replaced processor, or one moving to another track, can
        be created only once the old one is gone; and every move after this is
@@ -4031,6 +4060,10 @@ def diff(
        ones are at the plugin's defaults), the ones that differ otherwise.
        Then **the amp's parameters** (`amp` steps, `_amp_plan`), the ones that
        differ from what was last sent Carla, in Carla's parameter order.
+    6a. **Tracks added** (`add_tracks`), each whole, after the chains of
+       the tracks that stay are the next rig's and before their parameters:
+       a track comes in by its own sends' ramp (`live.add_live_track`), so,
+       like a removal, it is never inside the master's dip.
     7. **Bypass off** last: a pedal comes in only once its parameters are the
        next rig's.
 
@@ -4046,9 +4079,11 @@ def diff(
     assumes in writing none (a guess about Sushi: see the list above this
     section).
     """
-    if isinstance(remove_tracks, (str, bytes)):
-        raise TypeError(f"remove_tracks is a collection of track names, not one name: {remove_tracks!r}")
+    for named, value in (("remove_tracks", remove_tracks), ("add_tracks", add_tracks)):
+        if isinstance(value, (str, bytes)):
+            raise TypeError(f"{named} is a collection of track names, not one name: {value!r}")
     remove_tracks = frozenset(remove_tracks)
+    add_tracks = frozenset(add_tracks)
     reasons: list[RestartReason] = []
 
     def need(code: str, detail: str) -> None:
@@ -4063,7 +4098,11 @@ def diff(
                "_meta", AGENT_BINDINGS, MIDI_UNCONFIRMED, VISUALISER, "_amps", "_amp_dry"}
     if running.get("host_config") != next_config.get("host_config"):
         need("host", f"host config {running.get('host_config')} is {next_config.get('host_config')} in the next rig")
-    if (running.get("midi") or {}) != (next_config.get("midi") or {}):
+    # A track taken out or put in whole takes its own keyboard connections
+    # with it (#286's `track_connections`), which its step makes or Sushi's
+    # delete_track lets go: the rest of the section must be the same.
+    own = frozenset(n for n in remove_tracks | add_tracks if n != MASTER)
+    if _midi_without(running.get("midi"), own) != _midi_without(next_config.get("midi"), own):
         need("midi", "the cc_mappings (Sushi's midi section) differ, and Sushi loads them only with the config")
     if running.get(MIDI_UNCONFIRMED):
         need("midi_unconfirmed", f"the running rig's CC mappings are not known: {running[MIDI_UNCONFIRMED]}")
@@ -4098,9 +4137,33 @@ def diff(
     by_track_n = {t.get("name"): t for t in tracks_n if isinstance(t, dict)}
     order_r = [t.get("name") for t in tracks_r if isinstance(t, dict)]
     order_n = [t.get("name") for t in tracks_n if isinstance(t, dict)]
+    wiring_of = wiring_n if isinstance(wiring_n, dict) else {}
+    tracks_added = [name for name in order_n if name not in by_track_r and name in add_tracks
+                    and _addable_track(by_track_n[name])]
     for name in order_n:
-        if name not in by_track_r:
+        if name not in by_track_r and name not in tracks_added:
             need("track_added", f"track {name!r}")
+    wired_r = wiring_r if isinstance(wiring_r, dict) else {}
+    for name in tracks_added:
+        source = (wiring_of.get(name) or {}).get("source") if isinstance(wiring_of.get(name), dict) else None
+        if _amp_runs(running, next_config, amp_off) and source == _amp_role(next_config):
+            need("channel_amp", f"channel {name!r} is on {source}, which the amp is wired in front of")
+        # A blend (two channels on one input) made live: the new one a chunk
+        # behind the one playing, summed into a notch near 375 Hz at 48 kHz
+        # (#428's review, M2). A restart builds the two in step.
+        inputs = _engine_inputs(by_track_n[name])
+        for other in order_r:
+            # The tuner's track reads its input and plays nothing into the mix.
+            if other in (name, MASTER, TUNER_TRACK) or other not in by_track_n:
+                continue
+            theirs = (wired_r.get(other) or {}).get("source") if isinstance(wired_r.get(other), dict) else None
+            if (source and theirs == source) or inputs & _engine_inputs(by_track_r[other]):
+                on = f"{source}" if source and theirs == source else "the same Sushi input"
+                need("shared_input", f"channel {name!r} plays from {on}, as {other!r} does: added live it "
+                                     f"would reach the mix 64 samples after {other!r}, and the two would sum "
+                                     "as a comb filter (its first notch near 375 Hz at 48 kHz) until the "
+                                     "next start; a restart builds them together")
+                break
     gone = [name for name in order_r if name not in by_track_n and name in remove_tracks and name != MASTER]
     for name in order_r:
         if name not in by_track_n and name not in gone:
@@ -4146,11 +4209,13 @@ def diff(
                 if isinstance(p, dict) and stereo.is_copy(str(p.get("name", "")), p.get("uid"))}
 
     # A track taken out whole (`remove_tracks`) takes its processors with it:
-    # none of them is compared, removed or kept on its own.
+    # none of them is compared, removed or kept on its own. One put in whole
+    # (`add_tracks`) brings its own, set by its step (`_track_added`).
     staying_r = {n: t for n, t in by_track_r.items() if n not in gone}
+    staying_n = {n: t for n, t in by_track_n.items() if n not in tracks_added}
     gone_processors = {p.get("name") for n in gone for p in by_track_r[n].get("plugins") or [] if isinstance(p, dict)}
-    chains_r, chains_n = chains(staying_r), chains(by_track_n)
-    copied_r, copied_n = copied(staying_r), copied(by_track_n)
+    chains_r, chains_n = chains(staying_r), chains(staying_n)
+    copied_r, copied_n = copied(staying_r), copied(staying_n)
     where_r = {p["name"]: (track, p) for track, ps in chains_r.items() for p in ps}
     where_n = {p["name"]: (track, p) for track, ps in chains_n.items() for p in ps}
     state_r = {e.get("processor"): e for e in running.get("initial_state") or [] if isinstance(e, dict)}
@@ -4245,6 +4310,12 @@ def diff(
         need("midi_target", f"{name!r} is driven by a cc_mapping and would be replaced")
     for name in sorted(_cc_targets(running.get("midi")) & gone_processors):
         need("midi_target", f"{name!r} is driven by a cc_mapping and its track would be removed")
+    tracks_in: list[SwitchStep] = []
+    for name in tracks_added:
+        step, why = _track_added(by_track_n[name], state_n, next_config.get("midi"), wiring_of.get(name))
+        reasons.extend(why)
+        if step is not None:
+            tracks_in.append(step)
     if reasons:
         return NeedsRestart(tuple(reasons))
 
@@ -4283,7 +4354,7 @@ def diff(
                     continue
             parameters.append(SwitchStep("parameter", {"processor": name, "parameter": parameter, "value": value}))
 
-    for track in by_track_n:  # the strips, which are the tracks' own parameters
+    for track in staying_n:  # the strips, which are the tracks' own parameters
         set_values(track, fresh=False)
     # The master's mute is Mute all's (#224), never a rig's: no step sets
     # it, so a muted rig stays muted through a switch, and a rig started
@@ -4294,7 +4365,7 @@ def diff(
         set_values(name, fresh=name not in survivors)
 
     group_moves: list[SwitchStep] = []
-    for track in by_track_n:  # a channel's sends together, in its chain's order
+    for track in staying_n:  # a channel's sends together, in its chain's order (an added track has none to move)
         sends = [p["name"] for p in chains_n[track] if p["name"] in moving]
         for target in dict.fromkeys(moving[name] for name in sends):
             group_moves.append(SwitchStep("move_group", {
@@ -4305,7 +4376,7 @@ def diff(
     moves: list[SwitchStep] = []
     adds: list[SwitchStep] = []  # each add, and the bypass that follows it
     comes_in: list[SwitchStep] = []  # what was added and the next rig has on
-    for track in by_track_n:
+    for track in staying_n:
         current = [p["name"] for p in chains_r[track] if p["name"] in survivors]
         target = [p["name"] for p in chains_n[track] if p["name"] in survivors]
         for index, name in enumerate(target):
@@ -4327,8 +4398,127 @@ def diff(
             adds.append(SwitchStep("bypass", {"processor": name, "bypassed": True}))
             if not (state_n.get(name) or {}).get("bypassed", False):
                 comes_in.append(SwitchStep("bypass", {"processor": name, "bypassed": False}))
-    return SwitchPlan(tuple(bypass_on + group_moves + tracks_out + removes + moves + adds + parameters + amp_steps + comes_in
-                            + bypass_off))
+    return SwitchPlan(tuple(bypass_on + group_moves + tracks_out + removes + moves + adds + tracks_in + parameters
+                            + amp_steps + comes_in + bypass_off))
+
+
+def _midi_without(midi: Any, tracks: Collection[str]) -> Any:
+    """Sushi's midi section without the `track_connections` of `tracks`, for
+    `diff` to compare what stays: an empty list is no list, so a rig that
+    loses its last synth channel compares as one that never had one. Pure."""
+    if not isinstance(midi, dict):
+        return midi or {}
+    out = dict(midi)
+    connections = out.get("track_connections")
+    if isinstance(connections, list):
+        kept = [c for c in connections if not (isinstance(c, dict) and c.get("track") in tracks)]
+        if kept:
+            out["track_connections"] = kept
+        else:
+            out.pop("track_connections")
+    return out
+
+
+def _engine_inputs(track: dict[str, Any]) -> frozenset[int]:
+    """The engine channels compiled track `track` reads (a bus entry is its
+    two), for whether two tracks read one input."""
+    out: set[int] = set()
+    for entry in track.get("inputs") or []:
+        if not isinstance(entry, dict):
+            continue
+        if isinstance(entry.get("engine_channel"), int):
+            out.add(entry["engine_channel"])
+        elif isinstance(entry.get("engine_bus"), int):
+            out.update((2 * entry["engine_bus"], 2 * entry["engine_bus"] + 1))
+    return frozenset(out)
+
+
+def _addable_track(track: dict[str, Any]) -> bool:
+    """Whether a compiled track may be put in live as a channel: not the
+    master, the tuner's track or a recording group's, which are the
+    compiler's and come and go with the rig."""
+    name = track.get("name")
+    return name not in (MASTER, TUNER_TRACK) and not is_group_track(track)
+
+
+def _amp_role(config: dict[str, Any]) -> str:
+    """The role compiled config `config`'s shared amp sits on
+    (`amp.shared_role`: its `input:`, the guitar's when it names none), so
+    a shared amp on another input is followed (#428's review, L2)."""
+    from .amp import shared_role
+
+    return shared_role(config.get("_amp"))
+
+
+def _amp_runs(running: dict[str, Any], next_config: dict[str, Any], amp_off: bool) -> bool:
+    """Whether the amp is wired in front of the guitar's role through the
+    switch: a model in both rigs' `_amp` and a run with the amp on."""
+    def model(config: dict[str, Any]) -> Any:
+        amp = config.get("_amp")
+        return amp.get("model") if isinstance(amp, dict) else None
+
+    return not amp_off and bool(model(running)) and bool(model(next_config))
+
+
+# The one property `_track_added` sets on a processor it makes: where a send
+# goes, the master's return or a recording group's (#400).
+ADDED_PROPERTIES = {SEND_UID: frozenset({"destination_name"})}
+
+
+def _track_added(
+    track: dict[str, Any], state: dict[str, dict[str, Any]], midi: Any, wiring: Any,
+) -> tuple[SwitchStep | None, list[RestartReason]]:
+    """The `add_track` step that builds compiled track `track` in a running
+    Sushi, or why it cannot be built live. Pure.
+
+    The step's args are everything `live.add_live_track` needs, read off
+    the next config and nothing else: the track's `channels`, its engine
+    `inputs` and `outputs` as the config writes them, its `plugins` in chain
+    order (each its name, type and uri or uid), `state`, the next rig's
+    initial state for the track and each of its processors (parameters,
+    bypass, and a send's destination), `keyboard`, its `track_connections`
+    (a synth channel's, #286), and `source`, the machine role its inputs are
+    wired to (`_wiring`), for the patchbay.
+
+    Refused, each as the processor adds of `diff` refuse: a plugin that is
+    neither LV2 nor internal (`plugin_type`), a program (`program`), and a
+    property other than a send's destination (`properties`): none is set
+    live."""
+    name = track["name"]
+    reasons: list[RestartReason] = []
+    plugins: list[dict[str, Any]] = []
+    for plugin in track.get("plugins") or []:
+        if not isinstance(plugin, dict):
+            continue
+        kind = plugin.get("type")
+        if kind not in ("lv2", "internal"):
+            reasons.append(RestartReason("plugin_type", f"{plugin.get('name')!r} on {name!r} is {kind}"))
+            continue
+        plugins.append({k: plugin[k] for k in ("name", "type", "uri", "uid", "path") if plugin.get(k)})
+    states: dict[str, dict[str, Any]] = {}
+    for processor in [name] + [p["name"] for p in plugins]:
+        entry = state.get(processor) or {}
+        uid = next((p.get("uid") for p in plugins if p["name"] == processor), None)
+        if entry.get("program") is not None:
+            reasons.append(RestartReason("program", f"{processor!r}, added, would need program {entry['program']}"))
+        extra = sorted(set(entry.get("properties") or {}) - ADDED_PROPERTIES.get(uid, frozenset()))
+        if extra:
+            reasons.append(RestartReason("properties", f"{processor!r}, added, would need {extra}"))
+        kept = {k: copy.deepcopy(entry[k]) for k in ("parameters", "bypassed", "properties") if k in entry}
+        if kept:
+            states[processor] = kept
+    keyboard = [
+        {k: c.get(k) for k in ("port", "channel", "raw_midi")}
+        for c in ((midi or {}).get("track_connections") or [] if isinstance(midi, dict) else [])
+        if isinstance(c, dict) and c.get("track") == name
+    ]
+    if reasons:
+        return None, reasons
+    return SwitchStep("add_track", {
+        "track": name, "channels": track.get("channels"), "inputs": copy.deepcopy(track.get("inputs") or []),
+        "outputs": copy.deepcopy(track.get("outputs") or []), "plugins": plugins, "state": states,
+        "keyboard": keyboard, "source": wiring.get("source") if isinstance(wiring, dict) else None,
+    }), []
 
 
 def apply_to_chains(chains: dict[str, list[str]], plan: SwitchPlan) -> dict[str, list[str]]:
@@ -4342,6 +4532,8 @@ def apply_to_chains(chains: dict[str, list[str]], plan: SwitchPlan) -> dict[str,
         args = step.args
         if step.op == "remove_track":
             out.pop(args["track"], None)
+        elif step.op == "add_track":
+            out[args["track"]] = [p["name"] for p in args["plugins"]]
         elif step.op == "remove":
             # The processor's unit, as `agent.check_remove` takes it: with its
             # copy to stereo only when that directly follows it.

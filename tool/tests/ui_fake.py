@@ -462,7 +462,7 @@ class UiRig:
                 for held in (self.info, self.bypassed, self.classes, self._id_of):
                     held.pop(name, None)
 
-    def remove_track(self, connection, track):
+    def remove_track(self, connection, track, settle_s=None):
         """A channel removed from the running rig (#190), as `Live.remove_track`
         takes it: the track and all on it. Here so the agent plans a removal
         live as it would on a Sushi that can (the switch itself is
@@ -1257,14 +1257,18 @@ class UiLifecycle:
         return "".join(f"warning: {line}\n" for line in self.warnings)
 
     async def switch_held(self, origin, name, program, mark, discarded=None, remove_tracks=(), amp_on=False,
-                          setlist=KEEP_SETLIST):
+                          setlist=KEEP_SETLIST, add_tracks=()):
         # `discarded`: the unsaved work a revert or a load drops, which the
         # agent's real switch puts back (`agent.discard_plan`); this stand-in
         # changes no value, so it has nothing to put back. `remove_tracks`:
         # a channel removed (#190), which `UiSave.switched` takes out.
         # `amp_on`: an amp put on the file (#246), which the real switch
         # brings even into a run with none; said in the call, nothing more.
+        # `add_tracks`: a channel added live (#400), an add's own or a
+        # removal's Undo, which the file's chains bring as `remove_tracks`'
+        # take out; said in the call.
         self.calls.append(["switch", name] + ([{"remove_tracks": list(remove_tracks)}] if remove_tracks else [])
+                          + ([{"add_tracks": list(add_tracks)}] if add_tracks else [])
                           + ([{"amp_on": True}] if amp_on else []))
         await asyncio.sleep(self.delay)
         if self.refuse_switch:

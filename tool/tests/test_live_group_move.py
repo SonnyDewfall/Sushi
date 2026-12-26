@@ -489,6 +489,42 @@ def test_a_switch_reads_the_session_once_for_all_its_moves(grouped_rigs):
     assert len([c for c in fake.calls if c[0] == "walk" and c[1] is True]) == 1, fake.calls
 
 
+def test_a_track_added_in_the_switch_lets_the_session_it_read_go(grouped_rigs):
+    """#462's one reading with #428's add in the same switch (`context`):
+    the add does its own walks, not the moves' session, and a move after it
+    reads the session again, so it finds the send the add put in. Against
+    the session from before the add, that send is not on its track."""
+    t = grouped_rigs
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+    origin = SimpleNamespace(method="POST", path="/rig/switch")
+    context = {"running": None, "upcoming": None, "state": None, "seen": {}}
+    steps = [
+        rigfile.SwitchStep("move_group", {"track": "in1_dry", "sends": ["in1_dry_send", "in1_dry_send_r"],
+                                          "destination": "group_b_return"}),
+        rigfile.SwitchStep("add_track", {"track": "extra", "plugins": [
+            {"name": "extra_send", "uri": None, "uid": rigfile.SEND_UID, "type": "internal"}],
+            "state": {"extra_send": {"properties": {"destination_name": rigfile.RETURN}}}, "keyboard": []}),
+        rigfile.SwitchStep("move_group", {"track": "extra", "sends": ["extra_send"],
+                                          "destination": "group_b_return"}),
+    ]
+
+    async def go():
+        connection = fake.connect()
+        for step in steps:
+            await agent._switch_step(origin, connection, step, context)
+
+    try:
+        asyncio.run(go())
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+    read = [c for c in fake.calls if c[0] in ("walk", "add_track", "move_group")]
+    assert read == [("walk", True), ("move_group", ["in1_dry_send", "in1_dry_send_r"], "group_b_return"),
+                    ("walk", False), ("add_track", "extra"), ("walk", False),
+                    ("walk", True), ("move_group", ["extra_send"], "group_b_return")], fake.calls
+    assert fake.properties["extra_send"] == {"destination_name": "group_b_return"}
+    assert "extra_send" in context["seen"]["session"]["chains"]["extra"]
+
+
 def _reloaded_with_a_move(tmp_path, monkeypatch):
     """A rig up with in1_dry in group a, its file edited to put it in b, and
     Reload pressed: against a real file and the real compiler, as

@@ -2661,9 +2661,10 @@ rig, the compiler's.
   "restart"?}`**: **the rig file is written** in place, comments kept
   (`write_rig`), compiled first, and the file as it was kept as a revert
   point unless a save keeps it already (`kept_before`). Then **the running
-  rig is switched to its file**, which is **a restart**: the agent's own
-  Sushi link takes no track out live (below). With `"restart": false` the
-  removal is **409 `restarts`** with `why` (`track_removed`, and any other
+  rig is switched to its file**: **live** where the channel is the rig's
+  last (below, *Adding and removing a channel live*), a restart where it is
+  not (`track`: the tracks after it would move). With `"restart": false` the
+  removal is **409 `restarts`** with `why` (`track`, and any other
   reason), nothing written, until `"restart": true` (the page's
   "Restart?"); with no `restart` it restarts, as a load does where it must.
   The listener, and its links to Sushi (#210), follow the rig after
@@ -2690,29 +2691,111 @@ rig, the compiler's.
   the file (`dropped`). `busy` while a lifecycle command runs; `403
   cross_site` from another site's page.
 - **One Undo** (#209): one step, `act: "remove_channel"`, the file's bytes
-  put back and the rig switched into it, which is a restart, asked about
-  first with `"restart": false`.
+  put back and the rig switched into it: the channel added back live, where
+  it can be (below), or a restart, asked about first with `"restart":
+  false`.
 
-**Taking a track out live** is built and off. `rigfile.diff(...,
-remove_tracks=...)` plans a track the caller names as one `remove_track`
-step instead of the `track_removed` restart (never the master; a rig switch
-names none), and `live.remove_live_track` takes each processor off, back to
-front, then calls elkpy's `delete_track`; the agent's switch takes it where
-its `Live` has a `remove_track`. `Live.at`, the agent's own link, has none
-(PR #238's review). Against Sushi 1.3.0's release AppImage (dummy frontend,
-some nine hundred runs of [a probe](../../tool/spikes/live_remove_track/README.md),
-2026-11-24, whose README has the counts) the track, its processors and its send went, and the
-master went on with the other channel alone, nothing of the removed one in
-it; but not every time. About one command in twenty was applied and never
-confirmed (elkpy's notice of an async command, nearly always the first on a
-fresh connection), which failed the step and restarted the rig unasked
-until #241 (a change whose notice does not come is now read back, see
-*Live operations*); and a
-few times Sushi stopped applying graph changes at `delete_track` on the
-emptied track, neither applying nor confirming it, and then ignored SIGTERM.
-`delete_track` sent alone, which takes the processors off inside Sushi, was
-clean 300 times in 300: the lead for making it live. The tests drive the live path against a stand-in (`test_agent.RigLive`,
-`tests/test_agent_channel_remove.py`).
+## Adding and removing a channel live
+
+A channel put into the running rig, or taken out, with no restart (#400,
+ADR-0002, in review in #406): the channels
+playing go on untouched, and the master is not dipped.
+
+- **`POST /rig/channels/add {"channel", "rig"?, "discard"?, "restart"?}`**:
+  `channel` is a rig file's channel entry, as the file would hold it
+  (`name`, `input`, `width`, `chain`, `level`, `pan`, `group`, a synth's
+  `device` and `midi_channels`, ...). **The rig file is written** with it
+  last (`rigedit.with_channel`, `write_rig`, comments kept), compiled
+  first, then **the running rig is switched to its file**: one
+  `add_track` step, live. 200 with `channel`, `how` (`live`, or `restart`
+  where a step failed and the switch restarted), `plan`, `why`,
+  `written`, `kept_before`, `load`, `library`.
+- **Refused**, each before anything is written: whatever the compiler
+  refuses (`rig_problem`, in the compiler's words: a name the rig has, a
+  fourth channel of a rig without recording groups, which has three stems'
+  room, past Sushi's 8 inputs or its 32 tracks); **`channel_amp`** for a channel with an `amp:` of its own,
+  until an amp per channel is built (#128 part 4); `no_rig`, `v1`,
+  `changed`, `plugins_missing`, `unsaved` (unless `"discard": true`),
+  `busy`, `403 cross_site`; **`over_budget`**, with `load`, when the rig's
+  load is over what a live add may start from (#137's check, as for
+  `POST /live/add`); and **`restarts`** with `why`, unless
+  `"restart": true`, for an add that cannot be live:
+  - a synth channel on an instrument no MIDI input is open for (`host`):
+    Sushi opens its MIDI inputs as it starts, so the first synth channel
+    on a new instrument is a restart; a second on the same one is live;
+  - a guitar channel that brings the tuner with it (`track_added`): the
+    tuner is the compiler's, never added live;
+  - a channel on the amp's input while the amp runs (`channel_amp`): the
+    amp's patchbay is not rewired live;
+  - a channel on an input a running channel already plays from
+    (`shared_input`): added live it would reach the mix one chunk behind
+    the other, and the blend would sum as a comb filter (first notch near
+    375 Hz at 48 kHz) until the next start;
+  - a channel whose port is not in the graph (`not_in_graph`, its device
+    unplugged), checked before anything is written; and a run whose state
+    file names no machine file (`track_added`), whose links cannot be
+    planned;
+  - a plugin Sushi cannot load live, a program, or a property other than a
+    send's destination on a plugin of it (`plugin_type`, `program`,
+    `properties`).
+- **One Undo**, `act: "add_channel"`: the file's bytes put back and the
+  channel taken out live. Undo of a removal adds it back live; if the graph
+  will not link its input, the Undo is refused as an add is (409
+  `not_wired`): the file goes back to what plays, and the step stays.
+
+**What Sushi is sent**, in order (`live.add_live_track`, ADR-0002's
+order, which the probe found):
+
+1. the track; its plugins, at the back; their values; each send pointed at
+   its return (a grouped rig's group return, or the master's);
+2. the sends bypassed, and `ramp.settle` of the block pw-top measured
+   (the master dip's wait) for their ramp to run out on silence: a send's
+   bypass ramp moves only while it has a destination, and only as Sushi
+   processes audio, a block at a time;
+3. its outputs (a stem, in a rig without groups; none in a grouped rig),
+   then its inputs, then a synth's keyboard connections;
+4. the sends un-bypassed, Sushi's 10 ms ramp: the channel comes in.
+
+The graph's link into Sushi's inputs is made before that
+(`livechannel.link_track`, `pw-link`, as the patchbay would link it at a
+start). A link the graph refuses, before Sushi is asked for the track, is
+**refused, not restarted into** (409 `not_wired`, `written: false`): the
+file is put back (atomically), no Undo and no revert point are kept, any
+link made is taken away, and the rig plays on untouched. A take that was
+recording has been finished by then, as before any switch, and the refusal
+says so (`take`). A restart then would stop the sound mid-song to
+wire one channel. A step that fails later restarts into the file, as any
+live switch does. An agent with no way to link the graph plans the add as
+a restart (`track_added`), asked.
+
+**A channel taken out live** (`live.remove_live_track`): its sends
+bypassed, the same wait for the ramp, its keyboard connections, inputs and
+outputs let go, then elkpy's `delete_track` alone, which takes the
+processors off inside Sushi, read back as gone. Then its links into Sushi
+(`livechannel.unlink_track`): every link into the track's own Sushi
+inputs, read from its compiled `inputs`, so a device unplugged since does
+not leave its links behind. `delete_track` after taking the processors
+off one by one stuck Sushi 3 times in 300 in #190's probe
+([README](../../tool/spikes/live_remove_track/README.md)); sent alone it
+was clean 300 times in 300, and 600 more on JACK beside a playing channel
+(below).
+
+Sushi appends a track made live after the master, so a channel added live
+reaches the master one 64-frame chunk (1.3 ms at 48 kHz) after the channels
+that were there at the start. The rig file has it in its place, so the next
+start builds the rig in the file's order and the chunk goes.
+
+**Shown** on JACK against Sushi 1.3.0 (`tests/test_live_channels_sushi.py`,
+in CI's image): the channel playing never leaves its input by a sample,
+the added one comes in and goes out on the send's ramp with no step, one
+chunk late, and nothing of it before or after; in a grouped rig, nothing
+reaches the master but through its group. The agent's route is tested
+against a stand-in Sushi and a stand-in graph
+(`tests/test_agent_channel_add.py`). **Not shown**: any of it on the rig.
+Whether `pw-link` makes and takes away the links there as it does here,
+and whether qpwgraph, which `up` starts with the patchbay file and
+`-a`, puts back a link taken away from a channel removed live, have not
+been tried.
 
 ## Reloading the running rig's file
 

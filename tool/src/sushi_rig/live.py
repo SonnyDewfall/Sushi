@@ -2301,28 +2301,207 @@ def remove_live_processor(
               applied=lambda: _negate(_on_track(c, track_id, processor_id=processor_id)))
 
 
-def remove_live_track(track: str, address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None) -> None:
-    """Delete track `track` and everything on it (a channel removed from the
-    running rig, #190): each processor from the back of its chain to the
-    front, its send first, then the track. Strict, each command as
-    `add_live_processor`'s. A processor is taken off before the track goes,
-    rather than left for `DeleteTrack` to take with it, since what Sushi
-    does with a track's processors when it is deleted is not known here.
+# --------------------------------------------------------------------------- #
+# A channel put in or taken out whole (#400, #190): `add_track` and
+# `remove_track` steps of a live switch (`rigfile.diff`'s `add_tracks` and
+# `remove_tracks`). Run against Sushi 1.3.0 on JACK, a channel playing beside
+# them: tests/test_live_channels_sushi.py, in CI's rig container.
+# --------------------------------------------------------------------------- #
 
-    NOT RUN AGAINST A LIVE SUSHI. Read from elkpy 1.3.0's installed source:
-    `AudioGraphController.delete_track(self, track_id: int)`, beside the
-    `delete_processor_from_track` the removes use. What is unverified: that
-    Sushi 1.3.0 deletes a track while it plays, and that the engine inputs
-    and outputs it was connected to are let go with it. A command that fails
-    raises, the agent's switch then restarts into the next rig."""
+# How long a send's bypass ramp is let run before what it fades is touched:
+# `ramp.settle(block)`, the master dip's wait, passed in by the caller as
+# `settle_s` (the agent: the block pw-top measured), else `ramp.SETTLE`
+# (a 1024 block at 48 kHz). Sushi's ramp is 10 ms (BypassManager), but it
+# moves only as Sushi processes audio, a block at a time, so a wall-clock
+# wait must cover a block as well: the fixed 30 ms this was left about
+# 8 ms to spare at a 1024 quantum and none at 2048 (#428's review, L1).
+
+
+def _ramp_wait(settle_s: float | None) -> float:
+    from . import ramp
+
+    if isinstance(settle_s, (int, float)) and not isinstance(settle_s, bool) and settle_s > 0:
+        return float(settle_s)
+    return ramp.SETTLE
+
+
+def _pairs(entries: list[dict[str, Any]]) -> list[tuple[int, int]]:
+    """A compiled track's `inputs` or `outputs` as `(track channel, engine
+    channel)` pairs, the form elkpy's routing calls take: a bus entry is
+    its two channels (Sushi's bus n is engine channels 2n and 2n+1, track
+    bus m its channels 2m and 2m+1). Each pair once, in order."""
+    pairs: list[tuple[int, int]] = []
+    for entry in entries:
+        if "engine_channel" in entry:
+            found = [(int(entry["track_channel"]), int(entry["engine_channel"]))]
+        else:
+            found = [(2 * int(entry["track_bus"]) + i, 2 * int(entry["engine_bus"]) + i) for i in (0, 1)]
+        pairs += [pair for pair in found if pair not in pairs]
+    return pairs
+
+
+def _routed(read: Callable[[int], Any], track_id: int, track_channel: int, engine_channel: int) -> bool:
+    return any(a.track_channel == track_channel and a.engine_channel == engine_channel for a in read(track_id))
+
+
+def _kbd_connected(c, track_id: int, channel: int, port: int) -> bool:
+    return any(k.track == track_id and k.port == port and int(k.channel) == channel
+               for k in c.midi_controller.get_all_kbd_input_connections())
+
+
+def _track_ids(c) -> dict[str, int]:
+    return {t.name: t.id for t in c.audio_graph.get_all_tracks()}
+
+
+def add_live_track(spec: dict[str, Any], address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+                   settle_s: float | None = None) -> None:
+    """Build a channel's track in a running Sushi from `spec`, an
+    `add_track` step's args (`rigfile._track_added`), without a sound from
+    it until its sends ramp it in, and with the channels already playing
+    left alone. In the order the probe found (ADR-0002, #421):
+
+    1. CreateTrack, `channels` wide. Sushi appends it, after the master.
+    2. Its plugins, at the back in chain order (LV2 by URI, internal by
+       uid), its sends among them, last, as the compiler writes them.
+    3. Every value `state` gives the track and its processors: parameters
+       (a send's gain and channels), and each send's destination, the
+       master's return or a recording group's (#400).
+    4. Every send bypassed, and any plugin `state` has bypassed; then
+       `settle_s` (`ramp.settle(block)`, `_ramp_wait`) for the bypass to
+       run out.
+    5. Its outputs (a stem, in a rig without recording groups), then its
+       source: its engine inputs, or a synth channel's keyboard
+       connections (#286), on the MIDI inputs the running rig opened.
+    6. The sends the next rig has on un-bypassed: Sushi's 10 ms ramp in.
+       A muted channel's (`mute: true` bypasses its sends) stay bypassed.
+
+    What keeps the add unheard is the source coming last (5): until then
+    the track has nothing to play, so nothing of it reaches the master
+    however its sends stand. What has the sends silent by then is 3 before
+    4 and the wait after: a send's bypass ramp moves only while it has a
+    destination (send_plugin.cpp, `should_process() && _destination`), and
+    only as Sushi processes audio. A send bypassed before it was pointed is
+    left part-way, and passes its source once it has one: the probe's
+    first runs on Sushi 1.3.0 (24 Dec) heard about 10 ms of it in the
+    master, every plain channel. A wait shorter than the ramp's run in
+    blocks would leave the same.
+
+    Each command is strict and read back until Sushi holds it (`_wait`,
+    `set_live_parameter`, `set_live_bypass`). If one fails after the track
+    is made, the track is taken out again as `remove_live_track` takes one,
+    and the failure raised; if that fails too, `LiveError` says both, and
+    that the track may still be in Sushi. A failure is the caller's to
+    answer: the agent's switch restarts into the next rig."""
+    from elkpy import sushi_info_types as info
+
+    from .rigfile import SEND_UID
+
+    name = spec["track"]
+    plugins = list(spec.get("plugins") or [])
+    state = spec.get("state") or {}
+    sends = [p["name"] for p in plugins if p.get("uid") == SEND_UID]
     with _connection(address, controller) as c:
-        chains, ids = _walk_chains(c)
-        if track not in chains:
-            raise LiveError(f"there is no track {track!r} to remove (the tracks are {sorted(chains)})")
+        if name in _track_ids(c):
+            raise LiveError(f"there is already a track {name!r}, so it was not added")
+        _wait(c.audio_graph.create_track(name, int(spec.get("channels") or 2)), strict=True,
+              applied=lambda: name in _track_ids(c))
+        try:
+            track_id = c.audio_graph.get_track_id(name)
+            for plugin in plugins:
+                if plugin.get("type") == "lv2":
+                    add_live_processor(plugin["name"], plugin["uri"], track_id, 0, True, controller=c)
+                else:
+                    response = c.audio_graph.create_processor_on_track(
+                        name=plugin["name"], uid=plugin.get("uid") or "", path=plugin.get("path") or "",
+                        processor_type=info.PluginType.INTERNAL, track_id=track_id, before_processor=0,
+                        add_to_back=True)
+                    _wait(response, strict=True, applied=lambda n=plugin["name"]: _on_track(c, track_id, name=n))
+            for processor in [name] + [p["name"] for p in plugins]:
+                for parameter, value in ((state.get(processor) or {}).get("parameters") or {}).items():
+                    set_live_parameter(processor, parameter, value, controller=c)
+            for send in sends:
+                destination = ((state.get(send) or {}).get("properties") or {}).get("destination_name")
+                if destination is None:
+                    raise LiveError(f"{send} has no destination in the next rig, so it was not added")
+                send_id = c.audio_graph.get_processor_id(send)
+                prop = next(p.id for p in c.parameters.get_processor_properties(send_id)
+                            if p.name == "destination_name")
+                _wait(c.parameters.set_property_value(send_id, prop, destination), strict=True,
+                      applied=lambda i=send_id, p=prop, d=destination: c.parameters.get_property_value(i, p) == d)
+            for send in sends:
+                set_live_bypass(send, True, controller=c)
+            for plugin in plugins:
+                if plugin["name"] not in sends and (state.get(plugin["name"]) or {}).get("bypassed"):
+                    set_live_bypass(plugin["name"], True, controller=c)
+            time.sleep(_ramp_wait(settle_s))
+            for track_channel, engine_channel in _pairs(spec.get("outputs") or []):
+                _wait(c.audio_routing.connect_output_channel_from_track(track_id, track_channel, engine_channel),
+                      strict=True, applied=lambda t=track_channel, e=engine_channel: _routed(
+                          c.audio_routing.get_output_connections_for_track, track_id, t, e))
+            for track_channel, engine_channel in _pairs(spec.get("inputs") or []):
+                _wait(c.audio_routing.connect_input_channel_to_track(track_id, track_channel, engine_channel),
+                      strict=True, applied=lambda t=track_channel, e=engine_channel: _routed(
+                          c.audio_routing.get_input_connections_for_track, track_id, t, e))
+            for kbd in spec.get("keyboard") or []:
+                channel, port = midi_channel(kbd.get("channel")), int(kbd["port"])
+                _wait(c.midi_controller.connect_kbd_input_to_track(track_id, channel, port,
+                                                                   bool(kbd.get("raw_midi"))),
+                      strict=True, applied=lambda ch=channel, po=port: _kbd_connected(c, track_id, ch, po))
+            for send in sends:
+                if not (state.get(send) or {}).get("bypassed"):
+                    set_live_bypass(send, False, controller=c)
+        except Exception as exc:
+            try:
+                remove_live_track(name, controller=c, settle_s=settle_s)
+            except Exception as again:  # noqa: BLE001 -- both said
+                raise LiveError(f"adding {name}: {failure_words(exc)}; and taking it out again failed "
+                                f"({failure_words(again)}): Sushi may still hold {name}, restart the rig") from exc
+            raise
+
+
+def remove_live_track(track: str, address: str = DEFAULT_GRPC_ADDRESS, controller: Any = None,
+                      settle_s: float | None = None) -> None:
+    """Take channel track `track` out of a running Sushi (#190, #400) with
+    nothing heard of it going and the channels still playing left alone:
+
+    1. Its sends bypassed (`set_live_bypass`, read back): Sushi's 10 ms ramp
+       out, the channel's own fade. A send bypassed already stays so.
+    2. `settle_s` (`ramp.settle(block)`, `_ramp_wait`) for the ramp to run
+       out: it moves only as Sushi processes audio, a block at a time.
+    3. What feeds it and what it feeds let go, each read back: a synth
+       channel's keyboard connections, its engine inputs, its outputs.
+    4. `delete_track` alone, the track still holding its processors:
+       Sushi's controller takes them off itself, in one event, before the
+       track (`AudioGraphController::delete_track`). Read back as gone.
+
+    Not each processor deleted first: that is what the earlier probe found
+    stuck 3 times in 300, Sushi neither applying nor confirming the
+    `delete_track` that followed on the emptied track and then ignoring
+    SIGTERM; `delete_track` alone was clean 300 times in 300
+    (tool/spikes/live_remove_track/README.md). On JACK, with the ramp and
+    the disconnects before it: tests/test_live_channels_sushi.py. Strict:
+    a command that fails raises, and the agent's switch then restarts."""
+    with _connection(address, controller) as c:
+        ids = _track_ids(c)
+        if track not in ids:
+            raise LiveError(f"there is no track {track!r} to remove (the tracks are {sorted(ids)})")
         track_id = ids[track]
-        for name in reversed(chains[track]):
-            _wait(c.audio_graph.delete_processor_from_track(ids[name], track_id), strict=True,
-                  applied=lambda gone=ids[name]: _negate(_on_track(c, track_id, processor_id=gone)))
+        for proc in c.audio_graph.get_track_processors(track_id):
+            if is_send(track, proc.name) and not c.audio_graph.get_processor_bypass_state(proc.id):
+                set_live_bypass(proc.name, True, controller=c)
+        time.sleep(_ramp_wait(settle_s))
+        for kbd in [k for k in c.midi_controller.get_all_kbd_input_connections() if k.track == track_id]:
+            channel, port = int(kbd.channel), int(kbd.port)
+            _wait(c.midi_controller.disconnect_kbd_input(track_id, channel, port, bool(kbd.raw_midi)),
+                  strict=True, applied=lambda ch=channel, po=port: _negate(_kbd_connected(c, track_id, ch, po)))
+        for a in list(c.audio_routing.get_input_connections_for_track(track_id)):
+            _wait(c.audio_routing.disconnect_input(track_id, a.track_channel, a.engine_channel), strict=True,
+                  applied=lambda a=a: not _routed(c.audio_routing.get_input_connections_for_track, track_id,
+                                                  a.track_channel, a.engine_channel))
+        for a in list(c.audio_routing.get_output_connections_for_track(track_id)):
+            _wait(c.audio_routing.disconnect_output(track_id, a.track_channel, a.engine_channel), strict=True,
+                  applied=lambda a=a: not _routed(c.audio_routing.get_output_connections_for_track, track_id,
+                                                  a.track_channel, a.engine_channel))
         _wait(c.audio_graph.delete_track(track_id), strict=True,
               applied=lambda: all(t.id != track_id for t in c.audio_graph.get_all_tracks()))
 

@@ -3130,6 +3130,7 @@ class RigLive(FakeLive):
 
     def __init__(self, config):
         super().__init__()
+        self.settled = []  # (op, settle_s) of each track added or removed
         self.tracks = [t["name"] for t in config["tracks"]]
         self.chains = {t["name"]: [p["name"] for p in t["plugins"]] for t in config["tracks"]}
         self.plugins = {p["name"]: {"uri": p.get("uri"), "uid": p.get("uid"), "type": p.get("type")}
@@ -3151,6 +3152,8 @@ class RigLive(FakeLive):
                 # A send's destination as the config points it: a recording
                 # group's return in a grouped rig (#400).
                 self.properties[entry["processor"]].update(entry.get("properties") or {})
+        # A synth channel's keyboard connections (#286), as Sushi holds them.
+        self.keyboard = [dict(c) for c in (config.get("midi") or {}).get("track_connections") or []]
         self.ignore = None  # (processor, parameter or "bypassed") whose set is confirmed and not applied
         self.drift = None  # called once, at the first reading, to change the rig under the agent
 
@@ -3263,9 +3266,11 @@ class RigLive(FakeLive):
             for table in (self.plugins, self.values, self.properties, self.bypassed, self.ids):
                 table.pop(name, None)
 
-    def remove_track(self, connection, track):
+    def remove_track(self, connection, track, settle_s=None):
         # A channel removed from the running rig (#190): the track and all
-        # on it, as `live.remove_live_track` deletes them.
+        # on it, as `live.remove_live_track` deletes them. `settle_s`, the
+        # sends' ramp's wait the agent gives (`ramp.settle`), is kept.
+        self.settled.append(("remove_track", settle_s))
         self._enter("remove_track", connection, track)
         for name in self.chains.pop(track):
             for table in (self.plugins, self.values, self.properties, self.bypassed, self.ids):
@@ -3273,6 +3278,36 @@ class RigLive(FakeLive):
         self.tracks.remove(track)
         self.values.pop(track, None)
         self.ids.pop(track, None)
+        self.keyboard = [k for k in self.keyboard if k.get("track") != track]
+
+    def add_track(self, connection, spec, settle_s=None):
+        # A channel added to the running rig (#400): the track and all on it,
+        # as `live.add_live_track` builds it, appended after the master as
+        # Sushi appends a track made live; its sends where the next rig
+        # points them, at its values, on unless it is muted.
+        self.settled.append(("add_track", settle_s))
+        self._enter("add_track", connection, spec["track"])
+        name = spec["track"]
+        assert name not in self.chains, f"there is already a track {name!r}"
+        self.tracks.append(name)
+        self.ids[name] = max(self.ids.values()) + 1
+        self.values[name] = dict(_rigfile.UNITY_STRIP)
+        self.chains[name] = []
+        for plugin in spec["plugins"]:
+            processor = plugin["name"]
+            self.chains[name].append(processor)
+            self.ids[processor] = max(self.ids.values()) + 1
+            self.plugins[processor] = {"uri": plugin.get("uri"), "uid": plugin.get("uid"), "type": plugin.get("type")}
+            self.values[processor] = self._defaults(self.plugins[processor])
+            self.properties[processor] = {}
+            self.bypassed[processor] = False
+        for processor, state in spec["state"].items():
+            self.values[processor].update(state.get("parameters") or {})
+            if processor in self.properties:
+                self.properties[processor].update(state.get("properties") or {})
+            if "bypassed" in state and processor in self.bypassed:
+                self.bypassed[processor] = state["bypassed"]
+        self.keyboard += [{**k, "track": name} for k in spec["keyboard"]]
 
     def move_group(self, connection, sends, destination):
         # A channel moved between recording groups (#400), as
@@ -3284,7 +3319,7 @@ class RigLive(FakeLive):
 
     def writes(self):
         return [c for c in self.calls if c[0] in ("set_parameter", "set_bypass", "move", "add", "remove",
-                                                  "remove_track", "move_group")]
+                                                  "remove_track", "add_track", "move_group")]
 
 
 HEADLESS = {"supervisor_pid": 4242, "pgid": 4242, "config_name": "electric-delay",
