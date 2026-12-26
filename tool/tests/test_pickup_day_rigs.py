@@ -205,41 +205,95 @@ def test_the_duplicate_check_counts_0_before_the_append_and_3_after():
     assert count(appended()) == 3
 
 
-def put_back_command() -> str:
-    found = re.findall(r"`(python3 -c '[^']*')`", PICKUP_DAY.read_text())
-    assert len(found) == 1, found
-    return found[0]
+# Part 5's commands for plugin-ports.txt, as the doc gives them, run through
+# bash with a temporary HOME (#483's re-review: the put-back is a byte-exact
+# copy made before the append, not a cut).
+BACKUP = ('mkdir -p ~/midi-spike && if [ -e ~/midi-spike/plugin-ports.txt.before ]; then echo "kept the backup '
+          'already there"; else cp -p ~/Sushi/plugin-ports.txt ~/midi-spike/plugin-ports.txt.before; fi')
+NEWLINE = '[ ! -s ~/Sushi/plugin-ports.txt ] || [ -z "$(tail -c1 ~/Sushi/plugin-ports.txt)" ]'
+APPEND = "cat ~/Sushi/tool/spikes/synth_pick/day-ports.txt >> ~/Sushi/plugin-ports.txt"
+COMPARE = "diff ~/midi-spike/plugin-ports.txt.before ~/Sushi/plugin-ports.txt"
+RESTORE = "cp -p ~/midi-spike/plugin-ports.txt.before ~/Sushi/plugin-ports.txt"
+COMMITTED_TABLE = (ROOT / stereo.PORTS_FILE).read_bytes()
 
 
-def a_laptop(home: Path, table: str) -> Path:
-    sushi = home / "Sushi"
-    (sushi / "tool" / "spikes" / "synth_pick").mkdir(parents=True)
-    (sushi / "tool" / "spikes" / "synth_pick" / "day-ports.txt").write_text(DAY_PORTS.read_text())
-    (sushi / stereo.PORTS_FILE).write_text(table)
-    return sushi / stereo.PORTS_FILE
+@pytest.mark.parametrize("command", [BACKUP, NEWLINE, APPEND, COMPARE, RESTORE, DUPLICATES])
+def test_the_commands_run_here_are_the_ones_the_doc_gives(command):
+    assert f"`{command}`" in PICKUP_DAY.read_text()
 
 
-def put_back(home: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(["bash", "-c", put_back_command()], env={**os.environ, "HOME": str(home)},
+def bash(home: Path, command: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "-c", command], env={**os.environ, "HOME": str(home)},
                           capture_output=True, text=True, timeout=30)
 
 
-def test_the_put_back_takes_out_only_what_the_day_appended(tmp_path):
-    """A table that already held an edit of Sonny's keeps it (#483's review, L2)."""
-    own = (ROOT / stereo.PORTS_FILE).read_text() + "2 2 urn:example:an-edit-already-there\n"
-    table = a_laptop(tmp_path, own + DAY_PORTS.read_text())
-    done = put_back(tmp_path)
-    assert done.returncode == 0, done.stderr
-    assert table.read_text() == own
+def a_laptop(home: Path, table: bytes) -> Path:
+    spike = home / "Sushi" / "tool" / "spikes" / "synth_pick"
+    spike.mkdir(parents=True)
+    (spike / "day-ports.txt").write_bytes(DAY_PORTS.read_bytes())
+    (home / "Sushi" / stereo.PORTS_FILE).write_bytes(table)
+    return home / "Sushi" / stereo.PORTS_FILE
 
 
-def test_the_put_back_stops_when_the_table_does_not_end_with_the_days_lines(tmp_path):
-    moved = (ROOT / stereo.PORTS_FILE).read_text() + DAY_PORTS.read_text() + "2 2 urn:example:added-after\n"
-    table = a_laptop(tmp_path, moved)
-    done = put_back(tmp_path)
-    assert done.returncode != 0
-    assert "does not end with day-ports.txt" in done.stderr
-    assert table.read_text() == moved
+def duplicates(home: Path) -> str:
+    return bash(home, DUPLICATES).stdout.strip()
+
+
+def the_day(home: Path) -> None:
+    """Part 5's order, up to the append, each step's answer checked."""
+    assert duplicates(home) == "0"
+    assert bash(home, BACKUP).returncode == 0
+    assert bash(home, NEWLINE).returncode == 0
+    assert bash(home, APPEND).returncode == 0
+    assert duplicates(home) == "3"
+
+
+def put_back(home: Path) -> None:
+    assert bash(home, COMPARE).returncode == 1  # the day's lines, which putting it back undoes
+    assert bash(home, RESTORE).returncode == 0
+
+
+@pytest.mark.parametrize("table", [
+    pytest.param(COMMITTED_TABLE, id="clean"),
+    pytest.param(COMMITTED_TABLE + b"2 2 urn:example:an-edit-not-committed\n", id="an-uncommitted-edit"),
+    pytest.param(COMMITTED_TABLE.replace(b"\n", b"\r\n"), id="crlf"),
+])
+def test_the_day_appends_its_lines_and_putting_it_back_restores_the_file_byte_for_byte(table, tmp_path):
+    ports = a_laptop(tmp_path, table)
+    the_day(tmp_path)
+    after = stereo.read_ports(ports.read_bytes().decode())
+    assert set(stereo.read_ports(DAY_PORTS.read_text())) <= set(after)
+    put_back(tmp_path)
+    assert ports.read_bytes() == table
+
+
+def test_a_file_whose_last_line_has_no_newline_stops_before_the_append(tmp_path):
+    table = COMMITTED_TABLE + b"2 2 urn:example:no-newline-after-me"
+    ports = a_laptop(tmp_path, table)
+    assert bash(tmp_path, BACKUP).returncode == 0
+    assert bash(tmp_path, NEWLINE).returncode != 0
+    assert ports.read_bytes() == table
+
+
+def test_an_empty_file_is_appended_to(tmp_path):
+    a_laptop(tmp_path, b"")
+    the_day(tmp_path)
+    put_back(tmp_path)
+    assert (tmp_path / "Sushi" / stereo.PORTS_FILE).read_bytes() == b""
+
+
+def test_a_resumed_day_keeps_the_first_days_backup(tmp_path):
+    """The first day backed up and appended; the second finds the count at 3
+    and the backup there, and the backup is still the first day's."""
+    first = COMMITTED_TABLE + b"2 2 urn:example:an-edit-from-before\n"
+    ports = a_laptop(tmp_path, first)
+    the_day(tmp_path)
+    kept = bash(tmp_path, BACKUP)
+    assert kept.returncode == 0 and "kept the backup already there" in kept.stdout
+    assert (tmp_path / "midi-spike" / "plugin-ports.txt.before").read_bytes() == first
+    assert duplicates(tmp_path) == "3"
+    put_back(tmp_path)
+    assert ports.read_bytes() == first
 
 
 def test_step_1_checks_for_the_days_own_files():
