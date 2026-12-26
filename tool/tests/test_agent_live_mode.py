@@ -21,8 +21,8 @@ pytest.importorskip("numpy")
 from sushi_rig.agent import LIVE_MODE_REFUSAL  # noqa: E402
 from sushi_rig.recorder_process import LIVE_MODE_OFF, RequestError, parse_request  # noqa: E402
 
-from test_agent_keep import against, arms, keep_agent  # noqa: E402
-from test_agent_record import START, STATUS, STOP, World, call, calls, finish_take, record_agent, root  # noqa: E402,F401
+from test_agent_keep import against, arms, closing, keep_agent  # noqa: E402,F401
+from test_agent_record import START, STATUS, STOP, World, call, calls, finish_take, record_agent, root, writers_alive  # noqa: E402,F401
 from test_keep import Held, _held_is_fresh  # noqa: E402,F401
 
 ON = ("POST", "/live-mode", {"json": {"live": True}})
@@ -122,6 +122,7 @@ def test_a_take_that_cannot_be_confirmed_stopped_leaves_live_mode_off(root):
     from sushi_rig.recorder_process import RecorderTimeout
 
     agent, _, link, path = kept_agent(root)
+    before = writers_alive()
     (status, _), = calls(agent, START)
     assert status == 200
     asked = link.ask
@@ -138,7 +139,7 @@ def test_a_take_that_cannot_be_confirmed_stopped_leaves_live_mode_off(root):
         assert said["reason"].startswith("live mode is still off: a take may still be recording")
         assert mode["live"] is False and not path.exists()
     finally:
-        finish_take(link)  # the stop the agent asked for never reached the take
+        finish_take(link, before)  # the stop the agent asked for never reached the take
 
 
 # --------------------------------------------------------------------------- #
@@ -198,8 +199,9 @@ def test_an_agent_with_no_path_keeps_it_in_memory_alone(root):
 # Keep that, and the keep buffer
 # --------------------------------------------------------------------------- #
 
-def test_in_live_mode_a_keep_is_refused_and_an_armed_buffer_is_let_go(root):
+def test_in_live_mode_a_keep_is_refused_and_an_armed_buffer_is_let_go(root, closing):
     agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    closing(link.core)
     agent._live_mode_init(root / "state" / "live-mode.json")
 
     async def test(client):
@@ -246,12 +248,13 @@ def test_the_recorder_takes_live_only_as_true_on_an_arm():
 # #420's review
 # --------------------------------------------------------------------------- #
 
-def test_an_older_recorder_that_refuses_live_keeps_its_buffer_and_says_restart_the_rig(root):
+def test_an_older_recorder_that_refuses_live_keeps_its_buffer_and_says_restart_the_rig(root, closing):
     """M1: a recorder from before live mode answers an arm with `live` as
     `bad_request` (`arm does not take live`), and the buffer it armed before
     stays held. /health's keep buffer and live mode's problem say so, and to
     restart the rig, rather than nothing armed."""
     agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    closing(link.core)
     asked = link.ask
 
     def older(request, timeout):
@@ -299,12 +302,13 @@ def held_recorder(agent, op):
     return entered, release
 
 
-def test_live_mode_turned_on_while_a_keep_is_written_waits_for_it(root):
+def test_live_mode_turned_on_while_a_keep_is_written_waits_for_it(root, closing):
     """L1: the switch takes the record lock, so it lands after a keep the
     recorder is writing, never beside it."""
     import asyncio
 
     agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    closing(link.core)
     entered, release = held_recorder(agent, "keep")
 
     async def test(client):
@@ -323,13 +327,14 @@ def test_live_mode_turned_on_while_a_keep_is_written_waits_for_it(root):
     against(agent, test)
 
 
-def test_a_keep_that_waited_on_a_take_being_stopped_for_live_mode_is_refused(root):
+def test_a_keep_that_waited_on_a_take_being_stopped_for_live_mode_is_refused(root, closing):
     """L1: Keep that checks live mode again under the record lock: one that
     passed the first check while a take was being stopped for live mode is
     refused once it gets the lock, and the recorder is never asked."""
     import asyncio
 
     agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    closing(link.core)
 
     async def test(client):
         await agent.keep_arm()
@@ -352,12 +357,13 @@ def test_a_keep_that_waited_on_a_take_being_stopped_for_live_mode_is_refused(roo
     against(agent, test)
 
 
-def test_a_change_wakes_the_arm_loop_at_once(root):
+def test_a_change_wakes_the_arm_loop_at_once(root, closing):
     """L1: turning live mode on lets the buffer go now, and off arms it
     again now, not at the next `KEEP_ARM_S`."""
     import asyncio
 
     agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    closing(link.core)
 
     async def waited(count, until=lambda: True):
         # A second, well inside KEEP_ARM_S. An arm is in `link.asked` as it
@@ -601,10 +607,11 @@ def test_a_new_agent_in_live_mode_whose_folder_can_be_written_says_nothing_more(
     assert again.live_mode is True and again.live_mode_status()["problem"] is None
 
 
-def test_a_recorder_refusing_the_live_arm_for_another_reason_is_said_in_its_own_words(root):
+def test_a_recorder_refusing_the_live_arm_for_another_reason_is_said_in_its_own_words(root, closing):
     """Only `bad_request` is the older recorder's refusal of `live`: any
     other refusal is given as the recorder said it, with no guess at its age."""
     agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    closing(link.core)
     asked = link.ask
 
     def failing(request, timeout):

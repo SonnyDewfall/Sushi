@@ -172,19 +172,21 @@ def record_agent(root, world=None, *, link=None, clock=None):
     return agent, world, link, clock
 
 
-def writers_alive() -> list:
-    """The take writers (`recorder.Recorder`'s threads) still running."""
-    return [t for t in threading.enumerate() if t.name == "recorder-writer" and t.is_alive()]
+def writers_alive() -> set:
+    """The take writers (`recorder.Recorder`'s threads) running now."""
+    return {t for t in threading.enumerate() if t.name == "recorder-writer" and t.is_alive()}
 
 
-def finish_take(link) -> None:
+def finish_take(link, before: set) -> None:
     """A take a test leaves recording, finished as the recorder process
     finishes it at its end (`RecorderCore.close`), and its writer joined.
     Left running, the writer drains an empty ring for the rest of the run,
     and met a later test's hidden numpy (`test_signals`) as an unhandled
-    SystemExit in its thread."""
+    SystemExit in its thread. `before` is `writers_alive()` as the test
+    began: only a writer started since is this test's, so one another test
+    left running is not blamed here (#470's review)."""
     link.core.close()
-    assert writers_alive() == [], "a take's writer outlived its stop"
+    assert writers_alive() - before == set(), "a take's writer outlived its stop"
 
 
 def calls(agent, *requests, between=None):
@@ -676,6 +678,7 @@ def test_a_restart_switch_the_wiring_check_refuses_leaves_the_take_recording(roo
 
     monkeypatch.setattr(agent_module, "_restart_switch_check", refuse)
     agent, world, link, _ = record_agent(root)
+    before = writers_alive()
     try:
         _, (status, refused), (_, now) = calls(
             agent, START, ("POST", "/rig/switch", {"json": {"config_name": "other"}}), STATUS)
@@ -684,19 +687,20 @@ def test_a_restart_switch_the_wiring_check_refuses_leaves_the_take_recording(roo
         assert now["state"] == "recording", "a switch the check refuses leaves the take alone"
         assert world.ran == []
     finally:
-        finish_take(link)
+        finish_take(link, before)
 
 
 def test_the_agent_tells_a_take_recording_from_none(root):
     """What a live move between recording groups is refused for (#400,
     `take_running`): asked of the recorder, idle and then recording."""
     agent, _, link, _ = record_agent(root)
+    before = writers_alive()
     try:
         assert asyncio.run(agent._take_now()) == (None, False)
         assert call(agent, *START[:2], **START[2])[0] == 200
         assert asyncio.run(agent._take_now()) == ("take 'riff-idea' is recording", False)
     finally:
-        finish_take(link)
+        finish_take(link, before)
 
 
 class _Asked:
