@@ -2319,7 +2319,7 @@ def test_a_call_to_sushi_that_never_returns_is_a_504_and_frees_the_lock(
     stops waiting. The stuck worker thread cannot be cancelled and is not
     stopped; that is stated in `LIVE_TIMEOUT`, and shown here by the call still
     being inside Sushi when the next request is answered."""
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.3)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     agent, fake = live_agent()
     fake.hang_on = hangs_in
 
@@ -2343,7 +2343,7 @@ def test_a_call_to_sushi_that_never_returns_is_a_504_and_frees_the_lock(
 
     (status, answer), inside, second, log, closed_meanwhile = asyncio.run(go())
     assert status == 504
-    assert "did not answer within 0.3s" in answer["reason"]
+    assert f"did not answer within {HUNG_TIMEOUT:g}s" in answer["reason"]
     assert ("may or may not have been applied" in answer["reason"]) is applied_unknown
     assert inside and second == 200
     assert log["log"] == [], "a change nobody saw confirmed is not logged"
@@ -2351,6 +2351,14 @@ def test_a_call_to_sushi_that_never_returns_is_a_504_and_frees_the_lock(
     assert len(fake.opened) == 2 and closed_meanwhile == [2], \
         "the abandoned request's connection is not closed from under its stuck call"
     assert _until(lambda: sorted(fake.closed) == [1, 2]), "but when the call returns, it is"
+
+
+# `LIVE_TIMEOUT` for a test whose one call is meant to hang. Every other call
+# the fake answers at once, but on a loaded runner one took over 0.3 s (CI,
+# fast-tests 3.13) and timed out in place of the hung one: this leaves the
+# answering calls room, and the hung call, held until the test lets it go,
+# is still the only one to reach it.
+HUNG_TIMEOUT = 1.5
 
 
 def _until(condition, seconds=3.0):
@@ -2394,7 +2402,7 @@ def test_a_connection_abandoned_after_a_504_is_closed_when_the_stuck_call_does_r
     the connection once the call came back. Where the call that timed out is the
     connect itself, the connection it returns late is nobody's and is closed
     too. What came back is said."""
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.2)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     agent, fake = live_agent()
     fake.hang_on = hangs_in
     status, _ = _timed_out(agent, fake, "POST", "/live/bypass", {"processor": "drive", "bypassed": False},
@@ -2408,7 +2416,7 @@ def test_a_connection_abandoned_after_a_504_is_closed_when_the_stuck_call_does_r
 
 
 def test_a_late_return_is_said_in_health(monkeypatch):
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.2)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     agent, fake = live_agent()
     fake.hang_on = "set_bypass"
     seen = []
@@ -2497,7 +2505,7 @@ def test_a_sushi_that_is_stuck_for_good_fills_a_bounded_pool_of_its_own_and_is_t
     request queued for a worker and was reported as Sushi not answering though
     its call never started. Now Sushi has its own, and a full one is a 503 that
     says so."""
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.2)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     monkeypatch.setattr(agent_module, "LIVE_WORKERS", 2)
     # A checkout of its own: /doctor reads machines/<this host>.yaml, the
     # machine's set-up, which the checkout holds on the rig's own laptop.
@@ -2911,7 +2919,7 @@ def test_an_undo_is_busy_while_a_lifecycle_command_runs():
 
 
 def test_an_undo_that_sushi_never_answers_is_a_504_and_frees_the_lock(monkeypatch):
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.3)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     agent, fake = live_agent()
     call(agent, "POST", "/live/parameter", json={"processor": "reverb", "parameter": "Mix", "value": 0.6})
     fake.hang_on = "set_parameter"

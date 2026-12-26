@@ -773,9 +773,9 @@ def test_a_pedals_switch_whose_add_hangs_and_whose_level_fails_keeps_the_connect
     stuck call, so the connection is closed only once that call returns."""
     from sushi_rig import agent as agent_module
     from sushi_rig.agent import _MidiOrigin
-    from test_agent import RigLive, switch_agent, switch_config
+    from test_agent import HUNG_TIMEOUT, RigLive, switch_agent, switch_config
 
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.3)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
 
     class Stuck(RigLive):
         def set_parameter(self, connection, processor, parameter, value):
@@ -801,7 +801,7 @@ def test_a_pedals_switch_whose_add_hangs_and_whose_level_fails_keeps_the_connect
     answer, open_after = asyncio.run(go())
     assert answer["how"] == "restart"
     (why,) = answer["why"]
-    assert "did not answer within 0.3s" in why["detail"] and "could not be put back" in why["detail"]
+    assert f"did not answer within {HUNG_TIMEOUT:g}s" in why["detail"] and "could not be put back" in why["detail"]
     assert open_after, "not closed from under the worker still inside the add"
     assert 1 in fake.closed, "closed once it returned"
 
