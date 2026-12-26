@@ -39,14 +39,15 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from .paths import checkout_root, log_dir, recorder_socket, runtime_dir, state_path
 from .procs import (
-    HUNG_STEPS, SHUTDOWN_STEPS, pgid_alive, pid_alive, port_is_open, stop_group, stop_signals_preexec, wait_for_grpc,
+    HUNG_STEPS, SHUTDOWN_STEPS, is_reaper, pgid_alive, pid_alive, port_is_open, reap_group, stop_group,
+    stop_signals_preexec, wait_for_grpc,
 )
 from .qpwgraph import QPWGRAPH_ATTEMPTS, QPWGRAPH_SETTLE, keep_qpwgraph, launch_qpwgraph, patchbay_argument
 from .state import RETIRED_CHILDREN, clear_state, is_real_id, liveness, read_state, write_state
@@ -270,8 +271,12 @@ def not_sounding(state: dict[str, Any], alive: Callable[[int], bool] | None = No
     children = state.get("children")
     if not isinstance(children, dict):
         return []
+    from .amp import is_amp_child
+
+    # A channel's own amp (#128, `amp-<channel>`) sounds as the shared one does.
+    sounding = [*SOUNDING_CHILDREN, *(n for n in children if is_amp_child(n) and n not in SOUNDING_CHILDREN)]
     return [f"{name} (pid {children[name]}) is not running"
-            for name in SOUNDING_CHILDREN
+            for name in sounding
             if name in children and is_real_id(children[name]) and not alive(children[name])]
 
 
@@ -364,7 +369,7 @@ def prepare_rig(
     whose `up` failed bringing back the rig that was playing
     (`playing_bytes`), whatever the file says now.
     """
-    from .rigfile import ignored_warnings, muted_master
+    from .rigfile import compile_warnings, muted_master
 
     path, machine_file, machine, spec, compiled = _compile_named_rig(name, root, machine_file, rig_bytes)
     if muted:
@@ -382,7 +387,8 @@ def prepare_rig(
         "patchbay": patchbay,
         "source": source,
         # The map's lines a switch's job wins over (#266) first: the compile's.
-        "warnings": ignored_warnings(compiled) + list(warnings),
+        # and the values a profile's limit holds (#178).
+        "warnings": compile_warnings(compiled) + list(warnings),
         # What the config and patchbay were compiled against, for the state
         # file: a restart, a switch and a take must compile against the same one.
         "machine": machine_file,
@@ -524,7 +530,7 @@ def _compile_loaded(
     read, shared with `compile_rig_draft` so a rig not yet written is compiled
     exactly as `up --rig` will compile it once it is. `label` names it in a
     refusal."""
-    from .machine import MachineError, MachineSpec, machine_path, rig_controller
+    from .machine import MachineError, MachineSpec, instrument_problems, machine_path, rig_controller
     from .rigfile import RigFileError, compile_rig, emit_compiled
 
     machine_file = machine_file or machine_path(root)
@@ -544,6 +550,10 @@ def _compile_loaded(
         controller = rig_controller(loaded, machine)
     except MachineError as exc:
         raise RigError(f"{label}: {exc}") from exc
+    # Each synth channel (#286) an instrument the machine file describes.
+    problems = instrument_problems(loaded, machine)
+    if problems:
+        raise RigError(f"{label}:\n  " + "\n  ".join(problems))
     # Compiled once, with the map: the same spec wires the patchbay and
     # becomes the config. The kind that Sushi loads, so with the copies to
     # stereo (stereo.py), and refused for a plugin plugin-ports.txt lacks.
@@ -645,6 +655,7 @@ def plan_children(
     config: Path,
     *,
     amp_project: Path | None = None,
+    channel_amps: "list[dict[str, Any]] | tuple" = (),
     patchbay: Path | None = None,
     recorder_socket: Path | None = None,
     quantum: int | None = None,
@@ -801,6 +812,26 @@ def plan_children(
             "env_set": dict(asked),
         })
 
+    for amp in channel_amps:
+        # A channel's own amp (#128, ADR-0003): a Carla each, so restarting
+        # one leaves the others playing (measured: none silent while another
+        # restarted). Each by its own engine name, and its own OSC port over
+        # both protocols, given in the environment Carla reads them from
+        # (CarlaEngineOsc.cpp): without them a second Carla takes the
+        # first's port + 1 and its plugin becomes `Carla.01/NAM`, saying
+        # nothing. Its plugin's name is in its project (`amp.carla_project`).
+        children.append({
+            "name": amp["child"],
+            "command": ["pw-jack", "carla", "-n", str(amp["project"])],
+            "optional": True,
+            "env_set": {
+                **asked,
+                "CARLA_CLIENT_NAME": amp["engine"],
+                "CARLA_OSC_TCP_PORT": str(amp["osc_port"]),
+                "CARLA_OSC_UDP_PORT": str(amp["osc_port"]),
+            },
+        })
+
     return children
 
 
@@ -884,6 +915,15 @@ def state_record(
         # play log's pw-top samples say that.
         "quantum": QUANTUM if launch.quantum is None else launch.quantum,
         **({"quantum_requested": launch.quantum_requested} if launch.quantum_requested is not None else {}),
+        # Each channel's own amp (#128 part 5): the model each runs, which a
+        # model change of one channel's amp rewrites (`channel_amp_restarted_state`),
+        # and the models chosen for some of them over the rig file's, which
+        # `restart` brings back as `amp_model_requested` is for the shared
+        # amp. Only for a rig whose channels have amps of their own.
+        **({"channel_amp_models": {a["channel"]: a.get("model") for a in launch.channel_amps}}
+           if launch.channel_amps else {}),
+        **({"channel_amp_models_requested": dict(launch.channel_amp_models_requested)}
+           if launch.channel_amp_models_requested else {}),
     }
 
 
@@ -921,6 +961,13 @@ def startup_exit_problem(name: str, returncode: int | None, logs: Path) -> str:
         f"{name} exited during startup (status {returncode}) — "
         f"see {logs / f'{name}.log'}"
     )
+    if name.startswith("amp-"):
+        # A channel's own amp (#128): that channel alone is silent.
+        problem += (
+            f"; the rig is up but channel {name[len('amp-'):]} has NO AMP in its signal path: "
+            "patched through it, the channel is silent unless it is linked dry"
+        )
+        return problem
     if name == "amp":
         # Not "running dry": the guitar is patched through the amp, so it is
         # silent unless something links it dry, which only a rig the agent
@@ -1025,6 +1072,34 @@ def amp_restarted_state(
     return {**state, "children": children, "amp_model": model, "amp_model_requested": override}
 
 
+def channel_amp_restarted_state(
+    state: dict[str, Any], *, channel: str, child: str, model: str, override: str | None, pid: int,
+) -> dict[str, Any]:
+    """The state file after one channel's own amp was restarted on another
+    model (#128 part 5, the agent's POST /channels/<name>/amp/model): its
+    Carla's new pid, the model it runs (`channel_amp_models`, prepare's
+    form), and the override `restart` brings back
+    (`channel_amp_models_requested`; `override` None is the rig file's own
+    model, so none is kept for that channel). Everything else as it was. Pure.
+
+    An override, as `amp_restarted_state` records the shared amp's: the rig
+    file still names the channel's own model, and `restart` would load it
+    again without one."""
+    children = {**(state.get("children") or {}), child: pid}
+    models = {**(state.get("channel_amp_models") or {}), channel: model}
+    requested = dict(state.get("channel_amp_models_requested") or {})
+    if override:
+        requested[channel] = override
+    else:
+        requested.pop(channel, None)
+    updated = {**state, "children": children, "channel_amp_models": models}
+    if requested:
+        updated["channel_amp_models_requested"] = requested
+    else:
+        updated.pop("channel_amp_models_requested", None)
+    return updated
+
+
 def start_children(
     launch: "Launch",
     *,
@@ -1037,6 +1112,8 @@ def start_children(
     link_problems: Callable[[list, Path, set, bool], list[str]],
     replay_amp: Callable[[dict[str, float]], None],
     on_start: Callable[[str, subprocess.Popen, Path], None] = lambda name, proc, log: None,
+    replay_channel_amp: "Callable[[dict[str, Any]], None] | None" = None,
+    channel_amp_problems: "Callable[[tuple, dict[str, subprocess.Popen]], list[str]] | None" = None,
     step: Callable[[str], None] = lambda doing: None,
     abandoned: Callable[[], bool] = lambda: False,
     say: Callable[[str], None] = lambda line: None,
@@ -1194,6 +1271,31 @@ def start_children(
             replay_amp(launch.amp_values or {})
         except Exception as exc:  # noqa: BLE001 - see above
             problems.append(f"amp parameters not restored: {exc}")
+
+    # Each channel's own amp (#128): its knobs, sent to its own Carla, then
+    # the check that each Carla is the one asked for. Carla says nothing when
+    # a name or a port it was given is taken (ADR-0003), so a second Carla
+    # can come up as `Carla.01/NAM-...` on the next port, and a knob sent to
+    # the port asked for then reaches whatever holds it. Never fatal, as the
+    # shared amp's are not: the rest of the rig plays.
+    amps = [amp for amp in getattr(launch, "channel_amps", ()) if amp.get("child") in running]
+    if amps:
+        replay = replay_channel_amp or (lambda amp: _replay_amp(
+            amp.get("values") or {}, port=amp["osc_port"], engine=amp["engine"]))
+        for amp in amps:
+            step(f"restoring the knobs of channel {amp.get('channel')}'s amp")
+            try:
+                replay(amp)
+            except Exception as exc:  # noqa: BLE001 - see above
+                problems.append(f"channel {amp.get('channel')}'s amp parameters not restored: {exc}")
+        step("checking each channel amp's Carla has the names and ports it was given")
+        try:
+            from .amp_group import identity_problems
+
+            problems += (channel_amp_problems or identity_problems)(
+                tuple(amps), {amp["child"]: procs[amp["child"]] for amp in amps})
+        except Exception as exc:  # noqa: BLE001 - a check, never the rig's end
+            problems.append(f"could not check the channel amps' names and ports: {type(exc).__name__}: {exc}")
     return procs, problems, None
 
 
@@ -1337,7 +1439,9 @@ def _wanted_links(patchbay: Path, running: set[str]) -> list:
     return [link for link in without_retired(parse_patchbay(patchbay.read_text())) if wanted_link(link)]
 
 
-def patchbay_links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
+def patchbay_links_now(patchbay: Path, running: set[str],
+                       dump: Callable[[], str] | None = None,
+                       listing: Callable[[], Any] | None = None) -> dict[str, Any]:
     """One look at the loaded patchbay's links, with no waiting (the rig
     review's B2e): `{"linked": True, "missing": []}`, `{"linked": False,
     "missing": [[out, in], ...]}` naming each link the graph lacks once, by
@@ -1348,13 +1452,16 @@ def patchbay_links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
     supervisor asks every `LINKS_EVERY` seconds while a rig plays, since a
     link dropped while qpwgraph is not running is never made again and the
     channel it fed is silent. Never raises. Blocking: a `pw-link -l` and a
-    `pw-dump`."""
+    `pw-dump` (`dump`, `read_pw_dump` when None; the supervisor's look
+    passes the shared one, `patchbay.SHARED`), and the `pw-link -l` likewise
+    (`listing`, `patchbay.SHARED_LINKS`)."""
     from .patchbay import PatchbayError, live_port_names, read_pw_dump
     from .qpwgraph import wait_for_links
 
     try:
         wanted = _wanted_links(patchbay, running)
-        found = wait_for_links(wanted, lambda: live_port_names(read_pw_dump()), settle=0)
+        found = wait_for_links(wanted, lambda: live_port_names((dump or read_pw_dump)()), settle=0,
+                               listing=listing)
     except (OSError, ValueError, subprocess.TimeoutExpired, PatchbayError) as exc:
         return {"linked": None, "missing": [],
                 "problem": f"could not look at {patchbay.name}'s links: {' '.join(str(exc).split())}"}
@@ -1405,8 +1512,10 @@ def _unmade_link_problems(
     # after the settle is found wired by the agent's look at the amp's links,
     # which takes its own warning back (`agent.amp_unwired_warning`) and
     # leaves the others standing.
+    from .amp import is_amp_child
+
     amp_links = {(link.out_port, link.in_port) for link in wanted
-                 if "amp" in (child_of_node(link.out_node), child_of_node(link.in_node))}
+                 if is_amp_child(child_of_node(link.out_node)) or is_amp_child(child_of_node(link.in_node))}
     unique = list(dict.fromkeys(missing))
     others = [pair for pair in unique if pair not in amp_links]
     amps = [pair for pair in unique if pair in amp_links]
@@ -1435,7 +1544,8 @@ def _links_shown(pairs: list[tuple[str, str]]) -> str:
     return shown + (f" and {len(pairs) - 6} more" if len(pairs) > 6 else "")
 
 
-def _replay_amp(values: dict[str, float], timeout: float = 5.0) -> None:
+def _replay_amp(values: dict[str, float], timeout: float = 5.0, *, port: int | None = None,
+                engine: str = "Carla") -> None:
     """Send the saved knob positions to a freshly started Carla.
 
     Carla starts with the model loaded but with the plugin's own default knob
@@ -1445,11 +1555,15 @@ def _replay_amp(values: dict[str, float], timeout: float = 5.0) -> None:
     same port, and our sends are UDP — where a send to a closed port succeeds
     silently and tells you nothing. The TCP side gives a readiness signal the
     UDP side cannot.
+
+    `port` and `engine` are a channel amp's (#128); left out, the shared
+    amp's, `amp.CARLA_OSC_PORT` and `Carla`.
     """
     from pythonosc.udp_client import SimpleUDPClient
 
-    from .amp import CARLA_OSC_PORT, parameter_message
+    from .amp import CARLA_OSC_PORT as SHARED_PORT, parameter_message
 
+    CARLA_OSC_PORT = SHARED_PORT if port is None else port
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if port_is_open("127.0.0.1", CARLA_OSC_PORT):
@@ -1462,7 +1576,7 @@ def _replay_amp(values: dict[str, float], timeout: float = 5.0) -> None:
     refused = []
     for name, value in values.items():
         try:
-            address, payload = parameter_message(name, value)
+            address, payload = parameter_message(name, value, engine)
         except Exception:  # noqa: BLE001 - one bad value must not stop the rest
             refused.append(name)
             continue
@@ -1524,12 +1638,22 @@ class Launch:
     # restart or a switch by restart keeps following it.
     setlist: str | None = None
     song: int = 0
+    # Each channel's own amp (#128): `amp._prepare_channel_amps`' entries,
+    # as `_launch_amp` keeps them, each run by its child `amp-<channel>`.
+    # Empty for a rig with the shared amp or none.
+    channel_amps: tuple = ()
     # The quantum the run asks PipeWire for (`plan_children`), and whether
     # it was asked for (`up --quantum N`) rather than `QUANTUM`'s: only an
     # asked one is kept by a restart, so the line in `QUANTUM` decides every
     # start that did not ask. None plans `QUANTUM`.
     quantum: int | None = None
     quantum_requested: int | None = None
+    # A model chosen for a channel's own amp over its rig file's (#128 part
+    # 5): `{channel: override}`, the override as `--amp-model` takes one (a
+    # name in amp/models, or an absolute path). Set by a model change of one
+    # channel's amp (`Supervisor.restart_channel_amp`), and passed on by
+    # `restart` (`restart_arguments`), so a restart keeps it.
+    channel_amp_models_requested: Any = field(default_factory=dict)
 
 
 def prepare_launch(
@@ -1545,6 +1669,7 @@ def prepare_launch(
     song: int = 0,
     rig_bytes: bytes | None = None,
     quantum: int | None = None,
+    channel_amp_models: dict[str, str] | None = None,
 ) -> Launch:
     """Everything `up` does before it starts a process: refuse a second rig,
     compile a rig of channels, prepare the amp, plan the children.
@@ -1648,18 +1773,20 @@ def prepare_launch(
         from .amp import prepare as prepare_amp
 
         prepared = prepare_amp(config, root, runtime_dir(), amp_model, base=rig_patchbay,
-                               machine_file=rig_machine)
+                               machine_file=rig_machine,
+                               **({"channel_models": channel_amp_models} if channel_amp_models else {}))
         # An amp asked for and left unwired (`amp.unwired_amp`): said with the
         # start's other warnings, so `up` prints it and the agent returns it.
         for warning in prepared.get("warnings") or []:
             warn(warning)
     amp_project = prepared.get("project")
+    channel_amps = tuple(prepared.get("amps") or ())
     amp_patch = prepared.get("patchbay") or rig_patchbay
     amp_values = prepared.get("values", {})
     amp_model_stored = prepared.get("model")
 
     children_plan = plan_children(
-        root, config, amp_project=amp_project, patchbay=amp_patch,
+        root, config, amp_project=amp_project, channel_amps=channel_amps, patchbay=amp_patch,
         recorder_socket=recorder_socket(), quantum=QUANTUM if quantum is None else quantum,
         sleep_lock=True, power_hold=True,
     )
@@ -1671,7 +1798,25 @@ def prepare_launch(
         rig_source=rig_source, machine_file=rig_machine, visualiser_tap_requested=visualiser_tap,
         muted=muted, setlist=setlist, song=song if setlist else 0,
         quantum=QUANTUM if quantum is None else quantum, quantum_requested=quantum,
+        channel_amps=tuple(_launch_amp(a) for a in channel_amps),
+        # Only those a channel amp of this run plays: one whose channel has
+        # no amp of its own now is dropped, as `prepare` warned.
+        channel_amp_models_requested={c: m for c, m in (channel_amp_models or {}).items()
+                                      if any(a.get("channel") == c for a in channel_amps)},
     )
+
+
+def _is_amp_child(name: Any) -> bool:
+    from .amp import is_amp_child
+
+    return is_amp_child(name)
+
+
+def _launch_amp(prepared: dict[str, Any]) -> dict[str, Any]:
+    """A channel amp as a Launch keeps it (#128): what the start needs to
+    restore its knobs and check it is the Carla it asked for. Pure."""
+    keep = ("channel", "child", "engine", "client", "osc_port", "model", "values")
+    return {key: prepared[key] for key in keep if key in prepared}
 
 
 def up(
@@ -1687,6 +1832,7 @@ def up(
     rig_bytes: bytes | None = None,
     warn: Callable[[str], None] | None = None,
     quantum: int | None = None,
+    channel_amp_models: dict[str, str] | None = None,
 ) -> int:
     """Start the rig and return to the prompt.
 
@@ -1737,6 +1883,7 @@ def up(
         **({"quantum": quantum} if quantum is not None else {}),
         **({"setlist": setlist, "song": song} if setlist else {}),
         **({"rig_bytes": rig_bytes} if rig_bytes is not None else {}),
+        **({"channel_amp_models": channel_amp_models} if channel_amp_models else {}),
     )
     pid, ready_r = _fork_supervisor(lambda ready_w: _supervise(launch, ready_w=ready_w))
     outcome = ""
@@ -1819,7 +1966,12 @@ def _kill_group_of(pid: int) -> int | None:
             os.waitpid(pid, os.WNOHANG)
         except ChildProcessError:
             pass
+        if reaper:
+            # Under pid 1 or a subreaper, the supervisor's orphans in its
+            # group are ours as well, and zombies until waited for (L2).
+            reap_group(pgid)
 
+    reaper = is_reaper()
     try:
         pgid = os.getpgid(pid)
     except ProcessLookupError:
@@ -1840,6 +1992,7 @@ def _kill_group_of(pid: int) -> int | None:
 def down(
     force: bool = False, *, out: Any = None, err: Any = None,
     state: dict[str, Any] | None = None, hung: bool = False,
+    poll: Callable[[], object] | None = None,
 ) -> int:
     """Stop the rig, then verify it is actually stopped.
 
@@ -1867,6 +2020,14 @@ def down(
     never written (a start that failed and left processes). The state file is
     cleared only when it names the group that was stopped, so stopping one
     rig never erases the record of another.
+
+    `poll` is `stop_group`'s, called on every tick: for a caller some of
+    whose children are in the group, which are zombies, and members of it,
+    until it waits for them (the agent's, `Supervisor._reap`). With none,
+    the caller holds no Popen in the group, and where this process is a
+    reaper (pid 1, or a subreaper), whose orphans in it are its children,
+    the group is reaped (`reap_group`), with no status of the caller's own
+    to lose (#439's review, L2; #452's).
     """
     out = out or sys.stdout
     err = err or sys.stderr
@@ -1915,8 +2076,10 @@ def down(
     steps = (((signal.SIGKILL, 2.0),) if (force or verdict == "invalid")
              else HUNG_STEPS if hung else SHUTDOWN_STEPS)
     print(f"Stopping {state.get('config_name')}...", file=out)
+    if poll is None and is_reaper():
+        poll = lambda: reap_group(pgid)  # noqa: E731
     try:
-        gone = stop_group(pgid, steps)
+        gone = stop_group(pgid, steps, poll=poll)
     except PermissionError:
         # Alive, but not ours to signal: a state file from another user. A
         # message, not a traceback, and the file is kept as evidence.
@@ -2003,7 +2166,7 @@ def restart_arguments(state: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     tap = state.get("visualiser_tap_requested")
     machine = state.get("machine")
     return state.get("config_name", DEFAULT_CONFIG_NAME), {
-        "amp": amp if isinstance(amp, bool) else "amp" in children,
+        "amp": amp if isinstance(amp, bool) else any(_is_amp_child(name) for name in children),
         # Not read from `children`, as the amp falls back to: a state file
         # from before the tap was recorded is from before there was a tap,
         # so it never declined one, and gets `up`'s default, on.
@@ -2028,7 +2191,20 @@ def restart_arguments(state: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         # says then, and that one line goes on deciding.
         **({"quantum": state["quantum_requested"]}
            if quantum_refusal(state.get("quantum_requested")) is None else {}),
+        # The models chosen for channels' own amps over the rig file's (#128
+        # part 5), kept as the shared amp's override is. Only when there are.
+        **({"channel_amp_models": dict(requested)}
+           if (requested := _channel_models_requested(state)) else {}),
     }
+
+
+def _channel_models_requested(state: dict[str, Any]) -> dict[str, str]:
+    """`channel_amp_models_requested` as the state file has it, less what is
+    not a channel name and a model. Pure."""
+    found = state.get("channel_amp_models_requested")
+    if not isinstance(found, dict):
+        return {}
+    return {c: m for c, m in found.items() if isinstance(c, str) and c and isinstance(m, str) and m}
 
 
 def _setlist_option(state: dict[str, Any]) -> dict[str, Any]:

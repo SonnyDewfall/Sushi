@@ -75,7 +75,9 @@ def test_a_new_amp_is_nam_at_its_defaults_and_goes_above_the_channels():
     assert "amp" not in raw, "the document given is left as it is"
     assert list(rigedit.with_amp({"name": "r"}, amp)) == ["name", "amp"]
     assert rigedit.has_amp(edited) and not rigedit.has_amp(raw) and not rigedit.has_amp(None)
-    assert rigedit.has_amp({"amp": {}}), "an amp: there and wrong is the compiler's, never written over"
+    assert rigedit.has_amp({"amp": {"model": 3}}), "an amp: there and wrong is the compiler's, never written over"
+    # An empty or blank amp: holds nothing to lose (Sonny, 26 Dec): Add amp puts one in its place.
+    assert not rigedit.has_amp({"amp": {}}) and not rigedit.has_amp({"amp": None})
 
 
 def test_a_load_may_ask_for_the_source_rigs_amp():
@@ -208,6 +210,41 @@ def test_a_rig_with_an_amp_already_is_refused_one(models):
     status, body = add(agent)
     assert (status, body["code"]) == (409, "has_amp"), body
     assert rig_file(models, "accustomed").read_bytes() == before and runner.calls == []
+
+
+def emptied(root, rig, written):
+    """Rig `rig`'s file with `written` (an empty or blank `amp:`) above its
+    channels, as a hand edit would leave it."""
+    path = rig_file(root, rig)
+    path.write_text(path.read_text().replace("\nchannels:", "\n" + written + "channels:", 1))
+    assert yaml.safe_load(path.read_text())["amp"] in ({}, None)
+    return path
+
+
+@pytest.mark.parametrize("written", ["amp: {}\n", "amp:\n"])
+def test_an_amp_added_over_an_empty_or_blank_amp_writes_the_shared_amp_and_the_file_compiles(models, written):
+    """Sonny, 26 Dec: an empty or blank `amp:`, which the compiler refuses,
+    is offered Add amp, and Add amp writes a real shared amp in its place."""
+    agent, world, fake, runner = make_agent(models)
+    path = emptied(models, "guitar_vocal", written)
+    assert call(agent, "GET", "/amp")[1]["add_amp"] is True
+    status, body = add(agent, rig="guitar_vocal")
+    assert status == 200, body
+    raw = yaml.safe_load(path.read_text())
+    assert raw["amp"] == {"plugin": "nam", "model": f"amp/models/{MODEL}", "parameters": DEFAULTS}
+    assert path.read_text().count("amp:") == 1, "in its place, not beside it"
+    assert compile_named_rig("guitar_vocal", models, world.machine)["_amp"]["model"] == f"amp/models/{MODEL}"
+
+
+@pytest.mark.parametrize("written", ["amp: {}\n", "amp:\n"])
+def test_a_load_with_amp_onto_an_empty_or_blank_amp_writes_the_sources_and_the_file_compiles(root, written):
+    agent, world, fake, runner = make_agent(root)
+    path = emptied(root, "guitar_vocal", written)
+    source = yaml.safe_load(rig_file(root, "accustomed").read_text())["amp"]
+    status, body = load(agent, "guitar", "accustomed", "board", with_amp=True)
+    assert status == 200, body
+    assert yaml.safe_load(path.read_text())["amp"] == source
+    assert compile_named_rig("guitar_vocal", root, world.machine)["_amp"]["model"] == source["model"]
 
 
 def test_an_amp_for_another_rig_than_the_running_one_is_refused(models):

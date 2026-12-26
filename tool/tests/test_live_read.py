@@ -110,6 +110,24 @@ def test_one_parameter_costs_one_listing_and_one_value_not_the_rigs_parameters(c
     assert controller.closed
 
 
+def test_one_parameter_says_each_processors_id_and_each_parameters_range_for_nothing_more(controller, monkeypatch):
+    """What the agent holds a profile's limit with (#178): Sushi's own range,
+    which it normalises over, and the walk's ids, which key which plugin a
+    processor is. No call beyond the two above."""
+    ranged = [SimpleNamespace(id=7, name="p7", automatable=True, min_domain_value=0.0, max_domain_value=4.0),
+              SimpleNamespace(id=1, name="p1", automatable=False)]
+    monkeypatch.setattr(controller, "get_processor_parameters",
+                        lambda pid: controller.calls.append(("get_processor_parameters", pid)) or ranged)
+    reading = live.read_live_parameter("drive", "p7")
+    assert reading["ids"] == controller.ids
+    assert reading["parameters"] == {"p7": {"automatable": True, "min": 0.0, "max": 4.0},
+                                     "p1": {"automatable": False}}, "no range where Sushi gives none"
+    assert _parameter_calls(controller) == [
+        ("get_processor_parameters", controller.ids["drive"]),
+        ("get_parameter_value", controller.ids["drive"], 7),
+    ]
+
+
 def test_a_track_has_parameters_to_set_too(controller):
     assert live.read_live_parameter("main", "p3")["value"] == 0.25
 
@@ -323,3 +341,54 @@ def test_the_probe_is_a_short_deadline_beside_the_agents_long_one():
     from sushi_rig.agent import LIVE_TIMEOUT
 
     assert live.ANSWER_DEADLINE == 2.0 and live.ANSWER_DEADLINE < LIVE_TIMEOUT
+
+
+class _WholeController(_Controller):
+    """`_Controller` with what a whole read of the rig asks besides:
+    properties, a processor's info and its program."""
+
+    def __init__(self):
+        super().__init__()
+        self.programs = self
+
+    def get_track_properties(self, pid):
+        self.calls.append(("get_track_properties", pid))
+        return []
+
+    def get_processor_properties(self, pid):
+        self.calls.append(("get_processor_properties", pid))
+        return []
+
+    def get_processor_info(self, pid):
+        return SimpleNamespace(program_count=0)
+
+
+def test_a_whole_read_asks_sushi_each_answer_once_and_reads_as_the_two_reads_did():
+    """GET /live, once a second for every open page: `capture` and the
+    parameter info walk the same rig, and the second walk asked every
+    question again (about half the agent's CPU under a page's poll)."""
+    whole = _WholeController()
+    rig = live.read_rig(controller=whole)
+    assert whole.calls.count("get_all_tracks") == 1
+    assert whole.calls.count("get_track_processors") == 2, "one per track"
+    lists = [c for c in whole.calls if c[0] == "get_processor_parameters"]
+    assert len(lists) == len(set(lists)) == 8, "each track and processor's list, once"
+    values = [c for c in whole.calls if c[0] == "get_parameter_value"]
+    assert len(values) == len(set(values)) == 8 * PARAMS_PER_PROCESSOR, \
+        "each value once, the read-only one too (the info reports it)"
+    apart = _WholeController()
+    assert rig == {**live.capture(controller=apart), "parameter_info": live.get_live_parameter_info(controller=apart)}
+
+
+def test_each_whole_read_asks_sushi_again():
+    """What one read kept is for that read only: the next GET /live, on the
+    same connection, asks every answer again and sees what changed since."""
+    whole = _WholeController()
+    first = live.read_rig(controller=whole)
+    asked = len(whole.calls)
+    whole.get_parameter_value = lambda pid, param_id: whole.calls.append(
+        ("get_parameter_value", pid, param_id)) or 0.75
+    second = live.read_rig(controller=whole)
+    assert len(whole.calls) == 2 * asked, "every answer asked again"
+    assert first != second and 0.75 in [v for p in second["processors"].values()
+                                         for v in (p.get("parameters") or {}).values()]

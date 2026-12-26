@@ -3,9 +3,8 @@ the activity, what happened and what waits for an answer, with Undo, pinned
 at the top once the header has scrolled away; and the controls (the master,
 the Lock, Stage and Help).
 
-The activity model is rig.js's (`activityView`, `activitySeen`,
-`activityRemember`, `activityBusy`), tested here pure, in a bare page as the
-rest of rig.js is. Then the zones in Chromium, against the fake rig: where
+The activity model is rig.js's (`activitySeen`, `activityRemember`,
+`activityBusy`), tested here pure, in a bare page as the rest of rig.js is. Then the zones in Chromium, against the fake rig: where
 each zone is, that the activity bar stays in view, that a question is
 answered from it for the strip it was asked for, and the stage's.
 
@@ -30,36 +29,6 @@ from test_ui import Page, blank, browser, rigjs, served, until  # noqa: E402,F40
 # --------------------------------------------------------------------------- #
 # The activity model, pure (rig.js)
 # --------------------------------------------------------------------------- #
-
-def test_the_bar_shows_the_newest_question_and_the_last_results_and_counts_the_rest(blank):
-    out = rigjs(blank, """
-      const item = (id, n) => ({id, n, ok: true, title: id});
-      const items = [item('a', 1), item('b', 4), item('c', 2), item('d', 3)];
-      const asks = [{key: 'stop', n: 5, q: 'Stop?'}, {key: 'save-restart', n: 6, q: 'Restart?'}];
-      const past = [{id: 'old', n: 0, title: 'old'}, {id: 'c', n: 2, title: 'c, standing again'}];
-      const ids = (v) => ({ask: v.ask && v.ask.key, busy: v.busy, shown: v.shown.map((i) => i.id),
-        asks: v.more.asks.map((a) => a.key), items: v.more.items.map((i) => i.id), past: v.more.past.map((p) => p.id), count: v.count});
-      return {
-        wide: ids(R.activityView(items, [], [], {wide: true})),
-        wideAsking: ids(R.activityView(items, asks, past, {wide: true})),
-        narrow: ids(R.activityView(items, [], [], {wide: false})),
-        narrowAsking: ids(R.activityView(items, asks, [], {wide: false})),
-        busy: ids(R.activityView(items, [], [], {wide: false, busy: 'Restarting electric_board…'})),
-        idle: ids(R.activityView([], [], [], {wide: true})),
-      };""")
-    # A laptop: the last three results, newest first.
-    assert out["wide"] == {"ask": None, "busy": None, "shown": ["b", "d", "c"], "asks": [], "items": ["a"], "past": [],
-                           "count": 1}
-    # The newest question only; an older one waits in "+n", answerable there.
-    # The past (`history`) is in "+n" too, less what stands again.
-    assert out["wideAsking"] == {"ask": "save-restart", "busy": None, "shown": ["b", "d"], "asks": ["stop"],
-                                 "items": ["c", "a"], "past": ["old"], "count": 4}
-    # A phone: the latest only, and beside a question or a busy line none.
-    assert out["narrow"]["shown"] == ["b"] and out["narrow"]["count"] == 3
-    assert out["narrowAsking"]["shown"] == [] and out["narrowAsking"]["count"] == 5
-    assert out["busy"]["busy"] == "Restarting electric_board…" and out["busy"]["shown"] == []
-    assert out["idle"] == {"ask": None, "busy": None, "shown": [], "asks": [], "items": [], "past": [], "count": 0}
-
 
 def test_each_result_and_question_keeps_the_place_and_time_it_was_first_seen(blank):
     out = rigjs(blank, """

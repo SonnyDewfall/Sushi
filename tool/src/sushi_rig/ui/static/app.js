@@ -5,12 +5,12 @@
 
 import * as R from "./rig.js";
 
-// GET /live once a second, as the brief asks: often enough that a pedal's
-// bypass shows on the card within a second, rare enough for a Pi's browser.
-// The agent also pushes each change it makes or sees (GET /events, #139), and
-// the page polls at once on it; the poll stays at its second for what the
-// agent cannot see (the OSC panel talks to Sushi itself) and while the stream
-// is down. See `listen`.
+// The poll, once a second: /health, the log and Undo every time. /live, a
+// full read of Sushi, once a second only while the agent's push stream is
+// down or silent; with it open and heard on, every LIVE_STREAM_MS (5 s), since the agent pushes
+// each change it makes or sees (GET /events, #139), a CC Sushi maps
+// included, and the page reads /live at once on a push (the rig review of
+// 4 Dec 2026, A3; `R.pollReadsLive`). See `listen`.
 const POLL_MS = 1000;
 // The pushed changes' stream (#139): an EventSource reconnects by itself
 // after a dropped connection, at the agent's `retry`; one the agent refused
@@ -148,10 +148,13 @@ const state = {
   // the add in flight.
   ampAdd: { open: false, model: null, pending: false },
   ampPending: null,          // the model change in flight
+  // Each channel's own amp (#128, ADR-0003): GET /channels/<name>/amp, with
+  // /live, for every channel /health names one for (`R.deskChannelAmps`);
+  // and its model change in flight, `{channel, model}`.
+  channelAmps: {},
+  channelAmpPending: null,
   ampUpdaters: [],           // the amp region's own, emptied whenever it is rebuilt
   masterUpdaters: [],        // the master fader's, made once with each screen's header
-  levelUpdaters: [],         // the stage's channel levels', emptied whenever that region is rebuilt
-  stripUpdaters: [],         // the rack's channel strips' volumes, likewise
   chosen: null,              // the rig picked in the picker; null follows the running rig
   // Deleting a rig from the rack's picker (#129): the delete in flight, a
   // refusal (until dismissed), and where the focus goes after. No confirm
@@ -192,13 +195,12 @@ const state = {
   // a Blend row's half-picked choice (#222, `blendDraft`: `{key, other,
   // control}`), and each control's light (`R.pedalLights`).
   midi: null, midiAt: 0, midiFor: null,
-  pedalUi: { open: null, confirm: null, pending: null, result: null, restartConfirm: false, device: null, blendDraft: null,
+  pedalUi: { open: null, confirm: null, pending: null, result: null, device: null, blendDraft: null,
     lights: {}, refused: null, row: null },
   // A strip's Load… panel (#208): a channel of another rig onto this one.
   // `pending` and `result` name the channel and rig the load was for, so an
   // answer is shown in its own strip's panel only.
-  // `ampAsk`: Load with amp pressed (#246), awaiting its "Restart?".
-  loadUi: { channel: null, choice: null, pending: null, result: null, rig: null, ampAsk: false },
+  loadUi: { channel: null, choice: null, pending: null, result: null, rig: null },
   // A strip's Remove (#190): the ask open on `channel` of `rig`, the removal
   // in flight, what it said there (a refusal, its offer), and `done`, said
   // at the strips' foot once the channel has gone.
@@ -229,7 +231,11 @@ const state = {
   // The amp in the panel (the plan's pull request 12): the model chosen in
   // its picker (`choice`), and, for a rig with no amp, the model chosen to
   // add in its channel's panel (`add`). Reset as the panels open.
-  deskAmp: { choice: null, add: null },
+  // And `own`, the model chosen for a channel's own Add amp (ADR-0003),
+  // with `file`, the running rig's file as GET /rigs/{rig}/layout read it
+  // (`{rig, answer}`), whose channels' amps the channel panel's Add amp
+  // and Remove amp change.
+  deskAmp: { choice: null, add: null, own: null, file: null },
   // The library in the panel (the plan's pull request 10): what is typed in
   // Save as's name, the Rigs tab's part open under its row of keys ("new",
   // "saveas", "revert" or null: `R.deskRigOpen`), the rig chosen to add
@@ -251,6 +257,7 @@ const state = {
   removing: new Map(),       // unit -> {armed, timer} | {pending} | {reason}: its Remove, in place in its row
   failures: [],              // this page's refused changes, newest first
   failed: new Map(),         // control key -> the reason its last change was refused
+  unconfirmed: new Set(),    // the keys of those whose change may have been made (`R.writeUncertain`, #358)
   notice: null,
   // The one Undo (#209): GET /undo's answer, a press in flight, what the last
   // press said (`R.undoOutcome`, with its time), and the restart it offers
@@ -259,7 +266,7 @@ const state = {
   // the read put off until the writes pause, `reading` that read in flight,
   // and `waiting` the presses held for a fresh answer (`undoWritten`,
   // `readUndo`, `undoPressesGo`).
-  undo: { answer: null, pending: false, said: null, restartConfirm: false, ask: null,
+  undo: { answer: null, pending: false, said: null, ask: null,
     stale: false, writes: 0, timer: null, reading: false, waiting: [] },
   // Mute all (#224): a tap in flight, and what the last tap said (with its
   // time, gone after R.NOTICE_MS when it worked).
@@ -275,8 +282,20 @@ const state = {
   setlistUi: { open: null, answer: null, stale: false, chosen: null, pending: null, said: null, newOpen: false, newName: "",
     more: false, drag: null, added: null, place: "end", focus: null, version: 0, form: null },
   pollSeq: 0, seq: 0, timer: null, polling: false,
+  // When /live was last asked for, and whether the next poll must read it
+  // (a push or a gesture: `kick`). See `R.pollReadsLive`.
+  liveAt: null, liveAsked: true,
+  // The poll whose /live answer the page holds (`seq` is the newest poll's,
+  // which may have held an older answer): what a control's value is checked
+  // against, shown as sent until a read of the rig begun after it landed
+  // (`R.Sender`), not merely a poll. /amp is read every poll: `seq`.
+  liveSeq: 0,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
+  // The poll (`pollSeq`) at which the stream was made, and at which it last
+  // handed the page an event (its `hello`, a `changed`, a `heartbeat`):
+  // `R.streamHeard`.
+  streamSince: 0, streamHeardAt: null,
   // When /health last had an answer of any kind, and when the poll still
   // running began (null for none), by `performance.now()` (B2a,
   // `R.deskHeard`). `heard`: the last answered poll's {health, live}, what
@@ -285,14 +304,16 @@ const state = {
   heardAt: null, pollAt: null, heard: { health: null, live: null },
   // This page's own writes in flight and when the last ended; a push waiting,
   // its timer, and when a push last read the rig: see `pushed`.
-  writing: 0, lastWriteEnd: -Infinity, pushWaiting: false, pushTimer: null, pushedAt: -Infinity,
+  // `writesOut`: when each write in flight was sent (`performance.now()`,
+  // which never steps back as the clock may), so a hung one stops holding
+  // Undo's read back (`undoHeld`).
+  writing: 0, writesOut: new Set(), lastWriteEnd: -Infinity, pushWaiting: false, pushTimer: null, pushedAt: -Infinity,
   lightsReading: false, lightsAgain: false,  // a "midi" push's /health read in flight, and one more asked: see `readLights`
   screen: null, regions: null, updaters: [], keys: new WeakMap(),
   // The activity zone (#245): what the regions said at this draw (`items`,
-  // `asks`, gathered afresh each render), when each was first seen
-  // (`seen`, `times`, `counter`: R.activitySeen), the past for the "+n"
-  // list (`history`).
-  activity: { items: [], asks: [], seen: null, times: new Map(), counter: 0, history: [] },
+  // gathered afresh each render), when each was first seen (`seen`,
+  // `times`, `counter`: R.activitySeen), the past for Messages (`history`).
+  activity: { items: [], seen: null, times: new Map(), counter: 0, history: [] },
   // Changes made elsewhere (#242, #245): the signatures of this page's own
   // logged writes (R.answerEntries), how far the log has been judged
   // (R.elsewhereSeen), and what was found, said in the activity zone.
@@ -310,7 +331,15 @@ const PAGE_ID = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toS
 
 async function request(method, path, body) {
   const writes = method !== "GET";
-  if (writes) state.writing += 1;
+  const out = writes ? { at: performance.now() } : null;
+  if (writes) {
+    state.writing += 1;
+    state.writesOut.add(out);
+    // Undo's pause starts again once no write of this page's is in flight
+    // (`undoReadLater`, from `finally` below).
+    clearTimeout(state.undo.timer);
+    state.undo.timer = null;
+  }
   // Never waits for ever (B2a, `R.requestTimeout`): /health 15 s (said
   // slow from 4 s), /live 45 s, any other GET 30 s; Mute all's press 15 s;
   // any other write as long as the agent takes. An AbortController and a timer, not `AbortSignal.timeout`,
@@ -348,7 +377,13 @@ async function request(method, path, body) {
     return { ok: false, status: 0, body: null, timedOut, reason: `the agent did not answer (${said})` };
   } finally {
     clearTimeout(timer);
-    if (writes) { state.writing -= 1; state.lastWriteEnd = Date.now(); undoPressesGo(); }
+    if (writes) {
+      state.writing -= 1;
+      state.writesOut.delete(out);
+      state.lastWriteEnd = Date.now();
+      undoPressesGo();
+      undoReadLater();
+    }
   }
 }
 
@@ -364,11 +399,22 @@ const sender = new R.Sender((call) => request("POST", call.path, call.json), {
   run: () => JSON.stringify(rigIdentity(state.heard.health)),
   onFailure: (key, result) => {
     state.failed.set(key, result.reason);
-    fail(`Not changed: ${key.split("\u0000").slice(1).join(" · ")}`, result);
+    // "Not confirmed" for no answer, a 504 or a 502 `not_held`: it may
+    // have landed (#358's review); "Not changed" for a refusal.
+    if (R.writeUncertain(result)) state.unconfirmed.add(key);
+    else state.unconfirmed.delete(key);
+    fail(`${R.writeFailedWord(result)}: ${key.split("\u0000").slice(1).join(" · ")}`, result);
     render();
   },
-  onSent: (key) => { state.failed.delete(key); },
+  onSent: (key) => { state.failed.delete(key); state.unconfirmed.delete(key); },
 });
+
+// A control's last change that failed, as its title says it
+// (`R.failedLine`): "Refused: " or "Not confirmed: " and the reason; null
+// for none.
+function failedSaid(key) {
+  return state.failed.has(key) ? R.failedLine(state.failed.get(key), state.unconfirmed.has(key)) : null;
+}
 
 // The signature of a logged write of this page's (R.logSignature), kept for
 // R.elsewhereSeen; the oldest go once there are more than the log keeps.
@@ -401,12 +447,14 @@ function noteElsewhere(log, agentStart) {
   armNotices();
 }
 
-function fail(title, result, action = null) {
-  state.failures.unshift({ title, reason: result.reason, code: result.code || null, action, at: new Date(), lock: !!result.lock,
+function fail(title, result) {
+  state.failures.unshift({ title, reason: result.reason, code: result.code || null, at: new Date(), lock: !!result.lock,
     // The desk's own few words for it, where it has them (`R.deskLifecycleWords`),
     // and a lifecycle refusal's op, for when it is over (`R.deskRefusalOver`);
     // a restart's words for when it is seen to have left no rig up (`downWords`).
-    words: result.words || null, op: result.op || null, downWords: result.downWords || null });
+    words: result.words || null, op: result.op || null, downWords: result.downWords || null,
+    // A press "Not confirmed" that the next poll's /health answers (`R.unconfirmedOver`).
+    settleAfter: Number.isInteger(result.settleAfter) ? result.settleAfter : null });
   state.failures.length = Math.min(state.failures.length, 4);
 }
 
@@ -414,8 +462,11 @@ function fail(title, result, action = null) {
 // after it (`R.deskRefusalOver`): no rig up, noted, and a restart's words
 // then say Start, as the agent's record of it does; a rig up since, over,
 // so it goes from the line to Messages' past, as the lamp's own item does.
-function noteRefusalsOver(health) {
+// A press said "Not confirmed" goes the same way once a poll begun after it
+// reads /health (`R.unconfirmedOver`, #345's review).
+function noteRefusalsOver(health, seq) {
   for (const f of [...state.failures]) {
+    if (R.unconfirmedOver(f, health, seq)) { state.failures.splice(state.failures.indexOf(f), 1); continue; }
     const over = R.deskRefusalOver(f, health);
     if (over === "down") {
       f.down = true;
@@ -583,6 +634,9 @@ async function refreshRigChannels(name, force = false) {
   if (!force && had && (had.ok || Date.now() - had.at < RETRY_MS)) return false;
   const answer = await request("GET", `/rigs/${encodeURIComponent(name)}/channels`);
   state.rigChannels[name] = { ...answer, at: Date.now() };
+  // After a write (an Undo among them), the file the channel panel's Add amp
+  // and Remove amp were drawn from is read again too, so they follow it.
+  if (force && state.deskAmp.file && state.deskAmp.file.rig === name) await refreshAmpFile();
   return true;
 }
 
@@ -679,9 +733,9 @@ function filesReady({ sources = true } = {}) {
 
 // The rack's channel edits, as they start and as a new run resets them:
 // which channel's input is being changed (and to what), the Add channel
-// draft, the write in flight, what the last one said, and the restart confirm.
+// draft, the write in flight, and what the last one said.
 function freshWiring() {
-  return { for: null, editing: null, change: null, adding: null, pending: false, result: null, restartConfirm: false };
+  return { for: null, editing: null, change: null, adding: null, pending: false, result: null };
 }
 
 async function poll() {
@@ -698,11 +752,27 @@ async function poll() {
     // console error a second (#111). The log answers whatever the rig.
     const health = await request("GET", "/health");
     const undoWrites = state.undo.writes;
-    // Not while a burst of this page's writes goes on (a dial dragged):
-    // `readUndo` reads once they pause, and a read now would be stale.
-    const readsUndo = health.ok && !state.undo.timer;
-    const [live, log, amp, record, undoNext] = await Promise.all([
-      R.readsLive(health) ? request("GET", "/live") : null,
+    // Not while a burst of this page's writes goes on (a dial dragged), nor
+    // while one is in flight, up to UNDO_WAIT_MS (`undoHeld`): `readUndo`
+    // reads once they pause, and a read now would be stale.
+    const readsUndo = health.ok && !state.undo.timer && !undoHeld();
+    // /live less often while the push stream is open (A3): the answer held
+    // stands meanwhile, if it is a good one of this run.
+    const had = !!(state.live && state.live.ok && state.liveRun === R.runKeyOf(health));
+    const asked = state.liveAsked;
+    state.liveAsked = false;
+    // The stream counts while it is open and heard on; one open and silent
+    // for R.STREAM_QUIET_POLLS is gone without closing, and opened again.
+    const stream = R.streamHeard({ open: !!state.stream && state.stream.readyState === 1,
+      heardAt: state.streamHeardAt, since: state.streamSince, now: seq });
+    const now = Date.now();
+    if (stream.reopen) listenAgain();
+    const readLive = R.pollReadsLive(health, { streaming: stream.streaming,
+      asked, had, lastAt: state.liveAt, now, pollMs: POLL_MS });
+    if (readLive) state.liveAt = Date.now();
+    const own = R.readsLive(health) ? R.deskChannelAmps(health) : [];
+    const [fresh, log, amp, record, undoNext, ownAmps] = await Promise.all([
+      readLive ? request("GET", "/live") : null,
       health.ok ? request("GET", "/live/log") : null,
       // The amp is read when /live is, for the same reason: with no rig up
       // it can only be refused (#111).
@@ -711,7 +781,10 @@ async function poll() {
       R.readsLive(health) ? request("GET", "/record") : null,
       // What the one Undo would step back (#209): whatever the rig.
       readsUndo ? request("GET", R.UNDO_CALL.path) : null,
+      // Each channel's own amp (ADR-0003), as the shared amp is read.
+      Promise.all(own.map((c) => request("GET", `/channels/${encodeURIComponent(c)}/amp`))),
     ]);
+    const live = readLive ? fresh : R.readsLive(health) && had ? state.live : null;
     const logBody = log && log.ok ? log.body : null;
     // See `pluginsDue`. Another rig is shown at once, so that nothing of the
     // rig before stays on the page taking input (review of #135: a knob of
@@ -727,13 +800,14 @@ async function poll() {
     state.health = health;
     if (health.ok) state.heard = { health, live };
     noteLastRig(health);
-    noteRefusalsOver(health);
+    noteRefusalsOver(health, seq);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
     state.live = live;
     // The run this /live answer is of, for what a dismissal may forget (#261).
     state.liveRun = live ? R.runKeyOf(health) : null;
     state.amp = amp;
+    state.channelAmps = Object.fromEntries(own.map((c, i) => [c, ownAmps[i]]));
     noteRecord(record);
     state.log = logBody;
     noteElsewhere(logBody, health.ok ? (health.body.agent || {}).started_at ?? null : null);
@@ -742,6 +816,7 @@ async function poll() {
     if (state.undo.writes === undoWrites && (readsUndo || !health.ok)) undoSettled(undoNext);
     state.switches = switches;
     state.seq = seq;
+    if (readLive || !live) state.liveSeq = seq;
     // The visualiser (screensaver.js, #176) runs only while a rig is up, and
     // shows while one is brought up (#230).
     state.command = R.visualiserCommand(state.command, health);
@@ -762,7 +837,7 @@ async function poll() {
     inBackground("names", refreshNames);
     inBackground("rigs", refreshRigs);
     // And for Add amp's picker (#246), on a rig whose file has no amp.
-    if (amp && (amp.ok || (amp.body || {}).add_amp === true)) inBackground("amp models", refreshAmpModels);
+    if ((amp && (amp.ok || (amp.body || {}).add_amp === true)) || own.length) inBackground("amp models", refreshAmpModels);
     // The pedals on the desk: what each unit's pedal key shows and offers.
     if (state.screen === "desk" && health.ok && (health.body.rig || {}).running && (health.body.rig || {}).rig) {
       inBackground("midi", refreshMidi);
@@ -806,6 +881,8 @@ function noteRecord(record) {
 // have read before the change, so one more follows it (`pollAgain`); kicks
 // while it reads are one poll, not one each.
 function kick() {
+  // A kick reads the rig whatever the cadence (`R.pollReadsLive`'s `asked`).
+  state.liveAsked = true;
   if (state.polling) state.pollAgain = true;
   else poll();
 }
@@ -821,20 +898,38 @@ function kick() {
 // Only while the page is shown: a stream holds one of the six connections a
 // browser keeps to the agent over HTTP/1.1, which every tab of the page
 // shares, so a tab in the background gives its stream up and polls alone.
+//
+// A stream counts only once the agent has said something on it, and while
+// it goes on doing so (`R.streamHeard`): its hello, each change, and a
+// heartbeat every 15 s when there is none. One left open with nothing on it
+// (the far end gone without closing) is the poll's to notice, and to open
+// again (`listenAgain`). The first open reads the rig too, when a read of it
+// began before the stream was there to say what changed after (the review
+// of #356).
 function listen() {
   if (typeof EventSource === "undefined" || state.stream || document.visibilityState === "hidden") return;
   const source = new EventSource(EVENTS_PATH);
   state.stream = source;
+  state.streamSince = state.pollSeq;
+  state.streamHeardAt = null;
+  const heard = () => { if (state.stream === source) state.streamHeardAt = state.pollSeq; };
   source.addEventListener("open", () => {
-    if (state.streamed) kick();
+    if (state.streamed || state.liveAt !== null) kick();
     state.streamed = true;
   });
-  source.addEventListener("changed", pushed);
+  source.addEventListener("hello", heard);
+  source.addEventListener("heartbeat", heard);
+  source.addEventListener("changed", (event) => { heard(); pushed(event); });
   source.addEventListener("error", () => {
     if (source.readyState !== EventSource.CLOSED || state.stream !== source) return;
     state.stream = null;
     setTimeout(listen, RETRY_MS);
   });
+}
+
+function listenAgain() {
+  if (state.stream) { state.stream.close(); state.stream = null; }
+  listen();
 }
 
 // A push. One that names only "midi" reads /health alone (`readLights`): the
@@ -1208,7 +1303,7 @@ function parameterIo(unit, ctrl) {
   return {
     send: (v) => sender.change(key, v, (x) => ({ path: "/live/parameter", json: { processor: unit.name, parameter: ctrl.name, value: x } })),
     read: (ctx) => ({ v: sender.displayed(key, R.valueOf(ctx.live, unit.name, ctrl.name), ctx.seq), notes: [] }),
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -1245,7 +1340,7 @@ function mixIo(unit, ctrl) {
       const off = R.mixPath(ctrl, anchor, at).some((t, i) => Math.abs(t.value - R.mixTargets(ctrl, at)[i].value) > R.MIX_OFF_CURVE);
       return { v: at, notes: off ? ["off Mix's curve: turning moves each level from where it is"] : [] };
     },
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -1293,7 +1388,7 @@ function knob(unit, ctrl, size) {
     const notes = [...ctrl.notes, ...readNotes];
     if (ctrl.missing) notes.unshift("not on the running plugin");
     else if (ctrl.readOnly) notes.unshift("read-only");
-    if (failed) notes.unshift(`refused: ${failed}`);
+    if (failed) notes.unshift(failed.charAt(0).toLowerCase() + failed.slice(1));
     note.textContent = notes.join(" · ");
     note.title = note.textContent;
     el.classList.toggle("failed", !!failed);
@@ -1491,8 +1586,11 @@ async function setMuted(muted) {
   }
   const said = R.muteOutcome(muted, answer);
   if (!said.ok) {
-    // Past its limit (`R.MUTE_TIMEOUT_MS`) the press may have landed: said so.
-    fail(said.title, { ...answer, reason: said.reason });
+    // Past its limit (`R.MUTE_TIMEOUT_MS`), or not held by Sushi, the press
+    // may have landed: said so, until a poll after it reads the agent's
+    // state, which the key then shows (`R.unconfirmedOver`).
+    const settles = said.title === "Not confirmed" ? { settleAfter: state.pollSeq } : {};
+    fail(said.title, { ...answer, reason: said.reason, ...settles });
     ui.said = null;
   } else {
     // A mute is said by the band while it holds; an Unmute, or a mute
@@ -1505,8 +1603,8 @@ async function setMuted(muted) {
 }
 
 // The page's own refusals and notices, in the activity zone (#245): what a
-// tap here was refused (`fail`), with the second tap it offers, and what a
-// start, stop, switch or model change said (`state.notice`).
+// tap here was refused (`fail`), and what a start, stop, switch or model
+// change said (`state.notice`).
 function sayFailuresAndNotice() {
   const drop = (f) => { const i = state.failures.indexOf(f); if (i >= 0) state.failures.splice(i, 1); };
   for (const f of state.failures) {
@@ -1516,7 +1614,6 @@ function sayFailuresAndNotice() {
     const words = state.screen === "desk" ? f.words : null;
     actResult({ id: actId(f, "f"), cls: "problem refused", ok: false, title: words ? words.text : f.title,
       said: words ? null : R.shortSaid(f.reason, 40, f.title), detail: words ? words.title : f.reason, channel: f.channel || null,
-      offer: f.action ? { label: f.action.label, cls: "act", run: () => { drop(f); f.action.run(); } } : null,
       dismiss: () => { drop(f); render(); } });
   }
   // Changes this page did not make (#242's pushes), for R.NOTICE_MS each.
@@ -1538,8 +1635,8 @@ function sayFailuresAndNotice() {
 // refusal's reason, or null. The guard under the desk's keys, which hold the
 // same before they call: a call that comes another way (an ask armed in
 // Edit and answered in Play, an answer's second press) is still refused in
-// Play. It stands where the old screens' lock (`R.lockRefusal`) stood, each
-// for the same action, which Play holds as the lock did.
+// Play. It stands where the old screens' lock stood, each for the same
+// action, which Play holds as the lock did.
 function playRefusal(action) {
   const held = R.playHeld(state.locked, action);
   return held ? held.title : null;
@@ -1550,7 +1647,7 @@ async function move(unit, direction) {
   const refusal = playRefusal("move");
   if (refusal) { fail(`Not moved: ${unit.name}`, { reason: refusal, lock: true }); render(); return null; }
   const answer = await request("POST", "/live/move", { processor: unit.name, direction });
-  if (!answer.ok) fail(`Not moved: ${unit.name} ${direction}`, answer);
+  if (!answer.ok) fail(R.failedTitle("Not moved", `${unit.name} ${direction}`, answer, "move"), answer);
   render();
   kick();
   return answer;
@@ -1558,10 +1655,21 @@ async function move(unit, direction) {
 
 // How long after the last of a burst of this page's writes GET /undo is
 // read again: a dial dragged is one read, once it rests, not one a write.
+// Timed from the last write landing with none of this page's in flight: a
+// write slower than this, sent as the one before landed, is waited for, so
+// a drag on a busy rig is not read mid-way (`undoReadLater`).
 const UNDO_READ_MS = 150;
 // How long a press waits for that read, and for a write of this page's in
 // flight (a switch's can take minutes): then it is let go, said as busy.
+// And how long a write in flight holds the read itself back (`undoHeld`):
+// one that hangs leaves the key stale no longer than this and a poll.
 const UNDO_WAIT_MS = 3000;
+
+// Whether a write of this page's in flight holds GET /undo's read back:
+// one sent within UNDO_WAIT_MS (`R.writesHoldUndo`, the review of #357).
+function undoHeld() {
+  return R.writesHoldUndo([...state.writesOut].map((w) => w.at), performance.now(), UNDO_WAIT_MS);
+}
 
 // A write of this page's landed (`request`): it may be the newest step now,
 // so GET /undo's answer, read before it, is stale. The key is drawn as it
@@ -1574,7 +1682,18 @@ function undoWritten() {
   clearTimeout(u.timer);
   u.timer = null;
   if (u.waiting.length) readUndo();
-  else u.timer = setTimeout(() => { u.timer = null; readUndo(); }, UNDO_READ_MS);
+  // Else read once the writes pause: `request` asks as this one ends.
+}
+
+// The pause before a stale answer is read again (`UNDO_READ_MS`), begun
+// only with no write of this page's in flight (none sent within
+// UNDO_WAIT_MS: `undoHeld`); a write sent meanwhile stops it (`request`),
+// and it begins again as the last one ends. A press reads at once whatever
+// is in flight (`undo`).
+function undoReadLater() {
+  const u = state.undo;
+  if (!u.stale || u.timer || u.reading || undoHeld()) return;
+  u.timer = setTimeout(() => { u.timer = null; if (!undoHeld()) readUndo(); }, UNDO_READ_MS);
 }
 
 // The presses held for a fresh answer go on, once it is not stale and no
@@ -1614,7 +1733,7 @@ async function readUndo() {
   }
   if (u.writes === writes) undoSettled(answer);
   if (u.stale && u.waiting.length) readUndo();
-  else if (u.stale && !u.timer) u.timer = setTimeout(() => { u.timer = null; readUndo(); }, UNDO_READ_MS);
+  else undoReadLater();
   render();
 }
 
@@ -1624,16 +1743,16 @@ async function readUndo() {
 // key when pressed (`shown`, its number) or the step is this page's own
 // (`mine`): another device's change, landed meanwhile, is drawn on the key
 // and asks for a second press, as a `changed` refusal does. Nothing to
-// undo, an answer that failed, and what the key would not send (locked, on
-// the stage a step of the rack's, or held in Play) say so.
-function undoPressStops(shown, screen, held) {
+// undo, an answer that failed, and what the key would not send (held in
+// Play) say so.
+function undoPressStops(shown, held) {
   const answer = state.undo.answer;
   if (!answer || !answer.ok) return { said: R.undoOutcome(answer || { ok: false, status: 0, reason: "" }) };
   const next = answer.body.next;
   if (!next) return { said: R.undoOutcome({ ok: false, code: "nothing_to_undo", body: {} }) };
   const refused = held ? held(answer) : null;
   if (refused) return { held: refused };
-  const view = R.undoButton(answer, { locked: state.locked, screen });
+  const view = R.undoButton(answer, { locked: state.locked });
   if (view.disabled) return { said: { ok: false, text: view.title, title: null, offer: null, ask: null } };
   if (next.seq !== shown && !next.mine) {
     return { said: R.undoOutcome({ ok: false, code: "changed", body: {},
@@ -1645,7 +1764,7 @@ function undoPressStops(shown, screen, held) {
 // The one Undo (#209): POST /undo, and what it said beside the button for
 // R.NOTICE_MS. Whatever it put back may be a rig file, the bin or the
 // pedals, so everything they show is read again.
-async function undo(opts = {}, step = null, { screen = "desk", held = null } = {}) {
+async function undo(opts = {}, step = null, { held = null } = {}) {
   const u = state.undo;
   if (u.pending) return;
   u.pending = true;
@@ -1664,7 +1783,7 @@ async function undo(opts = {}, step = null, { screen = "desk", held = null } = {
     const freshInTime = await Promise.race([fresh, late]);
     clearTimeout(timer);
     if (!freshInTime) u.waiting = u.waiting.filter((w) => w !== go);
-    const stop = freshInTime ? undoPressStops(shown, screen, held)
+    const stop = freshInTime ? undoPressStops(shown, held)
       : { said: { ok: false, text: "Busy: press again", offer: null, ask: null,
         title: "A change of this page's, or the agent's answer of what Undo would take back, is still on its way." } };
     if (stop) {
@@ -1692,7 +1811,6 @@ async function undo(opts = {}, step = null, { screen = "desk", held = null } = {
   // again with the answer, and what was answered before kept.
   u.ask = said.ask ? { what: said.ask, opts, seq: next && Number.isInteger(next.seq) ? next.seq : null } : null;
   u.said = said.ask ? null : { ...said, at: noticeClock() };
-  u.restartConfirm = false;
   if (answer.body && "next" in answer.body) u.answer = { ok: true, status: 200, body: { next: answer.body.next ?? null } };
   armNotices();
   render();
@@ -1724,15 +1842,11 @@ function resultWords(result) {
 }
 
 // ---------------------------------------------------------------- the activity zone (#245)
-// What happened and what waits for an answer, in one zone at the top of each
-// screen, pinned there once the header has scrolled away: the question open
-// (Restart?, Drop changes?, Stop?...), what is running, the last results
-// with their second taps (Restart, Load anyway, Remove anyway...), and Undo.
-// Each region says what it has to say as it draws (`actResult`, `actAsk`),
-// with the same buttons, running the same calls, it drew in place before;
-// the zone is drawn last (`activityRegion`) from what R.activityView picks.
-// A result or question about a channel carries its chip, which shows that
-// channel's strip; the strip a question came from is marked.
+// What happened, gathered as each region draws (`actResult`): the desk's
+// message line says the results (`R.deskMessage`) and Messages lists them
+// (`R.deskMessageRows`). What waits for an answer is asked on the desk's
+// own keys, armed (`deskArmSet`), not here. A result about a channel
+// carries its chip.
 
 const actIds = new WeakMap();
 let actNext = 0;
@@ -1753,10 +1867,8 @@ function keepActId(from, to) {
 }
 
 // What a region has to say at this draw: a result (`{id, cls, ok, title,
-// said, detail, channel, offer, dismiss, extra}`), or a question (`{key, q,
-// label, channel, yes, no, pending, cls, detail}`).
+// said, detail, channel, dismiss, extra}`).
 function actResult(item) { state.activity.items.push(item); }
-function actAsk(ask) { state.activity.asks.push(ask); }
 
 // Save (S4): the running rig into its own file, or as a new one (`name`),
 // which then is the running rig. The agent writes the file and does not
@@ -1873,12 +1985,10 @@ async function lifecycle(op, name, opts = {}) {
     // starting it again is one tap.
     state.chosen = op === "stop" ? name : null;
   } else {
-    // A restart that would drop unsaved changes is refused by the agent;
-    // dropping them is a second, deliberate tap, never the default.
-    const discard = op === "restart" && answer.code === "unsaved"
-      ? { label: "Restart anyway", run: () => lifecycle("restart", name, { ...opts, discard: true }) } : null;
+    // A restart that would drop unsaved changes is refused by the agent, and
+    // said as refused: dropping them is never the default.
     fail(said.title, { reason: said.reason, code: answer.code, words: R.deskLifecycleWords(op, name, answer), op,
-      downWords: op === "restart" ? R.deskLifecycleWords(op, name, answer, { down: true }) : null }, discard);
+      downWords: op === "restart" ? R.deskLifecycleWords(op, name, answer, { down: true }) : null });
   }
   render();
   kick();
@@ -1887,8 +1997,8 @@ async function lifecycle(op, name, opts = {}) {
 }
 
 // Add amp (#246): `model` written into the running rig's file as its amp,
-// and the rig restarted with it, after "Restart?"; refused while locked. A
-// refusal for unsaved work offers "Add anyway", which drops it.
+// and the rig restarted with it, after "Restart?"; held in Play. A refusal
+// for unsaved work is asked again on the key (Add anyway, which drops it).
 async function addAmp(rig, model, opts = {}) {
   const ui = state.ampAdd;
   const refusal = playRefusal("add_amp");
@@ -1908,8 +2018,7 @@ async function addAmp(rig, model, opts = {}) {
     ui.open = false;
     state.notice = { text: said.title, title: said.text };
   } else {
-    const offer = said.offer ? { label: said.offer.label, run: () => addAmp(rig, model, { ...opts, discard: true }) } : null;
-    fail(said.title, { reason: said.reason, code: answer.code }, offer);
+    fail(said.title, { reason: said.reason, code: answer.code });
   }
   render();
   kick();
@@ -1919,20 +2028,26 @@ async function addAmp(rig, model, opts = {}) {
 
 // A model change restarts the amp, so it takes a confirm that says the
 // sound will cut out (R.MODEL_WARNING), and is refused while locked.
-async function changeAmpModel(model) {
+// `channel`: a channel's own amp (ADR-0003), its Carla alone restarted
+// (POST /channels/<name>/amp/model), the other channels playing on.
+async function changeAmpModel(model, channel = null) {
   const refusal = playRefusal("amp_model");
-  if (refusal) { fail(`Amp model not changed: ${R.modelName(model)}`, { reason: refusal }); render(); return; }
-  if (state.ampPending) return;
-  state.ampPending = model;
+  const who = channel ? `${channel}'s amp` : "Amp";
+  if (refusal) { fail(`${who} model not changed: ${R.modelName(model)}`, { reason: refusal }); render(); return; }
+  if (state.ampPending || state.channelAmpPending) return;
+  if (channel) state.channelAmpPending = { channel, model };
+  else state.ampPending = model;
   state.ampChoice = null;
   render();
+  const call = channel ? R.channelAmpModelCall(channel, model) : R.ampModelCall(model);
   let answer;
   try {
-    answer = await request("POST", R.ampModelCall(model).path, R.ampModelCall(model).json);
+    answer = await request("POST", call.path, call.json);
   } finally {
     state.ampPending = null;
+    state.channelAmpPending = null;
   }
-  const said = R.ampModelOutcome(model, answer);
+  const said = R.ampModelOutcome(model, answer, channel);
   if (said.ok) state.notice = { text: said.title, title: said.text };
   else fail(said.title, { reason: said.reason, code: answer.code });
   render();
@@ -1957,7 +2072,7 @@ let noticeTimer = null;
 
 function undoNotice() {
   const u = state.undo.said;
-  return u && !state.undo.restartConfirm ? { ok: true, at: u.at } : null;
+  return u ? { ok: true, at: u.at } : null;
 }
 
 function armNotices() {
@@ -2092,7 +2207,8 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     }
     const over = live && !driven ? R.overTopNote(db, maxDb) : null;
     note.textContent = driven ? `driven by ${driven}` : over ? "over the top" : "";
-    el.title = failed ? `refused: ${failed}`
+    const said = failed ? failedSaid(key) : null;
+    el.title = said ? said.charAt(0).toLowerCase() + said.slice(1)
       : muted ? `Muted: Mute all holds the master silent. Its level comes back when Mute all is released.`
       : over ? `${over[0].toUpperCase()}${over.slice(1)}.`
       : driven ? `Driven by ${driven}, a MIDI blend: it follows the pedal, so it is not set from here (and a save does not write it).`
@@ -2253,12 +2369,12 @@ async function removeUnit(name) {
       // Its row is not on the page now (another tab, the chain redrawn):
       // said where it is seen, and the row is free to try again.
       state.removing.delete(name);
-      fail(`Not removed: ${name}`, answer);
+      fail(R.failedTitle("Not removed", name, answer, "remove"), answer);
     }
   }, () => {
     state.removing.delete(name);
     if (answer.ok) state.notice = { text: `Removed ${name} from ${rig}` };
-    else fail(`Not removed from ${rig}: ${name}`, answer);
+    else fail(R.failedTitle(`Not removed from ${rig}`, name, answer, "remove"), answer);
   });
   render();
   kick();
@@ -2383,7 +2499,8 @@ function placeAmp(parts, tabs, rig, ampView) {
   if (amp.on === null) {
     const filed = !!(rig.running && rig.rig);
     const roles = state.rolesRun === run ? state.roles : null;
-    const decided = R.ampTab(tabs, roles, filed ? state.rigChannels[rig.config_name] || null : null, filed);
+    const decided = R.ampTab(tabs, roles, filed ? state.rigChannels[rig.config_name] || null : null, filed,
+                             R.ampPlace(state.amp));
     if (amp.since === null) amp.since = Date.now();
     const left = HOLD_MS - (Date.now() - amp.since);
     if (decided !== null) amp.on = decided;
@@ -2512,8 +2629,8 @@ function knowAdded(track, entry, args) {
 // Rigs tab. What a setlist is, and every edit's Undo, is the agent's: each
 // edit here sends the whole list (`POST /setlists/<name>/songs`), one Undo
 // step through the one Undo (#209); Play and Leave are its song routes,
-// which are not. The decisions are rig.js's (`setlistEdit`, `setlistActs`,
-// `rigShelf`, `placeChoices`, `gapAt`...).
+// which are not. The decisions are rig.js's (`setlistEdit`, `rigShelf`,
+// `placeChoices`...).
 //
 // A rig goes into a setlist by a drag from the Library's Rigs tab into a gap
 // between songs (pointer events, a mouse or a pen: the drawer is docked
@@ -2661,8 +2778,6 @@ async function setlistApply(edit, base = openSetlist()) {
   refreshSetlists(true).then(render);
 }
 
-// Play (from song 1, or the song chosen), Go (to the song chosen, while it
-// plays) and Leave: the agent's song routes, not Undo steps.
 // The setlist the agent kept for the rig that stopped, while none is up
 // (/health's `rig.kept_setlist`), or null.
 function deskKeptSetlist() {
@@ -2670,17 +2785,16 @@ function deskKeptSetlist() {
   return !rig.running && rig.kept_setlist && typeof rig.kept_setlist === "object" ? rig.kept_setlist : null;
 }
 
-async function setlistSong(kind, song = null) {
-  const ui = state.setlistUi;
-  const open = openSetlist();
-  if (ui.pending || state.pending || (kind !== "leave" && !open)) return;
-  await songRequest(kind, kind === "leave" ? ["/rig/setlist/leave", {}]
-    : ["/rig/setlist/play", Number.isInteger(song) ? { setlist: open.name, song } : { setlist: open.name }]);
+// Leave, the Setlists tab's: the agent's leave route, not an Undo step.
+// A song's Go is the tab's song keys' (`deskGo`, by `R.deskGoCall`).
+async function setlistLeave() {
+  if (state.setlistUi.pending || state.pending) return;
+  await songRequest("leave", ["/rig/setlist/leave", {}]);
 }
 
-// A song change or a Leave, from the rack's panel or the stage's band: one
-// at a time from either (`setlistUi.pending`), and what it said in the
-// activity zone of whichever screen is up.
+// A song change or a Leave, from the Setlists tab or the Song plate's Next
+// and Back keys: one at a time (`setlistUi.pending`), and what it said on
+// the desk's message line.
 async function songRequest(kind, [path, json]) {
   const ui = state.setlistUi;
   ui.pending = "song";
@@ -3123,18 +3237,12 @@ function pedalPanelIn(panelEl, t, board, open) {
     pu.pending, state.locked, t.blend || null, pu.blendDraft && pu.blendDraft.key === t.key ? pu.blendDraft : null] : null),
   () => (open ? pedalPanel(board, t) : null));
   if (rebuilt) refocus(panelEl, focus);
-  // An assignment refused, in the activity zone (#245): for unsaved work
-  // (#210) with the save, then the same assignment, in one tap.
+  // An assignment refused, in the activity zone (#245), as the agent said it.
   const refused = open && pu.refused && pu.refused.key === t.key ? pu.refused : null;
   if (refused) {
-    const locked = playRefusal("pedal");
     actResult({ id: actId(refused, "p"), cls: "pedal-refused", ok: false, what: t.what, title: R.shortSaid(refused.reason),
       said: R.pedalRefusedWords(refused.reason), detail: refused.reason, channel: t.path.split("/")[0],
-      dismiss: () => { if (pu.refused === refused) pu.refused = null; render(); },
-      offer: refused.saveThen ? { label: "Save & assign", cls: "rig-act primary small save-then",
-        disabled: !!pu.pending || !!locked || !!state.saving,
-        title: "Save, then assign: the restart that plays it is offered after the save",
-        run: () => saveThenAssign(t, refused.saveThen) } : null });
+      dismiss: () => { if (pu.refused === refused) pu.refused = null; render(); } });
   }
 }
 
@@ -3248,7 +3356,6 @@ async function sendPedal(t, choice, { keep = false } = {}) {
     pu.pending = null;
   }
   pu.result = R.pedalOutcome(choice.what, answer);
-  pu.restartConfirm = false;
   if (answer.ok) {
     if (!keep) pu.open = null;
     pu.blendDraft = null;
@@ -3257,9 +3364,12 @@ async function sendPedal(t, choice, { keep = false } = {}) {
     if (rig.config_name) refreshRigChannels(rig.config_name, true).then(render);
   } else {
     // Refused for unsaved work (#210): the assignment plays only after a
-    // restart, which would drop it. Offered as one step, save then assign,
-    // so the restart that plays it is offered after the save.
-    pu.refused = { key: t.key, reason: `Not assigned: ${answer.reason}`, saveThen: answer.code === "unsaved" ? choice : null };
+    // restart, which would drop it; the player saves, then assigns again.
+    // One that may have landed (no answer, a 504, a 502 `not_held`) is
+    // said as not confirmed, as a control's change is (#366's review).
+    const uncertain = R.writeUncertain(answer);
+    pu.refused = { key: t.key, reason: `${uncertain ? "Not confirmed" : "Not assigned"}: ${answer.reason}`, raw: answer.reason,
+      uncertain };
     if (keep) pu.open = t.key;
   }
   render();
@@ -3302,20 +3412,9 @@ async function dropPedalLine(drop) {
   // the agent's reason.
   pu.result = answer.ok ? { ...R.pedalOutcome(drop.what, answer), title: `Dropped ${drop.what}` }
     : { ok: false, title: `Not dropped: ${drop.what}`, reason: answer.reason };
-  pu.restartConfirm = false;
   if (answer.ok) await refreshMidi(true);
   render();
   kick();
-}
-
-// The unsaved refusal's one step (#210): Save, then the same assignment
-// again, whose answer offers the restart that plays it.
-async function saveThenAssign(t, choice) {
-  if (state.saving) return; // the button is off meanwhile; a click that lands anyway waits for none
-  state.pedalUi.refused = null;
-  const saved = await save();
-  if (saved && saved.ok) await sendPedal(t, choice);
-  else render();
 }
 
 // ---------------------------------------------------------------- rig files
@@ -3425,12 +3524,6 @@ function fitWidth(choices, draft) {
   }
 }
 
-// What a write said, in place: the agent's reason (and the lines to add to
-// the machine file, when it gave them), or the file, what git says of it and
-// the gesture that plays it.
-// What a rig file write said (#209: a few words, the rest on hover): its
-// title, the machine file's missing lines when a role is missing (a
-// control: they are to copy), and the offer to restart, start or switch.
 // A rig file write's words for the activity zone (#245), as `rigFileResult`
 // says them; and its machine lines, to copy, when a role is missing.
 function rigFileWords(result) {
@@ -3445,6 +3538,9 @@ function rigFileHint(result) {
     h("pre", { class: "machine-hint" }, result.hint)) : null;
 }
 
+// What a rig file write said, in place (#209: a few words, the rest on
+// hover): its title, the agent's reason, and the machine file's missing
+// lines when a role is missing (a control: they are to copy).
 function rigFileResult(result, dismiss) {
   const more = [result.ok ? result.text : result.reason, result.programs ? result.programs.note : null,
     ...(result.programs ? result.programs.rows.map((r) => `${r.rig}: program ${r.from} → ${r.to}`) : []),
@@ -3553,49 +3649,27 @@ async function createRig() {
   }
 }
 
-// What an edit of the file said and the reload that plays it (#142), in
-// the activity zone (#245), with the chip of the channel it was about:
-// "Live" or "Restart?", as the agent's diff says, and Reload. The desk's
-// message line says the same result (its offer and question are the rack's).
-function wiringActivity(view) {
+// What an edit of the file said (#142), in the activity zone (#245), with
+// the chip of the channel it was about: "Live" or "Restart?", as the
+// agent's diff says the reload that plays it would be. The desk's message
+// line says it; the reload itself is the channel panel's Reload key.
+function wiringActivity() {
   const w = state.wiring;
-  const busy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
   if (w.result) {
     const result = w.result;
     const reloads = result.ok && result.offer && result.offer.op === "reload";
     const words = rigFileWords(result);
     actResult({ id: actId(result, "w"), cls: "rigfile-result wiring-result", channel: result.channel || null,
       ...words, said: reloads ? R.reloadWord(result.offer.how) : words.said,
-      extra: rigFileHint(result), dismiss: () => { w.result = null; render(); },
-      // While its "Restart?" is asked, the question is the one place for it.
-      offer: reloads ? (state.reloadUi.ask || state.reloadUi.pending ? null : { label: "Reload", cls: "rig-act primary offer reload-offer",
-        disabled: !!state.pending, run: () => startReload(view.rig, result.offer.how, result.offer.why, result.channel || null) })
-        : result.ok && result.offer && !w.restartConfirm ? { label: result.offer.op === "restart" ? "Restart" : result.offer.label,
-          cls: "rig-act primary offer", disabled: !!state.pending, run: () => { w.restartConfirm = true; render(); } } : null });
-  }
-  if (w.restartConfirm) {
-    actAsk({ key: "wiring-restart", label: "Channels", q: "Restart?", channel: w.result ? w.result.channel || null : null,
-      yes: restartForEdit, no: () => { w.restartConfirm = false; render(); }, pending: !!state.pending || !!busy,
-      detail: `Restart ${view.rig} to play the edit: the sound cuts out while it restarts.` });
+      extra: rigFileHint(result), dismiss: () => { w.result = null; render(); } });
   }
 }
 
-// A load's question and what it said, in the activity zone (#245), for the
-// strip and the rig it was asked for: Load with amp's "Restart?", and the
-// answer with the second tap a refusal offers (Load anyway, drop the MIDI
-// mappings), which sends the same load again to that strip of that rig.
+// What a load said, in the activity zone (#245), for the rig it was asked
+// for. The second press a refusal asks for (Load anyway, drop the MIDI
+// mappings) is the channel's key, armed again (`deskChannelPress`).
 function loadActivity(view) {
   const lu = state.loadUi;
-  const locked = playRefusal("load_channel");
-  if (lu.ampAsk && lu.channel && lu.rig === view.rig && lu.choice && R.loadWithAmp(state.rigChannels, lu.choice, view.rig)) {
-    const { channel, choice } = lu;
-    const rig = view.rig;
-    const off = !!lu.pending || !!state.removeUi.pending || !!state.pending || !!locked;
-    actAsk({ key: `load-amp ${rig} ${channel}`, label: "Load", q: "Restart?", channel, pending: off, cls: "load-amp-ask", sig: [rig, channel, choice],
-      detail: `Load ${choice.rig} / ${choice.channel} onto ${channel} with ${choice.rig}'s amp: ${rig} gains that amp, and restarts with it.`,
-      yes: () => { lu.ampAsk = false; loadChannel(channel, rig, choice, { withAmp: true }); },
-      no: () => { lu.ampAsk = false; render(); } });
-  }
   // A few words (#209): the title, and for a refusal what is wrong; the rest
   // of what it said (its notes too) for a hover.
   const result = lu.result && lu.result.rig === view.rig ? lu.result : null;
@@ -3603,8 +3677,6 @@ function loadActivity(view) {
     actResult({ id: actId(result, "l"), cls: "save-result load-result", ok: !!result.ok, title: result.title, channel: result.channel,
       said: !result.ok && result.reason ? R.shortSaid(result.reason, 40, result.title) : null,
       detail: [result.ok ? result.text : result.reason, ...result.notes].filter(Boolean).join(" ") || null,
-      offer: result.offer ? { label: result.offer.label, cls: "rig-act offer", disabled: !!lu.pending || !!state.removeUi.pending || !!locked,
-        run: () => loadChannel(result.channel, result.rig, result.from, result.offer) } : null,
       dismiss: () => { if (lu.result === result) lu.result = null; render(); } });
   }
 }
@@ -3622,7 +3694,7 @@ async function loadChannel(channel, rig, from, asked) {
   } finally {
     lu.pending = null;
   }
-  lu.result = { ...R.loadOutcome(channel, from, answer, asked), from, channel, rig };
+  lu.result = { ...R.loadOutcome(channel, from, answer, asked), from, channel, rig, uncertain: R.writeUncertain(answer) };
   render();
   if (answer.ok || (answer.body || {}).written) {
     const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
@@ -3639,36 +3711,21 @@ function midiControls() {
 }
 
 // A strip's Remove in the activity zone (#245), for the strip and the rig it
-// was asked for: "Remove?", the "Restart?" a removal asks before it
-// restarts Sushi, a refusal with its second tap (Remove anyway, drop the
-// MIDI mappings), each sending the same removal again to that strip of that
-// rig; and what a removal said once the channel has gone.
+// was asked for: what a removal still on the channel said (a refusal), and
+// what a removal said once the channel has gone. The questions a removal
+// asks ("Remove?", "Restart?", Remove anyway, drop the MIDI mappings) are
+// the channel's Remove key, armed (`deskChannelPress`).
 function removeActivity(view, filed) {
   const ru = state.removeUi;
-  const locked = playRefusal("remove_channel");
-  const busy = !!ru.pending || !!state.loadUi.pending || !!state.pending;
   const close = () => { ru.channel = null; ru.result = null; render(); };
   const c = ru.channel && ru.rig === view.rig ? filed.find((x) => x.name === ru.channel) : null;
-  if (c && filed.length > 1) {
-    const rig = view.rig;
-    const ask = (asked) => removeChannel(c.name, rig, asked);
-    const result = ru.result && ru.result.channel === c.name && ru.result.rig === rig ? ru.result : null;
-    if (!result) {
-      const goes = R.channelGoes(c, midiControls());
-      actAsk({ key: `remove-channel ${rig} ${c.name}`, q: "Remove?", channel: c.name, pending: busy || !!locked, cls: "remove-ask", sig: [rig, c.name],
-        detail: goes.title || goes.words, yes: () => ask({}), no: close });
-    } else if (result.ask === "restart") {
-      actAsk({ key: `remove-restart ${rig} ${c.name}`, label: "Remove", q: "Restart?", channel: c.name, pending: busy || !!locked, cls: "remove-ask",
-        sig: [rig, c.name, result.offer], detail: result.reason || null, yes: () => ask(result.offer), no: close });
-    } else {
-      actResult({ id: actId(result, "m"), cls: "save-result remove-result", ok: !!result.ok, title: result.title, channel: c.name,
-        // What is wrong in a few words; for the MIDI map, the controls it names.
-        said: result.midi ? `MIDI: ${result.midi}` : !result.ok && result.reason ? R.shortSaid(result.reason, 40, result.title) : null,
-        detail: [result.ok ? result.text : result.reason, ...result.notes].filter(Boolean).join(" ") || null,
-        offer: result.offer ? { label: result.offer.label, cls: "rig-act offer", disabled: busy || !!locked,
-          run: () => ask(result.offer) } : null,
-        dismiss: close });
-    }
+  const result = c && filed.length > 1 && ru.result && ru.result.channel === c.name && ru.result.rig === view.rig ? ru.result : null;
+  if (result && result.ask !== "restart") {
+    actResult({ id: actId(result, "m"), cls: "save-result remove-result", ok: !!result.ok, title: result.title, channel: c.name,
+      // What is wrong in a few words; for the MIDI map, the controls it names.
+      said: result.midi ? `MIDI: ${result.midi}` : !result.ok && result.reason ? R.shortSaid(result.reason, 40, result.title) : null,
+      detail: [result.ok ? result.text : result.reason, ...result.notes].filter(Boolean).join(" ") || null,
+      dismiss: close });
   }
   // What a removal said, for the rig it was for only, and gone once another
   // rig is drawn, so it does not come back with its rig (a rig down for a
@@ -3693,7 +3750,7 @@ async function removeChannel(channel, rig, asked) {
   } finally {
     ru.pending = null;
   }
-  const said = { ...R.removeOutcome(channel, answer, asked), channel, rig };
+  const said = { ...R.removeOutcome(channel, answer, asked), channel, rig, uncertain: R.writeUncertain(answer) };
   if (answer.ok || (answer.body || {}).written) {
     // The channel is gone from the file, whether or not the rig was made to
     // play it ("Not switched"): its strip shows "Not in file", so what was
@@ -3733,6 +3790,40 @@ async function rigFileWrite(call, op, what, rig, channel = null) {
   return answer;
 }
 
+// A channel's amp added or removed in the rig's file (ADR-0003): the file
+// read again now, the channel's amp set as the set-up screen sets it
+// (`R.setupWithChannelAmp`), and the file saved through the set-up
+// screen's save (POST /rigs/{rig}/layout, `R.setupLayoutBody`), as one
+// rig file write (`rigFileWrite`): the line says it, Undo takes it back,
+// Reload plays it. Where the file's amp for the channel is no longer what
+// the key was drawn from (another page, an edit by hand), nothing is
+// written and the line says so, the panel drawn again from the file as it is.
+async function changeChannelAmp(channel, offer) {
+  const refusal = playRefusal("channel_amp");
+  const what = `${channel}'s amp`;
+  if (refusal) { fail(`Not changed: ${what}`, { reason: refusal, lock: true }); render(); return; }
+  const rig = offer.rig;
+  const read = await request("GET", `/rigs/${encodeURIComponent(rig)}/layout`);
+  state.deskAmp.file = { rig, answer: read };
+  if (!read.ok) { fail(`Not changed: ${what}`, { reason: read.reason }); render(); return; }
+  const raw = read.body.raw;
+  const again = R.deskChannelAmpKey(channel, { raw, rig, choice: offer.model });
+  if (!again || again.value !== offer.value) {
+    fail(`Not changed: ${what}`, { reason: `${rig}'s file changed since it was read: look again, and press once more.` });
+    render();
+    return;
+  }
+  const draft = R.setupWithChannelAmp(raw, channel, offer.value, offer.model);
+  // With the hash of the file as just read: an edit landing between that
+  // read and this write is refused (409 `stale`), not written over.
+  const call = { path: `/rigs/${encodeURIComponent(rig)}/layout`,
+    json: { layout: R.setupLayoutBody(draft, raw), hash: read.body.hash, amps_hash: read.body.amps_hash } };
+  const answer = await rigFileWrite(call, "amp", what, rig, channel);
+  if (answer && answer.ok) state.deskAmp.own = null;
+  await refreshAmpFile();
+  render();
+}
+
 async function changeInput(rig, channel, change) {
   const answer = await rigFileWrite(R.inputCall(rig, channel, change), "input", `${channel}'s input`, rig, channel);
   if (answer && answer.ok) { state.wiring.editing = null; render(); }
@@ -3744,25 +3835,10 @@ async function moveChannel(rig, channel, direction) {
   await rigFileWrite(R.moveChannelCall(rig, channel, direction), "move", `${channel} ${direction}`, rig, channel);
 }
 
-// A reload (#142): Reload pressed, from an edit's answer or "File changed".
-// One the agent's diff says restarts asks "Restart?" first; one it says is
-// live is sent at once, still asked to say first if it would restart
-// (`restart: false`), as a removal is.
-// `channel`: the strip whose edit offered it, whose chip the question and
-// the answer carry.
-function startReload(rig, how, why, channel = null) {
-  const refusal = playRefusal("reload");
-  if (refusal) { fail("Not reloaded", { reason: refusal, lock: true }); render(); return; }
-  const ru = state.reloadUi;
-  ru.result = null;
-  if (how === "restart") {
-    ru.ask = { rig, offer: {}, why: why || [], reason: null, channel };
-    render();
-    return;
-  }
-  reload(rig, {}, channel);
-}
-
+// A reload (#142), from a channel's Reload key on the desk (`deskChannelPress`),
+// with what was asked on the key (`asked`: `restart`, `discard`). One the
+// agent still asks about comes back as `reloadUi.ask`. `channel`: the strip
+// whose key it was, whose chip the answer carries.
 async function reload(rig, asked, channel = null) {
   const ru = state.reloadUi;
   if (ru.pending) return;
@@ -3780,7 +3856,7 @@ async function reload(rig, asked, channel = null) {
   } finally {
     ru.pending = null;
   }
-  const said = { ...R.reloadOutcome(answer, asked), rig, channel };
+  const said = { ...R.reloadOutcome(answer, asked, rig), rig, channel, uncertain: R.writeUncertain(answer) };
   if (said.ask === "restart") {
     ru.ask = { rig, offer: said.offer, why: said.why || [], reason: said.reason, channel };
     ru.result = null;
@@ -3796,14 +3872,6 @@ async function reload(rig, asked, channel = null) {
   }
   refreshReload(true).then(render);
   kick();
-}
-
-async function restartForEdit() {
-  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
-  state.wiring.restartConfirm = false;
-  const ok = await lifecycle("restart", rig.config_name);
-  if (ok) state.wiring.result = null;
-  render();
 }
 
 // ---------------------------------------------------------------- the desk (#desk)
@@ -3981,6 +4049,9 @@ function deskFrame() {
   const body = h("div", { class: "desk-body" },
     h("div", { class: "desk-left" }, ...deskLeftPlates(regions)),
     deskRackPlate(regions), deskMixPlate(regions));
+  // The set-up screens (#408), over the body while open.
+  regions.setup = setupBuild();
+  body.append(regions.setup.el);
   // Stacked from the first, so the laptop's width is never laid out on a phone.
   const frame = h("div", { class: `desk-screen${deskIsStacked() ? " desk-stacked" : ""}` }, top, line, body);
   regions.frame = frame;
@@ -4645,7 +4716,7 @@ function deskControl(unit, ctrl) {
     const failed = state.failed.get(key);
     el.classList.toggle("failed", !!failed);
     const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes];
-    el.title = [ctrl.label, ctrl.description, ...said.filter(Boolean), failed ? `Refused: ${failed}` : null].filter(Boolean).join("\n");
+    el.title = [ctrl.label, ctrl.description, ...said.filter(Boolean), failed ? failedSaid(key) : null].filter(Boolean).join("\n");
   });
   return el;
 }
@@ -4743,8 +4814,9 @@ function deskPanelDraw(regions, all, track) {
   if (amp) {
     const view = regions.amp.last;
     const name = view ? view.name : "Amp";
-    panel.setAttribute("aria-label", "Amp: model and levels");
-    deskText(regions.panelName, `Amp · ${name}`);
+    const who = regions.ampWhose ? `${regions.ampWhose}'s amp` : "Amp";
+    panel.setAttribute("aria-label", `${who}: model and levels`);
+    deskText(regions.panelName, `${who} · ${name}`);
     regions.panelName.title = view ? view.title : "Amp";
     regions.panelTape.style.background = AMP_SWATCH;
     deskChannelDraw(regions, null);
@@ -4906,7 +4978,7 @@ function renderDeskRack(regions) {
   // its plugin's. A dot of its own place, always there, so one coming or
   // going moves nothing; what it is about is in the tab's title.
   const place = kept.model ? deskAmpPlace(regions, tabs, kept.run) : null;
-  const marks = R.deskTabMarks(tabs, kept.model, { failed: state.failed.keys(), amp: deskAmpCard(),
+  const marks = R.deskTabMarks(tabs, kept.model, { failed: state.failed.keys(), unconfirmed: state.unconfirmed, amp: deskAmpCard(),
     ampOn: place && !place.waiting ? place.on : null });
   for (const el of regions.rackTabs.children) {
     const on = el.dataset.tab === open;
@@ -4982,7 +5054,7 @@ function renderDeskRack(regions) {
   // The amp going from the frame with the focus in it (alone until now,
   // its tab not the one open): the focus to its tab, not the page's foot.
   const ampFocus = !pins.amp && !regions.amp.el.hidden && regions.amp.el.contains(document.activeElement);
-  drawDeskAmp(regions, pins.amp);
+  drawDeskAmp(regions, pins.amp, pins.whose);
   if (ampFocus) {
     const to = place && place.on ? regions.rackTabs.querySelector(`.desk-tab[data-tab="${CSS.escape(place.on)}"]`) : null;
     if (to) to.focus({ preventScroll: true });
@@ -5623,7 +5695,7 @@ function deskDial(unit, ctrl, { typed = false, io: given = null, format = null, 
     const failed = io.failed();
     el.classList.toggle("failed", !!failed);
     const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes, ...readNotes];
-    el.title = [`${ctrl.label}: ${text}`, ctrl.description, ...said.filter(Boolean), failed ? `Refused: ${failed}` : null]
+    el.title = [`${ctrl.label}: ${text}`, ctrl.description, ...said.filter(Boolean), failed || null]
       .filter(Boolean).join("\n");
   };
   if (!inert) bindGestures(dial, ctrl, () => current, set, { field, across: deskIsStacked });
@@ -5674,7 +5746,7 @@ function deskLight(unit, slot = null) {
     el.classList.toggle("failed", state.failed.has(key));
     el.setAttribute("aria-pressed", String(view.on));
     el.setAttribute("aria-label", view.label);
-    el.title = state.failed.has(key) ? `${view.title}\nRefused: ${state.failed.get(key)}` : view.title;
+    el.title = state.failed.has(key) ? `${view.title}\n${failedSaid(key)}` : view.title;
     if (slot) slot.el.dataset.on = String(view.on || !view.known);
   });
   return el;
@@ -5748,7 +5820,8 @@ function gearIcon() {
 // How the unit's keys read now (`R.deskUnitKeys`): held in Play, at a
 // chain's end, removing, the pedal lit or not, and a refusal, marked
 // `failed` with "Refused: " and the agent's reason in the title, as a dial
-// is, until the next press of that key goes through.
+// is, or "Not confirmed: " where it may have landed (`R.failedLine`), until
+// the next press of that key goes through.
 function drawDeskKeys(slot, unit, track, index) {
   const keys = slot.keys;
   const t = unitPedalTarget(track, unit);
@@ -5759,10 +5832,14 @@ function drawDeskKeys(slot, unit, track, index) {
     removable: R.removable(unit), pedal: { shown, on: shown ? pedalOnTarget(board, t) : [] } });
   keys.view = view;
   keys.target = t;
+  // The key's title line for its last press that failed, or null.
   const refused = (which) => {
-    if (which === "pedal") return pu.refused && pu.refused.key === t.key ? pu.refused.reason : null;
+    if (which === "pedal") {
+      const r = pu.refused && pu.refused.key === t.key ? pu.refused : null;
+      return r ? R.failedLine(r.uncertain ? r.raw : r.reason, !!r.uncertain) : null;
+    }
     const failed = deskKeyFailed.get(`${which}\u0000${unit.name}`);
-    return failed && failed.run === runKey() ? failed.reason : null;
+    return failed && failed.run === runKey() ? R.failedLine(failed.reason, failed.uncertain) : null;
   };
   for (const which of ["remove", "pedal"]) {
     const el = keys[which], k = view[which];
@@ -5772,14 +5849,14 @@ function drawDeskKeys(slot, unit, track, index) {
     el.classList.toggle("end", !k.held && !!k.off);
     el.classList.toggle("failed", !!why);
     el.setAttribute("aria-label", k.label);
-    el.title = why ? `${k.title}\nRefused: ${why}` : k.title;
+    el.title = why ? `${k.title}\n${why}` : k.title;
   }
   const why = refused("ear");
   for (const ear of keys.ears) {
     deskHold(ear, view.ear.held);
     if (ear.dataset.focus) ear.setAttribute("aria-label", view.ear.label);
     ear.classList.toggle("failed", !!why);
-    ear.title = why ? `${view.ear.title}\nRefused: ${why}` : view.ear.title;
+    ear.title = why ? `${view.ear.title}\n${why}` : view.ear.title;
   }
   drawDeskMore(slot, unit.name);
   const open = pu.open === t.key && !view.pedal.held && !view.pedal.off;
@@ -5806,7 +5883,7 @@ function deskKeyAnswer(which, name, answer) {
   if (!answer) return;
   const key = `${which}\u0000${name}`;
   if (answer.ok) deskKeyFailed.delete(key);
-  else deskKeyFailed.set(key, { reason: answer.reason, run: runKey() });
+  else deskKeyFailed.set(key, { reason: answer.reason, uncertain: R.writeUncertain(answer), run: runKey() });
   render();
 }
 
@@ -5981,8 +6058,9 @@ function deskAmpPlace(regions, tabs, run) {
   const kept = regions.ampKept;
   const was = kept.get(run) || null;
   const known = !!(state.health && state.health.ok);
-  if (!known || run !== runKey()) return was || { run, on: null, waiting: false, has: false };
+  if (!known || run !== runKey()) return was || { run, on: null, waiting: false, has: false, own: [] };
   const has = R.deskHasAmp(state.health);
+  const own = R.deskChannelAmps(state.health);
   const decided = state.ampPlace && state.ampPlace.run === run ? state.ampPlace.on : null;
   let on = decided !== null && tabs.some((t) => t.id === decided) ? decided : null;
   let waiting = false;
@@ -5992,26 +6070,32 @@ function deskAmpPlace(regions, tabs, run) {
     on = parts.ampOn;
     waiting = parts.ampWaiting;
   }
-  const place = { run, on, waiting, has };
+  const place = { run, on, waiting, has, own };
   kept.delete(run);
   kept.set(run, place);
   while (kept.size > DESK_AMP_RUNS) kept.delete(kept.keys().next().value);
   return place;
 }
 
-// What the rack's open `tab` pins (`R.deskRackPins`), for the chain drawn.
+// What the rack's open `tab` pins (`R.deskRackPins`), for the chain drawn,
+// and `whose` amp the pinned unit is: a channel's own (ADR-0003,
+// `R.deskAmpWhose`), else null, the shared amp.
 function deskPins(regions, tab) {
-  if (regions.ampAlone) return R.deskRackPins(null, { alone: true });
+  if (regions.ampAlone) return { ...R.deskRackPins(null, { alone: true }), whose: null };
   const kept = regions.rackKept;
-  if (!kept.model || !tab) return R.deskRackPins(null);
+  if (!kept.model || !tab) return { ...R.deskRackPins(null), whose: null };
   const place = deskAmpPlace(regions, R.rackTabs(kept.model), kept.run);
-  return R.deskRackPins(tab, { ampOn: place.on, amp: place.has });
+  return { ...R.deskRackPins(tab, { ampOn: place.on, amp: place.has, own: place.own }), whose: R.deskAmpWhose(tab, place.own) };
 }
 
 // The amp's card as the desk reads it: the old card's view, with no lock
-// in it (Play is the rule's: `R.playHeld`).
-function deskAmpCard() {
-  return R.ampCard(state.amp, state.ampModels, { pending: state.ampPending });
+// in it (Play is the rule's: `R.playHeld`). `whose`: a channel's own amp
+// (GET /channels/<whose>/amp), else the shared amp's (GET /amp).
+function deskAmpCard(whose = null) {
+  if (!whose) return R.ampCard(state.amp, state.ampModels, { pending: state.ampPending });
+  const p = state.channelAmpPending;
+  return R.ampCard(state.channelAmps[whose] || null, state.ampModels,
+    { pending: p && p.channel === whose ? p.model : null, channel: whose });
 }
 
 // The keys the amp's dials' updaters are kept under: its unit's and its panel's.
@@ -6021,24 +6105,31 @@ const DESK_AMP_UPDATERS = ["desk amp", "desk amp panel"];
 // it can show (the agent busy), what it last showed stays. Its dials are
 // rebuilt only when the levels on them change (another model's, Carla
 // down), never under a drag.
-function drawDeskAmp(regions, show) {
+// `whose`: a channel's own amp (ADR-0003), else null, the shared amp; what
+// the unit last showed is another amp's once that changes, so it is not
+// kept over.
+function drawDeskAmp(regions, show, whose = null) {
   const a = regions.amp;
   if (a.el.hidden !== !show) a.el.hidden = !show;
   if (!show) return;
-  const view = R.deskAmpUnit(deskAmpCard()) || a.last || DESK_AMP_READING;
+  if (a.whose !== whose) { a.whose = whose; a.last = null; }
+  regions.ampWhose = whose;
+  const view = R.deskAmpUnit(deskAmpCard(whose)) || a.last || DESK_AMP_READING;
   a.last = view;
   deskText(a.name, view.name);
   if (a.label.title !== view.title) a.label.title = view.title;
-  a.el.setAttribute("aria-label", `Amp: ${view.name}`);
+  a.el.setAttribute("aria-label", view.aria || `Amp: ${view.name}`);
   a.el.dataset.state = view.state;
   a.el.dataset.on = String(view.light.on);
-  const key = JSON.stringify(view.dials);
+  if (whose) a.el.dataset.channel = whose;
+  else delete a.el.dataset.channel;
+  const key = JSON.stringify([whose, view.dials]);
   if (!(state.keys.has(a.dials) && state.keys.get(a.dials) !== key && dragging(a.dials))) {
-    patch(a.dials, key, () => deskUpdaters("desk amp", () => view.dials.map((f) => deskAmpDial(f))));
+    patch(a.dials, key, () => deskUpdaters("desk amp", () => view.dials.map((f) => deskAmpDial(f, false, whose))));
   }
   drawShownLight(a.light, view.light);
   const more = R.deskAmpMore({ locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP),
-    alone: !!regions.ampAlone });
+    alone: !!regions.ampAlone, channel: whose });
   deskHold(a.more, more.held);
   if (more.off) a.more.setAttribute("aria-disabled", "true");
   a.more.classList.toggle("open", more.open);
@@ -6067,33 +6158,36 @@ function drawDeskLimiter(regions, track) {
 // level's range (`R.makeControl`, its real values sent as they are), its
 // words the old fader's (`R.ampText`: "−3.0 dB", "not sent"). `typed` in
 // the panel, its value a field to type into.
-function deskAmpDial(f, typed = false) {
+function deskAmpDial(f, typed = false, whose = null) {
   const ctrl = R.makeControl(f.name, { automatable: !f.disabled, value: null, min_domain_value: f.min, max_domain_value: f.max },
     { label: f.label, unit: f.unit, scale: "linear" });
-  return deskDial({ name: R.DESK_AMP }, ctrl, { typed, io: ampIo(f, ctrl), shown: typed ? null : f.short || null,
+  return deskDial({ name: whose ? `${whose}'s amp` : R.DESK_AMP }, ctrl, { typed, io: ampIo(f, ctrl, whose), shown: typed ? null : f.short || null,
     format: (v) => R.ampText(f, v === null ? null : R.realOf(ctrl, v)) });
 }
 
 // An amp level's calls, as a dial's (`parameterIo`): sent as the old fader
 // sends it (POST /amp/parameter, its real value to a nanounit), shown as
 // GET /amp says it was last sent, or what a send in flight will leave.
-function ampIo(f, ctrl) {
-  const key = `a\u0000${f.name}`;
+// `whose`: a channel's own amp's, through its routes (POST and GET
+// /channels/<whose>/amp...), under a key of its own.
+function ampIo(f, ctrl, whose = null) {
+  const key = whose ? `a\u0000${whose}\u0000${f.name}` : `a\u0000${f.name}`;
   return {
     key,
     send: (v) => {
       const x = Number(Math.min(f.max, Math.max(f.min, R.realOf(ctrl, v))).toFixed(9));
-      sender.change(key, x, (y) => R.ampParameterCall(f.name, y));
+      sender.change(key, x, (y) => (whose ? R.channelAmpParameterCall(whose, f.name, y) : R.ampParameterCall(f.name, y)));
     },
     read: (ctx) => {
-      const body = state.amp && state.amp.ok ? state.amp.body : null;
-      const x = sender.displayed(key, R.ampValueOf(body, f.name), ctx.seq);
+      const answer = whose ? state.channelAmps[whose] : state.amp;
+      const body = answer && answer.ok ? answer.body : null;
+      const x = sender.displayed(key, R.ampValueOf(body, f.name), ctx.ampSeq);
       const notes = [];
       if (x === null) notes.push("never sent: at the plugin's own default, which is not known here");
       if (f.disabled) notes.push("the amp cannot be changed from here now");
       return { v: x === null ? null : R.normalisedOf(ctrl, x), notes };
     },
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -6137,8 +6231,11 @@ function deskAmpArmed() {
 // does, the focus given back by its name.
 function deskAmpDraw(regions, show) {
   const a = regions.ampPanel;
-  const view = show ? R.deskAmpPanel(deskAmpCard(), { locked: state.locked, choice: state.deskAmp.choice,
-    pending: state.ampPending, arm: state.deskArm }) : null;
+  const whose = regions.ampWhose || null;
+  const card = deskAmpCard(whose);
+  const view = show ? R.deskAmpPanel(card, { locked: state.locked, choice: state.deskAmp.choice,
+    pending: whose ? (state.channelAmpPending && state.channelAmpPending.channel === whose ? state.channelAmpPending.model : null)
+      : state.ampPending, arm: state.deskArm }) : null;
   regions.ampView = view;
   if (!view) {
     patch(a.levels, "null", () => null);
@@ -6165,14 +6262,13 @@ function deskAmpDraw(regions, show) {
   if (unit) drawShownLight(a.light, unit.light);
   patch(a.notes, JSON.stringify(view.notes), () => view.notes.map((n) =>
     h("p", { class: `desk-amp-note${n.bad ? " bad" : ""}`, title: n.title }, n.text)));
-  const card = deskAmpCard();
   const about = card.model && card.model.description ? card.model.description : "";
   a.about.hidden = !about;
   if (a.aboutText.textContent !== about) a.aboutText.textContent = about;
   const key = JSON.stringify(view.faders);
   if (!(state.keys.has(a.levels) && state.keys.get(a.levels) !== key && dragging(a.levels))) {
     const typing = typedIn(a.levels);
-    if (patch(a.levels, key, () => deskUpdaters("desk amp panel", () => view.faders.map((f) => deskAmpDial(f, true))))) {
+    if (patch(a.levels, JSON.stringify([whose, key]), () => deskUpdaters("desk amp panel", () => view.faders.map((f) => deskAmpDial(f, true, whose))))) {
       giveBack(a.levels, typing);
     }
   }
@@ -6183,8 +6279,8 @@ function deskAmpDraw(regions, show) {
   // chosen (`R.deskAmpBar`); choosing the one playing chooses none.
   const bar = R.deskAmpBar(view, card);
   const focus = focusedName(a.pickSlot);
-  if (patch(a.pickSlot, JSON.stringify(["bar", bar.options, bar.value, bar.playing, bar.disabled]), () => {
-    const select = h("select", { name: "desk-amp-model", class: "desk-amp-bar", "aria-label": "Amp model",
+  if (patch(a.pickSlot, JSON.stringify(["bar", whose, bar.options, bar.value, bar.playing, bar.disabled]), () => {
+    const select = h("select", { name: "desk-amp-model", class: "desk-amp-bar", "aria-label": whose ? `${whose}'s amp model` : "Amp model",
       disabled: bar.disabled },
     bar.options.map((o) => h("option", { value: o.model, disabled: !o.usable,
       title: o.why || (o.declared ? `It calls itself ${o.declared}` : null) }, o.label)));
@@ -6229,7 +6325,7 @@ async function deskAmpLoadPress() {
   deskArmClear();
   const model = state.deskAmp.choice;
   state.deskAmp.choice = null;
-  await changeAmpModel(model);
+  await changeAmpModel(model, state.regions.ampWhose || null);
 }
 
 // A rig with no amp, in the panel of the channel the amp would play in
@@ -6256,15 +6352,68 @@ function deskAmpOfferArmed() {
   return !!v && !!v.amp && !!state.deskArm && state.deskArm.key === v.amp.key.armKey;
 }
 
+// The running rig's file as data (GET /rigs/{rig}/layout, the set-up
+// screen's read), for the channel panel's Add amp and Remove amp: read as a
+// channel's panel opens and after each of their writes.
+async function refreshAmpFile() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  const name = rig.running ? rig.config_name : null;
+  if (!name) { state.deskAmp.file = null; return true; }
+  const answer = await request("GET", `/rigs/${encodeURIComponent(name)}/layout`);
+  state.deskAmp.file = { rig: name, answer };
+  return true;
+}
+
+// The channel's amp in its panel (ADR-0003): what it has in the rig's
+// file, and Add amp or Remove amp (`R.deskChannelAmpKey`), where the rig
+// has an amp form; else null, and the offer stands in its place.
+function deskChannelAmpView(name, rig) {
+  const f = state.deskAmp.file;
+  const raw = f && f.rig === rig && f.answer && f.answer.ok ? f.answer.body.raw : null;
+  const plays = R.deskStripAmp(name, deskStripAmps());
+  return R.deskChannelAmpKey(name, { raw, rig, locked: state.locked, writing: !!state.wiring.pending,
+    choice: state.deskAmp.own, models: state.ampModels, plays: plays ? plays.kind : "none" });
+}
+
 // The offer for channel `name` (`filed`, the running rig's file's
-// channels), drawn; null where there is none.
-function deskAmpOfferDraw(regions, name, filed) {
+// channels), drawn; null where there is none. Where the rig has an amp
+// form, its place is the channel's own Add amp or Remove amp's.
+function deskAmpOfferDraw(regions, name, filed, rig = null) {
   const o = regions.chan.ampOffer;
-  const offer = filed && name === R.deskAmpChannel(filed) ? R.deskAmpOffer(R.ampCard(state.amp, state.ampModels), {
+  const own = name && rig ? deskChannelAmpView(name, rig) : null;
+  const offer = own || (filed && name === R.deskAmpChannel(filed, R.ampPlace(state.amp)) ? R.deskAmpOffer(R.ampCard(state.amp, state.ampModels), {
     locked: state.locked, choice: state.deskAmp.add, arm: state.deskArm, channel: name,
-    busy: !!state.ampAdd.pending || !!state.pending }) : null;
+    busy: !!state.ampAdd.pending || !!state.pending }) : null);
   o.el.hidden = !offer;
   if (!offer) { patch(o.pickSlot, "null", () => null); return null; }
+  if (own) {
+    deskText(o.says, own.words.text);
+    o.says.title = own.words.title;
+    o.pickSlot.hidden = !own.picker;
+    const focus = focusedName(o.pickSlot);
+    if (patch(o.pickSlot, JSON.stringify(["chanamp", name, own.picker, own.options, own.choice]), () => (!own.picker ? null : (() => {
+      const select = h("select", { name: "desk-amp-own", "aria-label": `${name}'s amp to add`,
+        title: own.choice ? own.options.find((x) => x.model === own.choice).label : null },
+      h("option", { value: "" }, "Choose…"),
+      own.options.map((x) => h("option", { value: x.model, disabled: !x.usable,
+        title: x.why || (x.declared ? `It calls itself ${x.declared}` : null) }, x.label)));
+      select.value = own.choice;
+      select.addEventListener("change", () => { state.deskAmp.own = select.value || null; render(); });
+      return h("label", { class: "selector" }, h("span", { class: "label" }, "Model"), select);
+    })()))) {
+      refocus(o.pickSlot, focus);
+    }
+  }
+  if (own) {
+    const k = own.key;
+    deskText(o.key, k.label);
+    deskHold(o.key, k.held);
+    if (!k.held && (k.off || k.busy)) o.key.setAttribute("aria-disabled", "true");
+    o.key.classList.toggle("armed", false);
+    o.key.setAttribute("aria-label", k.aria);
+    o.key.title = k.title;
+    return own;
+  }
   deskText(o.says, offer.words.text);
   o.says.title = offer.words.title;
   // A picker only for Add amp: for Amp on, the well takes its room.
@@ -6310,6 +6459,7 @@ async function deskAmpOfferPress() {
   if (k.held) { deskRefuse(k.held); return; }
   if (k.off) { deskRefuse(k.off); return; }
   if (k.busy) return;
+  if (offer.which === "chanamp") { await changeChannelAmp(v.name, offer); return; }
   const armed = state.deskArm && state.deskArm.key === k.armKey ? state.deskArm : null;
   if (!armed) { deskArmSet({ key: k.armKey, what: "restart" }); return; }
   deskArmClear();
@@ -6414,8 +6564,11 @@ function deskStrip(ch) {
   s.db.dataset.focus = "db";
   s.more = deskKey("desk-strip-more", R.DESK_MORE_WORDS, { "data-focus": "more", "aria-controls": "desk-panel",
     onclick: () => deskMorePress(ch.name, "channel") });
+  // Whether it plays through an amp (ADR-0003): a tag in the room beside
+  // the fader, so nothing moves when it comes or goes (`drawDeskMixKeys`).
+  s.amp = h("span", { class: "desk-strip-amp", hidden: true });
   s.el = h("section", { class: "desk-strip", "data-channel": ch.name, "aria-label": `${ch.name} channel` },
-    s.label, h("div", { class: "desk-strip-fader" }, s.cuffs, s.fader), s.db, s.more);
+    s.label, h("div", { class: "desk-strip-fader" }, s.cuffs, s.fader, s.amp), s.db, s.more);
   // A press on the strip off its own controls opens its chain's tab
   // (STRIPTAB, `R.deskStripTab`): pressed and let go there, so a fader drag
   // let go over the strip, or a press on the level, its cuffs or More, does
@@ -6654,7 +6807,7 @@ function deskFaderBind(s) {
     if (!d.held && d.off) s.fader.setAttribute("aria-disabled", "true");
     s.fader.classList.toggle("off", !d.held && !!d.off);
     s.fader.classList.toggle("failed", !!failed);
-    s.fader.title = failed ? `${d.title}\nRefused: ${failed}` : d.title;
+    s.fader.title = failed ? `${d.title}\n${failedSaid(key)}` : d.title;
     // The field's own title while what was typed in it is not a level
     // (`valueField`'s why), the fader's otherwise.
     if (!s.db.hasAttribute("aria-invalid")) s.db.title = s.fader.title;
@@ -6886,7 +7039,16 @@ function deskStripInSight(regions, el) {
 // the panel shows its channel (`R.deskChannelMore`).
 function drawDeskMixKeys(regions) {
   const tabs = R.rackTabs(regions.rackKept.model);
+  const amps = deskStripAmps();
   for (const s of regions.mixStrips.values()) {
+    const tag = R.deskStripAmp(s.name, amps);
+    if (s.amp.hidden !== !tag) s.amp.hidden = !tag;
+    deskText(s.amp, tag ? tag.text : "");
+    s.amp.title = tag ? tag.title : "";
+    if (tag) s.amp.dataset.amp = tag.kind;
+    else delete s.amp.dataset.amp;
+    const aria = tag ? `${s.name} channel, ${tag.kind === "none" ? "no amp" : tag.kind === "own" ? "its own amp" : "the shared amp"}` : `${s.name} channel`;
+    if (s.el.getAttribute("aria-label") !== aria) s.el.setAttribute("aria-label", aria);
     // The open tab's strip marked (STRIPTAB), its title saying a press opens it.
     const at = R.deskStripTab(s.name, tabs, regions.rackOpen);
     s.el.classList.toggle("chain-open", at.current);
@@ -6901,6 +7063,16 @@ function drawDeskMixKeys(regions) {
     s.more.setAttribute("aria-label", more.aria);
     s.more.title = more.title;
   }
+}
+
+// What the strips' amp tags are read from (`R.deskStripAmp`): the run's
+// own amps and shared amp (/health), the shared amp's place (GET /amp),
+// and the running rig's file's channels (their inputs).
+function deskStripAmps() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  const view = R.wiringView(state.health, rig.running ? state.rigChannels[rig.config_name] || null : null, null);
+  return { own: R.deskChannelAmps(state.health), shared: R.deskHasAmp(state.health), place: R.ampPlace(state.amp),
+    filed: !view.blocked && state.rigChannels[view.rig] ? view.channels : null };
 }
 
 // ---------------------------------------------------------------- a channel's panel
@@ -6962,6 +7134,10 @@ function deskChannelBody() {
 function deskChannelOpened(name) {
   deskArmClear();
   state.deskChannel = { name, draft: null, base: null, choice: null };
+  state.deskAmp.own = null;
+  inBackground("amp file", refreshAmpFile);
+  // And amp/models, for an own Add amp's picker (ADR-0003).
+  inBackground("amp models", refreshAmpModels);
   inBackground("roles", refreshRoles);
   inBackground("rig channels", async () => [await refreshRigs(), await refreshAllRigChannels(true)].some(Boolean));
 }
@@ -7004,7 +7180,7 @@ function deskChannelDraw(regions, name) {
   keys.reload = R.deskReloadKey(name, { locked: state.locked, rig: view.rig || null, look: state.reloadUi.look,
     pending: !!state.reloadUi.pending, arm: state.deskArm,
     busy: agentBusy ? R.busyWord(agentBusy) : state.pending || state.wiring.pending ? "Another change" : null });
-  const amp = deskAmpOfferDraw(regions, name, filed);
+  const amp = deskAmpOfferDraw(regions, name, filed, view.rig || null);
   regions.chanView = { name, rig: view.rig || null, keys, amp };
   // An armed key that can no longer act (held, off, busy) lets go, and the
   // line stops asking for its second press: the amp's offer among them, and
@@ -7050,8 +7226,11 @@ function deskChannelDraw(regions, name) {
   c.goes.title = keys.goes ? keys.goes.title : "";
 
   // The keys, in place: their words, held, off or busy, and armed.
-  const refused = { remove: ru.result && ru.result.channel === name && !ru.result.ok && !keys.ask.remove ? ru.result.reason : null,
-    load: lu.result && lu.result.channel === name && !lu.result.ok && !keys.ask.load ? lu.result.reason : null };
+  // A refusal's title line, or "Not confirmed: " where it may have been
+  // done (`R.failedLine`, #366's re-review).
+  const line = (r) => R.failedLine(r.reason, !!r.uncertain);
+  const refused = { remove: ru.result && ru.result.channel === name && !ru.result.ok && !keys.ask.remove ? line(ru.result) : null,
+    load: lu.result && lu.result.channel === name && !lu.result.ok && !keys.ask.load ? line(lu.result) : null };
   for (const which of R.DESK_KEY_IDS) {
     const el = c[which], k = keys[which];
     deskText(el, k.label);
@@ -7060,7 +7239,7 @@ function deskChannelDraw(regions, name) {
     el.classList.toggle("armed", k.armed);
     el.classList.toggle("failed", !k.armed && !!refused[which]);
     el.setAttribute("aria-label", k.armed ? `${k.label} ${k.aria}` : k.aria);
-    el.title = refused[which] && !k.armed ? `${k.title}\nRefused: ${refused[which]}` : k.title;
+    el.title = refused[which] && !k.armed ? `${k.title}\n${refused[which]}` : k.title;
     if (k.armed && state.deskArm) state.deskArm.tell = k.tell;
   }
   // Reload, and its well: what a reload of the file would do now.
@@ -7068,14 +7247,14 @@ function deskChannelDraw(regions, name) {
   deskText(c.reloadWell, rk.well.text);
   c.reloadWell.title = rk.well.title;
   const rr = state.reloadUi.result;
-  const reloadRefused = rr && rr.rig === view.rig && rr.channel === name && !rr.ok && !rk.armed ? rr.reason : null;
+  const reloadRefused = rr && rr.rig === view.rig && rr.channel === name && !rr.ok && !rk.armed ? line(rr) : null;
   deskText(c.reload, rk.label);
   deskHold(c.reload, rk.held);
   if (!rk.held && (rk.off || rk.busy)) c.reload.setAttribute("aria-disabled", "true");
   c.reload.classList.toggle("armed", rk.armed);
   c.reload.classList.toggle("failed", !!reloadRefused);
   c.reload.setAttribute("aria-label", rk.armed ? `${rk.label} ${rk.aria}` : rk.aria);
-  c.reload.title = reloadRefused ? `${rk.title}\nRefused: ${reloadRefused}` : rk.title;
+  c.reload.title = reloadRefused ? `${rk.title}\n${reloadRefused}` : rk.title;
   if (rk.armed && state.deskArm) state.deskArm.tell = rk.tell;
 }
 
@@ -7183,7 +7362,7 @@ function deskArmLetGo() {
 // plate's well (Setlists) and the rack's Add (Plugins). Each does what the
 // old page's rig column, setlist side and Library drawer do, by the same
 // functions and calls: `lifecycle`, `deleteRig`, `save`, `revertTo` and the
-// New rig form's own; `openSetlistNamed`, `setlistSong`, `setlistApply`,
+// New rig form's own; `openSetlistNamed`, `setlistLeave`, `setlistApply`,
 // `createSetlist`, `deleteSetlist`; `addPlugin`, the drawer's add. How each
 // key reads is rig.js's (`R.deskRigRows`, `R.deskRigFile`,
 // `R.deskRevertKey`, `R.deskSongKeys`, `R.deskSetlistKeys`,
@@ -7327,9 +7506,12 @@ function deskLibraryBody() {
   r.points = h("div", { class: "desk-lib-list", role: "list", "aria-label": "Saves" });
   r.revertBox = h("div", { class: "desk-lib-part desk-lib-revert", id: "desk-rig-revert", role: "group", "aria-label": "Revert",
     hidden: true }, r.points);
+  // Set up… (#408): the set-up screens, over the desk's body.
+  r.setup = key("r:setup", "desk-lib-wide desk-rig-setup");
+  r.setup.setAttribute("aria-controls", "desk-setup");
   r.el = h("div", { class: "desk-lib-tab", "data-tab": "rigs" },
     section("Rigs", "rigs", h("div", { class: "desk-rig-keys", role: "group", "aria-label": "Rig actions" },
-      r.newRig, r.openSaveAs, r.openRevert), r.form, r.saveBox, r.revertBox, r.list));
+      r.newRig, r.openSaveAs, r.openRevert), r.setup, r.form, r.saveBox, r.revertBox, r.list));
 
   const s = lib.setlists = {};
   s.pick = h("div", { class: "desk-lib-pick" });
@@ -7673,6 +7855,7 @@ function deskRigsDraw(lib, views) {
   }
 
   views.set("r:saveas", { view: file.saveAs, run: () => deskSaveAs() });
+  views.set("r:setup", { view: R.deskSetupOpener(state.setup.open), run: () => (state.setup.open ? setupClose() : setupOpen()) });
   if (document.activeElement !== r.name && r.name.value !== dl.saveAs) r.name.value = dl.saveAs;
 
   deskSavesRead(false);
@@ -7774,7 +7957,7 @@ function deskSetlistsDraw(lib, views) {
   const keys = R.deskSetlistKeys({ open: open ? open.name : null, locked: state.locked, playing, pending, editing,
     rig: dl.addRig || null, name: ui.newName, taken, kept: deskKeptSetlist() });
   if (document.activeElement !== s.name && s.name.value !== ui.newName) s.name.value = ui.newName;
-  views.set("s:leave", { view: keys.leave, run: () => setlistSong("leave") });
+  views.set("s:leave", { view: keys.leave, run: () => setlistLeave() });
   views.set("s:delete", { view: keys.del, run: async () => { await deleteSetlist(open.name); ui.focus = null; } });
   views.set("s:add", { view: keys.add, run: async () => {
     const at = R.placeIndex(ui.place, open.songs.length);
@@ -8446,7 +8629,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   // changed, a channel moved, loaded or removed, or refused.
   const fileView = R.wiringView(health, rigBody.running ? state.rigChannels[rigBody.config_name] || null : null, null);
   if (!fileView.blocked) {
-    wiringActivity(fileView);
+    wiringActivity();
     // A reload's answer (the panel's Reload), as `reloadActivity` says it,
     // without its offer: a second press of the key is the desk's.
     const rr = state.reloadUi.result;
@@ -8503,7 +8686,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   for (const item of deskPastItems(R.deskPast(health, live, record))) actResult(item);
   sayFailuresAndNotice();
   const act = state.activity;
-  const tracked = R.activitySeen(act.seen, act.items, act.asks, Date.now(), act.counter, act.times);
+  const tracked = R.activitySeen(act.seen, act.items, [], Date.now(), act.counter, act.times);
   Object.assign(act, { seen: tracked.seen, times: tracked.times, counter: tracked.counter });
   // What has gone from the line is kept, as the old zone keeps it for "+n":
   // the Messages tab lists it.
@@ -8530,6 +8713,622 @@ function renderDesk(regions, model = null, unsaved = null) {
   regions.msg.dataset.tone = said.tone;
   if (deskLibTab() === "messages") deskMessagesDraw(regions, items);
   deskHitsDraw(regions);
+}
+
+// ---------------------------------------------------------------- the set-up screens (#408)
+// Over the desk's body, opened from the Rigs tab's Set up… key: a rig's
+// inputs, tracks and outputs, and this machine's devices
+// (docs/design/io-setup.md; the mock-up is tool/spikes/io-setup/). Each
+// edits a draft, the rig file as data and an edit of the machine file;
+// every change is sent to POST /layout/check, and what it answers is what
+// the screen shows: what was refused (in the compiler's words), which of
+// Sushi's inputs, tracks and outputs each part takes, and the dropdowns'
+// options. Save writes the machine file (POST /machine, with the hash it
+// was read at) and the rig (POST /rigs/{name}/layout, the rig files' own
+// write, with the hash it was read at: `rigHash`), only on its press. Nothing else here writes. Decisions are
+// rig.js's (`R.setup*`).
+
+const setupBlank = () => ({
+  open: false, view: "io", rig: null, raw: null, rigHash: null, ampsHash: null, draft: null, running: false, machine: null,
+  edit: { roles: {}, controllers: {} }, devices: null, models: [], check: null, layout: null, checkSeq: 0, formSeq: 0,
+  checking: false, said: null, ampSaid: null, saving: false, channel: null, device: null, form: null, group: "", reading: false,
+  showAll: false, devicesAt: 0,
+});
+state.setup = setupBlank();
+
+function setupBuild() {
+  const s = {};
+  s.el = h("section", { class: "desk-setup", id: "desk-setup", role: "region", "aria-label": "Set up", hidden: true });
+  return s;
+}
+
+// Open on `rig` (else the rig up, else the first rig listed), reading it,
+// the machine file, the devices and the models afresh.
+async function setupOpen(rig = null) {
+  const run = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  const up = run.running ? run.config_name || null : null;
+  const listed = state.rigs && state.rigs.ok ? state.rigs.body.rigs || [] : [];
+  const name = rig || (up && listed.includes(up) ? up : null) || listed[0] || up;
+  // The devices read once, when the screens open; again only on Refresh.
+  const devices = state.setup.open ? state.setup.devices : null;
+  state.setup = { ...setupBlank(), open: true, rig: name, reading: true, view: state.setup.view, devices };
+  render();
+  await setupRead({ devices: !devices });
+}
+
+async function setupRefreshDevices() {
+  const S = state.setup;
+  const answer = await request("GET", "/devices");
+  if (state.setup !== S) return;
+  S.devices = answer.ok ? answer.body : { devices: null, graph_error: answer.reason };
+  S.devicesAt = Date.now();
+  render();
+}
+
+function setupClose() {
+  state.setup = { ...setupBlank(), view: state.setup.view };
+  render();
+}
+
+// The rig, the machine file and the models, read afresh; the devices too
+// with `devices` (on open, and on Refresh: GET /devices runs pw-dump, so it
+// is never polled, and a save does not read it again).
+async function setupRead({ devices: readDevices = false } = {}) {
+  const S = state.setup;
+  S.reading = true;
+  const [layout, machine, devices, models] = await Promise.all([
+    S.rig ? request("GET", `/rigs/${encodeURIComponent(S.rig)}/layout`) : Promise.resolve(null),
+    request("GET", "/machine"), readDevices ? request("GET", "/devices") : Promise.resolve(null),
+    request("GET", "/amp/models")]);
+  if (state.setup !== S) return;
+  S.reading = false;
+  S.said = null;
+  if (layout && layout.ok) {
+    S.raw = layout.body.raw;
+    S.rigHash = layout.body.hash;
+    // And every amp's plugin and knobs: checked for a save that writes
+    // knobs over them, an Amps conversion's (#473's re-review, M1).
+    S.ampsHash = layout.body.amps_hash;
+    S.draft = JSON.parse(JSON.stringify(S.raw));
+    S.running = !!layout.body.running;
+  } else if (layout) S.said = { refused: true, lines: [`${S.rig} could not be read: ${layout.reason}`] };
+  if (machine.ok) S.machine = machine.body;
+  else S.said = { refused: true, lines: [`The machine file could not be read: ${machine.reason}`] };
+  if (devices) {
+    S.devices = devices.ok ? devices.body : { devices: null, graph_error: devices.reason };
+    S.devicesAt = Date.now();
+  }
+  S.models = models.ok ? models.body.models || [] : [];
+  S.edit = { roles: {}, controllers: {} };
+  S.form = null;
+  S.ampSaid = null;
+  render();
+  await setupCheck();
+}
+
+// The draft and the edit, checked: the answer kept if it is the newest.
+async function setupCheck() {
+  const S = state.setup;
+  if (!S.open || !S.machine) return;
+  const seq = (S.checkSeq += 1);
+  S.checking = true;
+  render();
+  const body = {};
+  const machine = R.setupMachineBody(S.edit, S.machine && S.machine.roles);
+  if (machine) body.machine = machine;
+  if (S.draft) { body.rig = S.draft; body.name = S.rig; }
+  const answer = await request("POST", "/layout/check", body);
+  if (state.setup !== S || seq !== S.checkSeq) return;
+  S.checking = false;
+  if (answer.ok || (answer.body && Array.isArray(answer.body.refused))) {
+    S.check = answer.body;
+    if (answer.body.layout) S.layout = answer.body.layout;
+  } else {
+    S.check = { ok: false, refused: [`The check was not answered: ${answer.reason}`], layout: null, options: S.check ? S.check.options : null };
+  }
+  render();
+}
+
+// A change to the draft (`draft`, a new one) or the machine edit (`edit`), then a check.
+function setupChange({ draft = undefined, edit = undefined } = {}) {
+  const S = state.setup;
+  if (draft !== undefined) S.draft = draft;
+  if (edit !== undefined) S.edit = edit;
+  S.said = null;
+  S.ampSaid = null;
+  render();
+  setupCheck();
+}
+
+function setupRevert() {
+  const S = state.setup;
+  setupChange({ draft: S.raw ? JSON.parse(JSON.stringify(S.raw)) : null, edit: { roles: {}, controllers: {} } });
+  S.form = null;
+  S.channel = null;
+}
+
+// Save: the machine file first (a rig may name a role the edit adds), then
+// the rig. A refusal stops there and is said, nothing after it written.
+async function setupSave() {
+  const S = state.setup;
+  const key = R.setupSaveKey(setupKeyArgs(S));
+  if (key.held) { deskRefuse(key.held); return; }
+  if (key.disabled) return;
+  S.saving = true;
+  render();
+  const lines = [];
+  const machine = R.setupMachineBody(S.edit, S.machine && S.machine.roles);
+  if (machine) {
+    const answer = await request("POST", "/machine", { ...machine, hash: S.machine.hash });
+    if (!answer.ok) {
+      S.saving = false;
+      S.said = { refused: true, stale: answer.code === "stale", lines: [`Not saved: ${answer.reason}`] };
+      render();
+      return;
+    }
+    lines.push(answer.body.changed ? `Saved ${answer.body.machine}.` : "The machine file was already so.");
+    if (Array.isArray(answer.body.warnings)) lines.push(...answer.body.warnings.map((w) => `${w}.`));
+    if (answer.body.note) lines.push(`${answer.body.note}.`);
+  }
+  if (S.draft && R.setupDirty(S.raw, S.draft)) {
+    const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/layout`,
+      { layout: R.setupLayoutBody(S.draft, S.raw), hash: S.rigHash, amps_hash: S.ampsHash });
+    if (!answer.ok) {
+      S.saving = false;
+      const stale = answer.code === "stale";
+      const refused = `${S.rig} not saved: ${answer.reason}`;
+      S.said = { refused: true, stale, lines: [...lines, refused] };
+      render();
+      // The machine file was written: read again for its new hash, the
+      // refusal (and a stale one's Read again) kept through it, since the
+      // read clears what was said (#473's re-review, M2). The read lets go
+      // of the rig changes, so the line says they need making again; a
+      // read that failed is said beside the refusal, not hidden by it.
+      if (machine) {
+        await setupRead();
+        if (state.setup !== S) return;
+        const failed = S.said ? S.said.lines : null;
+        const again = failed ? refused
+          : stale ? `${S.rig} not saved: its file changed elsewhere since this screen read it, so nothing was `
+            + `written to it. The machine file was saved, and both files have been read again as they are now: `
+            + `make your changes to ${S.rig} again.`
+            : `${refused}. The machine file was saved, and both files have been read again as they are now: `
+              + `make your changes to ${S.rig} again.`;
+        S.said = { refused: true, stale, lines: [...lines, again, ...(failed || [])] };
+        render();
+      }
+      return;
+    }
+    lines.push(answer.body.how_reload === "restart"
+      ? `Saved ${S.rig}. It plays as it was until it is reloaded, and the reload restarts it.`
+      : answer.body.how_reload === "live" ? `Saved ${S.rig}. It plays as it was until it is reloaded, live.`
+        : `Saved ${S.rig}. It plays as saved the next time it starts.`);
+  }
+  S.saving = false;
+  await setupRead();
+  if (state.setup === S) { S.said = { refused: false, lines }; render(); }
+  inBackground("rigs", () => refreshRigs(true));
+}
+
+function setupKeyArgs(S) {
+  const dirty = (S.draft && R.setupDirty(S.raw, S.draft)) || !!R.setupMachineBody(S.edit, S.machine && S.machine.roles);
+  return { locked: state.locked, dirty, checking: S.checking, check: S.check, saving: S.saving };
+}
+
+// The roles and controllers as the draft has them.
+function setupNames(S) {
+  const m = S.machine || {};
+  return { roles: R.setupRoles(m.roles, S.edit), controllers: R.setupControllers(m.controllers, S.edit) };
+}
+
+// A native select: `options` `[{value, label, disabled?, title?}]`, or
+// `groups` `[{label, options}]`; `id`, kept through a redraw so the focus stays.
+function setupSelect(id, label, { options = null, groups = null, value = null, onchange, disabled = false, title = null } = {}) {
+  const opt = (o) => h("option", { value: o.value === null ? "" : o.value, selected: o.value === value && !o.disabled,
+    disabled: !!o.disabled, title: o.title || null }, o.label);
+  const children = groups ? groups.map((g) => h("optgroup", { label: g.label }, g.options.map(opt))) : (options || []).map(opt);
+  return h("select", { class: "desk-lib-select", "data-setup": id, "aria-label": label, disabled, title,
+    onchange: (event) => onchange(event.target.value) }, children);
+}
+
+function setupDraw(s) {
+  const S = state.setup;
+  s.el.hidden = !S.open;
+  if (!S.open) { s.drawn = null; return; }
+  const key = JSON.stringify([S.view, S.rig, S.draft, S.edit, S.check, S.layout, S.checking, S.said, S.ampSaid, S.saving, S.channel,
+    S.device, S.form, S.reading, S.showAll, S.devicesAt, state.locked, S.machine && S.machine.hash, !!S.devices, S.models.length,
+    state.rigs && state.rigs.ok ? state.rigs.body.rigs : null]);
+  if (s.drawn === key) return;
+  s.drawn = key;
+  const focused = document.activeElement && s.el.contains(document.activeElement)
+    ? document.activeElement.getAttribute("data-setup") : null;
+  s.el.replaceChildren(setupHead(S), setupSaid(S), setupIo(S), setupDevicesScreen(S));
+  if (focused) {
+    const again = s.el.querySelector(`[data-setup="${CSS.escape(focused)}"]`);
+    if (again) again.focus({ preventScroll: true });
+  }
+}
+
+function setupHead(S) {
+  const views = R.SETUP_VIEWS.map((v) => deskKey(`setup-view${S.view === v.id ? " lit" : ""}`, v.label, {
+    "data-setup": `view:${v.id}`, "aria-pressed": String(S.view === v.id), onclick: () => { S.view = v.id; render(); } }));
+  const rigs = state.rigs && state.rigs.ok ? state.rigs.body.rigs || [] : [S.rig];
+  const rigPick = setupSelect("rig", "Rig", { options: rigs.map((r) => ({ value: r, label: r })), value: S.rig,
+    onchange: (v) => setupOpen(v) });
+  const fits = R.setupFits(S.check && S.check.layout ? S.check.layout : null);
+  const fitWells = ["inputs", "tracks", "outputs"].map((id) => {
+    const f = fits ? fits.find((x) => x.id === id) : null;
+    return h("span", { class: `desk-well setup-fit${f && f.over ? " over" : ""}`, "data-fit": id },
+      h("b", {}, `${f ? f.n : "—"} / ${f ? f.of : { inputs: 8, tracks: 32, outputs: 8 }[id]}`), id);
+  });
+  const k = R.setupSaveKey(setupKeyArgs(S));
+  const save = deskKey("setup-save", k.label, { "data-setup": "save", title: k.title, disabled: k.disabled && !k.held,
+    onclick: () => setupSave() });
+  deskHold(save, k.held);
+  const dirty = setupKeyArgs(S).dirty;
+  const revert = deskKey("setup-revert", "Revert", { "data-setup": "revert", disabled: !dirty || S.saving,
+    title: "Put back what was read: nothing is written.", onclick: () => setupRevert() });
+  const close = deskKey("setup-close", "Close", { "data-setup": "close", title: "Close the set-up screens.",
+    onclick: () => setupClose() });
+  // Live mode (Sonny, 24 Dec: a switch on the desk) is #400's and Lane 7's
+  // back end: its place is kept here, and nothing is built in it yet.
+  const live = h("span", { class: "desk-socket setup-live-slot", "data-slot": "live-mode", title: "Live mode: its switch comes with #400's back end." });
+  return h("div", { class: "setup-head" },
+    deskPlate("setup-views", "Set up", h("div", { class: "desk-row", role: "group", "aria-label": "Screens" }, views)),
+    deskPlate("setup-rig-plate", "Rig", h("div", { class: "desk-row" }, rigPick)),
+    deskPlate("setup-fits", "Fits Sushi", h("div", { class: "desk-row" }, fitWells)),
+    deskPlate("setup-live", "Live", h("div", { class: "desk-row" }, live)),
+    deskPlate("setup-file", "Files", h("div", { class: "desk-row" }, save, revert, close)));
+}
+
+function setupSaid(S) {
+  const k = setupKeyArgs(S);
+  let lines, refused = false;
+  if (S.reading) lines = ["Reading…"];
+  else if (S.said) { lines = S.said.lines; refused = S.said.refused; }
+  else if (S.check && S.check.ok === false && (S.check.refused || []).length) { lines = S.check.refused.map((r) => `Refused: ${r}`); refused = true; }
+  else {
+    const words = R.setupSaveWords(S.check, { rig: S.rig, rigDirty: !!(S.draft && R.setupDirty(S.raw, S.draft)),
+      machineDirty: !!R.setupMachineBody(S.edit, S.machine && S.machine.roles), running: S.running });
+    lines = [words ? words.words : k.dirty ? "" : "Nothing changed. Each change is checked as it is made, and written only on Save."];
+    // What the check could not check, refusing nothing: a kind with no
+    // graph to check it against, a rig that does not come up either way.
+    if (S.check && Array.isArray(S.check.warnings)) lines.push(...S.check.warnings.map((w) => `${w}.`));
+  }
+  const keys = S.said && S.said.stale
+    ? [deskKey("setup-reread", "Read again", { "data-setup": "reread", title: "Read the machine file and the rig's file as they are now; what you changed here is let go.",
+      onclick: () => setupRead() })] : [];
+  return h("div", { class: `setup-said${refused ? " refused" : ""}`, role: "status", "data-setup-said": refused ? "refused" : "ok" },
+    lines.map((l) => h("p", {}, l)), keys);
+}
+
+// ---- Inputs, tracks and outputs
+
+function setupIo(S) {
+  const el = h("div", { class: "setup-screen setup-io", hidden: S.view !== "io" });
+  if (!S.draft) return el;
+  const { roles } = setupNames(S);
+  const layout = S.check && S.check.layout ? S.check.layout : S.layout;
+  const stale = !(S.check && S.check.layout);
+  const label = (key) => (key === "midi" ? "MIDI (a synth channel)" : roles[key] ? R.setupLabel(roles[key], key) : key || "—");
+  const channels = (S.draft.channels || []).filter((c) => c && typeof c === "object");
+  const byName = new Map(channels.map((c) => [c.name, c]));
+  const form = R.setupAmpForm(S.draft, S.form);
+
+  // Sushi's inputs: eight rows, each with the tracks on it and where it comes from.
+  const inputRows = (layout ? layout.inputs : Array.from({ length: 8 }, (_, n) => ({ n, tracks: [] }))).map((row) => {
+    const names = row.tracks;
+    const channel = names.map((n) => byName.get(n)).find(Boolean);
+    const tuner = names.includes("tuner");
+    const source = layout ? (layout.tracks.find((t) => names.includes(t.name)) || {}).source : null;
+    if (!names.length) {
+      return h("button", { type: "button", class: "desk-well setup-row free", "data-setup": `in:${row.n}`, "data-input": row.n,
+        title: "A channel added here, on the first named input; pick its input after.",
+        onclick: () => setupAddChannel(S, roles) },
+      h("span", { class: "setup-n" }, `in ${row.n}`), h("span", { class: "setup-cell" }, "free"), h("span", { class: "setup-cell" }, "+ a channel here"));
+    }
+    const words = [h("span", { class: "setup-n" }, `in ${row.n}`),
+      h("span", { class: "setup-cell" }, names.join(", "),
+        tuner ? h("small", {}, "the tuner, fixed: before any amp") : channel ? h("small", {}, setupAmpWords(S, channel, form)) : null),
+      h("span", { class: "setup-cell" }, label(source), h("small", {}, tuner ? "always iD14 input 1" : ""))];
+    if (tuner || !channel) return h("div", { class: "desk-well setup-row", "data-input": row.n, "data-fixed": tuner ? "tuner" : null }, words);
+    return h("button", { type: "button", class: `desk-well setup-row${S.channel === channel.name ? " open" : ""}`, "data-setup": `in:${row.n}`,
+      "data-input": row.n, onclick: () => { S.channel = channel.name; render(); } }, words);
+  });
+  const inputs = deskPlate("setup-inputs", "Sushi's inputs",
+    h("div", { class: `setup-rows${stale ? " setup-stale" : ""}` }, inputRows), setupAmpFoot(S, roles, form));
+
+  // The tracks: each channel (and the tuner and the master), or one channel's settings.
+  const middle = S.channel && byName.has(S.channel) ? setupChannelPanel(S, byName.get(S.channel), roles, form)
+    : h("div", { class: "setup-rows" }, channels.map((c) => {
+      const track = layout ? layout.tracks.find((t) => t.name === c.name) : null;
+      return h("button", { type: "button", class: "desk-well setup-row", "data-setup": `track:${c.name}`, "data-track": c.name,
+        onclick: () => { S.channel = c.name; render(); } },
+      h("span", { class: "setup-n" }, track && track.inputs.length ? `in ${track.inputs.join(",")}` : c.input === "midi" ? "MIDI" : "—"),
+      h("span", { class: "setup-cell" }, c.name, h("small", {}, label(c.input))),
+      h("span", { class: "setup-cell" }, setupAmpWords(S, c, form),
+        h("small", {}, c.group ? `records in ${c.group}` : track && track.outputs.length ? `stem: out ${track.outputs.join(",")}` : "no stem of its own")));
+    }).concat(R.setupGroupRows(S.draft, layout).map((g) => h("div", {
+      class: `desk-well setup-row setup-group${g.empty ? " empty" : ""}`, "data-group": g.group, "data-kind": "group",
+      "aria-disabled": g.empty ? "true" : null,
+      title: g.empty ? `No channel records in ${g.group} yet: its stem would be silence. Pick it as a channel's group, or remove it.` : null },
+    h("span", { class: "setup-n" }, "group"),
+    h("span", { class: "setup-cell" }, g.group, h("small", {}, g.empty ? "no channel in it" : g.channels.join(", "))),
+    h("span", { class: "setup-cell" }, "a recording group",
+      h("small", {}, g.outputs && g.outputs.length ? `stem: out ${g.outputs.join(",")}` : ""))))));
+  const tracks = deskPlate("setup-tracks", "Sushi's tracks", middle,
+    h("div", { class: "setup-channel-keys" },
+      deskKey("setup-add", "+ Channel", { "data-setup": "add-channel", onclick: () => setupAddChannel(S, roles) })));
+
+  // Sushi's outputs: eight rows, then the master's output and the groups.
+  const outputRows = (layout ? layout.outputs : Array.from({ length: 8 }, (_, n) => ({ n, tracks: [] }))).map((row) =>
+    h("div", { class: `desk-well setup-row${row.tracks.length ? "" : " unused"}`, "data-output": row.n },
+      h("span", { class: "setup-n" }, `out ${row.n}`), h("span", { class: "setup-cell" }, row.tracks.join(", ") || "free"),
+      h("span", { class: "setup-cell" }, row.tracks.includes("master") ? label((S.draft.master || {}).output) : row.tracks.length ? "a stem in each take" : "")));
+  const groups = S.draft.recording && Array.isArray(S.draft.recording.groups) ? S.draft.recording.groups : null;
+  const outFoot = h("div", { class: "setup-foot" },
+    h("div", { class: "setup-line" }, h("label", {}, "Master goes to"),
+      setupSelect("master", "The master goes to", { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "to"),
+        value: (S.draft.master || {}).output, onchange: (v) => setupChange({ draft: R.setupWithMaster(S.draft, v) }) })),
+    h("div", { class: "setup-line" }, h("label", {}, "Records"),
+      setupSelect("recording", "How the rig records", {
+        options: [{ value: "each", label: "A stem per channel" },
+          { value: "groups", label: "In recording groups", disabled: !(groups && groups.length),
+            title: "Add a group to record in groups" },
+          { value: "master", label: "The master alone, no channel stems" }],
+        value: R.setupRecording(S.draft),
+        onchange: (v) => { if (v !== "groups") setupChange({ draft: R.setupWithRecording(S.draft, v) }); } })),
+    ...(groups || []).map((g) => h("div", { class: "setup-line", "data-group-line": g },
+      h("input", { class: "desk-lib-field", type: "text", "data-setup": `group:${g}`, "aria-label": `Recording group ${g}'s name`,
+        value: g, onchange: (e) => {
+          const done = R.setupRenamedGroup(S.draft, g, e.target.value);
+          if (done.refused) { S.said = { refused: true, lines: [done.refused] }; render(); return; }
+          setupChange({ draft: done.draft });
+        } }),
+      deskKey(`setup-remove-group-${g}`, "Remove", { "data-setup": `remove-group:${g}`,
+        title: `Take ${g} away: its channels go back to a stem each${groups.length === 1 ? "; with no group left, the rig records a stem per channel" : ""}`,
+        onclick: () => setupChange({ draft: R.setupWithoutGroup(S.draft, g) }) }))),
+    h("div", { class: "setup-line" }, h("label", {}, "New group"),
+      h("input", { class: "desk-lib-field", type: "text", "data-setup": "group-name", "aria-label": "A new recording group's name",
+        placeholder: "new group", value: S.group, oninput: (e) => { S.group = e.target.value; } }),
+      deskKey("setup-add-group", "+ Group", { "data-setup": "add-group", onclick: () => {
+        const name = S.group.trim();
+        if (!name) return;
+        S.group = "";
+        setupChange({ draft: R.setupWithGroup(S.draft, name) });
+      } })));
+  const outputs = deskPlate("setup-outputs", "Sushi's outputs", h("div", { class: `setup-rows${stale ? " setup-stale" : ""}` }, outputRows), outFoot);
+  el.append(inputs, tracks, outputs);
+  return el;
+}
+
+// The shared amp's model in the draft: none for an empty or blank `amp:`,
+// which reads as the shared amp's and is the compiler's to refuse (#478).
+function setupSharedModel(S) {
+  const amp = S.draft && S.draft.amp;
+  return amp && typeof amp === "object" && typeof amp.model === "string" ? amp.model : null;
+}
+
+function setupAmpWords(S, channel, form) {
+  if (channel.input === "midi") return "a synth channel";
+  const amp = R.setupChannelAmp(S.draft, channel, S.form);
+  if (amp === "shared") return setupSharedModel(S) ? `the shared amp: ${setupModelName(setupSharedModel(S))}` : "the shared amp: no model";
+  if (amp === "own") return `its own amp: ${setupModelName(channel.amp.model)}`;
+  return form === "none" ? "no amp" : "no amp (dry)";
+}
+
+function setupModelName(model) {
+  return String(model || "?").split("/").pop().replace(/\.nam$/, "");
+}
+
+// The amp models as a dropdown's options, by the path a rig file names; one
+// the file names that is not in amp/models/ is kept, said missing.
+function setupModelOptions(S, current) {
+  const list = S.models.map((m) => ({ value: `${R.SETUP_MODELS_DIR}${m.model}`, label: m.name, disabled: m.usable === false,
+    title: m.usable === false ? m.why : null }));
+  if (current && !list.some((o) => o.value === current)) list.unshift({ value: current, label: `${setupModelName(current)} (not in amp/models)` });
+  return list;
+}
+
+function setupFirstModel(S) {
+  const m = S.models.find((x) => x.usable !== false);
+  return m ? `${R.SETUP_MODELS_DIR}${m.model}` : null;
+}
+
+// Under the inputs: the Amps dropdown, and for one shared amp the input it
+// sits on and its model; for an amp per channel, how many NAMs and the CPU.
+function setupAmpFoot(S, roles, form) {
+  const forms = ["none", ...((S.check && S.check.options && S.check.options.amp_forms) || ["shared", "channel"])];
+  const lines = [h("div", { class: "setup-line" }, h("label", {}, "Amps"),
+    setupSelect("amp-form", "Amps", { options: forms.map((f) => ({ value: f, label: R.SETUP_FORM_WORDS[f] })), value: form,
+      onchange: (v) => setupToForm(S, v) }))];
+  if (S.ampSaid) {
+    lines.push(h("div", { class: `setup-line${S.ampSaid.refused ? " refused" : ""}`, role: S.ampSaid.refused ? "alert" : "status",
+      "data-setup-amp-said": S.ampSaid.refused ? "refused" : "ok" },
+      S.ampSaid.refused ? `Not converted: ${S.ampSaid.lines.join("; ")}.` : `${S.ampSaid.lines.join("; ")}.`));
+  }
+  if (form === "shared") {
+    lines.push(h("div", { class: "setup-line" }, h("label", {}, "On"),
+      setupSelect("shared-input", "The shared amp's input", { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "from"),
+        value: R.setupSharedInput(S.draft), onchange: (v) => setupChange({ draft: R.setupWithShared(S.draft, { input: v }) }) }),
+      setupSelect("shared-model", "The shared amp's model", {
+        options: setupSharedModel(S) ? setupModelOptions(S, setupSharedModel(S))
+          : [{ value: "", label: "No model: choose one" }, ...setupModelOptions(S, null)],
+        value: setupSharedModel(S) || "",
+        onchange: (v) => { if (v) setupChange({ draft: R.setupWithShared(S.draft, { model: v }) }); } })));
+  } else if (form === "channel") {
+    const n = (S.draft.channels || []).filter((c) => c && c.amp && typeof c.amp === "object").length;
+    lines.push(h("div", { class: `setup-line${n > 1 ? " warn" : ""}`, "data-setup-cpu": String(n) },
+      `${n} NAM${n === 1 ? "" : "s"}, a process each${n > 1 ? ": their CPU on the rig is not measured yet" : ""}`));
+  }
+  return h("div", { class: "setup-foot" }, lines);
+}
+
+// The Amps dropdown: the draft in amp form `v`, converted by the agent
+// (POST /rigs/{rig}/amps: the rig file's own conversion, not one of the
+// page's), its notes said on the Amps line; or its refusal said there, the
+// draft left as it was, so the dropdown shows the form the rig still has.
+// An answer is kept only if it is the newest asked for and the draft it
+// converted is still the draft (#445's review, L3): one that comes back
+// after another conversion, or after an edit, would put back the draft as
+// it was before them.
+async function setupToForm(S, v) {
+  const seq = (S.formSeq += 1);
+  const draft = S.draft;
+  const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/amps`, R.setupFormBody(draft, v, setupFirstModel(S)));
+  if (state.setup !== S || seq !== S.formSeq || S.draft !== draft) return;
+  if (!answer.ok) {
+    const problems = answer.body && Array.isArray(answer.body.problems) ? answer.body.problems : [answer.reason];
+    S.ampSaid = { refused: true, lines: problems };
+    render();
+    return;
+  }
+  S.form = v === "channel" ? "channel" : null;
+  setupChange({ draft: answer.body.rig });
+  const notes = answer.body.notes || [];
+  S.ampSaid = notes.length ? { refused: false, lines: notes } : null;
+  render();
+}
+
+function setupAddChannel(S, roles) {
+  const first = R.setupRoleGroups(roles, S.devices && S.devices.devices, "from").flatMap((g) => g.options).find((o) => !o.disabled);
+  const draft = R.setupWithChannelAdded(S.draft, first ? first.value : R.SETUP_TUNER_ROLE);
+  S.channel = draft.channels[draft.channels.length - 1].name;
+  setupChange({ draft });
+}
+
+// One channel's settings: where it comes from, its amp (and model), the
+// group it records in, and Remove.
+function setupChannelPanel(S, channel, roles, form) {
+  const name = channel.name;
+  const fields = [h("h3", {}, name)];
+  if (channel.input === "midi") {
+    fields.push(h("p", { class: "setup-why" }, `A synth channel, played by ${channel.device || "the pickup"}: it takes no Sushi input, and no amp.`));
+  } else {
+    fields.push(h("label", { class: "setup-field" }, "Comes from",
+      setupSelect(`ch-input:${name}`, `${name} comes from`, { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "from"),
+        value: channel.input, onchange: (v) => setupChange({ draft: R.setupWithChannelInput(S.draft, name, v) }) })),
+    h("p", { class: "setup-why" }, "A port not named yet is named on This machine's devices first, so every rig on this machine can use it."));
+    const choices = R.setupAmpChoices(S.check && S.check.options, name, form);
+    const now = R.setupChannelAmp(S.draft, channel, S.form);
+    const ampPick = setupSelect(`ch-amp:${name}`, `${name}'s amp`, { options: choices, value: now,
+      onchange: (v) => setupChange({ draft: R.setupWithChannelAmp(S.draft, name, v, setupFirstModel(S)) }) });
+    const model = now === "own"
+      ? setupSelect(`ch-model:${name}`, `${name}'s amp model`, { options: setupModelOptions(S, channel.amp.model), value: channel.amp.model,
+        onchange: (v) => setupChange({ draft: R.setupWithChannelModel(S.draft, name, v) }) })
+      : now === "shared" ? setupSelect(`ch-model:${name}`, `${name}'s amp model`, {
+        options: [{ value: setupSharedModel(S) || "", label: setupSharedModel(S) ? setupModelName(setupSharedModel(S)) : "No model" }],
+        value: setupSharedModel(S) || "", disabled: true, title: "The shared amp's model is set under the inputs." }) : h("span");
+    const greyed = choices.filter((c) => c.disabled && c.title);
+    fields.push(h("label", { class: "setup-field" }, "Amp", h("span", { class: "setup-pair" }, ampPick, model)),
+      greyed.length ? h("p", { class: "setup-why", "data-setup-why": "amp" }, greyed.map((c) => `${c.label}: ${c.title}.`).join(" ")) : null);
+  }
+  const groups = (S.check && S.check.options && S.check.options.groups) || [null];
+  fields.push(h("label", { class: "setup-field" }, "Records in",
+    setupSelect(`ch-group:${name}`, `${name} records in`, {
+      options: groups.map((g) => ({ value: g, label: g === null ? "None: heard in the master only" : g })),
+      value: typeof channel.group === "string" ? channel.group : null,
+      disabled: groups.length < 2, title: groups.length < 2 ? "This rig has no recording groups: add one under the outputs." : null,
+      onchange: (v) => setupChange({ draft: R.setupWithChannelGroup(S.draft, name, v || null) }) })));
+  fields.push(h("div", { class: "setup-channel-keys" },
+    deskKey("setup-done", "Done", { "data-setup": "done", onclick: () => { S.channel = null; render(); } }),
+    deskKey("setup-remove", "Remove", { "data-setup": `remove:${name}`, onclick: () => {
+      S.channel = null;
+      setupChange({ draft: R.setupWithChannelRemoved(S.draft, name) });
+    } })));
+  return h("div", { class: "setup-channel", "data-channel": name }, fields);
+}
+
+// ---- This machine's devices
+
+function setupDevicesScreen(S) {
+  const el = h("div", { class: "setup-screen setup-devices", hidden: S.view !== "devices" });
+  if (!S.machine) return el;
+  const { roles, controllers } = setupNames(S);
+  const devices = S.devices && S.devices.devices;
+  if (!devices) {
+    el.append(deskPlate("setup-ports", "Devices", h("p", { class: "setup-why" },
+      `No snapshot of this machine's ports: ${(S.devices && S.devices.graph_error) || "GET /devices was not answered"}.`),
+    h("div", { class: "setup-channel-keys" }, deskKey("setup-refresh", "Refresh", { "data-setup": "refresh-devices",
+      title: "Read this machine's devices again.", onclick: () => setupRefreshDevices() }))));
+    return el;
+  }
+  // By default the devices with a port named, as the mock-up has it; the
+  // rest behind a box.
+  const named = (d) => d.ports.filter((p) => Object.values(roles).some((r) => r.ports.includes(p.alias))
+    || Object.values(controllers).some((c) => c.port === p.alias)).length;
+  const shown = devices.filter((d) => S.showAll || named(d));
+  const device = shown.find((d) => d.name === S.device) || shown[0] || devices[0];
+  const list = shown.map((d) => h("button", { type: "button", class: `desk-well setup-dev${d === device ? " open" : ""}`,
+    "data-setup": `device:${d.name}`, "data-device": d.name, onclick: () => { S.device = d.name; render(); } },
+  h("b", {}, d.name), h("small", {}, `${d.bus || d.api || ""} · ${named(d)} named`)));
+  list.push(h("label", { class: "setup-line" }, h("input", { type: "checkbox", "data-setup": "show-all", checked: S.showAll,
+    onchange: (e) => { S.showAll = e.target.checked; render(); } }), "Show devices with nothing named"));
+  const rows = R.setupPortRows(device, roles, controllers).map((row) => setupPortRow(S, device, row, roles));
+  const refresh = deskKey("setup-refresh", "Refresh", { "data-setup": "refresh-devices",
+    title: "Read this machine's devices again: what is plugged in now.", onclick: () => setupRefreshDevices() });
+  el.append(deskPlate("setup-devlist", "Devices", h("div", { class: "setup-rows" }, list), h("div", { class: "setup-channel-keys" }, refresh)),
+    deskPlate("setup-ports", `Ports · ${device.name}`, h("div", { class: "setup-rows" }, rows),
+      h("p", { class: "setup-why" }, "Save writes this machine's file, and nothing else does; its comments are kept. A name is what rigs use; the label is what the screens show.")));
+  return el;
+}
+
+function setupPortRow(S, device, row, roles) {
+  const dir = row.media === "midi" ? (row.way === "from" ? "MIDI in" : "MIDI out") : row.way === "from" ? "into the rig" : "out of the rig";
+  const cells = [h("span", { class: "setup-alias", title: row.alias }, row.alias), h("span", {}, dir)];
+  if (row.rightOf) {
+    return h("div", { class: "desk-well setup-port paired", "data-port": row.alias }, ...cells,
+      h("span", {}, `the right of ${R.setupLabel(roles[row.rightOf], row.rightOf)}`), h("span"), h("span"));
+  }
+  if (row.media === "midi") {
+    const pick = setupSelect(`port:${row.alias}`, `${row.alias} is`, {
+      options: [{ value: "", label: "Not used" }, ...row.controllers.map((c) => ({ value: c.value, label: c.label }))],
+      value: row.controller || "", disabled: row.way !== "from" || !row.controllers.length,
+      title: row.controllers.length ? null : "No controller in the machine file: the screen names a controller's port, and does not add one.",
+      onchange: (v) => {
+        let edit = S.edit;
+        if (row.controller && row.controller !== v) edit = R.setupWithController(edit, row.controller, { port: null });
+        if (v) edit = R.setupWithController(edit, v, { port: row.alias });
+        setupChange({ edit });
+      } });
+    return h("div", { class: "desk-well setup-port", "data-port": row.alias }, ...cells,
+      h("span", {}, row.controller ? R.setupLabel(setupNames(S).controllers[row.controller], row.controller) : "not named"),
+      h("span", { class: "setup-picks" }, pick), h("span"));
+  }
+  const kindPick = setupSelect(`kind:${row.alias}`, `${row.alias} is`, {
+    options: [{ value: "", label: "Not used" }, ...row.kinds.map((k) => ({ value: k, label: R.SETUP_KIND_WORDS[k] }))],
+    value: row.role ? row.kind || "" : "", onchange: (v) => {
+      if (!v) { if (row.role) setupChange({ edit: R.setupWithRole(S.edit, row.role, null) }); return; }
+      if (row.role) { setupChange({ edit: R.setupWithRole(S.edit, row.role, { ...roles[row.role], kind: v }) }); return; }
+      const key = R.setupRoleKey(device.name, row.alias, Object.keys(roles));
+      setupChange({ edit: R.setupWithRole(S.edit, key, { ports: [row.alias], mono_to_stereo: false,
+        label: `${device.name} ${row.short}`, kind: v }) });
+    } });
+  if (row.role && row.role && !row.kind) {
+    // A role with no kind written: "Not used" is not what it is, so the
+    // dropdown says what it is taken to be until one is picked.
+    kindPick.prepend(h("option", { value: "?", selected: true, disabled: true }, "No kind written"));
+  }
+  const picks = [kindPick];
+  if (row.role && (row.pair || row.pairable)) {
+    picks.push(setupSelect(`pair:${row.alias}`, `${row.alias}: mono or stereo`, {
+      options: [{ value: "mono", label: "Mono" }, { value: "stereo", label: "Stereo, with the next port" }],
+      value: row.pair ? "stereo" : "mono", onchange: (v) => {
+        const role = roles[row.role];
+        // A pair is stereo by its two ports: `mono_to_stereo` is for one
+        // port feeding both halves, and a pair with it is refused.
+        setupChange({ edit: R.setupWithRole(S.edit, row.role, v === "stereo"
+          ? { ...role, ports: [row.alias, row.next], mono_to_stereo: false } : { ...role, ports: [row.alias] }) });
+      } }));
+  }
+  const name = row.role
+    ? h("span", { class: "setup-picks" }, h("input", { class: "desk-lib-field", type: "text", "data-setup": `label:${row.alias}`,
+      "aria-label": `${row.role}'s label`, value: row.label, maxlength: "40",
+      onchange: (e) => setupChange({ edit: R.setupWithRole(S.edit, row.role, { ...roles[row.role], label: e.target.value.trim() || null }) }) }),
+    h("small", { class: "setup-alias" }, `name: ${row.role}`))
+    : h("span", {}, "not named");
+  return h("div", { class: "desk-well setup-port", "data-port": row.alias, "data-role": row.role || null }, ...cells, name,
+    h("span", { class: "setup-picks" }, picks), h("span"));
 }
 
 // ---------------------------------------------------------------- render
@@ -8596,9 +9395,6 @@ function renderOnce() {
       document.documentElement.classList.remove("desk-still");
       state.updaters = [];
       state.ampUpdaters = [];
-      state.levelUpdaters = [];
-      state.stripUpdaters = [];
-      state.stripParts = null;
       state.rackParts = null;
       state.unitUpdaters = new Map();
       state.masterUpdaters = [];
@@ -8613,7 +9409,6 @@ function renderOnce() {
     settleEdits();
     settleDismissed();
     state.activity.items = [];
-    state.activity.asks = [];
     const live = liveBody();
     const model = live ? R.rackModel(live, state.plugins, state.profiles) : null;
     const rig = state.health && state.health.ok ? state.health.body.rig : null;
@@ -8622,10 +9417,11 @@ function renderOnce() {
     const status = R.rigStatus(state.health, state.live);
     document.title = `${status.title} · sushi-rig`;
     renderDesk(state.regions, model, unsaved);
-    const ctx = { live, seq: state.seq };
+    setupDraw(state.regions.setup);
+    const ctx = { live, seq: state.liveSeq, ampSeq: state.seq };
     if (live) {
       const units = [...state.unitUpdaters.values()].flat();
-      for (const update of [...state.updaters, ...units, ...state.ampUpdaters, ...state.levelUpdaters, ...state.stripUpdaters]) update(ctx);
+      for (const update of [...state.updaters, ...units, ...state.ampUpdaters]) update(ctx);
     } else if (state.regions.ampAlone && state.amp && state.amp.ok) {
       // The amp on its own (AMPALONE): its levels are Carla's, read from
       // GET /amp, not /live, so drawn, and turned, while Sushi does not
@@ -8648,7 +9444,7 @@ function renderOnce() {
 // count stays flat as regions are rebuilt. Read-only, and nothing else.
 window.sushiRigNestedRenders = () => rendersNested;
 window.sushiRigUpdaters = () => ({ rack: state.updaters.length + [...state.unitUpdaters.values()].flat().length, amp: state.ampUpdaters.length,
-  levels: state.levelUpdaters.length, strips: state.stripUpdaters.length, master: state.masterUpdaters.length });
+  master: state.masterUpdaters.length });
 
 // Another tab of the page dismissed a problem or brought one back (#261).
 window.addEventListener("storage", (event) => {

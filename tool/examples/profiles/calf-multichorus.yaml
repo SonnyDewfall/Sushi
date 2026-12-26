@@ -355,6 +355,7 @@ parameters:
       provenance: draft
     scale: {value: linear, provenance: fact}
     control: {value: knob, provenance: draft}
+    limit: {value: {min: 0.015625, max: 4.0}, provenance: draft}
 
   - name: Output Gain
     symbol: level_out
@@ -374,3 +375,4 @@ parameters:
       provenance: draft
     scale: {value: linear, provenance: fact}
     control: {value: knob, provenance: draft}
+    limit: {value: {min: 0.015625, max: 4.0}, provenance: draft}

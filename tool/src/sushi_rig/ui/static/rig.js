@@ -124,11 +124,26 @@ export function plainScale(min, max, toggled) {
 // judgement: its unit, whether it is whole-numbered or a toggle, and its
 // named values. A hidden parameter shown by a card's All is drawn from these
 // alone, "plainly", as a plugin with no profile would be, but in its units.
+// And its limit (#178), which is a judgement but not one of how it is drawn:
+// a hidden parameter shown is capped as a shown one is, since the agent
+// refuses past it either way.
 export function plainEntry(entry) {
   if (!entry) return null;
   const points = Array.isArray(entry.scale_points) && entry.scale_points.length ? entry.scale_points : null;
   return { plain: true, unit: entry.unit || null, integer: !!entry.integer, toggled: !!entry.toggled,
-    ...(points ? { scale_points: points } : {}) };
+    ...(points ? { scale_points: points } : {}), ...(entry.limit ? { limit: entry.limit } : {}) };
+}
+
+// A profile's limit (#178, profile.py "Limits") as the part of the range a
+// control may set, in its own units, or null: none, not two numbers with min
+// below max, or a control with no range from Sushi to hold it in. Each end
+// inside the range.
+export function limitOf(entry, min, max) {
+  const l = entry && entry.limit;
+  if (!l || !isNumber(l.min) || !isNumber(l.max) || !(l.min < l.max)) return null;
+  if (!isNumber(min) || !isNumber(max) || !(max > min)) return null;
+  const lo = Math.max(min, l.min), hi = Math.min(max, l.max);
+  return lo < hi ? { min: lo, max: hi } : null;
 }
 
 export function makeControl(name, info, entry) {
@@ -155,12 +170,14 @@ export function makeControl(name, info, entry) {
   if (!control) control = scale === "toggle" ? "toggle" : (scale === "enum" && choices ? "selector" : "knob");
   if (control === "selector" && !choices) control = "knob"; // nothing to select from
   if (!hasRange && info) notes.push("Sushi gave no range: the value is normalised, 0 to 1");
+  const limit = limitOf(entry, min, max);
+  if (limit) notes.push(`held to ${limit.min} to ${limit.max}${entry.unit ? " " + entry.unit : ""} by its profile`);
   return {
     name,
     label: (entry && entry.label) || name,
     description: (entry && entry.description) || null,
     unit: (entry && entry.unit) || null,
-    scale, control, min, max, hasRange, choices,
+    scale, control, min, max, hasRange, choices, limit,
     integer: !!(entry && entry.integer),
     group: entry && !entry.plain ? (entry.group ?? null) : null,
     visibility: (entry && !entry.plain && entry.visibility) || "primary",
@@ -322,19 +339,16 @@ export function onMixPath(mix, anchor, v, values) {
   return mixPath(mix, anchor, v).every((t) => isNumber(values[t.parameter]) && Math.abs(values[t.parameter] - t.value) <= TOLERANCE);
 }
 
-// The knob's value in a /live answer (or null), for a card's summary.
-export function mixValueOf(live, processor, mix) {
-  const values = {};
-  for (const d of mix.drives) values[d.parameter] = valueOf(live, processor, d.parameter);
-  const at = mixPosition(mix, values);
-  return at ? at.v : null;
-}
-
 export function realOf(ctrl, v) {
   return ctrl.hasRange ? ctrl.min + v * (ctrl.max - ctrl.min) : v;
 }
 
+// A real value as Sushi's normalised one, clamped to the range and, for a
+// control with a profile's limit (#178), to the limit: every value the page
+// makes for a control (a drag, a step, a scroll, a typed value, a toggle) is
+// made here, so none goes past it, and a knob turned further stays there.
 export function normalisedOf(ctrl, real) {
+  if (ctrl.limit && isNumber(real)) real = Math.min(ctrl.limit.max, Math.max(ctrl.limit.min, real));
   return ctrl.hasRange ? clamp01((real - ctrl.min) / (ctrl.max - ctrl.min)) : clamp01(real);
 }
 
@@ -702,11 +716,30 @@ export function primaryControls(panel) {
 // with its plugin, so a unit's neighbours here are the neighbours a move
 // steps past. `chain` keeps Sushi's whole chain, copies included, because
 // the agent's log records chains that way.
+// A recording group's track (#400), as rigfile.is_group_chain tells one: a
+// name of the compiler's, a chain of its return and then its send, and both
+// Sushi's own by their uids in `plugins` (GET /live/plugins). By name alone
+// a channel a rig without that group called `group_x`, with a plugin called
+// `group_x_return`, would be taken for one and lose its strip (#416's
+// re-review): without the uids, no track is taken for a group's.
+export const GROUP_PREFIX = "group_";
+export const SEND_UID = "sushi.testing.send";
+export const RETURN_UID = "sushi.testing.return";
+export function isGroupTrack(track, chain, plugins) {
+  if (!(typeof track === "string" && track.startsWith(GROUP_PREFIX) && Array.isArray(chain)
+    && chain.length === 2 && chain[0] === track + "_return" && chain[1] === track + SEND_SUFFIX)) return false;
+  const uid = (name) => (plugins && plugins[name] ? plugins[name].uid : null);
+  return uid(chain[0]) === RETURN_UID && uid(chain[1]) === SEND_UID;
+}
+
 export function rackModel(live, plugins, profiles) {
   const info = (live && live.parameter_info) || {};
   const processors = (live && live.processors) || {};
   const tracks = [];
   for (const [track, chain] of Object.entries((live && live.tracks) || {})) {
+    // A recording group's track (#400) is the compiler's and no channel: the
+    // agent leaves it out of /live, and a reading that has one gets no strip.
+    if (isGroupTrack(track, chain, plugins)) continue;
     const units = [];
     let send = null, ret = null, limiter = null;
     for (const name of chain) {
@@ -750,18 +783,6 @@ export function valueOf(live, processor, parameter) {
   return p && p[parameter] && isNumber(p[parameter].value) ? p[parameter].value : null;
 }
 
-// A card's one line on the phone: the profile's phone priorities first (the
-// `phone` judgement, 1 most important), else the first settable parameters.
-export function summaryOf(unit, live, count = 3) {
-  let controls = [...primaryControls(unit.panel), ...unit.panel.advanced].filter((c) => !c.missing && !c.readOnly);
-  if (unit.panel.mode === "profile") {
-    const ranked = controls.filter((c) => c.phone !== null && c.visibility === "primary");
-    if (ranked.length) controls = ranked.sort((a, b) => a.phone - b.phone);
-  }
-  return controls.slice(0, count)
-    .map((c) => `${c.label} ${formatValue(c, c.kind === "mix" ? mixValueOf(live, unit.name, c) : valueOf(live, unit.name, c.name))}`).join(" · ");
-}
-
 // The master's limiter (#137) as the Master tab's one line about it: what it
 // is and that it is fixed, from what Sushi holds. Null where the master has
 // none (a rig running from before it, or a v1 run): then the line says that
@@ -783,13 +804,6 @@ export function limiterLine(track, live) {
       ? `Limiter: bypassed in Sushi, which the rig never does. Restart the rig to put it right.`
       : `Limiter: mda Limiter at ${where}, last on the master. A safety net the rig always has: it does not change the sound below ${where}, and is not set from here.`,
   };
-}
-
-export function channelLevels(model, live) {
-  return model.tracks.filter((t) => t.send).map((t) => {
-    const ctrl = t.send.panel.groups[0].controls[0];
-    return { channel: t.name, text: formatValue(ctrl, valueOf(live, t.send.name, "gain")) };
-  });
 }
 
 // ---------------------------------------------------------------- which rig is shown
@@ -837,6 +851,18 @@ export function switchesSeen(seen, log, agent = null) {
 // The role the amp is in front of (patchbay.GUITAR_ROLE): the amp and the
 // recorder's dry tap both key off the channel that takes it.
 export const GUITAR_ROLE = "guitar-in";
+
+// Where the shared amp sits, from GET /amp's answer (#128's review, M3):
+// `role`, the rig amp's `input:` (the guitar's when it names none), and
+// `dry`, the channels on it with `amp: none`, which it is not in front of.
+// The guitar's and none while the answer does not say.
+export function ampPlace(answer) {
+  const b = (answer && answer.body) || {};
+  return {
+    role: typeof b.role === "string" && b.role ? b.role : GUITAR_ROLE,
+    dry: Array.isArray(b.dry) ? b.dry.filter((n) => typeof n === "string") : [],
+  };
+}
 
 // The tabs: one per channel in the rig's order, then the master's, labelled
 // Master. A rig of one channel has two, so the layout is the same on every
@@ -896,21 +922,24 @@ export function tabKey(tabs, current, key) {
 // channel. Null while an answer it needs is still to come: app.js then
 // waits, a bounded while, rather than draw the card in one tab and then
 // move it to another.
-export function ampTab(tabs, rolesAnswer, channelsAnswer, filed) {
+export function ampTab(tabs, rolesAnswer, channelsAnswer, filed, place = ampPlace(null)) {
   const channels = tabs.filter((t) => !t.master);
   if (!tabs.length) return null;
   const first = (channels[0] || tabs[0]).id;
   if (!filed) return first;
   if (!rolesAnswer) return null;
+  // The amp's own role, and not a channel on it with `amp: none` (`ampPlace`).
+  const behind = (name) => !place.dry.includes(name);
   const said = rolesAnswer.ok && rolesAnswer.body.running && !rolesAnswer.body.wiring_note;
-  const role = said ? (rolesAnswer.body.roles || []).find((r) => r && r.name === GUITAR_ROLE) : null;
+  const role = said ? (rolesAnswer.body.roles || []).find((r) => r && r.name === place.role) : null;
   if (role) {
-    const fed = channels.find((t) => (role.used_by || []).includes(t.id));
+    const fed = channels.find((t) => (role.used_by || []).includes(t.id) && behind(t.id));
     return fed ? fed.id : first;
   }
   if (!channelsAnswer) return null;
   const inFile = channelsAnswer.ok ? channelsAnswer.body.channels || [] : [];
-  const fed = inFile.find((c) => c.input === GUITAR_ROLE && channels.some((t) => t.id === c.name));
+  const fed = inFile.find((c) => c.input === place.role && c.amp !== "none" && behind(c.name)
+    && channels.some((t) => t.id === c.name));
   return fed ? fed.name : first;
 }
 
@@ -937,15 +966,24 @@ export function ampFaults(amp) {
 // its tab (`ampOn`). While the amp's tab is not known yet (`ampOn` null and
 // the card held back), its faults are on every channel's tab, so that no
 // tab hides them meanwhile. {tab id: the note, or null}.
-export function tabMarks(tabs, model, { failed = [], amp = null, ampOn = null } = {}) {
+export function tabMarks(tabs, model, { failed = [], unconfirmed = [], amp = null, ampOn = null } = {}) {
+  // A change that may still have been made (`unconfirmed`, keys among
+  // `failed`: `writeUncertain`) is said so; a refusal of the same plugin
+  // beside it, certain, is what the tab says.
+  const maybe = new Set(unconfirmed);
   const refused = new Set();
-  let ampRefused = false;
+  const unsure = new Set();
+  let ampRefused = false, ampUnsure = false;
   for (const key of failed) {
     const [kind, name] = String(key).split("\u0000");
-    if (kind === "a") ampRefused = true;
-    else if (kind === "p" || kind === "b") refused.add(name);
+    const uncertain = maybe.has(key);
+    if (kind === "a") { if (uncertain) ampUnsure = true; else ampRefused = true; }
+    else if (kind === "p" || kind === "b") (uncertain ? unsure : refused).add(name);
   }
-  const ampNotes = [...ampFaults(amp), ...(ampRefused ? ["A change to the amp was refused."] : [])];
+  const said = (what, no, unsureOf) => no ? `A change to ${what} was refused.`
+    : unsureOf ? `A change to ${what} may not have been applied.` : null;
+  const ampSaid = said("the amp", ampRefused, ampUnsure);
+  const ampNotes = [...ampFaults(amp), ...(ampSaid ? [ampSaid] : [])];
   const tracks = new Map(((model && model.tracks) || []).map((t) => [t.name, t]));
   const out = {};
   for (const tab of tabs) {
@@ -953,7 +991,8 @@ export function tabMarks(tabs, model, { failed = [], amp = null, ampOn = null } 
     if (tab.id === ampOn || (ampOn === null && !tab.master)) notes.push(...ampNotes);
     const track = tracks.get(tab.id);
     for (const unit of track ? track.units : []) {
-      if (refused.has(unit.name)) notes.push(`A change to ${unit.name} was refused.`);
+      const note = said(unit.name, refused.has(unit.name), unsure.has(unit.name));
+      if (note) notes.push(note);
     }
     out[tab.id] = notes.length ? notes.join(" ") : null;
   }
@@ -972,47 +1011,6 @@ export function deskTabMarks(tabs, model, opts = {}) {
     out[tab.id] = { marked: !!note, title: note ? `${tab.label}\n${note}` : tab.label };
   }
   return out;
-}
-
-// A plugin's row. Bypassed, it is minimised: a slim row with its name, its
-// switch and its mono badge. `peeked` is a bypassed row the player opened to
-// set it up without switching it on; `expanded` is the row showing all its
-// controls (the name's button, as before #135). `bypassed` is true, false,
-// or null where Sushi did not say, which is drawn as on: nothing is hidden
-// on a guess.
-//   minimised: the slim row.
-//   all: every control is drawn (what the row holds under the slim one too,
-//     so a bypass arriving only hides it and never rebuilds a control).
-//   opened: what the name's button says of itself (aria-expanded): for a
-//     bypassed row, that it is open at all; for one that is on, that all its
-//     controls show.
-export function unitRow(bypassed, { expanded = false, peeked = false } = {}) {
-  const minimised = bypassed === true && !peeked;
-  return { minimised, all: expanded, opened: bypassed === true ? peeked : expanded };
-}
-
-// The name's button, tapped. On a bypassed row it opens it, with all its
-// controls, and closes it again to the slim row; on one that is on it shows
-// all the controls or the main ones, as it did.
-export function unitTapped(bypassed, { expanded = false, peeked = false } = {}) {
-  if (bypassed === true) return peeked ? { expanded: false, peeked: false } : { expanded: true, peeked: true };
-  return { expanded: !expanded, peeked: false };
-}
-
-// A bypass seen to change, from this page or anywhere (a pedal, another
-// device). Switched on, the row opens as it was left, and is no longer one
-// peeked into. Switched off, it minimises, unless the player is in the
-// middle of it (`inUse`: a knob being dragged, a value half typed): that
-// row stays open under their hand, as one tapped open does, until they close
-// it or change tab.
-export function bypassSeen(bypassed, { expanded = false, peeked = false } = {}, inUse = false) {
-  if (bypassed === true) return { expanded, peeked: peeked || !!inUse };
-  return { expanded, peeked: false };
-}
-
-// The tab changed: what was peeked into closes (`unitTapped`'s close).
-export function tabLeft(expanded, peeked) {
-  return { expanded: [...expanded].filter((name) => !peeked.includes(name)), peeked: [] };
 }
 
 // ---------------------------------------------------------------- the Library drawer (#130)
@@ -1440,6 +1438,52 @@ export function readsLive(health) {
   return !!rig.running && !agent.busy;
 }
 
+// How often the poll reads /live while the agent's push stream is open
+// (the rig review of 4 Dec 2026, A3): each read is a full read of Sushi on
+// the laptop that plays, and every change the agent makes or hears is
+// pushed, a CC Sushi maps included (`moves_sushi`), and read at once. The
+// OSC panel that talked to Sushi past the agent is retired (#139, #218).
+export const LIVE_STREAM_MS = 5000;
+
+// Whether this poll reads /live (`readsLive` first): always with the stream
+// down (`streaming` false), when asked (`asked`: a push, a gesture, the
+// stream opened again), and when the page holds no good answer of this run
+// (`had`); else once the last read began (`lastAt`, ms, as `now`) LIVE_STREAM_MS
+// ago less the wait between polls (`pollMs`): a poll starts that long after
+// the last one ends, so a read is due by LIVE_STREAM_MS and a poll's own time
+// (the review of #356), not a poll's second later. /health stays at the
+// poll's second.
+export function pollReadsLive(health, { streaming = false, asked = false, had = false, lastAt = null, now = 0, pollMs = 0 } = {}) {
+  if (!readsLive(health)) return false;
+  if (!streaming || asked || !had || !isNumber(lastAt)) return true;
+  return now - lastAt >= LIVE_STREAM_MS - pollMs;
+}
+
+// An open push stream with nothing on it for this many polls is taken for
+// gone (the review of #356). An EventSource is OPEN for as long as its
+// connection is, and one whose far end went without closing it (a phone that
+// roamed off the Wi-Fi, a laptop that vanished) stays OPEN with nothing on
+// it, the page reading /live every 5 s meanwhile. The agent sends a
+// `heartbeat` event every 15 s on a quiet stream (`HEARTBEAT`, events.py),
+// besides the `hello` that opens it and each `changed`, so a stream that is
+// fine is never this quiet. Thirty polls, each a second or more after the
+// last ends: twice the heartbeat at least, and counted in polls, not by the
+// clock, so a clock that jumps (a laptop woken) is not thirty seconds of
+// nothing.
+export const STREAM_QUIET_POLLS = 30;
+
+// The push stream as the poll takes it: `streaming` (pollReadsLive's) while
+// it is open and has handed the page an event (hello, changed, heartbeat)
+// within STREAM_QUIET_POLLS
+// (`heardAt`, the poll's number then; `now`, this poll's); `reopen` once it
+// is open and nothing has come on it for that many since that event, or
+// since it was made (`since`) if none. A stream not yet heard on is not
+// trusted: /live at the poll's second.
+export function streamHeard({ open = false, heardAt = null, since = 0, now = 0 } = {}) {
+  const quiet = now - (isNumber(heardAt) ? heardAt : since) >= STREAM_QUIET_POLLS;
+  return { streaming: open && isNumber(heardAt) && !quiet, reopen: open && quiet };
+}
+
 // The state line. `tone` is off, down, busy or up, and never "measured":
 // green is for a rig whose sound was measured (principle 8, #49), and
 // nothing measures it yet, so an up rig is shown as up and unmeasured, not as
@@ -1524,11 +1568,21 @@ export function muteCall(muted) {
 }
 
 // What a tap said, for the activity zone: a word, the rest in `detail`.
+// "Not confirmed" where the press may have landed: past the page's own
+// limit, and wherever a write's failure may have been done
+// (`writeUncertain`, #366's review): the agent's 502 `not_held` (Mute all
+// goes to Sushi as a set of the master, which Sushi may confirm late), a
+// 504, or the connection dropped. A refusal is "Not muted".
 export function muteOutcome(muted, answer) {
   const body = (answer && answer.body) || {};
+  const which = muted ? "Mute all" : "the unmute";
   if (answer && answer.timedOut) {
     return { ok: false, title: "Not confirmed",
-      reason: `the agent did not answer in ${MUTE_TIMEOUT_MS / 1000} s, so ${muted ? "Mute all" : "the unmute"} may or may not have landed: the key shows what the agent says next` };
+      reason: `the agent did not answer in ${MUTE_TIMEOUT_MS / 1000} s, so ${which} may or may not have landed: the key shows what the agent says next` };
+  }
+  if (writeUncertain(answer)) {
+    return { ok: false, title: "Not confirmed",
+      reason: `${answer.reason || "no answer"}: ${which} may or may not have landed: the key shows what the agent says next` };
   }
   if (!answer || !answer.ok) {
     return { ok: false, title: muted ? "Not muted" : "Not unmuted", reason: (answer && answer.reason) || "the agent did not answer" };
@@ -1620,11 +1674,16 @@ export function liveReadKey(e, rig) {
 
 // The kind of a failed read, from the start of the agent's words for it
 // (agent.py `_sushi`, `_unreachable_while_up`): Sushi gone, Sushi not
-// answering in time, or anything else (a refusal, a failure).
+// answering in time, or anything else (a refusal, a failure). Not answering
+// in time is said two ways: a call that ran out its 20 s ("Sushi did not
+// answer within"), and GET /live's first question, its version, that ran
+// out its 2 s deadline (live.py, the rig review's B2c: a 504 "Sushi is not
+// answering: …"). Both are one outage, so one class: a dismissal of the
+// one holds while the agent's words turn into the other.
 export function liveReadClass(message) {
   const text = typeof message === "string" ? message : "";
   if (/^the rig is up but Sushi is not reachable/.test(text)) return "unreachable";
-  if (/^Sushi did not answer within/.test(text)) return "timeout";
+  if (/^Sushi did not answer within|^Sushi is not answering\b/.test(text)) return "timeout";
   return "failed";
 }
 
@@ -1714,10 +1773,6 @@ export function readDismissed(text) {
 
 export function keyDismissed(dismissed, key) {
   return !!dismissed && Object.prototype.hasOwnProperty.call(dismissed, key);
-}
-
-export function isDismissed(dismissed, problem) {
-  return keyDismissed(dismissed, problemKey(problem));
 }
 
 // `dismissed` with `keys` added, each from `from`; the oldest dropped past
@@ -1856,6 +1911,9 @@ const UNLINKED = /link\(s\) in .* were not made/;
 // hold runs (/health's `agent.power.warning`, Sonny's crackle of 22 Dec): a
 // profile changed by hand, or a power-saver hold that outranks the rig's.
 const POWER = /^the laptop is in \S+, not performance/;
+// Doctor's `id14-volume` fault (#136, `doctor.ID14_HEARD`): the iD14's volume
+// fix is missing, so its right side plays quiet.
+const ID14 = /^the iD14's right side will be quiet or silent/;
 
 // The warnings that are a box for the whole run (#246's review, #245's
 // scrolling): the amp's, and links not made, which are a channel or the amp
@@ -1865,7 +1923,7 @@ const POWER = /^the laptop is in \S+, not performance/;
 // `agent.warnings`.
 export function boxedWarnings(lines) {
   return (Array.isArray(lines) ? lines : []).filter((l) => typeof l === "string"
-    && (NO_AMP.test(l) || UNWIRED.test(l) || UNLINKED.test(l) || POWER.test(l)));
+    && (NO_AMP.test(l) || UNWIRED.test(l) || UNLINKED.test(l) || POWER.test(l) || ID14.test(l)));
 }
 
 export function warningsTag(lines) {
@@ -1875,7 +1933,8 @@ export function warningsTag(lines) {
   const noAmp = list.some((l) => NO_AMP.test(l));
   const unwired = list.some((l) => UNWIRED.test(l));
   const text = noAmp ? "No amp" : unwired ? "Amp not wired" : list.every((l) => UNLINKED.test(l)) ? "Links not made"
-    : list.every((l) => POWER.test(l)) ? "Not in Performance" : list.length === 1 ? "1 warning" : `${list.length} warnings`;
+    : list.every((l) => POWER.test(l)) ? "Not in Performance" : list.every((l) => ID14.test(l)) ? "Right side quiet"
+    : list.length === 1 ? "1 warning" : `${list.length} warnings`;
   return { text, title: said };
 }
 
@@ -1919,47 +1978,6 @@ export function rigPicker(health, rigsAnswer, chosen, pending) {
   return view;
 }
 
-// The stage's rig dropdown (#182), in place of its list: the picker's rows
-// (`rigPicker`'s `view`) as a native select's options, the running rig
-// selected, else the one chosen to start, else a prompt. It stands in the
-// stage's title, so the prompt is the screen's title (`rigStatus`'s,
-// `statusTitle`: "Rig down", "Agent not answering", a rig running from
-// outside config/rigs/); `title` is its tooltip, the whole name, since a
-// long one is cut short on a phone. Off while locked, while a command runs
-// (this page's or another's), with no agent or with no rigs. The actions
-// shown under it are the picker's less "Switch to", which choosing in the
-// dropdown does (`rigSelected`).
-export function rigSelect(view, health, locked, statusTitle = null) {
-  const agentUp = !!(health && health.ok);
-  const rig = agentUp ? health.body.rig || {} : {};
-  const running = rig.running ? rig.config_name || null : null;
-  const listed = !!running && view.rows.some((r) => r.name === running);
-  const chosen = view.rows.find((r) => r.chosen);
-  const value = listed ? running : !running && chosen ? chosen.name : "";
-  const why = locked ? lockRefusal(true, "stage_switch") : !agentUp ? view.problem : view.busy ? `${view.busy}: wait for it to finish.` : null;
-  const prompt = value ? null : running ? `${running} (not in config/rigs/)` : statusTitle || "Choose a rig…";
-  const shown = value || prompt;
-  return {
-    value,
-    running,
-    prompt,
-    title: why ? `${shown}. ${why}` : shown,
-    options: view.rows.map((r) => ({ value: r.name, label: r.name })),
-    disabled: locked || !agentUp || !!view.busy || !view.rows.length,
-    why,
-    actions: view.actions.filter((a) => a.op !== "switch"),
-  };
-}
-
-// What choosing `name` in the dropdown does: switch to it, with a rig up
-// (the picker's Switch: live where it can, a restart where it must), or,
-// with none, choose it for Start. Nothing for the rig already shown, or
-// while the dropdown is off.
-export function rigSelected(select, name) {
-  if (!name || select.disabled || name === select.value) return null;
-  return select.running ? { op: "switch", name } : { op: "choose", name };
-}
-
 // `text` as a sentence: a full stop added where it has none, so a reason
 // the agent ends with one is not said with two.
 export function fullStop(text) {
@@ -1979,8 +1997,15 @@ export function lifecycleOutcome(op, name, answer) {
   const tagged = (title, text) => (tag ? { title: `${title} · ${tag.text}`, text: `${text} Warnings: ${body.warnings.join("; ")}` } : { title, text });
   if (op === "switch") {
     if (answer.ok) {
+      // `notes`: what a live switch did that nothing else shows, a channel
+      // moved while the keep buffer holds every stem (#400's review, L2).
+      const notes = (body.notes || []).filter((n) => typeof n === "string");
+      // The title is what the notice shows; the text is its hover, which a
+      // touch screen never sees, so a note goes in both (#448's review).
+      const noted = notes.length ? ` Note: ${notes.join("; ")}.` : "";
       return body.how === "live"
-        ? { ok: true, title: `Switched to ${name}`, text: `Switched to ${name} live${secs}: Sushi was not restarted.` }
+        ? { ok: true, title: `Switched to ${name}${notes.length ? ` · Note: ${notes.join("; ")}` : ""}`,
+          text: `Switched to ${name} live${secs}: Sushi was not restarted.${noted}` }
         : { ok: true, ...tagged(`Switched to ${name}`, `Switched to ${name} by restart${secs}, because ${why || "the agent gave no reason"}.`) };
     }
     return { ok: false, title: `Not switched to ${name}${body.how === "restart" ? " (by restart)" : ""}`,
@@ -2216,16 +2241,6 @@ export function commitText(library) {
   }
 }
 
-// The last save, for the line under the buttons, from its log entry: what
-// git said *when it was saved*, since a commit made since is not seen.
-export function lastSaveText(last, fmt = (iso) => iso) {
-  if (!last) return null;
-  const file = (last.library || {}).file;
-  const then = file === "unchanged" ? "as its commit had it when saved" : file === "ignored" ? "ignored by git"
-    : "not committed when saved";
-  return { time: fmt(last.at), file: last.file, then };
-}
-
 // ---------------------------------------------------------------- revert to a previous save
 // GET /rigs/<rig>/saves lists the revert points: every save from here
 // (a snapshot of the file as it was written, saves.py) and every commit
@@ -2302,7 +2317,24 @@ export function revertOutcome(rig, answer) {
   else if (b.how === "live") text += ` The rig was switched to it live${secs}: Sushi was not restarted.`;
   else text += ` The rig was switched to it by restart${secs}, because ${why || "the agent gave no reason"}.`;
   if (b.discarded) text += " The unsaved changes were dropped.";
-  return { ok: true, title: `Reverted ${rig}`, text, commit: commitText(b.library) };
+  // What the live switch did that nothing else shows (a group move's cut,
+  // #400): in the title, which shows, and the text, the hover (#462's review).
+  const cut = switchNotes(b);
+  if (cut.length) text += ` Note: ${cut.join("; ")}.`;
+  return { ok: true, title: `Reverted ${rig}${noteSuffix(cut)}`, text, commit: commitText(b.library) };
+}
+
+// The notes a live switch answered with (`notes`: the keep buffer's cut at
+// a group move, #400), for a reload, revert, load or Undo that switched:
+// [] for one that restarted, which has no such cut.
+export function switchNotes(body) {
+  if (!body || body.how === "restart") return [];
+  return (body.notes || []).filter((n) => typeof n === "string");
+}
+
+// The notes in a few visible words: " · Note: a; b", or "".
+export function noteSuffix(notes) {
+  return notes.length ? ` · Note: ${notes.join("; ")}` : "";
 }
 
 // What a save's answer says, for the page: `{ok: true, title, text, commit}`
@@ -2500,84 +2532,18 @@ export function parseVolume(text, max = VOLUME_MAX_DB) {
   return { ok: true, db: kept, clamped: kept !== db };
 }
 
-// The stage's −0.5 dB and +0.5 dB buttons (#182), for a phone, where the
-// fader is hard to move by half a dB. One press is one step of exactly
-// VOLUME_STEP_DB from the level rounded to 0.1 dB, never held to whole dB
-// as a wheel notch is: Sushi holds a gain as a 32-bit float, so 0 dB reads
-// back as −0.0000029 dB, and steps taken from what it reads would drift
-// and, at the master's top, send a step to where it already is (review of
-// PR #184). Held VOLUME_HOLD_MS it repeats every VOLUME_REPEAT_MS, at most
-// VOLUME_REPEAT_MAX times a hold, so a release the page never hears cannot
-// run a volume to its end. The ends are `volumeStepped`'s: up from -∞ is
-// -60, down from -60 is -∞, the top (`max`) is never passed, and over it
-// (#137) up does nothing and down goes to the top (`hard`, the master) or
-// a step toward it (a channel). `{db, unchanged}`: with `unchanged`
-// (within VOLUME_SAME_DB of where it is), nothing is to be sent.
-export const VOLUME_HOLD_MS = 400;
-export const VOLUME_REPEAT_MS = 100;
-export const VOLUME_REPEAT_MAX = 12;
-export const VOLUME_SAME_DB = 1e-4;
-export function volumeNudged(db, direction, max = VOLUME_MAX_DB, hard = false) {
-  if (db === null || db === undefined || Number.isNaN(db)) return { db: null, unchanged: true };
-  const from = isNumber(db) ? Math.round(db * 10) / 10 : db;
-  const edge = volumeStepped(from, direction, false, null, max, hard);
-  let out = edge.db;
-  if (!edge.unchanged && isNumber(from) && from >= VOLUME_MIN_DB && from <= max) {
-    const next = Number((from + Math.sign(direction) * VOLUME_STEP_DB).toFixed(1));
-    out = next < VOLUME_MIN_DB - 1e-9 ? -Infinity : Math.min(max, next);
-  }
-  const same = out === db || (isNumber(out) && isNumber(db) && Math.abs(out - db) < VOLUME_SAME_DB);
-  return { db: out, unchanged: !!edge.unchanged || same };
-}
-
-// ---------------------------------------------------------------- the lock
-// Sound changes (a knob, a bypass) are allowed locked; structure (add, remove,
-// move) is refused, with the reason (the UX doc's rule 4). This is the page's
-// lock: the agent has no performance lock yet (#29), so another client is
-// not held by it. The desk (#desk) asks PLAY_RULE instead (`playRule`,
-// `playHeld`): the same flag, Play being the lock on, and a wider rule
-// that holds everything this one refuses, on either screen.
-const STRUCTURAL = { move: "reordering", add: "adding a plugin", remove: "removing a plugin",
-  load_channel: "loading a channel", remove_channel: "removing a channel", move_channel: "moving a channel" };
-// Every op the lock refuses, on the rack or the stage: what `lockRefusal`
-// reads first, so an op refused below and missing here is refused nowhere.
-// test_ui_desk.py reads it to hold that Play holds each of them.
-export const LOCK_OPS = [...Object.keys(STRUCTURAL), "amp_model", "amp_on", "add_amp", "stage_volume", "stage_switch",
-  "pedal", "reload", "setlist"];
-
-export function lockRefusal(locked, op) {
-  if (!locked || !LOCK_OPS.includes(op)) return null;
-  if (locked && op === "amp_model") {
-    return "Locked: changing the amp's model cuts the sound while the amp restarts, which the lock refuses. Unlock to change it.";
-  }
-  // Amp on (#246) restarts the whole rig, so the sound cuts out for longer.
-  if (locked && op === "amp_on") return "Locked: turning the amp on restarts the rig, which cuts the sound, and the lock refuses it. Unlock to turn it on.";
-  // Add amp (#246): it writes the rig's file and restarts the rig.
-  if (locked && op === "add_amp") return "Locked: adding an amp writes the rig's file and restarts the rig, which cuts the sound, and the lock refuses it. Unlock to add one.";
-  // The stage's own (#182): its volumes and its rig dropdown, which a thumb
-  // knocks mid-song. The rack's volumes and picker are not behind the lock.
-  if (locked && op === "stage_volume") return "Locked: the stage's volumes do not move while locked, so a stray thumb cannot change them. Unlock to set them.";
-  if (locked && op === "stage_switch") return "Locked: switching rigs is off while locked. Unlock to switch.";
-  // A pedal's assignment (#192): not the rig's structure, but what the board
-  // does on it, which a stray tap mid-song must not change.
-  if (locked && op === "pedal") return "Locked: assigning a pedal changes what the board does on this rig, which the lock refuses. Unlock to assign it.";
-  // A reload (#142) plays the rig's file as it is now: whatever the file
-  // changed, plugins and channels too, and it may restart the rig.
-  if (locked && op === "reload") return "Locked: a reload plays the rig's file as it is now, which can change the rig's structure or restart it, and the lock refuses it. Unlock to reload.";
-  // A setlist's edits (#224): what C steps through mid-set, the playing
-  // setlist's above all. Play and Leave are not edits: they switch rigs as
-  // the rack's picker does, which is not behind the lock on the rack.
-  if (locked && op === "setlist") return SETLIST_LOCKED;
-  if (!locked || !(op in STRUCTURAL)) return null;
-  return `Locked: ${STRUCTURAL[op]} changes the rig's structure, which the lock refuses. Unlock to edit it.`;
-}
-
 // ---------------------------------------------------------------- the amp
 // GET /amp is what the agent last SENT Carla (amp_live.py): Carla cannot be
 // read back, so nothing here says what the amp "is at", only what was sent,
 // and a value never sent is said as not sent rather than as a default.
 
 export const MODEL_WARNING = "Changing the model restarts the amp: the sound cuts out for a moment while it does. The rest of the rig keeps playing.";
+// A channel's own amp's (ADR-0003, "A model change says which channel's amp
+// restarts"): its Carla alone restarts, so that channel alone goes quiet.
+export function channelModelWarning(channel) {
+  return `Changing the model restarts ${channel}'s amp alone: ${channel}'s sound cuts out for a moment while it does. `
+    + "The other channels keep playing.";
+}
 const QUALITY_NOTE = "not on a fader: it trades CPU for accuracy (a lite or a full path), not tone";
 
 export function modelName(stored) {
@@ -2606,10 +2572,20 @@ export function ampText(param, v) {
 // "failed" (the read failed, said why), "up". Faders for the panel
 // parameters, Quality shown and not on one; and the model picker, with why
 // it cannot be used when it cannot.
-export function ampCard(answer, models, { locked = false, pending = null } = {}) {
+// `channel` (ADR-0003): `answer` is that channel's own amp's, GET
+// /channels/<channel>/amp, the same shape with the channel; the card says
+// `channel`, the model playing is the one that answer names (amp/models'
+// `playing` is the shared amp's), and nothing is offered where it has none
+// (adding one is the channel panel's, `deskChannelAmpKey`). One it no
+// longer finds (`no_channel_amp`, a restart onto a file without it) is
+// hidden, the unit keeping what it showed until /health says it is gone.
+export function ampCard(answer, models, { pending = null, channel = null } = {}) {
   if (!answer) return { state: "hidden" };
   if (!answer.ok) {
     if (answer.code === "no_rig" || answer.code === "busy") return { state: "hidden" };
+    if (channel && answer.code === "no_channel_amp") return { state: "hidden" };
+    if (channel && answer.code === "no_amp") return { state: "none", why: answer.reason, ampOn: null, addAmp: null, channel };
+    if (channel) return { state: "failed", why: answer.reason, channel };
     if (answer.code === "no_amp") {
       // Started with --no-amp, on a rig whose file has an amp (#246): the
       // card offers Amp on, a restart with the amp, asked first. A rig whose
@@ -2617,9 +2593,9 @@ export function ampCard(answer, models, { locked = false, pending = null } = {})
       // restart from that file would bring none: a model, then "Restart?".
       const b = answer.body || {};
       const rig = typeof b.rig === "string" && b.rig ? b.rig : null;
-      const addAmp = b.add_amp === true && rig ? addAmpOffer(rig, models, { locked, pending }) : null;
+      const addAmp = b.add_amp === true && rig ? addAmpOffer(rig, models, { pending }) : null;
       const ampOn = !addAmp && b.amp_on === true && rig
-        ? { rig, why: locked ? lockRefusal(true, "amp_on") : pending ? "Wait for the amp." : null } : null;
+        ? { rig, why: pending ? "Wait for the amp." : null } : null;
       return { state: "none", why: answer.reason, ampOn, addAmp };
     }
     return { state: "failed", why: answer.reason };
@@ -2649,19 +2625,22 @@ export function ampCard(answer, models, { locked = false, pending = null } = {})
     problem: b.model.problem || null, warning: b.model.warning || null,
   } : null;
   const listed = models && models.ok ? models.body.models : [];
+  // A channel's amp plays the model its own answer names, by file name.
+  const isPlaying = (m) => (channel ? !!model && modelName(m.model) === model.name : !!m.playing);
   const options = listed.map((m) => ({
-    model: m.model, playing: !!m.playing, usable: !!m.usable && !m.playing,
-    label: modelName(m.model) + (m.playing ? " (playing)" : !m.usable ? " (cannot be played here)" : ""),
+    model: m.model, playing: isPlaying(m), usable: !!m.usable && !isPlaying(m),
+    label: modelName(m.model) + (isPlaying(m) ? " (playing)" : !m.usable ? " (cannot be played here)" : ""),
     why: m.why || null, declared: m.declared || null,
   }));
+  const whose = channel ? `${channel}'s amp` : "the amp";
   let why = null;
   if (panel) why = "The rig was started with the retired panel, which still writes to the amp: restart the rig to change it here.";
-  else if (down) why = "Carla is not running, so the amp cannot be changed: restart the rig.";
-  else if (!b.held) why = "This agent did not start the running rig, so it cannot restart the amp alone: start the rig from here to change its model.";
-  else if (locked) why = lockRefusal(true, "amp_model");
+  else if (down) why = `${channel ? `${channel}'s Carla` : "Carla"} is not running, so ${whose} cannot be changed: restart the rig.`;
+  else if (!b.held) why = `This agent did not start the running rig, so it cannot restart ${whose} alone: start the rig from here to change its model.`;
   else if (pending) why = `Loading ${modelName(pending)}…`;
   else if (models && !models.ok) why = `amp/models could not be listed: ${models.reason}`;
   return {
+    ...(channel ? { channel } : {}),
     state: "up", known: b.known, note: b.known_note, panel, down, model, faders, shown,
     override: b.override || null,
     // Carla runs and its links are not made (#246): the guitar goes in dry.
@@ -2669,23 +2648,23 @@ export function ampCard(answer, models, { locked = false, pending = null } = {})
     // Said on the picker too, as `why` when nothing more pressing is; kept
     // apart so the amp's tab can mark it (`ampFaults`).
     listProblem: models && !models.ok ? models.reason : null,
-    picker: { options, canChange: !why, why, warning: MODEL_WARNING },
+    picker: { options, canChange: !why, why, warning: channel ? channelModelWarning(channel) : MODEL_WARNING },
   };
 }
 
 // Add amp (#246): `{rig, why, options}` for a rig whose file has no `amp:`.
 // The models are GET /amp/models', as the card's picker lists them, each
-// with `usable` and `why` not; `why` says why none can be added now (the
-// lock, a change in flight, a list that could not be read or is empty).
-export function addAmpOffer(rig, models, { locked = false, pending = null } = {}) {
+// with `usable` and `why` not; `why` says why none can be added now (a
+// change in flight, a list that could not be read or is empty). Play holds
+// Add amp on the desk (`playHeld`, "add_amp"), not this.
+export function addAmpOffer(rig, models, { pending = null } = {}) {
   const listed = models && models.ok ? models.body.models || [] : [];
   const options = listed.map((m) => ({
     model: m.model, usable: !!m.usable, why: m.why || null, declared: m.declared || null,
     label: modelName(m.model) + (!m.usable ? " (cannot be played here)" : ""),
   }));
   let why = null;
-  if (locked) why = lockRefusal(true, "add_amp");
-  else if (pending) why = "Wait for the amp.";
+  if (pending) why = "Wait for the amp.";
   else if (!models) why = "Reading amp/models…";
   else if (!models.ok) why = `amp/models could not be listed: ${models.reason}`;
   else if (!options.some((o) => o.usable)) why = "amp/models has no model that can be played here.";
@@ -2718,16 +2697,6 @@ export function addAmpOutcome(rig, model, answer) {
   return { ok: true, title: `Amp: ${name}${tag ? ` · ${tag.text}` : ""}`, text };
 }
 
-// The stage screen's amp: the model's name and the output level, nothing
-// else, and only while the lock is off (app.js hides it while locked, as it
-// hides the rig picker). Null when there is no amp to show.
-export function stageAmp(answer) {
-  const card = ampCard(answer, null);
-  if (card.state !== "up") return null;
-  const output = card.faders.find((f) => f.name === "Output Lvl") || null;
-  return { name: card.model ? card.model.name : "no model", output, known: card.known };
-}
-
 export function ampParameterCall(name, value) {
   return { path: "/amp/parameter", json: { name, value } };
 }
@@ -2736,20 +2705,69 @@ export function ampModelCall(model) {
   return { path: "/amp/model", json: { model } };
 }
 
+// A channel's own amp's calls (#128 part 4): its routes, by its name.
+function channelAmpPath(channel, what) {
+  return `/channels/${encodeURIComponent(channel)}/amp/${what}`;
+}
+export function channelAmpParameterCall(channel, name, value) {
+  return { path: channelAmpPath(channel, "parameter"), json: { name, value } };
+}
+export function channelAmpModelCall(channel, model) {
+  return { path: channelAmpPath(channel, "model"), json: { model } };
+}
+
 // What a model change answered, for the page: {ok, text} or {ok: false,
 // title, reason}, the agent's words, and whether the previous model is back.
-export function ampModelOutcome(model, answer) {
+// `channel`: a channel's own amp's, said as that channel's, its Carla alone
+// restarted and the other channels playing on.
+export function ampModelOutcome(model, answer, channel = null) {
   const body = answer.body || {};
+  const who = channel ? `${channel}'s amp` : "Amp";
   if (answer.ok) {
-    if (body.changed === false) return { ok: true, title: `Amp: ${modelName(model)}`, text: body.message || `${modelName(model)} is already playing.` };
-    return { ok: true, title: `Amp: ${modelName(model)}`, text: body.message || `The amp now plays ${modelName(model)}.` };
+    if (body.changed === false) return { ok: true, title: `${who}: ${modelName(model)}`, text: body.message || `${modelName(model)} is already playing.` };
+    return { ok: true, title: `${who}: ${modelName(model)}`, text: body.message
+      || (channel ? `${channel}'s amp now plays ${modelName(model)}; the other channels played on.` : `The amp now plays ${modelName(model)}.`) };
   }
   const back = body.restored === true ? " The previous model was brought back."
-    : body.restored === false ? " The amp did not come back: restart the rig." : "";
-  return { ok: false, title: `Amp model not changed: ${modelName(model)}`, reason: answer.reason + (answer.reason.includes("brought back") ? "" : back) };
+    : body.restored === false ? ` ${channel ? `${channel}'s amp` : "The amp"} did not come back: restart the rig.` : "";
+  return { ok: false, title: `${who} model not changed: ${modelName(model)}`, reason: answer.reason + (answer.reason.includes("brought back") ? "" : back) };
 }
 
 // ---------------------------------------------------------------- sending
+
+// Whether a write that failed may still have been done (#358's review): no
+// answer at all (status 0, as `request` says it: the connection dropped,
+// the write perhaps made), a 504, or a 502 the agent marks `not_held`
+// (Sushi did not confirm the set within about 0.5 s, and the value may land
+// after; the code is #359's, matched by code alone, never by its words).
+// Every other failure is a refusal, certain: nothing was done. Any other
+// 502 is one too (Sushi refused it, or the agent put back what it had set),
+// as is an answer with no status (the page's own refusal, never sent).
+export function writeUncertain(answer) {
+  if (!answer || !Number.isInteger(answer.status)) return false;
+  return answer.status === 0 || answer.status === 504 || (answer.status === 502 && answer.code === "not_held");
+}
+
+// The first words said of a write that failed: "Not confirmed" where it may
+// have been done (`writeUncertain`), "Not changed" where it was refused.
+export function writeFailedWord(answer) {
+  return writeUncertain(answer) ? "Not confirmed" : "Not changed";
+}
+
+// A control's last change that failed, as its title says it: "Refused: "
+// and the reason, or "Not confirmed: " where it may have been done.
+export function failedLine(reason, uncertain = false) {
+  return `${uncertain ? "Not confirmed" : "Refused"}: ${reason}`;
+}
+
+// The line's words for a write that failed, by the same decision: `word`
+// and what ("Not moved: delay up") for a refusal, "Not confirmed: " and
+// `verb` and what ("Not confirmed: move delay up") where it may have been
+// done (`writeUncertain`), so the line and the key's title agree (#366's
+// re-review).
+export function failedTitle(word, what, answer, verb = null) {
+  return writeUncertain(answer) ? `Not confirmed: ${verb ? `${verb} ` : ""}${what}` : `${word}: ${what}`;
+}
 
 // Sends a control's changes as they happen, one request in flight per control:
 // a drag makes changes faster than a round trip, and the newest wins, so
@@ -2870,15 +2888,6 @@ export function checkTakeName(name) {
   return null;
 }
 
-// What the player has typed into the take's name, or "" when the field holds
-// nothing of theirs: it is empty, or it shows the agent's default as it was
-// put there (#134). Only what this returns is sent as a name and kept across
-// polls; with "" the agent names the take, by its own count at that moment.
-export function takeTyped(value, fallback) {
-  const text = typeof value === "string" ? value : "";
-  return !text.trim() || text.trim() === fallback ? "" : text;
-}
-
 function stemsText(stems) {
   const files = (stems || []).map((s) => s.file);
   return files.length ? `${files.length} stem${files.length === 1 ? "" : "s"}: ${files.join(", ")}` : "";
@@ -2909,11 +2918,13 @@ export function recordBar(health, answer, typed, pending) {
   if (answer && !answer.ok) return off(`The recorder could not be asked: ${answer.reason}`);
   if (!body) return { ...off("Asking the recorder…"), state: "unknown", title: "Record" };
   if (body.state === "recording") {
+    const trouble = recordTrouble(body);
     return {
       state: "recording", title: "Recording", reason: null, name: body.name, stems: stemsText(body.stems),
       record: { label: "Record", disabled: true },
       stop: { label: pending === "stop" || body.doing === "stopping" ? "Stopping…" : "Stop", disabled: pending === "stop" || body.doing === "stopping" },
-      note: body.said && body.said !== `recording ${body.name}` ? body.said : null,
+      note: trouble ? trouble.text : body.said && body.said !== `recording ${body.name}` ? body.said : null,
+      ...(trouble ? { noteTitle: trouble.title, bad: true, trouble } : {}),
     };
   }
   if (body.state !== "idle") return off(body.reason || "The recorder did not say why.");
@@ -2934,10 +2945,52 @@ export function recordBar(health, answer, typed, pending) {
   };
 }
 
+// What has gone wrong with a take while it runs (#344's page half), from
+// GET /record's recording answer: `error`, the writer's (null while it
+// writes: a disk that filled, a file that could not be written), and
+// `lost_frames` so far (recorder_process `_trouble`). `{text, word, title}`
+// or null when nothing has: `text` for the bar's note, `word` for the
+// Record plate and its lamp, `title` the whole of it. A take that stopped
+// writing keeps running and loses what it captures until it is stopped, so
+// the title says to stop it; frames lost while it still writes (the writer
+// fell behind) are said as lost, with how long that is at the take's rate.
+export function recordTrouble(body) {
+  if (!body || body.state !== "recording") return null;
+  const name = body.name || "The take";
+  const frames = isNumber(body.lost_frames) && body.lost_frames > 0 ? body.lost_frames : 0;
+  const rate = isNumber(body.rate) && body.rate > 0 ? body.rate : null;
+  const lost = frames ? `${frames} frame${frames === 1 ? "" : "s"}${rate ? ` (${lostTime(frames / rate)})` : ""} lost so far.` : "";
+  if (typeof body.error === "string" && body.error) {
+    return { text: "Not writing", word: "Not writing",
+      title: [`${name} stopped writing: ${body.error}.`, lost,
+        "It is still running and loses what it captures until it is stopped: press Stop."].filter(Boolean).join(" ") };
+  }
+  if (frames) {
+    return { text: "Audio lost", word: "Audio lost",
+      title: `${name} is losing audio: ${lost} It is still writing; the take will say what it lost when it stops.` };
+  }
+  return null;
+}
+const lostTime = (s) => (s < 1 ? `${Math.max(1, Math.round(s * 1000))} ms` : s < 120 ? `${Math.round(s)} s` : duration(Math.round(s)));
+
+// A RECORD refused for want of room (409 `space`, recorder_process
+// `_short_of_space`): "only 42 s of takes fit in /takes (… bytes free, …
+// bytes a second): a take needs room for at least 60 s; free some space
+// there first". The line says the cause, "Disk full", since the line is
+// the title alone (`deskMessage`); the seconds that would fit are its
+// text, and the agent's whole sentence the detail.
+function spaceRefused(reason) {
+  const m = /^only (\d+) s of takes fit\b/.exec(typeof reason === "string" ? reason : "");
+  return m ? `Only ${m[1]} s of takes fit` : null;
+}
+
 // What a start or a stop said, for the line under the buttons.
 export function recordOutcome(op, answer) {
   const body = answer.body || {};
   if (op === "start") {
+    if (!answer.ok && answer.code === "space") {
+      return { ok: false, title: "Disk full · not recording", text: spaceRefused(answer.reason), reason: answer.reason, code: "space" };
+    }
     if (!answer.ok) return { ok: false, title: "Not recording", reason: answer.reason, code: answer.code || null };
     return { ok: true, title: `Recording ${body.name}`, text: body.replaced ? body.said : null };
   }
@@ -3223,7 +3276,9 @@ export function brokenView(health, live, dismissed = null) {
     // a power-saver hold outranks the rig's, and `powerprofilesctl set
     // performance` fixes a hold dropped by hand without a gap. The sound
     // goes last; the problem box says it (`agentProblems`).
-    const warned = warningsTag(boxedWarnings(agent.warnings).filter((l) => !POWER.test(l)));
+    // Nor the iD14's volume fix (#136): it is the laptop's, and a restart
+    // leaves it as it was.
+    const warned = warningsTag(boxedWarnings(agent.warnings).filter((l) => !POWER.test(l) && !ID14.test(l)));
     const tagKey = (tag) => problemKey({ title: tag.text, reason: tag.title, at: null });
     if (unwired) faults.push({ rank: 2, word: unwired.text, detail: unwired.title, key: tagKey(unwired), from: "agent" });
     if (warned && !(unwired && warned.text === unwired.text)) {
@@ -3446,10 +3501,6 @@ export function newRigCall(name, channels) {
   return { path: "/rigs/new", json: { name, channels: channels.map(channelJson) } };
 }
 
-export function addChannelCall(rig, channel) {
-  return { path: `/rigs/${encodeURIComponent(rig)}/channels/add`, json: channelJson(channel) };
-}
-
 export function inputCall(rig, channel, change) {
   return { path: `/rigs/${encodeURIComponent(rig)}/channels/${encodeURIComponent(channel)}/input`, json: change };
 }
@@ -3479,8 +3530,9 @@ export function rigFileOutcome(op, what, answer) {
   const titles = {
     new: [`Made ${what}`, `Not made: ${what}`],
     add: [`Added ${what}`, `Not added: ${what}`],
-    input: [`Changed ${what}`, `Not changed: ${what}`],
+    input: [`Changed ${what}`, `${writeFailedWord(answer)}: ${what}`],
     move: [`Moved ${what}`, `Not moved: ${what}`],
+    amp: [`Changed ${what}`, `${writeFailedWord(answer)}: ${what}`],
   }[op];
   if (!answer.ok) return { ok: false, title: titles[1], reason: answer.reason, hint: body.machine_hint || null, code: answer.code || null };
   let text, offer = null;
@@ -3582,11 +3634,14 @@ export function loadWithAmp(byRig, from, rig) {
 // as it gave it. A refusal a second tap answers offers it: unsaved work
 // (drop it), MIDI mappings the load would orphan (drop them, each named).
 // `asked` is what the call already said yes to, kept by a second refusal.
+// A load that may have been made (`writeUncertain`) is "Not confirmed: load
+// …", as the Load key's title says it (`failedTitle`, #371's review).
 export function loadOutcome(channel, from, answer, asked = {}) {
   const body = answer.body || {};
   const name = `${from.rig} / ${from.channel}`;
   if (!answer.ok) {
-    const out = { ok: false, title: `Not loaded: ${name} onto ${channel}`, reason: answer.reason, notes: [], offer: null };
+    const out = { ok: false, title: failedTitle("Not loaded", `${name} onto ${channel}`, answer, "load"), reason: answer.reason,
+      notes: [], offer: null };
     if (body.midi_note) out.notes.push(`${body.midi_note}.`);
     if (answer.code === "unsaved") out.offer = { ...asked, label: "Load anyway", discard: true };
     if (answer.code === "midi") {
@@ -3605,10 +3660,13 @@ export function loadOutcome(channel, from, answer, asked = {}) {
   for (const d of body.dropped || []) notes.push(`Dropped MIDI ${d.control} (${d.binding} ${d.target}).`);
   if (body.provenance_note) notes.push(`Where the chain came from is not written in the file: ${body.provenance_note}.`);
   if (body.discard && body.discard.note) notes.push(`${body.discard.note}.`);
+  // A group move's cut (#400): in the title, which shows, and the notes.
+  const cut = switchNotes(body);
+  notes.push(...cut.map((n) => `Note: ${n}.`));
   const how = body.how === "live" ? "Played live."
     : `Played by a restart${(body.why || []).length ? ` (${body.why.map((r) => r.detail).join("; ")})` : ""}.`;
   const kept = body.kept_before && body.kept_before.id ? " Revert… goes back." : "";
-  return { ok: true, title: `Loaded ${name} onto ${channel}${body.amp_copied ? " with amp" : ""}`, notes, offer: null,
+  return { ok: true, title: `Loaded ${name} onto ${channel}${body.amp_copied ? " with amp" : ""}${noteSuffix(cut)}`, notes, offer: null,
     text: `${how} Wrote ${body.file}; not committed.${kept}` };
 }
 
@@ -3666,9 +3724,11 @@ export function channelGoes(c, controls) {
 export function removeOutcome(channel, answer, asked = {}) {
   const body = answer.body || {};
   if (!answer.ok) {
-    // Written, and the rig not made to play it (`not_switched`, or 504): said
-    // as that, since the file no longer has the channel.
-    const title = body.written ? "Not switched" : "Not removed";
+    // Written, and the rig not made to play it (`not_switched`): said as
+    // that, since the file no longer has the channel. One that may have been
+    // made (`writeUncertain`: no answer, a 504) is "Not confirmed: remove
+    // vocal", as the Remove key's title says it (#371's review).
+    const title = writeUncertain(answer) ? `Not confirmed: remove ${channel}` : body.written ? "Not switched" : "Not removed";
     const out = { ok: false, title, reason: answer.reason, notes: [], offer: null, ask: null };
     if (body.midi_note) out.notes.push(`${body.midi_note}.`);
     if (answer.code === "unsaved") out.offer = { ...asked, label: "Remove anyway", discard: true };
@@ -3740,11 +3800,14 @@ export function fileChanged(answer) {
 // What a reload said: `{ok, title, said, text, offer, ask}`. A refusal a
 // second tap answers offers it: unsaved work (drop it); a reload that
 // restarts Sushi asks (`ask: "restart"`). `asked` is what the call already
-// said yes to, kept by the next.
-export function reloadOutcome(answer, asked = {}) {
+// said yes to, kept by the next. A reload that may have been made
+// (`writeUncertain`) is "Not confirmed: reload" and the rig (`rig`, when
+// known), as the Reload key's title says it (#371's review).
+export function reloadOutcome(answer, asked = {}, rig = null) {
   const body = answer.body || {};
   if (!answer.ok) {
-    const title = answer.code === "not_switched" || body.code === "not_switched" ? "Not switched" : "Not reloaded";
+    const title = writeUncertain(answer) ? `Not confirmed: reload${rig ? ` ${rig}` : ""}`
+      : answer.code === "not_switched" || body.code === "not_switched" ? "Not switched" : "Not reloaded";
     const out = { ok: false, title, said: shortSaid(answer.reason || "", 40, title), text: null, reason: answer.reason,
       notes: [], offer: null, ask: null };
     if (body.midi_note) out.notes.push(`${body.midi_note}.`);
@@ -3763,7 +3826,13 @@ export function reloadOutcome(answer, asked = {}) {
   if (body.discard && body.discard.note) notes.push(`${body.discard.note}.`);
   const live = body.how === "live";
   const why = whyText(body.why);
-  return { ok: true, title: "Reloaded", said: live ? "Live" : "Restarted", notes, offer: null, ask: null,
+  // What a live reload did that nothing else shows (the keep buffer's cut
+  // at a group move, #400): in `said`, which shows, as well as the notes,
+  // which are the hover (#448's review).
+  const cut = (body.notes || []).filter((n) => typeof n === "string");
+  notes.push(...cut.map((n) => `Note: ${n}.`));
+  const said = (live ? "Live" : "Restarted") + (live && cut.length ? ` · Note: ${cut.join("; ")}` : "");
+  return { ok: true, title: "Reloaded", said, notes, offer: null, ask: null,
     text: live ? `Played ${body.file} live, with no restart.` : `Restarted to play ${body.file}${why ? ` (${why})` : ""}.` };
 }
 
@@ -3790,8 +3859,9 @@ export const HELP = {
   setlists: { page: "setlists", label: "About setlists" },
 };
 
-// The screens the guide can go back to, by the page's screen (`currentScreen`).
-const HELP_FROM = { stage: "stage", rack: "rack", newrig: "new-rig", desk: "desk" };
+// The screens the guide can go back to: the desk, the one screen left (the
+// guide's Back still reads an old screen's `from`, from a link kept elsewhere).
+const HELP_FROM = { desk: "desk" };
 
 // Where feature `which` of HELP is served, opened from `screen`, and what
 // the link says: `{href, label, aria}`. The README is the guide's front
@@ -4750,12 +4820,6 @@ export function cuffSaid(cuffs, which, fade = null) {
     title: `Where ${cuffs.channel}'s fade ${cuffs.way} ${which === 0 ? "starts" : "ends"}: ${at}% of the pedal's travel. Drag, or the arrow keys.` };
 }
 
-// Where a pointer at `clientX` is on a track whose box is `rect`, in
-// percent, not rounded or clamped (`cuffMoved` does both).
-export function cuffPercent(clientX, rect) {
-  return rect && rect.width > 0 ? ((clientX - rect.left) / rect.width) * 100 : null;
-}
-
 // `fade` with its cuff `which` (0 the start, 1 the end) moved to `pct`:
 // whole percent, 0 to 100, and never onto or past the other cuff.
 export function cuffMoved(fade, which, pct) {
@@ -4913,7 +4977,10 @@ export function pedalSummary(board, lights, now) {
 export function pedalOutcome(what, answer) {
   const body = answer.body || {};
   if (!answer.ok) {
-    return { ok: false, title: `Not assigned: ${what}`, reason: answer.reason, code: answer.code || null,
+    // One that may have been made (no answer, a 504, a 502 `not_held`):
+    // not confirmed, as a control's change is (#366's review).
+    return { ok: false, title: `${writeUncertain(answer) ? "Not confirmed" : "Not assigned"}: ${what}`, reason: answer.reason,
+      code: answer.code || null,
       controllers: Array.isArray(body.controllers) ? body.controllers : null };
   }
   const change = body.change || {};
@@ -4946,6 +5013,14 @@ export function pedalOutcome(what, answer) {
 // it. The history is the agent's (history.py), shared by every page and
 // kept until the agent restarts, so a reload keeps it.
 export const UNDO_CALL = { path: "/undo", json: {} };
+// Whether this page's writes in flight hold GET /undo back (the review of
+// #357): each is waited for, as the read would be stale until it lands,
+// but only for `waitMs` from when it was sent (`starts`, ms, as `now`). One
+// that hangs (a POST stuck on a dead phone connection, a long switch) no
+// longer keeps the Undo key stale for as long as the agent takes.
+export function writesHoldUndo(starts, now, waitMs) {
+  return (starts || []).some((at) => isNumber(at) && now - at < waitMs);
+}
 // A press, for the step the button showed (`next`, GET /undo's): its `seq`,
 // so a step another page or a later change put on top is refused
 // (`changed`), not undone in its place. `restart: false` until "Restart?"
@@ -4957,7 +5032,7 @@ export function undoCall(next, { discard = false, restart = false } = {}) {
   if (discard) json.discard = true;
   return { path: UNDO_CALL.path, json };
 }
-// What the lock holds is what it holds of the change itself (`lockRefusal`):
+// What the lock holds is what the old lock held of the change itself:
 // the rig's structure (a move, an add, a remove), the amp's model (it
 // restarts the amp), a pedal's assignment, and what switches the rig back
 // (a revert's, a channel load's or a channel removal's Undo: the rig's
@@ -4974,15 +5049,13 @@ const UNDO_LOCKED_ACTS = ["pedal", "load", "revert", "remove_channel", "add_amp"
   "setlist_new", "setlist_songs", "setlist_rename", "setlist_delete"];
 
 // The button: `{disabled, title, cant}`. `answer` is GET /undo's (request's
-// shape). `screen` "desk" (the default) or "stage": the old stage's Undo was
-// for the live edits alone; nothing passes "stage" since the switch.
-export function undoButton(answer, { locked = false, screen = "desk", pending = false } = {}) {
+// shape); `locked` is Play.
+export function undoButton(answer, { locked = false, pending = false } = {}) {
   if (pending) return { disabled: true, title: "Undoing…", cant: false };
   if (!answer || !answer.ok) return { disabled: true, title: "Undo unknown", cant: false };
   const next = answer.body.next;
   if (!next) return { disabled: true, title: "Nothing to undo", cant: false };
   const live = next.kind === "live";
-  if (screen === "stage" && !live) return { disabled: true, title: `Undo ${next.label} on the rack`, cant: false };
   if (locked && (live ? UNDO_STRUCTURAL.includes(next.op) : UNDO_LOCKED_ACTS.includes(next.act))) {
     return { disabled: true, title: `Locked: ${next.label}`, cant: false };
   }
@@ -4996,7 +5069,11 @@ export function undoOutcome(answer) {
   const body = answer.body || {};
   if (answer.ok) {
     const restart = body.how === "restart";
-    return { ok: true, text: restart ? `${body.said} · restart` : body.said, title: body.reason || null,
+    // An Undo that switched the rig back live and moved a channel's group
+    // (#400): its cut in the text, which shows, and the title (#462's review).
+    const cut = switchNotes(body);
+    const title = [body.reason, ...cut.map((n) => `Note: ${n}.`)].filter(Boolean).join(" ") || null;
+    return { ok: true, text: restart ? `${body.said} · restart` : `${body.said}${noteSuffix(cut)}`, title,
       offer: restart && body.rig ? { op: "restart", name: body.rig } : null, ask: null };
   }
   const refused = (text) => ({ ok: false, text, title: answer.reason, offer: null, ask: null });
@@ -5043,7 +5120,9 @@ export function shortSaid(text, max = 40, heading = null) {
 // activity (what happened and what waits for an answer), and the controls
 // (the master, the Lock, the links). The activity is decided here; app.js
 // gathers what each region has to say (`items`, the results standing; `asks`,
-// the questions open) and draws what `activityView` picks.
+// the questions open). The desk's message line says the results
+// (`deskMessage`) and Messages lists them (`deskMessageRows`); the questions
+// are only tracked (`activitySeen`).
 //
 // An item is `{id, ok, title, said, detail, channel, ...}`: `id` stays the
 // same while it is the same result, so it keeps its place and its time. An
@@ -5053,27 +5132,8 @@ export function shortSaid(text, max = 40, heading = null) {
 
 // How many past results the "+n" list keeps.
 export const ACTIVITY_KEEP = 20;
-// How many standing results the bar shows: on a laptop the last few side by
-// side, on a phone only the latest; fewer beside a question or a busy line.
-export const ACTIVITY_SHOWN = { wide: 3, narrow: 1 };
 
 const newestFirst = (a, b) => (b.n ?? 0) - (a.n ?? 0);
-
-// What the bar shows: the newest question (`ask`, null for none), what is
-// running (`busy`), the newest results (`shown`), and the rest (`more`: the
-// older questions, still answerable, the results not shown, and the past,
-// `history`, less any that stand again), with their count.
-export function activityView(items, asks, history, { wide = true, busy = null } = {}) {
-  const open = [...asks].sort(newestFirst);
-  const ask = open[0] || null;
-  const standing = [...items].sort(newestFirst);
-  const room = wide ? ACTIVITY_SHOWN.wide - (ask || busy ? 1 : 0) : (ask || busy ? 0 : ACTIVITY_SHOWN.narrow);
-  const shown = standing.slice(0, room);
-  const now = new Set(standing.map((i) => i.id));
-  const past = history.filter((h) => !now.has(h.id));
-  const more = { asks: open.slice(1), items: standing.slice(room), past };
-  return { ask, busy: busy || null, shown, more, count: more.asks.length + more.items.length + past.length };
-}
 
 // What is kept of a result once it has gone (dismissed, expired, replaced):
 // its words, for the "+n" list, and never its buttons.
@@ -5230,8 +5290,6 @@ export function elsewhereSaid(entry) {
 // routes (`POST /rig/setlist/play`, `/leave`), which are not Undo steps.
 // Songs count from 0 in every route and from 1 on the page.
 
-export const SETLIST_LOCKED = "Locked: editing a setlist changes what C steps through, which the lock refuses. Unlock to edit it.";
-
 const clampIndex = (x, lo, hi) => Math.min(hi, Math.max(lo, Number.isInteger(x) ? x : hi));
 
 // The songs as a save sends them: `rig`, and `name` only where the song has one.
@@ -5298,14 +5356,6 @@ export function setlistEdit(songs, edit, current = null) {
       said: `song ${to + 1}`, current: after };
   }
   return null;
-}
-
-// The gap a drop lands in: before the first row whose middle is below the
-// pointer, or after the last. `mids` are the rows' middles, top to bottom.
-export function gapAt(mids, y) {
-  let i = 0;
-  while (i < mids.length && y > mids[i]) i++;
-  return i;
 }
 
 // Where Add puts a rig (the drawer's Place): at the start, after each song,
@@ -5387,43 +5437,6 @@ export function setlistEditBlocked({ locked = false, pending = false } = {}) {
   return null;
 }
 
-// Play, Go and Leave, for setlist `name` open with `rows`: Play from song 1
-// (the first whose rig is there, as the agent chooses) or from the song
-// chosen; while it plays, Leave, and Go to a chosen song other than the
-// current one. None is an edit, and none is behind the lock (the rack's
-// picker switches rigs locked too). Each `{label, disabled, title, song}`.
-export function setlistActs({ name, rows, playing, running, chosen = null, pending = false }) {
-  const here = !!playing && playing.name === name;
-  const pick = Number.isInteger(chosen) && rows[chosen] ? rows[chosen] : null;
-  const busy = pending ? "Wait: a song change is under way." : null;
-  const startable = (row) => (row.missing ? `Song ${row.n}, ${row.title}, is missing: ${row.rig} is not in config/rigs/.` : null);
-  const switches = (row) => `switches to ${row.rig}, live where it can`;
-  if (here) {
-    const leave = { label: "Leave", disabled: !!busy, song: null,
-      title: busy || `Leave ${name}: ${playing.rig || "the rig that is up"} stays up, and C goes back to stepping through every rig.` };
-    let go = null;
-    if (pick && pick.index !== playing.song) {
-      const why = busy || startable(pick);
-      go = { label: "Go", disabled: !!why, song: pick.index,
-        title: why || `Go to song ${pick.n}, ${pick.title}: ${switches(pick)}. Not an Undo step.` };
-    }
-    return { play: null, leave, go };
-  }
-  let why = busy;
-  if (!why && !running) why = "Start a rig first: Play switches from the rig that is up.";
-  if (!why && !rows.length) why = `${name} has no songs yet: add rigs to it.`;
-  if (!why && rows.every((r) => r.missing)) why = `Every song of ${name} is missing: none of its rigs is in config/rigs/.`;
-  if (!why && pick) why = startable(pick);
-  const first = rows.find((r) => !r.missing);
-  const from = pick || first;
-  const other = playing ? ` It leaves ${playing.name}.` : "";
-  return {
-    play: { label: "Play", disabled: !!why, song: pick ? pick.index : null,
-      title: why || `Play ${name} from song ${from.n}, ${from.title}: ${switches(from)}. C then steps through its songs.${other}` },
-    leave: null, go: null,
-  };
-}
-
 // A new setlist's name, as the agent checks it (save.validate_name, the
 // rule a rig's name follows): the reason it will not do, or null.
 export function checkSetlistName(name, taken = []) {
@@ -5483,21 +5496,15 @@ export function songChangeSaid(answer) {
     detail: `${b.setlist}: song ${(b.song ?? 0) + 1} of ${b.count}, ${b.title}, ${how}. A song change is not an Undo step.` };
 }
 
-// The Rigs tab's search: every word typed, in any case, in the rig's name.
-export function rigMatch(name, query) {
-  const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = String(name || "").toLowerCase();
-  return words.every((w) => hay.includes(w));
-}
-
 // ---------------------------------------------------------------- the stage's song band (#224, part 4)
-// While a setlist plays, the stage shows "3 / 12", the song, and "C Next
+// While a setlist plays, the band says "3 / 12", the song, and "C Next
 // <song>", all from /health's `rig.setlist` (the agent's `setlist.band`):
 // where C goes next is the agent's answer, missing songs skipped and round
-// from the last to the first, never worked out here. Unlocked, the song
-// opens the list of songs (any one played by the play route, as the rack's
-// Go), and the slim row under the tiles has Back (the agent's `back`, round
-// from the first song to the last) and Leave. None is an Undo step.
+// from the last to the first, never worked out here, and Back (the agent's
+// `back`, round from the first song to the last). Neither is an Undo step.
+// The desk's Song plate and Back key read it (`deskSong`, `deskBack`). The
+// stage that showed it went with the old page, and with it the list of
+// songs to jump to and the band's own Leave: Leave is the Setlists tab's.
 
 // The switch whose job is Next on the device the agent reads (GET /midi),
 // as the band names it ("C"), or null: no device, or none has the job.
@@ -5514,9 +5521,9 @@ function songsPassed(from, to, count) {
 }
 
 // The band, or null with no setlist playing. `control` is `nextControl`'s,
-// `up` the rig up's name, `pending` a song change under way. Labels are a
-// word or two; the detail is in each `title`.
-export function songBand(health, { control = null, locked = false, pending = false } = {}) {
+// `pending` a song change under way. Labels are a word or two; the detail
+// is in each `title`.
+export function songBand(health, { control = null, pending = false } = {}) {
   const band = setlistPlaying(health);
   if (!band) return null;
   const rig = health.body.rig || {};
@@ -5525,12 +5532,10 @@ export function songBand(health, { control = null, locked = false, pending = fal
   const who = control || "Next";
   if (band.problem || !Number.isInteger(band.count)) {
     const why = band.problem || `${name} cannot be read.`;
-    return { name, song: band.song, count: null, countText: "—", title: "Unreadable", problem: why, canOpen: false,
+    return { name, song: band.song, count: null, countText: "—", title: "Unreadable", problem: why,
       hereTitle: `${name}: ${why}`, missing: false,
       next: { key: control, label: "Next", value: "—", song: null, title: `${who}: ${why}` },
-      back: { label: "Back", disabled: true, song: null, title: why },
-      leave: { label: "Leave", disabled: !!pending, title: pending ? "Wait: a song change is under way."
-        : `Leave ${name}: ${up || "the rig that is up"} stays up, and C goes back to stepping through every rig.` } };
+      back: { label: "Back", disabled: true, song: null, title: why } };
   }
   const count = band.count;
   // A current song past the end (the file shortened by hand, #224's part 4
@@ -5541,12 +5546,10 @@ export function songBand(health, { control = null, locked = false, pending = fal
   const n = count ? at + 1 : 0;
   const title = band.title || band.rig || "—";
   const busy = pending ? "Wait: a song change is under way." : null;
-  const canOpen = !locked;
   const here = [past ? `${name} has ${count} song${count === 1 ? "" : "s"}, and the song playing was song ${band.song + 1}: `
     + "C counts it as the last." : `Song ${n} of ${count} of ${name}: ${title}${band.rig && band.rig !== title ? `, on ${band.rig}` : ""}.`];
   if (band.missing) here.push(`Its rig, ${band.rig}, is not in config/rigs/: the rig up stays, and C goes on.`);
   else if (band.on_song === false && up) here.push(`The rig up is ${up}, not this song's: C goes on to the song after.`);
-  if (canOpen) here.push(`Tap for the songs: go to any of them, or leave ${name}.`);
   let next;
   if (!band.next) {
     next = { key: control, label: "Next", value: "None", song: null, round: false,
@@ -5576,32 +5579,8 @@ export function songBand(health, { control = null, locked = false, pending = fal
       title: `Back to song ${to.song + 1} of ${count}, ${to.title}${round ? ", round from the first song to the last" : ""}`
         + `${passed ? `, skipping ${passed} missing song${passed === 1 ? "" : "s"}` : ""}: switches to ${to.rig} where it is not up. Not an Undo step.` };
   }
-  const leave = { label: "Leave", disabled: !!busy,
-    title: busy || `Leave ${name}: ${up || "the rig that is up"} stays up, and C goes back to stepping through every rig.` };
   return { name, song: band.song, count, countText: `${n} / ${count}`, title, problem: null, missing: !!band.missing,
-    canOpen, hereTitle: here.join(" "), next, back, leave };
-}
-
-// A jump from the band's list to song `index`: `POST /rig/setlist/song` with
-// what it was chosen from (`base`: the setlist and song the band showed
-// playing, and the songs as read), which the agent refuses `changed` when
-// any of it is no longer so (#224's part 4 review): a Leave, a Play, a
-// press of C or an edit elsewhere never turns a tap into another song.
-export function jumpCall(view, index, songs) {
-  return { path: "/rig/setlist/song",
-    json: { song: index, base: { setlist: view.name, song: view.song, songs: songsBody(songs) } } };
-}
-
-// The band's list of songs (`setlistRows`), each to jump to by the song
-// route: `{index, n, title, tag, disabled, why}`. The song playing and a
-// missing one are there, off, with why; all are off while a change runs.
-export function bandSongs(rows, { name, pending = false } = {}) {
-  return rows.map((r) => {
-    const why = r.current ? "The song playing" : r.missing ? r.why : pending ? "Wait: a song change is under way." : null;
-    return { index: r.index, n: r.n, title: r.title, current: r.current, missing: r.missing,
-      tag: r.current ? "now" : r.missing ? "missing" : null, disabled: !!why,
-      why: why || `Go to song ${r.n} of ${name}, ${r.title}${r.rig !== r.title ? ` (on ${r.rig})` : ""}: switches to ${r.rig} where it is not up. Not an Undo step.` };
-  });
+    hereTitle: here.join(" "), next, back };
 }
 
 // ---------------------------------------------------------------- the desk (#desk)
@@ -5740,7 +5719,23 @@ function deskRead(health, live = null, record = null, heard = null) {
     }
   }
   for (const p of Array.isArray((agent.supervisor || {}).problems) ? agent.supervisor.problems : []) {
-    if (p && typeof p === "object") fault("agent", "a problem", `The rig's supervisor: ${p.message || p.kind || "a problem with no message"}`);
+    if (!p || typeof p !== "object") continue;
+    // Sushi's place in the audio graph (#344, the rig review's B2d): the
+    // sound, so the Engine's, said as what is wrong and what to press.
+    if (p.kind === "graph") {
+      const g = graphWords(p.message);
+      fault("engine", g.word, `The audio graph: ${p.message || "Sushi's place in it is wrong"}`, deskRestartTell(g.head, rig, busy, g.first));
+      continue;
+    }
+    fault("agent", "a problem", `The rig's supervisor: ${p.message || p.kind || "a problem with no message"}`);
+  }
+  // Every link of the loaded patchbay (#347, B2e): `supervisor.links`, the
+  // last look, null before the first. Links missing light the Links lamp
+  // red; a look that could not be made is no finding (the plain lamp says
+  // so, dark).
+  const looked = up && !busy ? linksLook(agent.supervisor) : null;
+  if (looked && looked.linked === false) {
+    fault("links", "not linked", linksSaid(looked), deskRestartTell("Not linked", rig, busy, LINKS_FIRST));
   }
   if (up && live && !live.ok) {
     const said = `The rig is up, but Sushi did not answer: ${live.reason}`;
@@ -5776,6 +5771,8 @@ function deskRead(health, live = null, record = null, heard = null) {
     else if (UNLINKED.test(line)) fault("links", "not made", line);
     // The sound's: the engine runs slow, and crackles.
     else if (POWER.test(line)) fault("engine", "not in Performance", line);
+    // The interface's: its right side plays quiet until the fix is back.
+    else if (ID14.test(line)) fault("engine", "right side quiet", line);
   }
   const midi = agent.midi || {};
   if (midi.state === "failed") fault("pedals", "failed", midi.problem || "the MIDI listener failed");
@@ -5785,6 +5782,9 @@ function deskRead(health, live = null, record = null, heard = null) {
   if (up && !busy && rec && rec.state === "unavailable" && !RECORD_OFF[rec.code]) {
     fault("record", RECORD_BAD[rec.code] || "can't record", `Record: ${rec.reason || "no take can be recorded"}`);
   }
+  // A take that stopped writing or is losing audio (#344's page half).
+  const trouble = up && !busy ? recordTrouble(rec) : null;
+  if (trouble) fault("record", trouble.word.toLowerCase(), `Record: ${trouble.title}`);
 
   const off = (key, word, title) => lamp(key, "off", word, title);
   const held = (key) => off(key, busy.toLowerCase(), `${label[key]}: not read while the agent is ${busy.toLowerCase()}.`);
@@ -5801,8 +5801,11 @@ function deskRead(health, live = null, record = null, heard = null) {
     // With an amp, its links are looked at (`amp_wiring`): green only once
     // they were seen made; not looked at, or no way to tell, is dark.
     links: !up ? down("links") : busy ? held("links")
+      : looked && looked.linked === null ? off("links", "could not look",
+        `Links: could not look${looked.patchbay ? ` at ${looked.patchbay}` : ""}. ${looked.problem || "The agent did not say why."}`)
       : hasAmp && !(wiring && wiring.wired === true) ? off("links", "not looked at", "Links: the amp's links have not been looked at yet.")
-        : lamp("links", "ok", "made", hasAmp ? "Links: made, the amp's looked at." : "Links: none reported missing."),
+        : lamp("links", "ok", "made", [hasAmp ? "Links: made, the amp's looked at." : "Links: none reported missing.",
+          looked && looked.linked === true ? `Every link of ${looked.patchbay || "the patchbay"} is in the graph.` : null].filter(Boolean).join(" ")),
     pedals: midi.state === "listening" ? lamp("pedals", "ok", "heard", "Pedals: listening.")
       : off("pedals", midi.state === "absent" ? "not connected" : "off", `Pedals: ${midi.reason || midi.state || "off"}.`),
     record: !up ? down("record") : busy ? held("record") : !rec ? off("record", "not read", "Record: not read yet.")
@@ -5846,7 +5849,7 @@ export function deskPast(health, live = null, record = null) {
 }
 
 // The message line's result for each red lamp: `{id, ok, title, detail}`, as
-// the rack's activity zone takes results (`activityView`). Its id is the
+// the activity zone takes results (`actResult`). Its id is the
 // lamp and the kind of each fault on it ("stuck", "exited", the refusal's
 // own words where it has them), never the whole of what it says: that
 // changes from poll to poll (a count of stuck calls, an "Also:" line), and
@@ -5884,6 +5887,70 @@ export function deskBroken(word, rig = null, busy = null) {
   const name = rig.config_name || "the rig";
   return { text: `${word} · ${DESK_RESTART_KEYS}`, head: word,
     todo: `To bring it back, press Stop (it asks: press it again), then Start, which starts ${name} again.` };
+}
+
+// The audio graph's fault and links missing (#344, #347): the agent's
+// words name a Restart, which guards unsaved changes; the desk has no
+// Restart key (the owner, 5 Dec 2026), so these say the desk's own keys,
+// Stop then Start (`DESK_RESTART_KEYS`), and, since a Start reloads the
+// rig file, to Save first where there are unsaved changes. The desk's
+// Stop warns of unsaved changes as it arms, so that is not said twice.
+// `first`: what to do before the keys, where there is something (PipeWire
+// to restart). Null as `deskBroken` is.
+const DESK_SAVE_FIRST = "If the rig has unsaved changes, Save first: Stop and Start reload the rig file.";
+export function deskRestartTell(word, rig = null, busy = null, first = null) {
+  const t = deskBroken(word, rig, busy);
+  return t ? { ...t, todo: [first, t.todo, DESK_SAVE_FIRST].filter(Boolean).join(" ") } : null;
+}
+
+// A `kind: graph` problem in a word or two (supervisor.py
+// `sushi_graph_problem`): Sushi gone from the graph (PipeWire restarted
+// or dropped it), PipeWire not answering in time, or PipeWire not running.
+// `{word, head, first}`: the lamp's word, the line's head, and for
+// PipeWire what to do before Stop and Start.
+const PIPEWIRE_FIRST = "Restart PipeWire first (systemctl --user restart pipewire); if Start is then refused as cannot be wired, wait a moment and try again.";
+function graphWords(message) {
+  const text = typeof message === "string" ? message : "";
+  if (/^PipeWire is not running/.test(text)) return { word: "no PipeWire", head: "PipeWire not running", first: PIPEWIRE_FIRST };
+  if (/^the audio graph is not answering/.test(text)) return { word: "PipeWire stalled", head: "PipeWire stalled", first: PIPEWIRE_FIRST };
+  return { word: "not in graph", head: "Not in audio graph", first: null };
+}
+
+// The supervisor's last look at the patchbay's links, `{linked, missing,
+// patchbay, problem}`, or null when there is none to read (no rig held,
+// before the first look, an older agent).
+function linksLook(supervisor) {
+  const links = supervisor && typeof supervisor === "object" ? supervisor.links : null;
+  if (!links || typeof links !== "object" || ![true, false, null].includes(links.linked)) return null;
+  const missing = (Array.isArray(links.missing) ? links.missing : [])
+    .filter((pair) => Array.isArray(pair) && pair.length === 2 && pair.every((n) => typeof n === "string"));
+  return { linked: links.linked, missing, patchbay: typeof links.patchbay === "string" ? links.patchbay : null,
+    problem: typeof links.problem === "string" ? links.problem : null };
+}
+
+// A port of the patchbay as the owner knows it: Sushi's numbered from 1,
+// the amp's by its side, any other as its device and port.
+export function portWords(port) {
+  const [device, name] = String(port).split(/:(.*)/s);
+  if (name === undefined) return String(port);
+  const sushi = /^audio_(output|input)_(\d+)$/.exec(name);
+  if (device === "sushi" && sushi) return `Sushi ${sushi[1] === "output" ? "out" : "in"} ${Number(sushi[2]) + 1}`;
+  if (device === "NAM" && /^(Input|Output)$/.test(name)) return `Amp ${name === "Input" ? "in" : "out"}`;
+  return `${device} ${name.replace(/_/g, " ")}`;
+}
+
+// Links missing, for the Links lamp's title: "Not linked: Sushi out 1 →
+// iface playback FL", at most `LINKS_SHOWN` named, then how many more, and
+// the patchbay's own names after, as the agent's log says them.
+const LINKS_SHOWN = 4;
+const LINKS_FIRST = "With qpwgraph running, a device that comes back is linked again by it, and this goes green.";
+function linksSaid(looked) {
+  const pairs = looked.missing;
+  if (!pairs.length) return `Not linked: links of ${looked.patchbay || "the patchbay"} are missing.`;
+  const named = pairs.slice(0, LINKS_SHOWN).map(([o, i]) => `${portWords(o)} → ${portWords(i)}`);
+  const more = pairs.length > LINKS_SHOWN ? `, and ${pairs.length - LINKS_SHOWN} more` : "";
+  return [`Not linked: ${named.join("; ")}${more}.`,
+    `In ${looked.patchbay || "the patchbay"}: ${pairs.map(([o, i]) => `${o} -> ${i}`).join(", ")}.`].join("\n");
 }
 
 // A child of the rig in a word, for "<it> exited" (`brokenView`'s words).
@@ -6013,11 +6080,10 @@ const PLAY_SUMMARY = "dials, a plugin's light, Mute, the master and Undo work; t
 // press says so on the message line. Nothing in Play asks a second press
 // of its own: an action not in the table is held, the side to err on.
 //
-// How it stands to `lockRefusal`, the rack's and the stage's rule, which it
-// does not replace while they are the page (the plan's pull request 14
-// retires that one):
-//  - everything `lockRefusal` refuses, on either screen, Play holds
-//    (test_ui_desk.py holds that);
+// How it stands to the old screens' lock (`lockRefusal`, the rack's and the
+// stage's rule, removed with them):
+//  - everything that lock refused, on either screen, Play holds
+//    (test_ui_desk.py holds that, against its list, `OLD_LOCK_OPS`);
 //  - Play also holds what the rack let through locked, which DESIGN-REVIEW.md
 //    4.1's table found two rules for: channel volumes (the stage held them,
 //    the rack did not), switching rig from the rigs (likewise), a plugin's
@@ -6085,6 +6151,13 @@ export const PLAY_RULE = {
   blend: { play: "held", why: "a pedal's blend is set in Edit" },
   channel: { play: "held", why: "adding a channel changes the rig's shape" },
   input: { play: "held", why: "changing a channel's input changes the rig's shape" },
+  // A channel's amp added or removed in its panel (ADR-0003): its file's
+  // `amp:`, which Reload then plays.
+  channel_amp: { play: "held", why: "adding or removing a channel's amp changes the rig's shape" },
+  // The set-up screens (#408): opening them is looking, and every change
+  // there is a draft until Save; Save itself is held, as every write of a
+  // rig file or the machine file is.
+  setup_save: { play: "held", why: "setting up inputs, amps and devices changes the rig's shape and the machine file" },
   load_channel: { play: "held", why: "loading a channel changes the rig's shape" },
   remove_channel: { play: "held", why: "removing a channel changes the rig's shape" },
   move_channel: { play: "held", why: "moving a channel changes the rig's shape" },
@@ -6230,9 +6303,10 @@ export const DESK_DIALS = 3;
 // A unit's dials: what can be turned, its own bypass or on switch left out
 // (`ownSwitch`: the unit's light does that job, and two switches on one
 // unit are one a player can leave off and not find). With a profile, its
-// own choice of the most important, by its phone priorities (`summaryOf`'s
-// rule), where it gives any; else, and with no profile, the first of what
-// the rack's row shows (`primaryControls`, in its order). Up to `count`.
+// own choice of the most important, by its phone priorities (lowest first,
+// among its primary controls), where it gives any; else, and with no
+// profile, the first of what the rack's row shows (`primaryControls`, in its
+// order). Up to `count`.
 // A control the running plugin lacks or that Sushi will not set is not a
 // dial: it could not be turned.
 export function deskDials(unit, count = DESK_DIALS) {
@@ -6535,6 +6609,23 @@ export function deskHasAmp(health) {
   return !!rig.running && !!(rig.amp_model || (rig.children || {}).amp);
 }
 
+// The channels of the running rig with an amp of their own (#128,
+// ADR-0003): /health's children `amp-<channel>`, the supervisor's name for
+// each one's Carla (`amp.amp_child`), in its order. A channel gains or
+// loses one by a restart, as the shared amp's Carla comes and goes.
+export function deskChannelAmps(health) {
+  const rig = health && health.ok ? health.body.rig || {} : {};
+  if (!rig.running) return [];
+  return Object.keys(rig.children || {}).filter((k) => k.startsWith("amp-") && k.length > 4).map((k) => k.slice(4));
+}
+
+// Whose amp the pinned unit on `tab` is: the channel's own (`own`,
+// `deskChannelAmps`) for a channel that has one, else null, the shared
+// amp's (`deskRackPins` pins it on its own tab only).
+export function deskAmpWhose(tab, own = []) {
+  return !!tab && !tab.master && Array.isArray(own) && own.includes(tab.id) ? tab.id : null;
+}
+
 // The amp's unit on its own (AMPALONE; the old rack's card on its own,
 // #135): while no chain of this run has been read there are no tabs, and
 // with none the amp would be nowhere, so Carla's levels could not be
@@ -6567,9 +6658,11 @@ export function deskAmpAlone({ known = true, has = false, kept = false, failed =
 // places in sight beside them, each pinned unit taking one of the eight.
 // `alone`: the amp on its own (`deskAmpAlone`), before any tab: the amp
 // and seven blank places.
-export function deskRackPins(tab, { ampOn = null, amp = false, alone = false } = {}) {
+export function deskRackPins(tab, { ampOn = null, amp = false, alone = false, own = [] } = {}) {
   if (alone) return { amp: true, limiter: false, places: DESK_UNITS - 1 };
-  const pinAmp = !!tab && !tab.master && !!amp && tab.id === ampOn;
+  // A channel's own amp (ADR-0003) pinned at the head of its own chain, as
+  // the shared amp is at the head of the chain it plays in front of.
+  const pinAmp = !!deskAmpWhose(tab, own) || (!!tab && !tab.master && !!amp && tab.id === ampOn);
   const limiter = !!tab && !!tab.master;
   return { amp: pinAmp, limiter, places: DESK_UNITS - (pinAmp ? 1 : 0) - (limiter ? 1 : 0) };
 }
@@ -6603,28 +6696,35 @@ export function deskAmpLevelName(label) {
 // read), dark otherwise, the why in its title; the amp has no switch of its
 // own here, and nothing is invented for one. Null while the card is hidden
 // (no rig, the agent busy): the unit keeps what it last showed.
+// A channel's own amp (`card.channel`, ADR-0003) is said as that
+// channel's ("board's amp: Clean Room"), on the unit, its light and `aria`.
 export function deskAmpUnit(card) {
   if (!card || card.state === "hidden") return null;
+  const ch = card.channel || null;
+  const who = ch ? `${ch}'s amp` : "Amp";
+  const the = ch ? `${ch}'s amp` : "the amp";
   const dark = (label, title) => ({ on: false, label, title });
   if (card.state === "failed") {
-    const why = `The amp could not be read: ${card.why}`;
-    return { state: "failed", kind: "Amp", name: "Not read", title: why, dials: [], light: dark("Amp: not known", why) };
+    const why = `${ch ? `${ch}'s amp` : "The amp"} could not be read: ${card.why}`;
+    return { state: "failed", kind: "Amp", name: "Not read", title: why, dials: [], light: dark(`${who}: not known`, why),
+      aria: `${who}: not read`, channel: ch };
   }
   if (card.state !== "up") {
     const why = card.why || "This rig has no amp.";
-    return { state: card.state, kind: "Amp", name: "No amp", title: why, dials: [], light: dark("Amp: none", why) };
+    return { state: card.state, kind: "Amp", name: "No amp", title: why, dials: [], light: dark(`${who}: none`, why),
+      aria: `${who}: none`, channel: ch };
   }
   const m = card.model;
   const name = m ? m.name : "No model";
-  const title = m ? [`Amp: ${m.name}`, m.stored, m.declared ? `It calls itself ${m.declared}` : null].filter(Boolean).join("\n")
-    : "Amp: no model named.";
-  const fault = card.down ? "Carla is not running: restart the rig to bring the amp back."
-    : card.unwired ? card.unwired.title : m && m.problem ? m.problem : !m ? "The amp names no model." : null;
+  const title = m ? [`${who}: ${m.name}`, m.stored, m.declared ? `It calls itself ${m.declared}` : null].filter(Boolean).join("\n")
+    : `${who}: no model named.`;
+  const fault = card.down ? `${ch ? `${ch}'s Carla` : "Carla"} is not running: restart the rig to bring ${the} back.`
+    : card.unwired ? card.unwired.title : m && m.problem ? m.problem : !m ? `${ch ? `${ch}'s amp` : "The amp"} names no model.` : null;
   return {
-    state: "up", kind: "Amp", name, title,
+    state: "up", kind: "Amp", name, title, aria: `${who}: ${name}`, channel: ch,
     dials: card.faders.slice(0, DESK_DIALS).map((f) => ({ ...f, short: deskAmpLevelName(f.label) })),
-    light: fault ? dark("Amp: not playing", `Amp: ${fault}`)
-      : { on: true, label: "Amp: playing", title: `Amp: playing ${name}.\nIts light only shows: the amp is not switched off from here.` },
+    light: fault ? dark(`${who}: not playing`, `${who}: ${fault}`)
+      : { on: true, label: `${who}: playing`, title: `${who}: playing ${name}.\nIts light only shows: ${the} is not switched off from here.` },
   };
 }
 
@@ -6634,18 +6734,21 @@ export function deskAmpUnit(card) {
 // and no chain of this run is read, so it would close as it opened; Play's
 // reason comes first, as on every key. Its word stays More; a press says
 // "Not yet" on the line, why in its title.
-export function deskAmpMore({ locked = false, open = false, alone = false } = {}) {
+// `channel`: a channel's own amp's More, in that channel's words.
+export function deskAmpMore({ locked = false, open = false, alone = false, channel = null } = {}) {
+  const the = channel ? `${channel}'s amp` : "the amp";
+  const The = channel ? `${channel}'s amp` : "The amp";
   const held = playHeld(locked, "panel") ? { text: PLAY_HELD_WORDS,
-    title: "Held in Play: the amp's model is changed in Edit; its levels are on its unit. Edit to change it." } : null;
+    title: `Held in Play: ${the}'s model is changed in Edit; its levels are on its unit. Edit to change it.` } : null;
   const off = !held && alone ? { text: "Not yet",
-    title: "Sushi is not answering: the amp's panel opens once its chain is read. Its levels are on its unit." } : null;
+    title: `Sushi is not answering: ${the}'s panel opens once its chain is read. Its levels are on its unit.` } : null;
   const shown = !held && !off && !!open;
   const stop = held || off;
   return {
-    label: DESK_MORE_WORDS, held, off, open: shown, aria: "The amp's model and levels",
-    title: stop ? `The amp's model and levels.\n${stop.title}`
-      : shown ? "The amp's model and levels are open. Press to close them."
-        : "The amp's model, its levels and the model picker.",
+    label: DESK_MORE_WORDS, held, off, open: shown, aria: `${The}'s model and levels`,
+    title: stop ? `${The}'s model and levels.\n${stop.title}`
+      : shown ? `${The}'s model and levels are open. Press to close them.`
+        : `${The}'s model, its levels and the model picker.`,
   };
 }
 
@@ -6664,13 +6767,20 @@ export function deskAmpMore({ locked = false, open = false, alone = false } = {}
 // so it asks on its own key, as the old card asked "Restart amp?": a first
 // press arms it ("Restart?", `arm`, the desk's armed key), a second loads.
 // `opts`: `locked`, `choice` (the model chosen), `pending`, `arm`.
+//
+// A channel's own amp (`card.channel`, ADR-0003): the same panel, on its
+// own Load (its arm key is the channel's), and saying that its Carla alone
+// restarts, that channel going quiet meanwhile and the others playing on.
 export function deskAmpPanel(card, opts = {}) {
   const { locked = false, choice = null, pending = null, arm = null } = opts;
   if (!card || card.state !== "up") return null;
+  const ch = card.channel || null;
+  const who = ch ? `${ch}'s amp` : "Amp";
+  const restarts = ch ? `${ch}'s amp restarts, and the other channels keep playing` : "the amp restarts";
   const m = card.model;
   const model = m
-    ? { text: m.name, title: [`Amp: ${m.name}`, m.stored, m.declared ? `It calls itself ${m.declared}` : null].filter(Boolean).join("\n") }
-    : { text: "No model", title: "The amp names no model." };
+    ? { text: m.name, title: [`${who}: ${m.name}`, m.stored, m.declared ? `It calls itself ${m.declared}` : null].filter(Boolean).join("\n") }
+    : { text: "No model", title: `${ch ? `${ch}'s amp` : "The amp"} names no model.` };
   const notes = [];
   const note = (title, bad, text = shortSaid(title)) => notes.push({ text, title, bad });
   if (card.panel) note(card.note || "The rig was started with the retired panel.", false, "Started with the panel");
@@ -6680,7 +6790,7 @@ export function deskAmpPanel(card, opts = {}) {
   if (m && m.warning) note(m.warning, false);
   const options = card.picker.options;
   const chosen = choice ? options.find((o) => o.model === choice && o.usable) || null : null;
-  const armKey = deskArmKey("model", DESK_AMP);
+  const armKey = deskArmKey("model", ch ? `${DESK_AMP}:${ch}` : DESK_AMP);
   const held = playHeld(locked, "amp_model");
   const busy = !held && !!pending;
   const why = card.picker.why;
@@ -6693,14 +6803,15 @@ export function deskAmpPanel(card, opts = {}) {
   const playing = m ? m.stored : null;
   const armed = !held && !busy && !off && !!arm && arm.key === armKey && (arm.over === undefined || arm.over === playing);
   const base = chosen ? `Load ${chosen.label}` : "Load a model";
-  const tell = armed ? `Press Load again to load ${chosen.label}: the amp restarts` : null;
+  const tell = armed ? `Press Load again to load ${chosen.label}: ${restarts}` : null;
   const load = {
     label: armed ? DESK_ARM_WORDS.restart : "Load", held, off, busy, armed, armKey, aria: base, tell, playing,
     title: held ? `${base}.\n${held.title}`
       : busy ? `Loading ${modelName(pending)}…`
         : off ? `${base}.\n${off.title}`
           : armed ? `${tell}.\nLeft alone, it is not done.`
-            : `${base}: the amp restarts on it, and its sound cuts out meanwhile. Press twice: a first press asks. Undo puts the model back.`,
+            : ch ? `${base}: ${ch}'s amp restarts on it, and ${ch}'s sound cuts out meanwhile; the other channels keep playing. Press twice: a first press asks. Undo puts the model back.`
+              : `${base}: the amp restarts on it, and its sound cuts out meanwhile. Press twice: a first press asks. Undo puts the model back.`,
   };
   return {
     model, notes, faders: card.faders, shown: card.shown,
@@ -6713,9 +6824,11 @@ export function deskAmpPanel(card, opts = {}) {
 // (`filed`, its channels): the first fed from the guitar's input, else the
 // first. Where a rig with no amp is offered one (`deskAmpOffer`), it is
 // offered in that channel's panel. Null with no file read.
-export function deskAmpChannel(filed) {
+export function deskAmpChannel(filed, place = ampPlace(null)) {
   const all = Array.isArray(filed) ? filed : [];
-  const c = all.find((x) => x && x.input === GUITAR_ROLE) || all[0] || null;
+  // On the amp's role (`ampPlace`), and not `amp: none` there (#128's review, M3).
+  const c = all.find((x) => x && x.input === place.role && x.amp !== "none" && !place.dry.includes(x.name))
+    || all[0] || null;
   return c ? c.name : null;
 }
 
@@ -6766,6 +6879,140 @@ export function deskAmpOffer(card, opts = {}) {
                 : `${base}: the sound cuts out while it restarts. Press twice: a first press asks.`,
     },
   };
+}
+
+// ---------------------------------------------------------------- a channel's amp on its strip (ADR-0003)
+// ADR-0003's "What the desk needs": on a channel's strip, whether it plays
+// through an amp; in its panel, Add amp or Remove amp. What plays is the
+// run's (/health's children for a channel's own amp, GET /amp's place for
+// the shared one); what Add and Remove change is the rig's file, through
+// the set-up screen's own save of it (POST /rigs/{rig}/layout,
+// `setupWithChannelAmp`, `setupLayoutBody`), which Reload then plays.
+
+// A strip's amp tag: `{kind, text, title}`, kind "own", "shared" or
+// "none", or null on a rig with no amp at all (every strip would say it).
+// `own`, the channels with their own amps (`deskChannelAmps`); `shared`,
+// whether the rig runs the shared amp (`deskHasAmp`), which plays in front
+// of each channel on its role but those set to no amp (`place`,
+// `ampPlace`); `filed`, the running rig's file's channels, for each one's
+// input (null while not read: no tag for the shared amp's channels then).
+export function deskStripAmp(name, { own = [], shared = false, place = ampPlace(null), filed = null } = {}) {
+  if (Array.isArray(own) && own.includes(name)) {
+    return { kind: "own", text: "Amp", title: `${name} plays through an amp of its own. Its model and levels are on its chain's amp unit.` };
+  }
+  if (shared) {
+    const c = Array.isArray(filed) ? filed.find((x) => x && x.name === name) || null : undefined;
+    if (c === undefined) return null;
+    if (c && c.input === place.role && !place.dry.includes(name)) {
+      return { kind: "shared", text: "Amp", title: `${name} plays through the shared amp, on ${place.role}.` };
+    }
+  } else if (!(Array.isArray(own) && own.length)) return null;
+  return { kind: "none", text: "Dry", title: `${name} has no amp: it plays dry.` };
+}
+
+// The channel panel's amp: what `name` has in the rig's file and the key
+// that adds or removes it there (`raw`, GET /rigs/{rig}/layout's, read as
+// the panel opens and after each write). Null on a rig of no amp form
+// (`setupAmpForm` "none"), where the panel's offer is the old card's
+// (`deskAmpOffer`: Add amp writes the shared amp, Amp on restarts with it),
+// and while the file is not read. In the rig's own form, as the set-up
+// screen gives it (Sonny, 24 Dec): with one shared amp, a channel on its
+// input is behind it (Remove amp writes `amp: none`, and it plays dry) or
+// set to no amp (Add amp takes that away); one on another input cannot be
+// put behind it (an amp per channel, in Set up, amps a second input). With
+// an amp per channel, a channel has its own amp (Remove amp takes it out)
+// or none (Add amp gives it one of the models chosen, `choice`, from
+// amp/models, `models`). Each acts at once on the file, as Apply does
+// (Undo takes it back), held in Play ("channel_amp"); nothing plays it
+// until Reload. `plays`: what the run has for the channel ("own",
+// "shared", "none" or null), said beside the file's where they differ.
+// `{which, rig, now, value, model, picker, options, words, key}`; `key` as
+// a channel's keys, `value` and `model` what `setupWithChannelAmp` takes.
+export function deskChannelAmpKey(name, opts = {}) {
+  const { raw = null, rig = null, locked = false, writing = false, choice = null, models = null, plays = null } = opts;
+  if (!rig || !raw || typeof raw !== "object") return null;
+  const form = setupAmpForm(raw);
+  // An empty or blank `amp:` is the shared amp's form but no amp (#478,
+  // `rigedit.has_amp`): it holds nothing, so where no channel has an amp of
+  // its own the old card's Add amp, which writes a real shared amp in its
+  // place, is the offer.
+  if (form === "none" || !setupHasAmp(raw)) return null;
+  const c = (Array.isArray(raw.channels) ? raw.channels : []).find((x) => x && x.name === name) || null;
+  const words = (text, title) => ({ text, title });
+  const key = (label, base, { off = null, busy = false, title = base } = {}) => {
+    const held = playHeld(locked, "channel_amp");
+    const stop = held ? null : off;
+    const going = !held && !stop && busy;
+    return { label, held, off: stop, busy: going, armed: false, armKey: deskArmKey("chanamp", name), aria: base, tell: null,
+      title: held ? `${base}.\n${held.title}` : stop ? `${base}.\n${stop.title}` : going ? "Waiting for the file to be written…" : title };
+  };
+  // Beside a channel's own amp, an empty or blank rig-level `amp:` (#473's
+  // fourth review, L1): a file the compiler refuses, of neither form, so
+  // neither form's key is offered (Remove amp read it as the shared amp's,
+  // and wrote over the channel's own amp). Set up's Amps, or the shared
+  // amp's model there, mends it; the desk writes nothing.
+  if (setupEmptyAmp(raw)) {
+    const why = `${rig}'s file has an empty rig-level amp: (${raw.amp === null ? "blank" : "{}"}), which the compiler refuses: `
+      + "name a model for the shared amp, or leave amp: out. Set up's Amps, or the shared amp's model there, mends it.";
+    const off = { text: "Not offered", title: why };
+    return { which: "chanamp", rig, now: null, value: null, model: null, picker: false, options: [],
+      words: words("Empty amp: in file", why), key: key("Amp", `Change ${name}'s amp`, { off }) };
+  }
+  if (!c) {
+    return { which: "chanamp", rig, now: null, value: null, model: null, picker: false, options: [],
+      words: words("Not in file", `${name} is not in ${rig}'s file: it plays from an earlier one.`),
+      key: key("Add amp", `Give ${name} an amp`, { off: { text: "Not in file", title: `${name} is not in ${rig}'s file.` } }) };
+  }
+  const now = setupChannelAmp(raw, c);
+  const add = now === "none";
+  const role = setupSharedInput(raw);
+  // A synth channel (#286) has no audio in for a NAM: the compiler refuses
+  // an amp on one in either form, so neither is offered (#473's review, L1).
+  const synth = c.input === "midi";
+  const noAudio = { text: "Not offered", title: `${name} is a synth channel (input: midi), with no audio input for an amp: an amp goes only on an audio channel.` };
+  const value = form === "shared" ? (add ? "shared" : "none") : (add ? "own" : "none");
+  const listed = models && models.ok ? models.body.models || [] : [];
+  const options = form === "channel" && add && !synth ? listed.map((m) => ({
+    model: `${SETUP_MODELS_DIR}${m.model}`, usable: !!m.usable, why: m.why || null, declared: m.declared || null,
+    label: modelName(m.model) + (!m.usable ? " (cannot be played here)" : ""),
+  })) : [];
+  const chosen = choice ? options.find((o) => o.model === choice && o.usable) || null : null;
+  const fileWords = now === "own" ? `Own amp · ${modelName(c.amp.model)}` : now === "shared" ? "Shared amp" : "No amp";
+  const fileTitle = now === "own" ? `${name} has an amp of its own in ${rig}'s file: ${modelName(c.amp.model)}.`
+    : now === "shared" ? `${name} is behind the shared amp in ${rig}'s file, on ${role}.`
+      : synth ? `${name} is a synth channel in ${rig}'s file: it has no audio input for an amp.`
+        : `${name} has no amp in ${rig}'s file: it plays dry.`;
+  const differs = plays !== null && plays !== undefined && plays !== now;
+  const said = words(differs ? `${fileWords} · Reload` : fileWords,
+    differs ? `${fileTitle}\nIt plays ${plays === "own" ? "an amp of its own" : plays === "shared" ? "behind the shared amp" : "dry"} until Reload plays the file.` : fileTitle);
+  let label, base, title, off = null;
+  if (form === "shared" && add) {
+    label = "Add amp";
+    base = `Put ${name} behind the shared amp`;
+    if (synth) off = noAudio;
+    else if (c.input !== role) {
+      off = { text: "Not offered", title: `The shared amp is on ${role}, and ${name} is on ${c.input}: the shared amp serves one input. An amp per channel, in Set up, amps a second input.` };
+    }
+    title = `${base} again, in ${rig}'s file. Reload plays it.`;
+  } else if (form === "shared") {
+    label = "Remove amp";
+    base = `Take ${name} out from behind the shared amp`;
+    title = `${base}, in ${rig}'s file (amp: none): it plays dry, the other channels on ${role} still behind it. Reload plays it.`;
+  } else if (add) {
+    label = "Add amp";
+    base = chosen ? `Give ${name} its own amp, ${chosen.label}` : `Give ${name} an amp of its own`;
+    if (synth) off = noAudio;
+    else if (!models) off = { text: "Reading", title: "Reading amp/models…" };
+    else if (!models.ok) off = { text: "Can't now", title: `amp/models could not be listed: ${models.reason}` };
+    else if (!chosen) off = { text: "Choose first", title: `Choose a model for ${name}'s amp first.` };
+    title = `${base}, in ${rig}'s file: a NAM in a Carla of its own, whose CPU on the rig is not measured yet. Reload plays it.`;
+  } else {
+    label = "Remove amp";
+    base = `Take ${name}'s own amp out`;
+    title = `${base} of ${rig}'s file: ${name} plays dry. Reload plays it.`;
+  }
+  return { which: "chanamp", rig, now, value, model: chosen ? chosen.model : null, picker: form === "channel" && add && !synth,
+    options, choice: chosen ? chosen.model : "", words: said, key: key(label, base, { off, busy: writing, title }) };
 }
 
 // The limiter's unit on the Master tab (#137): the old Master tab's
@@ -6822,7 +7069,7 @@ export function deskTuner(answer) {
 }
 
 // The Song plate: `{count, now, next, title, key, back}`, the stage's song band
-// (`songBand`, as locked: nothing here opens the list) laid out one way
+// (`songBand`) laid out one way
 // at every width (the review's observation 31). Its key is Next: what pedal
 // C does with a setlist playing, `POST /rig/setlist/next`, one press in
 // Play or Edit, as C (`PLAY_RULE`'s "next"). `key`: `{label, held, busy,
@@ -6844,7 +7091,7 @@ export const DESK_NEXT_WORDS = "Next";
 export const DESK_SONG_LEGENDS = { playing: "Setlist", none: "Song" };
 export function deskSong(health, { control = null, pending = false, locked = false, start = null } = {}) {
   const pedal = control ? ` Pedal ${control} does the same.` : "";
-  const band = songBand(health, { control, locked: true, pending });
+  const band = songBand(health, { control, pending });
   const play = playHeld(locked, "next");
   const key = (title, held = null, busy = false) => ({ label: DESK_NEXT_WORDS, held: play || held, busy,
     title: [`Next song.${pedal}`, title, play ? play.title : null].filter(Boolean).join("\n") });
@@ -6917,7 +7164,7 @@ export function deskBack(health, { pending = false, locked = false } = {}) {
   const play = playHeld(locked, "back");
   const key = (title, held = null, busy = false) => ({ label: DESK_BACK_WORDS, held: play || held, busy,
     title: ["Back a song.", title, play ? play.title : null].filter(Boolean).join("\n") });
-  const band = songBand(health, { locked: true, pending });
+  const band = songBand(health, { pending });
   if (!band) {
     const rig = health && health.ok ? health.body.rig || {} : {};
     const why = !health || !health.ok ? "The agent is not answering, so no setlist is known."
@@ -6989,8 +7236,12 @@ export function deskRecord(health, answer, { pending = null, locked = false } = 
   if (bar.state === "recording") {
     const stopping = bar.stop.disabled;
     const take = takeShort(bar.name);
-    return out("recording", stopping ? "Stopping…" : `Recording${take ? ` · ${take}` : ""}`, "rec",
-      `Recording ${bar.name}${bar.stems ? `: ${bar.stems}` : ""}`,
+    // A take that stopped writing or is losing audio says so in the well,
+    // red, in place of "Recording" (#344's page half); the key stays Stop.
+    const trouble = !stopping ? bar.trouble : null;
+    return out("recording", stopping ? "Stopping…" : `${trouble ? trouble.word : "Recording"}${take ? ` · ${take}` : ""}`,
+      trouble ? "bad" : "rec",
+      `Recording ${bar.name}${bar.stems ? `: ${bar.stems}` : ""}${trouble ? `\n${trouble.title}` : ""}`,
       { label: "Stop", op: "stop", lit: true, busy: stopping,
         title: stopping ? `Stopping the take, ${bar.name}…` : `Stop the take, ${bar.name}. Nothing is lost.` });
   }
@@ -8238,6 +8489,17 @@ export function deskRestartNowSays(rig) {
     + "keeping its setlist and Mute all. It asks: press it again.";
 }
 
+// A press said "Not confirmed" that the agent's own state answers (#345's
+// review: Mute all, past its limit or a 502 `not_held`): the Mute key shows
+// what /health says, so once a poll begun after the press (`seq`, past the
+// poll it was made at, `settleAfter`) has /health answered, the line need
+// not say it is unknown any more; Messages keeps it, past. A poll already
+// on its way when the press failed may have read the agent before it.
+export function unconfirmedOver(refusal, health, seq) {
+  if (!refusal || !Number.isInteger(refusal.settleAfter) || !Number.isInteger(seq)) return false;
+  return !!health && !!health.ok && seq > refusal.settleAfter;
+}
+
 // The page's own refused start, or restart, standing on the line: over
 // once a rig has come up since the page saw none up after it (`down`, kept
 // on the refusal), as the old Broken band went once something started. A
@@ -8365,7 +8627,7 @@ export function deskHelpLinks() {
 // its foot and toe at its top, as the fader's own scale runs. The same
 // cuffs, limits, keys and call as the old strip's (`cuffMoved`, `cuffKey`,
 // `cuffCall`), drawn upright. Held in Play by the "blend" row, as the old
-// lock holds them ("pedal", `lockRefusal`): in place, `aria-disabled`, the
+// lock held them ("pedal"): in place, `aria-disabled`, the
 // why in their titles. Null where the channel is in no blend or no rig is
 // up, and then the lane stays empty, its room kept. `fade` is a cuff being
 // moved, shown in place of the file's. `{held, heel, span, pedal, title,
@@ -8386,7 +8648,7 @@ export function deskCuffs(cuffs, { locked = false, live = true, fade = null } = 
 
 // Where a pointer at `clientY` is on an upright lane whose box is `rect`, in
 // percent of the travel from its foot: not rounded or clamped (`cuffMoved`
-// does both, as it does the old lane's `cuffPercent`).
+// does both).
 export function deskCuffPercent(clientY, rect) {
   return rect && rect.height > 0 ? ((rect.bottom - clientY) / rect.height) * 100 : null;
 }
@@ -8760,9 +9022,10 @@ export function deskCuffPickAt(fade, pressed, pct, height, grab = CUFF_GRAB_PX) 
 // The desk is the page (the UI plan of 2 Dec 2026, its pull request 14): `/`
 // opens it at every width, the laptop's above DESK_PHONE_MAX and stacked at
 // it and below. The old screens' addresses still come: a bookmark, the
-// guide's "Back to the rig", and a phone that installed the page before
-// this, whose home-screen icon opens `/#stage` until its browser reads the
-// new manifest. Each opens the desk too, keeping what it meant where the
+// guide's "Back to the rig" opened from New rig (`guide.BACK`'s `new-rig`;
+// the rest go to `/`), and a phone that installed the page before this,
+// whose home-screen icon opens `/#stage` until its browser reads the new
+// manifest. Each opens the desk too, keeping what it meant where the
 // desk has the same: `#new-rig`, the New rig screen, opens the Rigs tab with
 // New rig's form (in Edit; Play holds the form, so there only the tab);
 // `#stage` (the screen for playing) and `#rack` the desk as it is, in the
@@ -8777,4 +9040,580 @@ export const OLD_ADDRESSES = { "#stage": null, "#rack": null, "#new-rig": "newri
 export function deskAddress(hash) {
   if (typeof hash !== "string" || !Object.hasOwn(OLD_ADDRESSES, hash)) return null;
   return { open: OLD_ADDRESSES[hash] };
+}
+
+// ---------------------------------------------------------------- the set-up screens (#408)
+// Two screens over the desk's body (docs/design/io-setup.md): a rig's
+// inputs, tracks and outputs, and this machine's devices. Each edits a
+// draft: the rig file as data (GET /rigs/{name}/layout's `raw`) and an edit
+// of the machine file (`{roles, controllers}`, as POST /machine takes it).
+// What fits is never decided here: every change is sent to POST
+// /layout/check, which compiles it as `up --rig` would, and the screen
+// shows that answer (its refusals, its layout, its option lists). What is
+// decided here is only how the draft changes when a dropdown is set, and
+// what each dropdown offers from the answers. Every choice is a native
+// select (Sonny, 24 Dec: dropdowns wherever possible); free text only for
+// a port's label and a new group's name.
+
+export const SETUP_VIEWS = [
+  { id: "io", label: "Inputs, tracks and outputs" },
+  { id: "devices", label: "This machine's devices" },
+];
+// The tuner always hears iD14 input 1 (Sonny, 24 Dec): the guitar's role.
+export const SETUP_TUNER_ROLE = "guitar-in";
+// The role the shared amp sits on when the rig's `amp:` names none (#128).
+export const SETUP_SHARED_AMP_INPUT = "guitar-in";
+export const SETUP_KIND_WORDS = { instrument: "Instrument", mic: "Mic", output: "Output" };
+export const SETUP_AMP_WORDS = { none: "No amp", shared: "The shared amp", own: "Its own amp" };
+export const SETUP_FORM_WORDS = { none: "No amp", shared: "One shared amp", channel: "An amp per channel" };
+// Where a model the rig file names lives, from amp/models/ (GET /amp/models
+// gives each by file name).
+export const SETUP_MODELS_DIR = "amp/models/";
+
+const setupClone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+
+// A machine file's role as the screen holds it: `{ports, mono_to_stereo,
+// label, kind}`, from the short form (a list) or the long.
+export function setupRole(entry) {
+  if (Array.isArray(entry)) return { ports: [...entry], mono_to_stereo: false, label: null, kind: null };
+  const e = entry && typeof entry === "object" ? entry : {};
+  return { ports: Array.isArray(e.ports) ? [...e.ports] : [], mono_to_stereo: e.mono_to_stereo === true,
+    label: typeof e.label === "string" ? e.label : null, kind: typeof e.kind === "string" ? e.kind : null };
+}
+
+// The machine file's roles with the screen's edit on them (a role set to
+// null is taken away), each as `setupRole` holds it.
+export function setupRoles(roles, edit) {
+  const out = {};
+  for (const [key, entry] of Object.entries(roles || {})) out[key] = setupRole(entry);
+  for (const [key, entry] of Object.entries((edit && edit.roles) || {})) {
+    if (entry === null) delete out[key];
+    else out[key] = setupRole(entry);
+  }
+  return out;
+}
+
+// The controllers likewise: `{type, port, label}`, the edit's port and label on them.
+export function setupControllers(controllers, edit) {
+  const out = {};
+  for (const [key, spec] of Object.entries(controllers || {})) {
+    const s = spec && typeof spec === "object" ? spec : {};
+    out[key] = { type: s.type || null, port: typeof s.port === "string" ? s.port : null,
+      label: typeof s.label === "string" ? s.label : null };
+  }
+  for (const [key, change] of Object.entries((edit && edit.controllers) || {})) {
+    if (!out[key]) continue;
+    for (const field of ["port", "label"]) if (Object.hasOwn(change, field)) out[key][field] = change[field];
+  }
+  return out;
+}
+
+// What a role or a controller is called on the screens: its label, else its key.
+export function setupLabel(entry, key) {
+  return entry && typeof entry.label === "string" && entry.label.trim() ? entry.label : key;
+}
+
+// Which way a role goes, from its kind, else its ports' direction in the
+// snapshot, else its name: "from" for one the rig reads, "to" for one it
+// writes, as GET /devices says a port's direction.
+export function setupRoleWay(key, role, directions = {}) {
+  if (role.kind === "output") return "to";
+  if (role.kind === "instrument" || role.kind === "mic") return "from";
+  const seen = role.ports.map((p) => directions[p]).find((d) => d);
+  if (seen) return seen;
+  return /-out$/.test(key) ? "to" : "from";
+}
+
+// Each port's direction in GET /devices' snapshot, by its alias.
+export function setupDirections(devices) {
+  const out = {};
+  for (const d of devices || []) for (const p of d.ports || []) out[p.alias] = p.direction;
+  return out;
+}
+
+// The short name of a port: what follows its device's name.
+export function setupPortShort(alias) {
+  const i = String(alias).lastIndexOf(":");
+  return i < 0 ? String(alias) : String(alias).slice(i + 1);
+}
+
+// A dropdown's options, by device: `[{label, options: [{value, label,
+// disabled, title}]}]`. For a channel's input (`way` "from") or the master's
+// output ("to"): every named role that goes that way, under the device its
+// first port is on, and each of the device's ports not named yet, shown
+// disabled ("not named": a port is named on This machine's devices first,
+// so every rig on this machine can use it). A role whose ports are on no
+// device in the snapshot (not plugged in, or no snapshot) is under "Not
+// plugged in" (or "This machine's names" without a snapshot). Audio only:
+// a synth channel's input is `midi`, its own.
+export function setupRoleGroups(roles, devices, way) {
+  const directions = setupDirections(devices);
+  const groups = [];
+  const placed = new Set();
+  const named = new Map();
+  for (const [key, role] of Object.entries(roles)) for (const port of role.ports) if (!named.has(port)) named.set(port, key);
+  for (const d of devices || []) {
+    const options = [];
+    for (const p of d.ports || []) {
+      if (p.direction !== way || p.media !== "audio" || p.monitor) continue;
+      const key = named.get(p.alias);
+      if (key) {
+        const role = roles[key];
+        if (role.ports[0] !== p.alias || placed.has(key) || setupRoleWay(key, role, directions) !== way) continue;
+        placed.add(key);
+        options.push({ value: key, label: setupOptionWords(key, role), disabled: false, title: role.ports.join(" + ") });
+      } else {
+        options.push({ value: "", label: `${setupPortShort(p.alias)} · not named`, disabled: true,
+          title: `${p.alias} is not named yet: name it on This machine's devices first, so every rig on this machine can use it.` });
+      }
+    }
+    if (options.length) groups.push({ label: d.name, options });
+  }
+  const rest = Object.entries(roles).filter(([key, role]) => !placed.has(key) && setupRoleWay(key, role, directions) === way);
+  if (rest.length) {
+    groups.push({ label: devices ? "Not plugged in" : "This machine's names",
+      options: rest.map(([key, role]) => ({ value: key, label: setupOptionWords(key, role), disabled: false,
+        title: role.ports.join(" + ") })) });
+  }
+  return groups;
+}
+
+function setupOptionWords(key, role) {
+  const what = [role.kind ? SETUP_KIND_WORDS[role.kind] || role.kind : null, role.ports.length === 2 ? "stereo" : null]
+    .filter(Boolean).join(", ");
+  return `${setupLabel(role, key)}${what ? ` · ${what}` : ""}`;
+}
+
+// The rig's amp form, from its file: "shared" for a rig-level `amp:`,
+// "channel" for a channel's own, else what the user picked and has not yet
+// given an amp (`wanted`), else "none". As the agent's conversion reads it
+// (`rigfile.amp_form_of`): a rig-level mapping is the shared amp, an empty
+// one or a blank `amp:` too, which the compiler refuses (Sonny, 26 Dec:
+// a rig with no amp leaves `amp:` out), but not a list; and a channel with
+// any `amp:` but "none" is the other form, a blank `amp:` too (#474's review).
+export function setupAmpForm(raw, wanted = null) {
+  const mapping = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  if (mapping(raw) && "amp" in raw && (raw.amp === null || mapping(raw.amp))) return "shared";
+  const channels = mapping(raw) && Array.isArray(raw.channels) ? raw.channels : [];
+  if (channels.some((c) => mapping(c) && "amp" in c && c.amp !== undefined && c.amp !== "none")) return "channel";
+  return wanted === "channel" ? "channel" : "none";
+}
+
+// Whether a rig file has an amp at all, as the agent's Add amp reads it
+// (`rigedit.has_amp`): a rig-level `amp:` with something in it, or a
+// channel's own (any `amp:` but "none" or blank). An empty or blank
+// rig-level `amp:` is none (#478, Sonny, 26 Dec): Add amp replaces it.
+export function setupHasAmp(raw) {
+  const mapping = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  if (!mapping(raw)) return false;
+  if (raw.amp !== undefined && raw.amp !== null && !setupEmptyAmp(raw)) return true;
+  const channels = Array.isArray(raw.channels) ? raw.channels : [];
+  return channels.some((c) => mapping(c) && c.amp !== undefined && c.amp !== null && c.amp !== "none");
+}
+
+// Whether a rig file has an empty or blank rig-level `amp:` (`amp: {}`, or
+// `amp:` with nothing after it), as `rigfile.has_empty_amp` reads it: the
+// compiler refuses it (#478, Sonny, 26 Dec).
+export function setupEmptyAmp(raw) {
+  const mapping = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  return mapping(raw) && "amp" in raw && (raw.amp === null || (mapping(raw.amp) && !Object.keys(raw.amp).length));
+}
+
+// The role the shared amp sits on: its `input:`, else the guitar's.
+export function setupSharedInput(raw) {
+  const amp = raw && raw.amp;
+  return amp && typeof amp.input === "string" ? amp.input : SETUP_SHARED_AMP_INPUT;
+}
+
+// What a channel's amp is, as its dropdown shows it: "none", "shared" or "own".
+export function setupChannelAmp(raw, channel, wanted = null) {
+  const form = setupAmpForm(raw, wanted);
+  if (form === "shared") return channel.amp !== "none" && channel.input === setupSharedInput(raw) ? "shared" : "none";
+  if (form === "channel") return channel.amp && typeof channel.amp === "object" ? "own" : "none";
+  return "none";
+}
+
+// The amp dropdown's options for a channel: the API's (`channel_amps`, from
+// POST /layout/check's options), each `{value, label, disabled, title}`, a
+// disabled one with the API's reason. Before the rig has its first own amp
+// (the form picked, the API's form still none) a channel may choose one.
+export function setupAmpChoices(options, name, form) {
+  const given = options && options.channel_amps ? options.channel_amps[name] : null;
+  let list = given ? given.map((c) => ({ ...c })) : [{ value: "none", disabled: false, reason: null }];
+  if (form === "channel" && !list.some((c) => c.value === "own")) list = [...list.filter((c) => c.value === "none"), { value: "own", disabled: false, reason: null }];
+  if (form !== "shared") list = list.filter((c) => c.value !== "shared");
+  return list.map((c) => ({ value: c.value, label: SETUP_AMP_WORDS[c.value] || c.value, disabled: !!c.disabled,
+    title: c.reason || null }));
+}
+
+// A channel of the draft by name, and the draft with `change(channel)` made to a copy of it.
+function setupWithChannel(raw, name, change) {
+  const out = setupClone(raw);
+  const channel = (out.channels || []).find((c) => c && c.name === name);
+  if (channel) change(channel, out);
+  return out;
+}
+
+// The draft with channel `name`'s amp set from its dropdown: "none" (in a
+// shared rig, `amp: none` on the shared amp's role so it takes its socket
+// dry; elsewhere no `amp:`), "shared" (no `amp:`), "own" (an amp of its
+// own, the model it had, else `model`).
+export function setupWithChannelAmp(raw, name, value, model = null) {
+  return setupWithChannel(raw, name, (c, out) => {
+    const shared = setupAmpForm(out) === "shared";
+    if (value === "own") {
+      const had = c.amp && typeof c.amp === "object" ? c.amp : null;
+      c.amp = had || { model };
+    } else if (value === "none" && shared && c.input === setupSharedInput(out)) c.amp = "none";
+    else delete c.amp;
+  });
+}
+
+// The draft with channel `name`'s own amp on model `model` (its levels kept
+// only while the model stays, as the save keeps them).
+export function setupWithChannelModel(raw, name, model) {
+  return setupWithChannel(raw, name, (c) => { c.amp = { model }; });
+}
+
+// The draft with channel `name`'s input, or group (null: none), set.
+export function setupWithChannelInput(raw, name, input) {
+  return setupWithChannel(raw, name, (c) => { c.input = input; });
+}
+export function setupWithChannelGroup(raw, name, group) {
+  return setupWithChannel(raw, name, (c) => { if (group) c.group = group; else delete c.group; });
+}
+
+// The body of POST /rigs/{rig}/amps for the Amps dropdown's `form`
+// ("none", "shared" or "channel"): the draft, in the agent's name for the
+// form, and the model a shared amp takes where the rig has none. The
+// conversion is the agent's (`rigfile.with_amp_form`), not the page's, so
+// it is the rig file's own: to an amp per channel each channel behind the
+// shared amp keeps its plugin and knobs, and amps on two inputs are refused
+// one shared amp (Sonny, 24 Dec), the refusal said on the Amps line.
+export function setupFormBody(raw, form, model = null) {
+  const body = { form: form === "channel" ? "per_channel" : form, rig: setupClone(raw) };
+  if (model) body.model = model;
+  return body;
+}
+
+// The draft with the shared amp's model, or the role it sits on, set. A
+// channel on the new role that said `amp: none` for the old one is left
+// as it is; one on the old role is no longer behind it either way.
+export function setupWithShared(raw, { model = undefined, input = undefined } = {}) {
+  const out = setupClone(raw);
+  // A blank `amp:` is the shared amp's with nothing in it (#478): a model
+  // chosen for it is its first key, as for `amp: {}`.
+  if (out.amp === null) out.amp = {};
+  if (!out.amp || typeof out.amp !== "object" || Array.isArray(out.amp)) return out;
+  if (model !== undefined && model !== out.amp.model) {
+    const plugin = out.amp.plugin;
+    out.amp = { ...(plugin ? { plugin } : {}), model, ...(out.amp.input ? { input: out.amp.input } : {}) };
+  }
+  if (input !== undefined) {
+    if (input === SETUP_SHARED_AMP_INPUT) delete out.amp.input;
+    else out.amp.input = input;
+  }
+  return out;
+}
+
+// A channel's name not yet taken: ch1, ch2, ...
+export function setupNewChannelName(channels) {
+  const taken = new Set((channels || []).map((c) => c && c.name));
+  for (let n = 1; ; n += 1) if (!taken.has(`ch${n}`)) return `ch${n}`;
+}
+
+// The draft with a channel added on `input`, mono and with an empty chain, as the save adds one.
+export function setupWithChannelAdded(raw, input) {
+  const out = setupClone(raw);
+  out.channels = [...(out.channels || []), { name: setupNewChannelName(out.channels), input, width: "mono", chain: [] }];
+  return out;
+}
+
+export function setupWithChannelRemoved(raw, name) {
+  const out = setupClone(raw);
+  out.channels = (out.channels || []).filter((c) => !(c && c.name === name));
+  return out;
+}
+
+export function setupWithMaster(raw, output) {
+  const out = setupClone(raw);
+  out.master = { ...(out.master && typeof out.master === "object" ? out.master : {}), output };
+  return out;
+}
+
+// The draft with recording group `name` added (`recording:` made for it).
+export function setupWithGroup(raw, name) {
+  const out = setupClone(raw);
+  const recording = out.recording && typeof out.recording === "object" ? out.recording : {};
+  const groups = Array.isArray(recording.groups) ? recording.groups : [];
+  out.recording = { ...recording, groups: groups.includes(name) ? groups : [...groups, name] };
+  return out;
+}
+
+// How the draft records (#400): "each", a stem per channel (no
+// `recording:`); "groups", in its recording groups; "master", the master
+// alone and no channel stems (`groups: []`, a different thing from none:
+// offered by name, never reached by taking the last group away).
+export function setupRecording(raw) {
+  const groups = raw && raw.recording && typeof raw.recording === "object" ? raw.recording.groups : undefined;
+  if (!Array.isArray(groups)) return "each";
+  return groups.length ? "groups" : "master";
+}
+
+// Every channel's `group:` taken off where `drop(group)` says so.
+function setupUngrouped(out, drop) {
+  for (const c of out.channels || []) {
+    if (c && typeof c === "object" && typeof c.group === "string" && drop(c.group)) delete c.group;
+  }
+  return out;
+}
+
+// The draft recorded as `mode` ("each" or "master", `setupRecording`'s):
+// every group goes, and with them each channel's `group:`, which the
+// compiler refuses for a group the rig no longer has.
+export function setupWithRecording(raw, mode) {
+  const out = setupUngrouped(setupClone(raw), () => true);
+  if (mode === "master") out.recording = { groups: [] };
+  else delete out.recording;
+  return out;
+}
+
+// The draft with group `name` taken away: its channels' `group:` cleared
+// in the same save, or the compiler refuses. The last group gone, the rig
+// goes back to a stem per channel (no `recording:`), not to `groups: []`.
+export function setupWithoutGroup(raw, name) {
+  const out = setupUngrouped(setupClone(raw), (g) => g === name);
+  const groups = (out.recording && Array.isArray(out.recording.groups) ? out.recording.groups : []).filter((g) => g !== name);
+  if (groups.length) out.recording = { ...out.recording, groups };
+  else delete out.recording;
+  return out;
+}
+
+// The draft with group `from` named `to`, in its place among the groups
+// and on every channel in it, in one save: `{draft}`, or `{refused}` for a
+// name that is empty or another group's. Whether the name is one a group
+// may have is the compiler's, said by the check.
+export function setupRenamedGroup(raw, from, to) {
+  const name = typeof to === "string" ? to.trim() : "";
+  const groups = raw && raw.recording && Array.isArray(raw.recording.groups) ? raw.recording.groups : [];
+  if (!name) return { refused: "A group needs a name: Remove takes one away." };
+  if (name === from) return { draft: raw };
+  if (groups.includes(name)) return { refused: `There is a group called ${name} already.` };
+  const out = setupClone(raw);
+  out.recording = { ...out.recording, groups: groups.map((g) => (g === from ? name : g)) };
+  for (const c of out.channels || []) if (c && typeof c === "object" && c.group === from) c.group = name;
+  return { draft: out };
+}
+
+// The tracks plate's rows for the groups (#400), from the draft: each
+// group in output order with the channels in it, `empty` when none is
+// (its stem would be silence), and its stem's outputs from the check's
+// layout, whose tracks say their kind ("group") and group.
+export function setupGroupRows(raw, layout) {
+  const groups = raw && raw.recording && Array.isArray(raw.recording.groups) ? raw.recording.groups : [];
+  const channels = (raw && raw.channels || []).filter((c) => c && typeof c === "object");
+  const tracks = layout && Array.isArray(layout.tracks) ? layout.tracks : [];
+  return groups.map((group) => {
+    const members = channels.filter((c) => c.group === group).map((c) => c.name);
+    const track = tracks.find((t) => t.kind === "group" && t.group === group);
+    return { group, channels: members, empty: !members.length, outputs: track ? track.outputs : null };
+  });
+}
+
+// What POST /rigs/{name}/layout takes for the draft: only what the screen
+// edits (each channel's name, input, amp and group; the shared amp; the
+// master's output; the groups). An own amp by its model: the save keeps its
+// levels while the model stays.
+export function setupLayoutBody(draft, raw = null) {
+  const was = (name) => ((raw && raw.channels) || []).find((c) => c && c.name === name);
+  const channels = (draft.channels || []).filter((c) => c && typeof c === "object").map((c) => ({
+    name: c.name, input: c.input,
+    amp: c.amp && typeof c.amp === "object" ? setupAmpBody(c.amp, (was(c.name) || {}).amp) : c.amp === "none" ? "none" : null,
+    group: typeof c.group === "string" ? c.group : null,
+  }));
+  const amp = draft.amp && typeof draft.amp === "object"
+    ? { ...setupAmpBody(draft.amp, raw && raw.amp), ...(draft.amp.input ? { input: draft.amp.input } : {}) } : null;
+  const out = { channels, amp };
+  if (draft.master && typeof draft.master.output === "string") out.master_output = draft.master.output;
+  out.groups = draft.recording && Array.isArray(draft.recording.groups) ? [...draft.recording.groups] : null;
+  return out;
+}
+
+// An amp of the draft as the layout save takes it: its model; and its
+// plugin and knobs only for an amp that is not the file's as read at the
+// same place (`was`: that channel's, or the rig's), which is one a
+// conversion made (an amp per channel from the shared amp has the shared
+// amp's knobs, which the file does not have on that channel). The file's
+// own amp, unchanged on the screen, is sent as its model alone, so the save
+// keeps the knobs the file has now, saved since the screen read it or not
+// (#445's review, M2); so is a model changed on the screen, which has none.
+function setupAmpBody(amp, was = null) {
+  const out = { model: amp.model };
+  const same = !!was && typeof was === "object" && setupSame(amp, was);
+  if (same) return out;
+  if (typeof amp.plugin === "string") out.plugin = amp.plugin;
+  if (amp.parameters && typeof amp.parameters === "object" && Object.keys(amp.parameters).length) {
+    out.parameters = { ...amp.parameters };
+  }
+  return out;
+}
+
+function setupSame(a, b) {
+  return JSON.stringify(setupSorted(a)) === JSON.stringify(setupSorted(b));
+}
+
+function setupSorted(v) {
+  if (Array.isArray(v)) return v.map(setupSorted);
+  if (v && typeof v === "object") return Object.fromEntries(Object.keys(v).sort().map((k) => [k, setupSorted(v[k])]));
+  return v;
+}
+
+// The machine edit as POST /machine and POST /layout/check take it, or null for none.
+export function setupMachineBody(edit, original = null) {
+  const roles = setupRolesChanged((edit && edit.roles) || {}, original);
+  const controllers = (edit && edit.controllers) || {};
+  if (!Object.keys(roles).length && !Object.keys(controllers).length) return null;
+  return { ...(Object.keys(roles).length ? { roles } : {}), ...(Object.keys(controllers).length ? { controllers } : {}) };
+}
+
+// Each role of the edit as only what changes from `original`, the machine
+// file's roles as read (`GET /machine`'s `roles`): the agent patches a role,
+// and reads the graph only for a role whose ports or kind change, so a
+// label's edit costs the rig no pw-dump. A role new to the file is sent
+// whole, one taken away as null, and one the edit leaves as it was not at
+// all. Without `original`, the edit as it stands.
+export function setupRolesChanged(roles, original) {
+  if (!original) return roles;
+  const out = {};
+  for (const [key, entry] of Object.entries(roles)) {
+    if (entry === null || !Object.hasOwn(original, key)) { out[key] = entry; continue; }
+    const was = setupRole(original[key]);
+    const now = setupRole(entry);
+    const change = {};
+    if (JSON.stringify(now.ports) !== JSON.stringify(was.ports)) change.ports = now.ports;
+    if (now.mono_to_stereo !== was.mono_to_stereo) change.mono_to_stereo = now.mono_to_stereo ? true : null;
+    if (now.label !== was.label) change.label = now.label;
+    if (now.kind !== was.kind) change.kind = now.kind;
+    if (Object.keys(change).length) out[key] = change;
+  }
+  return out;
+}
+
+export function setupDirty(raw, draft) {
+  return JSON.stringify(raw) !== JSON.stringify(draft);
+}
+
+// A new role's key for a port: lowercase words joined by "-", the device's
+// first word and the port's short name ("audient-capture-aux2"), not one
+// taken.
+export function setupRoleKey(device, alias, taken) {
+  const slug = (x) => String(x).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const base = [slug(String(device).split(/\s+/)[0] || "port"), slug(setupPortShort(alias))].filter(Boolean).join("-") || "port";
+  const used = new Set(taken || []);
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n += 1) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
+}
+
+// The machine edit with role `key` set to `role` (a `setupRole`), or taken
+// away (null). The edit holds each role whole, as POST /machine takes it.
+export function setupWithRole(edit, key, role) {
+  const out = { roles: { ...((edit && edit.roles) || {}) }, controllers: { ...((edit && edit.controllers) || {}) } };
+  if (role === null) out.roles[key] = null;
+  else {
+    // The whole role, every key: the agent patches a role (a key left out
+    // is kept), so one this role does not have is sent null, taken away.
+    out.roles[key] = { ports: [...role.ports], mono_to_stereo: role.mono_to_stereo ? true : null,
+      label: role.label || null, kind: role.kind || null };
+  }
+  return out;
+}
+
+// The machine edit with controller `key`'s port or label changed.
+export function setupWithController(edit, key, change) {
+  const out = { roles: { ...((edit && edit.roles) || {}) }, controllers: { ...((edit && edit.controllers) || {}) } };
+  out.controllers[key] = { ...(out.controllers[key] || {}), ...change };
+  return out;
+}
+
+// The Devices screen's rows for one device: each port with what names it,
+// as the draft has it. `{alias, short, way, media, monitor, role, label,
+// kind, kinds, pair, pairable, rightOf, controller, controllers}`: `kinds`,
+// what the port can be named as (its kind dropdown, "Not used" first);
+// `pair`, a role of two ports starting here (stereo); `pairable`, that the
+// next port is the same way, unnamed and could make it stereo; `rightOf`,
+// the role whose second port this is; for a MIDI port, `controller` the one
+// naming it and `controllers` the file's to pick from.
+export function setupPortRows(device, roles, controllers, showMonitors = false) {
+  const first = new Map(), second = new Map();
+  for (const [key, role] of Object.entries(roles)) {
+    if (role.ports[0]) first.set(role.ports[0], key);
+    if (role.ports[1]) second.set(role.ports[1], key);
+  }
+  const byPort = new Map(Object.entries(controllers).filter(([, c]) => c.port).map(([k, c]) => [c.port, k]));
+  const ports = (device.ports || []).filter((p) => showMonitors || !p.monitor);
+  return ports.map((p, i) => {
+    const key = first.get(p.alias) || null;
+    const role = key ? roles[key] : null;
+    const next = ports[i + 1];
+    const row = { alias: p.alias, short: setupPortShort(p.alias), way: p.direction, media: p.media, monitor: !!p.monitor,
+      role: key, label: role ? setupLabel(role, key) : null, kind: role ? role.kind : null,
+      kinds: p.media === "audio" ? (p.direction === "from" ? ["instrument", "mic"] : ["output"]) : [],
+      pair: !!(role && role.ports.length === 2), rightOf: !key && second.has(p.alias) ? second.get(p.alias) : null,
+      pairable: !!(role && role.ports.length === 1 && next && next.media === p.media && next.direction === p.direction
+        && !first.has(next.alias) && !second.has(next.alias)),
+      next: next ? next.alias : null, controller: byPort.get(p.alias) || null, controllers: [] };
+    if (p.media === "midi") row.controllers = Object.entries(controllers).map(([k, c]) => ({ value: k, label: setupLabel(c, k) }));
+    return row;
+  });
+}
+
+// The three counts, against Sushi's limits, from the check's layout.
+export function setupFits(layout) {
+  if (!layout) return null;
+  return ["inputs", "tracks", "outputs"].map((k) => ({ id: k, n: layout.counts[k], of: layout.limits[k],
+    over: layout.counts[k] > layout.limits[k] }));
+}
+
+// What Save will do, said before it is pressed: `{words, title}`, or null
+// with nothing to save. The rig's file is written in place and, for the
+// running rig, plays as it was until it is reloaded, which the check says
+// is live or a restart (and why); the machine file's change takes effect
+// when a rig next starts.
+export function setupSaveWords(check, { rig, rigDirty, machineDirty, running }) {
+  if (!rigDirty && !machineDirty) return null;
+  const parts = [];
+  if (rigDirty) {
+    if (running) {
+      const why = check && Array.isArray(check.restart) ? check.restart : null;
+      parts.push(why === null ? `Save writes ${rig}'s file; it plays as it was until it is reloaded.`
+        : why.length ? `Save writes ${rig}'s file; it plays as it was until it is reloaded, and the reload restarts it (${why.map((r) => r.detail || r.code).join("; ")}).`
+          : `Save writes ${rig}'s file; it plays as it was until it is reloaded, live, with no gap.`);
+    } else parts.push(`Save writes ${rig}'s file; it plays as saved the next time it starts.`);
+  }
+  if (machineDirty) parts.push(running ? "The machine file's change is used from the rig's next start." : "Save writes this machine's file, keeping its comments.");
+  return { words: parts.join(" "), title: parts.join("\n") };
+}
+
+// The Rigs tab's Set up… key (#408), under its row of three: opens the
+// set-up screens over the desk's body, on the rig up (else the first rig).
+// Looking is live in Play; only their Save is held there ("setup_save").
+export function deskSetupOpener(open) {
+  return libKey(open ? "Close set-up" : "Set up inputs and devices…",
+    open ? "Close the set-up screens" : "Set up inputs, amps, recording groups and this machine's devices", {
+      title: open ? "Close the set-up screens: what is not saved is kept until the page is reloaded."
+        : "A rig's inputs, tracks and outputs, and this machine's devices: each change checked as it is made, written only on Save.",
+    });
+}
+
+// The set-up screens' Save key: `{label, disabled, title, held}`. Held in
+// Play (`setup_save`); off with nothing to save, while a change is being
+// checked, while the check refuses (its reasons in the title), and while
+// a save is under way.
+export function setupSaveKey({ locked = false, dirty = false, checking = false, check = null, saving = false } = {}) {
+  const held = playHeld(locked, "setup_save");
+  const refused = check && check.ok === false ? check.refused || [] : [];
+  const off = !dirty ? "Nothing to save." : saving ? "Saving…" : checking ? "Checking the change…"
+    : refused.length ? `Refused: ${refused.join("; ")}` : !check ? "Not checked yet." : null;
+  return { label: saving ? "Saving…" : "Save", held, disabled: !!off || !!held,
+    title: held ? held.title : off || "Write what changed: the rig's file and, if it changed, this machine's file." };
 }

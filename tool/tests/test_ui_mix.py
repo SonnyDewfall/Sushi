@@ -219,12 +219,11 @@ def test_the_hall_card_shows_mix_first_room_size_and_reverb_time_and_hides_the_l
       const p = R.unitPanel(arg.info, arg.profile);
       const names = (cs) => cs.map((c) => c.name);
       return {groups: p.groups.map((g) => [g.label, names(g.controls)]), advanced: names(p.advanced), missing: names(p.missing),
-              summary: R.summaryOf({name: 'hall', panel: p}, {parameter_info: {hall: arg.info}})};""", mix_of(blank))
+              dials: R.deskDials({name: 'hall', panel: p}).map((c) => c.label)};""", mix_of(blank))
     assert out["groups"] == [["Mix", ["mix"]], ["Space", ["roomsize", "revtime"]]]
     assert out["advanced"] == ["damping", "bandwidth", "spread"]
     assert out["missing"] == []
-    shown = round(100 * nearest({"dry": 0.92, "early": 0.16, "tail": 0.08}))
-    assert out["summary"] == f"Mix {shown} % · Room size 87 · Reverb time 4"
+    assert out["dials"] == ["Mix", "Room size", "Reverb time"]
 
 
 def test_a_mix_whose_parameters_the_plugin_lacks_is_missing_not_drawn(blank, served):
