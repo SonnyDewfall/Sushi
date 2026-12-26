@@ -1480,11 +1480,26 @@ def _fake_check(seen):
     return fake_check
 
 
+def _construct_error(text: str) -> str:
+    """What PyYAML's ValueError says for `text`, which it cannot construct:
+    read from the same call the rig loop makes, since the standard library
+    words it differently from one Python to the next (3.13: "day is out of
+    range for month"; 3.14: "day 30 must be in range 1..28 for month 2 in
+    year 2026")."""
+    import yaml
+
+    try:
+        yaml.safe_load(text)
+    except ValueError as exc:
+        return str(exc)
+    raise AssertionError(f"PyYAML constructed {text!r}: the case tests nothing")
+
+
 @pytest.mark.parametrize("content, said", [
     (b"kind: rig\nchannels: [\n", "while parsing a flow node"),  # not YAML
     (b"\xff\xfe\x00kind: rig\n", "'utf-8' codec can't decode byte 0xff"),  # not UTF-8
     # YAML PyYAML cannot construct: a plain ValueError, not a YAMLError.
-    (b"kind: rig\nmeta: {made: 2026-02-30}\n", "day is out of range for month"),
+    (b"kind: rig\nmeta: {made: 2026-02-30}\n", _construct_error("kind: rig\nmeta: {made: 2026-02-30}\n")),
 ])
 def test_the_plugins_command_names_a_rig_file_it_cannot_read_and_carries_on(tmp_path, monkeypatch, capsys,
                                                                            content, said):
@@ -1512,6 +1527,8 @@ def test_the_plugins_command_names_a_rig_file_it_cannot_read_and_carries_on(tmp_
     _, err = capsys.readouterr()
     assert seen["used"] == config_uris(config_to_check(rigs / "electric-clean.yaml"))
     assert "garbled.yaml cannot be read, so what it needs cannot be said:\n  " in err and said in err
+    # The error itself, straight after the line that names the rig.
+    assert "garbled.yaml cannot be read, so what it needs cannot be said:\n  " + said in err
     assert err.splitlines()[-1] == "not counted, so the above is for the rest: garbled.yaml (why is said above)"
 
 
