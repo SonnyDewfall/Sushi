@@ -1182,3 +1182,82 @@ def test_a_bundle_whose_manifest_is_a_link_names_its_binary_in_the_bundle(tmp_pa
     (bundle / "manifest.ttl").symlink_to(share / "manifest.ttl")
     (bundle / "foo.so").write_text("")
     assert preflight({"tracks": [{"plugins": [{"uri": A}]}]}, tmp_path / "plugins") == Preflight()
+
+
+def test_the_plugins_command_names_a_rig_it_cannot_read_and_carries_on(tmp_path, monkeypatch, capsys):
+    """One rig whose needs could not be read stopped `sushi-rig plugins` for
+    every rig: a rig that did not compile ended it at that rig, and one whose
+    amp names a plugin this tool has no URI for was a traceback. Each is now
+    named on stderr with why, the rest are still read and checked, and the
+    command exits 1. `verify --all` treats a rig it cannot check the same way.
+    The compiler refuses an unknown amp plugin before `config_uris` sees it,
+    so the second rig's compiled config is put in its place here."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins, verify
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    # The compiler reads each plugin's ports from the checkout it is in.
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+    (rigs / "broken.yaml").write_text("kind: rig\nschema_version: 1\nname: broken\nchannels: 3\n")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "odd-amp.yaml")
+    real = verify.config_to_check
+
+    def compiled(path):
+        config = real(path)
+        if Path(path).stem == "odd-amp":
+            config["_amp"] = {"plugin": "some-future-amp", "model": "x.nam"}
+        return config
+
+    seen = {}
+
+    def fake_check(manifest, used, plugins_dir, waived):
+        seen["used"] = set(used)
+        return Plan(resolved=len(set(manifest) | set(used)))
+
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(verify, "config_to_check", compiled)
+    monkeypatch.setattr(plugins, "check", fake_check)
+
+    assert cli.main(["plugins", "check", str(root / "plugins")]) == 1
+    out, err = capsys.readouterr()
+    assert seen["used"] == config_uris(real(rigs / "electric-clean.yaml")), "the good rig was still read"
+    assert "required plugin URI(s) all resolve" in out
+    assert "broken.yaml does not compile, so what it needs cannot be said:\n  " in err
+    assert "odd-amp.yaml: what it needs cannot be said:\n  " in err and "some-future-amp" in err
+    assert err.splitlines()[-1] == ("not counted, so the above is for the rest: broken.yaml, odd-amp.yaml "
+                                    "(why is said above)")
+
+
+def test_the_plugins_command_names_a_config_dir_config_it_cannot_read_and_carries_on(tmp_path, monkeypatch, capsys):
+    """The same for `--config-dir`, whose configs are read as written: one
+    naming an amp this tool has no URI for is named, the other is still
+    required, and the command exits 1."""
+    import json
+
+    seen = {}
+
+    def fake_check(manifest, used, plugins_dir, waived):
+        seen["used"] = set(used)
+        return Plan(resolved=len(set(manifest) | set(used)))
+
+    from sushi_rig import cli, plugins
+
+    monkeypatch.setattr(plugins, "check", fake_check)
+    configs = tmp_path / "configs"
+    configs.mkdir()
+    (configs / "good.json").write_text(json.dumps({"tracks": [{"plugins": [{"uri": B}]}]}))
+    (configs / "odd.json").write_text(json.dumps({"_amp": {"plugin": "some-future-amp", "model": "x.nam"}}))
+    manifest = tmp_path / "manifest.txt"
+    manifest.write_text(f"{A}\n")
+    assert cli.main(["plugins", "check", str(tmp_path / "plugins"), "--manifest", str(manifest),
+                     "--config-dir", str(configs)]) == 1
+    _, err = capsys.readouterr()
+    assert seen["used"] == {B}
+    assert "odd.json: what it needs cannot be said:\n  " in err and "some-future-amp" in err
+    assert err.splitlines()[-1] == "not counted, so the above is for the rest: odd.json (why is said above)"

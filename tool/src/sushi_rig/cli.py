@@ -53,7 +53,13 @@ _FROM_HELP = (
 
 def _plugins(args: argparse.Namespace) -> int:
     """`plugins assemble`, `add` and `check`, which share how they find what the
-    rig requires and differ only in what they do with it."""
+    rig requires and differ only in what they do with it.
+
+    A rig whose needs cannot be read (it does not compile, or its amp names
+    a plugin this tool has no URI for) is named, with why, and the rest are
+    still read and acted on, as `verify --all` carries on past a rig it
+    cannot check: the command then exits 1, so nothing trusts it as the
+    whole answer. One such rig stopped the command for every rig."""
     from .paths import checkout_root
     from .plugins import (
         PluginsError, add, assemble, check, config_uris, default_sources, read_manifest,
@@ -69,9 +75,14 @@ def _plugins(args: argparse.Namespace) -> int:
         sys.exit(f"cannot read the plugin manifest: {exc}")
 
     used: set[str] = set()
+    unread: list[str] = []
     if args.config_dir:
         for config in sorted(args.config_dir.glob("*.json")):
-            used |= config_uris(json.loads(config.read_text()), str(config))
+            try:
+                used |= config_uris(json.loads(config.read_text()), str(config))
+            except PluginsError as exc:
+                unread.append(config.name)
+                print(f"{config.name}: what it needs cannot be said:\n  {exc}", file=sys.stderr)
     else:
         # Every rig of channels, compiled as Sushi loads it (the v1 configs,
         # config/*.json, until they were retired, #218).
@@ -79,8 +90,12 @@ def _plugins(args: argparse.Namespace) -> int:
             try:
                 used |= config_uris(config_to_check(path), str(path))
             except RigFileError as exc:
-                sys.exit(f"{path.name} does not compile, so what it needs cannot be said:\n  "
-                         + "\n  ".join(exc.problems))
+                unread.append(path.name)
+                print(f"{path.name} does not compile, so what it needs cannot be said:\n  "
+                      + "\n  ".join(exc.problems), file=sys.stderr)
+            except PluginsError as exc:
+                unread.append(path.name)
+                print(f"{path.name}: what it needs cannot be said:\n  {exc}", file=sys.stderr)
 
     waived = set(args.waive)
     try:
@@ -118,6 +133,10 @@ def _plugins(args: argparse.Namespace) -> int:
         )
         for uri in plan.undeclared:
             print(f"  {uri}", file=sys.stderr)
+    if unread:
+        print(f"not counted, so the above is for the rest: {', '.join(unread)} "
+              "(why is said above)", file=sys.stderr)
+        return 1
     return 0
 
 
