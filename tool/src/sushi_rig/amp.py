@@ -1061,17 +1061,26 @@ def prepare(
         role = shared_role(described)
         # `machine_file` is the run's, the one `base` was generated from.
         if role == GUITAR_ROLE:
-            port, refused = guitar_port(Path(root), machine_file), None
-            if port is None:
+            _, why = role_port(Path(root), machine_file)
+            if why and why.endswith(f" 0 ports, {NOT_ONE_PORT}"):
+                # A machine with no guitar port (#128 part 4's review, L1a):
+                # Sushi's first input is then another role's, a vocal's on
+                # a vocal-only rig, and NAM by position would amp it. Left
+                # unwired and said, as a shared amp on another role is.
+                port, refused = None, why
+            else:
+                port, refused = guitar_port(Path(root), machine_file), None
+            if port is None and refused is None and why and NOT_ONE_PORT in why:
                 # The positional fallback, said with the start's warnings
                 # too, not on stderr alone (#417's re-review), where the
-                # machine file gives the guitar other than one port.
-                _, why = role_port(Path(root), machine_file)
-                if why and NOT_ONE_PORT in why:
-                    warnings.append(
-                        f"THE AMP IS WIRED BY POSITION: {why}, so the amp is in front of whatever feeds "
-                        f"Sushi's first input, not the guitar's port. Give {GUITAR_ROLE} one port in the "
-                        "machine file")
+                # machine file gives the guitar more than one port. NAM has
+                # one input, so only what feeds Sushi's first input goes
+                # through it (L1b): the role's other port stays dry.
+                warnings.append(
+                    f"THE AMP IS WIRED BY POSITION: {why}, so the amp is in front of whatever feeds "
+                    f"Sushi's first input, not the guitar's port, and the second port stays dry: a stereo "
+                    f"channel on {GUITAR_ROLE} plays its second half without the amp. Give {GUITAR_ROLE} "
+                    "one port in the machine file")
         else:
             # Never by position (#128's review, H1): Sushi's first input is
             # the guitar's, and an amp meant for another role guessed onto
@@ -1087,7 +1096,10 @@ def prepare(
         missing = unwired_amp(wired)
         if missing:
             whose = "the guitar's port" if role == GUITAR_ROLE else f"the port of {role!r}"
-            if refused:
+            if refused and role == GUITAR_ROLE:
+                why = (f"{refused}: with no port for {GUITAR_ROLE}, Sushi's first input is another role's, "
+                       "and the amp is not put in front of it by position")
+            elif refused:
                 why = f"the shared amp sits on {role!r} and {refused}"
             elif port is not None:
                 why = f"{whose}, {port}, feeds no Sushi input in {base.name}"
