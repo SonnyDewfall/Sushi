@@ -744,19 +744,6 @@ def broken_files(plugins_dir: Path, binaries: dict[str, Path | None]) -> list[st
 # --- before a start -----------------------------------------------------------
 
 
-def amp_starts(config: dict[str, Any], amp: bool = True, amp_model: str | None = None) -> bool:
-    """Whether a start of `config` prepares an amp: `amp.prepare`'s rule, so
-    the check before a start asks for the amp exactly when Carla will be
-    given one (`amp_plugins`)."""
-    return bool(amp_plugins(config, amp, amp_model))
-
-
-def amp_plugins(config: dict[str, Any], amp: bool = True, amp_model: str | None = None) -> set[str]:
-    """The URI of each amp plugin a start of `config` gives a Carla
-    (`starting_amps`)."""
-    return set(starting_amps(config, amp, amp_model).values())
-
-
 def starting_amps(
     config: dict[str, Any], amp: bool = True, amp_model: str | None = None,
 ) -> dict[str | None, str]:
@@ -769,8 +756,9 @@ def starting_amps(
     `_amp` with a model, or `--amp-model` with no `_amp`. A
     section without a model starts none, whatever else it holds (no
     `plugin` key, say), and a plugin this tool has no URI for is the
-    compile's to refuse: never a reason to refuse a rig here. What
-    `amp_plugins` asks for and the warning names are both read from this."""
+    compile's to refuse: never a reason to refuse a rig here. The check
+    before a start asks for these amps, and its warning names them, so the
+    two cannot disagree."""
     if not amp:
         return {}
     from .amp import DEFAULT_PLUGIN
@@ -843,7 +831,7 @@ def preflight(
     copied with `cp -r`, its `calf.so` a link to nothing: #177). The amp is
     kept apart because Carla, not Sushi, loads it: without it the rig plays,
     dry, as it does when Carla exits (`rig.startup_exit_problem`); it is
-    asked for only when an amp will start (`amp_starts`).
+    asked for only when an amp will start (`starting_amps`).
 
     Read from the bundles' manifests, without lilv
     (`library.manifest_plugins`), so it costs a fraction of a second and runs

@@ -1324,9 +1324,9 @@ def _two_amps_compiled():
 
 
 def test_a_rig_of_channel_amps_alone_with_no_nam_warns_of_it_and_is_not_refused(tmp_path):
-    """`amp_starts` read only `_amp`, so a rig whose amps are all channel
-    amps got no word at `up` or a switch that plugins/ lacks NAM, and its
-    channel Carlas started without it. It is the amp warning, as for the
+    """The check read only `_amp` (`amp_starts`, since removed), so a rig
+    whose amps are all channel amps got no word at `up` or a switch that
+    plugins/ lacks NAM, and its channel Carlas started without it. It is the amp warning, as for the
     shared amp: the rig still plays, its amped channels dry."""
     from sushi_rig import rig
 
@@ -1387,11 +1387,12 @@ def test_channel_amps_are_asked_for_exactly_when_amp_prepare_starts_them(tmp_pat
                                                                          asked):
     """`amp.prepare`'s rule for `_amps`: a Carla for each, unless the amp
     is turned off. Never a refusal from here."""
-    from sushi_rig.plugins import amp_starts
+    from sushi_rig.plugins import starting_amps
 
     config = {"tracks": [], "_amps": amps}
     (tmp_path / "plugins").mkdir()
-    assert amp_starts(config, amp, amp_model) is asked
+    assert bool(starting_amps(config, amp, amp_model)) is asked
+    assert starting_amps(config, amp, amp_model) == ({"a": NAM_URI} if asked else {})
     pre = preflight(config, tmp_path / "plugins", amp=amp, amp_model=amp_model)
     assert pre.amp == ([NAM_URI] if asked else []) and not pre.missing
 
