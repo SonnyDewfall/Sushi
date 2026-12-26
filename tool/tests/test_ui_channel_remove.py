@@ -75,8 +75,6 @@ def test_the_call_what_goes_and_what_names_the_channel(blank):
         none: R.midiNaming(null, 'vocal'),
         goes: R.channelGoes({name: 'vocal', plugins: ['vocal_delay']}, controls),
         bare: R.channelGoes({name: 'board', plugins: ['a', 'b']}, null),
-        locked: R.lockRefusal(true, 'remove_channel'),
-        unlocked: R.lockRefusal(false, 'remove_channel'),
         undoLocked: R.undoButton({ok: true, body: {next: {seq: 3, kind: 'file', act: 'remove_channel',
           label: 'remove channel vocal', can: true}}}, {locked: true}),
       };""")
@@ -89,8 +87,6 @@ def test_the_call_what_goes_and_what_names_the_channel(blank):
     assert out["goes"]["title"] == ("vocal, its chain (vocal_delay) and its send (vocal_send), and MIDI d (mute vocal), "
                                     "k (parameter vocal/vocal_delay/Mix), p (blend board, vocal) go.")
     assert out["bare"]["words"] == "board · 2 plugins"
-    assert out["locked"].startswith("Locked: removing a channel changes the rig's structure")
-    assert out["unlocked"] is None
     assert out["undoLocked"] == {"disabled": True, "title": "Locked: remove channel vocal", "cant": False}
 
 

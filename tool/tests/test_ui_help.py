@@ -39,19 +39,19 @@ def ids_of(page, url):
 def test_each_help_link_names_a_page_and_heading_the_served_guide_has(blank, served):
     out = rigjs(blank, """
       const keys = Object.keys(R.HELP);
-      return {keys, links: Object.fromEntries(keys.map((k) => [k, R.helpLink(k, 'stage')])),
-        rack: R.helpLink('record', 'rack'), newrig: R.helpLink('newRig', 'newrig'), none: R.helpLink('record', 'other'),
-        unknown: R.helpLink('nothing', 'stage')};""")
-    assert out["links"]["guide"] == {"href": "/help/?from=stage", "label": "Help", "aria": "Help: the user guide"}
-    assert out["links"]["stage"] == {"href": "/help/playing-live?from=stage", "label": "Help", "aria": "Help: playing live"}
-    assert out["links"]["record"]["href"] == "/help/recording?from=stage"
-    assert out["links"]["loadChannel"]["href"] == "/help/channel-from-another-rig?from=stage"
-    assert out["links"]["setlists"] == {"href": "/help/setlists?from=stage", "label": "About setlists",
+      return {keys, links: Object.fromEntries(keys.map((k) => [k, R.helpLink(k, 'desk')])),
+        old: [R.helpLink('record', 'stage'), R.helpLink('record', 'rack'), R.helpLink('newRig', 'newrig')],
+        none: R.helpLink('record', 'other'), unknown: R.helpLink('nothing', 'desk')};""")
+    assert out["links"]["guide"] == {"href": "/help/?from=desk", "label": "Help", "aria": "Help: the user guide"}
+    assert out["links"]["stage"] == {"href": "/help/playing-live?from=desk", "label": "Help", "aria": "Help: playing live"}
+    assert out["links"]["record"]["href"] == "/help/recording?from=desk"
+    assert out["links"]["loadChannel"]["href"] == "/help/channel-from-another-rig?from=desk"
+    assert out["links"]["setlists"] == {"href": "/help/setlists?from=desk", "label": "About setlists",
                                         "aria": "About setlists, in the user guide"}
-    assert out["links"]["takes"] == {"href": "/help/recording?from=stage#find-your-takes", "label": "About takes",
+    assert out["links"]["takes"] == {"href": "/help/recording?from=desk#find-your-takes", "label": "About takes",
                                      "aria": "About takes, in the user guide"}
-    assert out["rack"]["href"] == "/help/recording?from=rack"
-    assert out["newrig"]["href"] == "/help/building-a-rig?from=new-rig#make-a-new-rig"
+    # The old screens are gone, and the page never opens Help from one.
+    assert [o["href"] for o in out["old"]] == ["/help/recording", "/help/recording", "/help/building-a-rig#make-a-new-rig"]
     assert out["none"]["href"] == "/help/recording", "a screen the guide cannot go back to is not carried"
     assert out["unknown"] is None
     for key, link in out["links"].items():

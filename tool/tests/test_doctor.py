@@ -187,6 +187,21 @@ def test_the_amp_in_a_different_driver_group_is_found():
     assert "NAM" in check.message and "sushi" in check.message
 
 
+def test_a_channel_amp_in_a_different_driver_group_is_found():
+    """#128 part 4: a channel's own amp is a Carla and a NAM named after the
+    channel; one of them off Sushi's driver group is the same fault, named."""
+    nodes = copy.deepcopy(captured_nodes())
+    nam = next(p for p in nodes.values() if p.get("node.name") == "NAM")
+    group = nam["node.driver-id"]
+    nodes[90001] = {**nam, "node.name": "NAM-in2-amp"}
+    nodes[90002] = {**nam, "node.name": "Carla-in2-amp"}
+    assert doctor.check_one_clock(nodes).state == OK
+    nodes[90001]["node.driver-id"] = WEBCAM_ID
+    check = doctor.check_one_clock(nodes)
+    assert check.state == FAULT
+    assert f"NAM-in2-amp in {WEBCAM_ID}" in check.message and f"Carla-in2-amp in {group}" in check.message
+
+
 def test_no_rig_node_in_any_driver_group_is_not_one_shared_group():
     """`node.driver-id` removed from Sushi. Every node then reports `None`, and
     reading that as agreement printed "all in driver group None" — an ok for a

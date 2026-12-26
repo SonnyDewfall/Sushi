@@ -195,7 +195,7 @@ class _Rig:
 
     def __init__(self, apply: bool = True):
         self.apply = apply
-        self.audio_graph = self.parameters = self.midi_controller = self
+        self.audio_graph = self.parameters = self.midi_controller = self.audio_routing = self
         self.bypassed = {7: False}
         self.values = {(7, 3): 0.25}
         self.chains = {1: [2, 3, 7], 9: [11]}
@@ -230,6 +230,20 @@ class _Rig:
     def get_cc_input_connections_for_processor(self, pid):
         return [c for c in self.cc if c.processor_id == pid]
 
+    def get_track_id(self, name):
+        return self.get_processor_id(name)
+
+    # A track's connections (#400's removal reads them before letting go):
+    # none here, so `remove_live_track` goes on to `delete_track`.
+    def get_all_kbd_input_connections(self):
+        return []
+
+    def get_input_connections_for_track(self, tid):
+        return []
+
+    def get_output_connections_for_track(self, tid):
+        return []
+
     # commands
     def set_parameter_value(self, pid, param, value):
         return self._do(lambda: self.values.__setitem__((pid, param), value))
@@ -255,6 +269,12 @@ class _Rig:
 
     def delete_track(self, tid):
         return self._do(lambda: self.chains.pop(tid))
+
+    def create_track(self, name, channels):
+        def create():
+            self.names[50] = name
+            self.chains[50] = []
+        return self._do(create)
 
     def connect_cc_to_parameter(self, pid, param, channel, port, cc, lo, hi, relative):
         return self._do(lambda: self.cc.append(SimpleNamespace(
@@ -291,6 +311,7 @@ def _commands(rig):
         "remove": lambda c: live.remove_live_processor(3, 1, controller=c),
         "remove by name": lambda c: live.remove_live_processor_named("drive", 1, controller=c),
         "remove track": lambda c: live.remove_live_track("aux", controller=c),
+        "add track": lambda c: live.add_live_track({"track": "keys", "channels": 2, "plugins": []}, controller=c),
         "cc on": lambda c: live.connect_live_cc(_MAPPING, controller=c),
         "cc off": disconnect,
     }

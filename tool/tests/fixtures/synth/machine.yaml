@@ -1,0 +1,30 @@
+# A machine with a MIDI pickup, for the synth channels' tests (#286). Test
+# data: frozen, and pinned by test_rig_fixtures.py's CHECKSUMS. The pickup's
+# port is a placeholder; its real name is not known until it arrives, and
+# goes in the machine's own file (docs/reference/machine-file.md, "When the
+# pickup arrives").
+schema_version: 1
+interface: Audient iD14
+roles:
+  guitar-in:
+    ports: ["Audient iD14:capture_AUX0"]
+    mono_to_stereo: true
+  monitor-out: ["Audient iD14:playback_FL", "Audient iD14:playback_FR"]
+controllers:
+  fbv:
+    type: pedal
+    port: "FBV Express Mk II:FBV Express Mk II MIDI 1"
+    channel: 0
+    controls:
+      a: {cc: 20, kind: switch, behaviour: single}
+      b: {cc: 21, kind: switch, behaviour: single}
+      c: {cc: 22, kind: switch, behaviour: single, job: next}
+      d: {cc: 23, kind: switch, behaviour: single, job: mute-all}
+      pedal: {cc: 7, kind: expression, range: [20, 127]}
+      wah: {cc: 11, kind: expression, range: [20, 127]}
+      toe: {cc: 43, kind: switch, behaviour: latching}
+  pickup:
+    type: instrument
+    port: "PICKUP-CLIENT:PICKUP-PORT"
+    mode: mono
+    strings: [0, 1, 2, 3, 4, 5]

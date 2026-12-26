@@ -138,10 +138,14 @@ def settle(block_s: float | None = None) -> float:
 # The wait with no block measured.
 SETTLE = settle(None)
 
-# The steps of a live switch (`rigfile.SwitchStep.op`) that change the graph.
-# A plan puts them together, after the bypasses that go on and before the
-# parameters (`rigfile.diff`).
-STRUCTURAL = frozenset({"remove", "move", "add", "remove_track"})
+# The steps of a live switch (`rigfile.SwitchStep.op`) that change a chain
+# the master is hearing, and so are dipped. A plan puts them together, after
+# the bypasses that go on and before the parameters (`rigfile.diff`). Not a
+# whole track put in or taken out (#400): `add_track` and `remove_track` ramp
+# the track's own sends in and out (`live.add_live_track`,
+# `live.remove_live_track`), so the channels already playing are not touched,
+# which a dip of the master would do (tests/test_live_channels_sushi.py).
+STRUCTURAL = frozenset({"remove", "move", "add"})
 
 
 def switch_span(ops: list[str]) -> tuple[int, int] | None:

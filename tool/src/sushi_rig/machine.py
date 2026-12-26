@@ -27,8 +27,15 @@ from typing import Any
 SCHEMA_VERSION = 1
 
 _KNOWN_KEYS = ("schema_version", "interface", "roles", "controllers", "recorder")
-_ROLE_KEYS = ("ports", "mono_to_stereo")
-_CONTROLLER_KEYS = ("type", "port", "channel", "controls")
+_ROLE_KEYS = ("ports", "mono_to_stereo", "label", "kind")
+_CONTROLLER_KEYS = ("type", "port", "channel", "controls", "label")
+# What a role is, for the set-up screens' pickers (#408): what it reads from
+# (`instrument`, `mic`) or writes to (`output`). Optional; the compiler and
+# the patchbay never read it. Absent, a role reads from its name (`-in`,
+# `-out`) or from its ports' direction in the live graph.
+ROLE_KINDS = ("instrument", "mic", "output")
+# The longest label: one line on a row of the desk.
+LABEL_MAX = 40
 MIDI_MAX = 127
 
 # The device model (#191). A controller with a `type` describes each of its
@@ -36,7 +43,19 @@ MIDI_MAX = 127
 # device itself does on every rig. One without (the MPD218's entry) is read as
 # it always was: a control is what it sends, and a rig may bind it to anything
 # that can take a note or a CC.
-CONTROLLER_TYPES = ("pedal",)
+CONTROLLER_TYPES = ("pedal", "instrument")
+# A MIDI instrument (#286): a guitar's MIDI pickup, which plays a rig's synth
+# channels (`input: midi` in the rig file) and controls nothing. It has no
+# `controls`; it has a `mode`: `poly`, every string on one MIDI `channel` (the
+# Fishman TriplePlay's default, channel 0 here), or `mono`, each string on its
+# own, `strings` giving string 1's (high E) to string 6's channel, 0 to 5 when
+# left out. Its port is linked to a Sushi MIDI input of its own, never the
+# pedal's, so nothing it sends (CC 7 from its volume knob, Program Changes
+# from its buttons in Hardware Mode, #284) reaches a pedal's mappings.
+INSTRUMENT = "instrument"
+INSTRUMENT_MODES = ("poly", "mono")
+STRINGS = 6
+_INSTRUMENT_KEYS = ("type", "port", "mode", "channel", "strings", "label")
 KINDS = ("switch", "expression")
 # How a footswitch sends (#191), which decides what a press is. Momentary: 64
 # or more when pressed and less when let go, a press being the rise. Single:
@@ -125,12 +144,20 @@ class MachineSpec:
 
     @classmethod
     def load(cls, path: Path) -> "MachineSpec":
-        import yaml
-
         try:
             text = Path(path).read_text()
         except OSError as exc:
             raise MachineError(f"cannot read machine file {path}: {exc}") from exc
+        return cls.from_text(text, Path(path))
+
+    @classmethod
+    def from_text(cls, text: str, path: Path | None = None) -> "MachineSpec":
+        """A machine file's text as `load` reads it, for one not on the disk
+        yet: an edit the set-up screen checks before it saves (#408). `path`
+        names it in a message, and is its `source`."""
+        import yaml
+
+        path = "the machine file" if path is None else path
         try:
             tree = yaml.compose(text)
             raw = yaml.safe_load(text)
@@ -150,8 +177,25 @@ class MachineSpec:
             recorder=raw.get("recorder"),
             unknown_keys=[str(k) for k in raw if k not in _KNOWN_KEYS],
             duplicate_keys=_duplicate_keys(tree),
-            source=Path(path),
+            source=Path(path) if isinstance(path, Path) else None,
         )
+
+    def labels(self) -> dict[str, str]:
+        """role or controller -> what the set-up screens show for it: its
+        `label`, or its key when it has none (#408)."""
+        found: dict[str, str] = {}
+        for section in (self.roles, self.controllers):
+            for key, value in (section if isinstance(section, dict) else {}).items():
+                label = value.get("label") if isinstance(value, dict) else None
+                found[key] = label if isinstance(label, str) and label.strip() else key
+        return found
+
+    def role_kinds(self) -> dict[str, str | None]:
+        """role -> its `kind` as written, None where it has none (#408)."""
+        return {
+            role: (value.get("kind") if isinstance(value, dict) else None)
+            for role, value in (self.roles if isinstance(self.roles, dict) else {}).items()
+        }
 
     def role_ports(self) -> dict[str, list[str]]:
         """role -> its ports, whichever form each was written in.
@@ -243,6 +287,12 @@ class MachineSpec:
                             f"role {role!r}: unknown key {key!r} "
                             f"(expected {', '.join(_ROLE_KEYS)})"
                         )
+                problems += [f"role {role!r}: {p}" for p in _label_problems(value)]
+                if "kind" in value and value["kind"] not in ROLE_KINDS:
+                    problems.append(
+                        f"role {role!r}: kind must be one of {', '.join(ROLE_KINDS)} "
+                        f"(got {value['kind']!r})"
+                    )
                 ports = value.get("ports")
                 mono = value.get("mono_to_stereo", False)
                 if not isinstance(mono, bool):
@@ -288,6 +338,11 @@ class MachineSpec:
             # Sushi and the tuner the rig then ran.
 
         problems += self._controller_problems()
+        # A controller's label (#408), whatever its type: apart from
+        # `_controller_problems`, which checks each type's own keys.
+        for name, spec in (self.controllers if isinstance(self.controllers, dict) else {}).items():
+            if isinstance(spec, dict):
+                problems += [f"controller {name!r}: {p}" for p in _label_problems(spec)]
         problems += self.recorder_problems()
         return problems
 
@@ -331,6 +386,9 @@ class MachineSpec:
             where = f"controller {name!r}"
             if not isinstance(spec, dict):
                 problems.append(f"{where}: must be a mapping with controls")
+                continue
+            if spec.get("type") == INSTRUMENT:
+                problems += _instrument_problems(where, spec)
                 continue
             for key in spec:
                 if key not in _CONTROLLER_KEYS:
@@ -394,6 +452,32 @@ class MachineSpec:
                     "so it needs the port: add its ALSA name (`aseqdump -l`)")
         return problems
 
+    def is_instrument(self, name: str) -> bool:
+        """Whether controller `name` is a MIDI instrument (#286), which plays
+        a synth channel and controls nothing."""
+        spec = (self.controllers or {}).get(name) if isinstance(self.controllers, dict) else None
+        return isinstance(spec, dict) and spec.get("type") == INSTRUMENT
+
+    def instruments(self) -> dict[str, dict[str, Any]]:
+        """Every MIDI instrument (#286), by name: `{"port", "mode", "channels"}`,
+        `channels` the MIDI channels it sends on, 0 to 15, or "all" (a poly
+        instrument whose `channel` says so). Only valid after `validate()`
+        returned nothing about controllers."""
+        return {name: instrument_of(self.controllers[name])
+                for name in sorted(self.controllers or {}) if self.is_instrument(name)}
+
+    def instrument_for(self, name: str) -> dict[str, Any]:
+        """`instruments()[name]`, or `MachineError` saying the file does not
+        describe an instrument of that name."""
+        if not self.is_instrument(name):
+            file_name = self.source.name if self.source else "the machine file"
+            found = ", ".join(self.instruments()) or "none"
+            what = (f"which {file_name} describes as a controller, not an instrument (type: instrument)"
+                    if name in (self.controllers or {}) else f"which {file_name} does not describe")
+            raise MachineError(
+                f"a channel plays from MIDI device {name!r}, {what}; its instruments: {found}")
+        return instrument_of(self.controllers[name])
+
     def controller(self, name: str) -> dict[str, Any]:
         """What `name`'s controls send: `{"port", "channel", "controls":
         {control: ("cc"|"note", number)}}`, for the MIDI-map compiler.
@@ -418,6 +502,8 @@ class MachineSpec:
         Only valid after `validate()` returned nothing about controllers."""
         found = {}
         for name in sorted(self.controllers or {}):
+            if self.is_instrument(name):
+                continue  # an instrument has no controls, so no jobs (#286)
             described = self.controller(name)
             if any(m.get("job") for m in (described.get("model") or {}).values()):
                 found[name] = described
@@ -431,6 +517,8 @@ class MachineSpec:
         rig file's vocabulary, `rigfile.takes`."""
         out = []
         for name in sorted(self.controllers or {}):
+            if self.is_instrument(name):
+                continue  # nothing of it to assign (#286): it plays a synth channel
             described = self.controller(name)
             model = described.get("model") or {}
             controls = []
@@ -453,12 +541,66 @@ class MachineSpec:
                 f"the rig is written for controller {name!r}, which {file_name} "
                 f"does not describe; its controllers: {', '.join(sorted(self.controllers or {})) or 'none'}"
             )
+        if self.is_instrument(name):
+            file_name = self.source.name if self.source else "the machine file"
+            raise MachineError(
+                f"the rig's midi: map is written for {name!r}, which {file_name} describes as an "
+                "instrument (type: instrument): it plays a channel with input: midi and controls "
+                "nothing, so a map cannot be written for it")
         return self.controller(name)
 
 
 # A job in a word or two, as the page says it (rig.js's JOB_WORDS) and the
 # compiler's warning for a rig file's line on a switch that has one (#266).
 JOB_WORDS = {"next": "Next", "mute-all": "Mute all", "keep": "Keep that", "previous-rig": "Previous"}
+
+
+def instrument_of(spec: dict[str, Any]) -> dict[str, Any]:
+    """A valid instrument entry as the compiler and the agent read it (#286):
+    `{"port", "mode", "channels"}`, `channels` the MIDI channels it sends on
+    (a list), or "all"."""
+    if spec.get("mode") == "mono":
+        channels: Any = list(spec.get("strings", list(range(STRINGS))))
+    else:
+        channel = spec.get("channel", 0)
+        channels = channel if channel == "all" else [channel]
+    return {"port": spec.get("port"), "mode": spec.get("mode"), "channels": channels}
+
+
+def _instrument_problems(where: str, spec: dict[str, Any]) -> list[str]:
+    """Every way an instrument's entry (#286) could be wrong, by name."""
+    problems = []
+    for key in spec:
+        if key not in _INSTRUMENT_KEYS:
+            hint = " (an instrument plays a synth channel; it has no controls)" if key == "controls" else ""
+            problems.append(f"{where}: unknown key {key!r} for an instrument "
+                            f"(expected {', '.join(_INSTRUMENT_KEYS)}){hint}")
+    port = spec.get("port")
+    why = _port_problem(port) if port is not None else "the port is missing"
+    if why:
+        problems.append(f"{where}: {why}: an instrument needs its port, as `aseqdump -l` lists it "
+                        "(<client>:<port>), since its notes reach Sushi through it")
+    mode = spec.get("mode")
+    if mode not in INSTRUMENT_MODES:
+        problems.append(f"{where}: mode must be poly (every string on one MIDI channel) or mono "
+                        f"(a MIDI channel per string) (got {mode!r})")
+    elif mode == "poly":
+        channel = spec.get("channel", 0)
+        if not (channel == "all" or (type(channel) is int and 0 <= channel <= 15)):
+            problems.append(f"{where}: channel must be 0 to 15 as Sushi counts it, or all (got {channel!r})")
+        if "strings" in spec:
+            problems.append(f"{where}: strings are a mono instrument's channel per string; a poly one "
+                            "sends every string on its channel")
+    else:
+        if "channel" in spec:
+            problems.append(f"{where}: a mono instrument sends each string on its own channel: give "
+                            "strings, not channel")
+        strings = spec.get("strings", list(range(STRINGS)))
+        if not (isinstance(strings, list) and len(strings) == STRINGS
+                and all(type(c) is int and 0 <= c <= 15 for c in strings) and len(set(strings)) == STRINGS):
+            problems.append(f"{where}: strings must be {STRINGS} different MIDI channels, 0 to 15, string 1 "
+                            f"(high E) first (got {strings!r})")
+    return problems
 
 
 def _sends(sends: dict[str, Any]) -> tuple[str, int]:
@@ -555,6 +697,32 @@ def rig_controller(rig: Any, machine: "MachineSpec | Path | None" = None) -> dic
     return controller_for(rig.midi.controller, machine)
 
 
+def instrument_problems(rig: Any, machine: "MachineSpec") -> list[str]:
+    """Why `rig`'s synth channels (#286) cannot play from `machine`'s
+    instruments: a device it does not describe as one, and MIDI channels a
+    channel hears that its instrument never sends on (a split by string on a
+    pickup in poly mode, say, which would hear nothing). `machine` is loaded
+    and validated. Empty for a rig with no synth channel."""
+    problems = []
+    for channel in getattr(rig, "channels", ()):
+        if not getattr(channel, "is_midi", False) or channel.device is None:
+            continue
+        try:
+            instrument = machine.instrument_for(channel.device)
+        except MachineError as exc:
+            problems.append(f"channel {channel.name!r}: {exc}")
+            continue
+        sent = instrument["channels"]
+        if sent != "all" and channel.midi_channels:
+            silent = [c for c in channel.midi_channels if c not in sent]
+            if silent:
+                problems.append(
+                    f"channel {channel.name!r} hears MIDI channel(s) {', '.join(map(str, silent))}, on which "
+                    f"{channel.device!r} ({instrument['mode']}) never sends: it sends on "
+                    f"{', '.join(map(str, sent))}")
+    return problems
+
+
 def _port_problem(port: Any) -> str | None:
     """Why this is not a port name, or None.
 
@@ -605,3 +773,25 @@ def _duplicate_keys(tree: Any) -> list[tuple[str, Any, int]]:
         ):
             found += repeats(value_node, "roles")
     return found
+
+
+def _label_problems(entry: dict[str, Any]) -> list[str]:
+    """Why a role's or controller's `label` (#408) is not one, if it has one:
+    one line of text, not blank, with no control character, at most
+    `LABEL_MAX` characters."""
+    import unicodedata
+
+    if "label" not in entry:
+        return []
+    label = entry["label"]
+    if not isinstance(label, str) or not label.strip():
+        return [f"label must be some text (got {label!r})"]
+    if "\n" in label or label != label.strip():
+        return [f"label {label!r} must be one line, with no space at either end"]
+    if any(unicodedata.category(ch) in ("Cc", "Cf") for ch in label):
+        # A tab, a bell, a zero-width space (#418 review, L6): drawn as
+        # nothing, or as something else, in a row of the screens.
+        return [f"label {label!r} must be plain text, with no tab or other control character"]
+    if len(label) > LABEL_MAX:
+        return [f"label {label!r} is {len(label)} characters; at most {LABEL_MAX} fit a row"]
+    return []

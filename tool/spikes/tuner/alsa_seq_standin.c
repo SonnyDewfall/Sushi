@@ -8,6 +8,9 @@
  * end, which never becomes readable. snd_midi_event_* need no device and
  * are left to libasound. MIDI plays no part in what the probe measures.
  *
+ * No longer only the spike's: ci/Dockerfile builds it into CI's image for
+ * tool/tests/test_live_add_sushi.py (#400), which runs Sushi on JACK there.
+ *
  *     gcc -shared -fPIC -O2 -o alsa_seq_standin.so alsa_seq_standin.c
  */
 #include <errno.h>

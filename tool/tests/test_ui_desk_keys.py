@@ -107,10 +107,10 @@ def test_in_play_the_ears_remove_and_the_pedal_are_held_by_the_one_rule(blank):
     # still lit, so assigned and not are told apart in Play too.
     assert k["pedal"]["title"].startswith("A on octave.\nHeld in Play: assigning a pedal")
     assert k["pedal"]["lit"]
-    # The rule's rows for them, and the lock's: each is in both.
-    rule = rigjs(blank, """return ['move', 'remove', 'pedal'].map((op) =>
-        [R.playRule(op), R.playHeld(false, op), R.LOCK_OPS.includes(op), R.lockRefusal(true, op) !== null]);""")
-    assert rule == [["held", None, True, True]] * 3
+    # The rule's rows for them: held in Play, live in Edit. (Each was the
+    # old lock's too: test_ui_desk.py holds Play to every op it refused.)
+    rule = rigjs(blank, """return ['move', 'remove', 'pedal'].map((op) => [R.playRule(op), R.playHeld(false, op)]);""")
+    assert rule == [["held", None]] * 3
 
 
 def test_where_a_drop_lands(blank):
@@ -627,7 +627,7 @@ def test_the_pedal_key_opens_the_old_rows_panel_and_assigns_as_it_does(browser):
         assert p.locator(f"#{pedal.get_attribute('aria-controls')} .pedal-panel").count() == 1
         onoff = panel.get_by_label("overdrive on/off")
         expect(onoff).to_be_focused()
-        expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all"])
+        expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all", "toe"])
         # Anchored at the key: its right edge, under the unit.
         b, k = pop.bounding_box(), pedal.bounding_box()
         assert b["x"] + b["width"] == pytest.approx(k["x"] + k["width"], abs=0.5)
@@ -714,6 +714,8 @@ def test_the_keyboard_never_leaves_the_popover_open_behind_it(browser):
         expect(first).to_be_focused()
         p.keyboard.press("Tab")
         expect(pop.get_by_label("octave pedal sweeps")).to_be_focused()
+        p.keyboard.press("Tab")
+        expect(pop.get_by_label("octave wah sweeps")).to_be_focused()
         expect(pop).to_be_visible()
         p.keyboard.press("Tab")
         expect(p.locator('.desk-unit[data-unit="octave"] .desk-light')).to_be_focused()
@@ -803,6 +805,8 @@ def test_tab_from_the_popover_passes_a_light_that_cannot_take_the_focus(browser)
         p.keyboard.press("Tab")
         expect(pop.get_by_label("octave pedal sweeps")).to_be_focused()
         p.keyboard.press("Tab")
+        expect(pop.get_by_label("octave wah sweeps")).to_be_focused()
+        p.keyboard.press("Tab")
         expect(ear(p, "delay")).to_be_focused()
         expect(pop).to_be_hidden()
         expect(pedal).to_have_attribute("aria-expanded", "false")
@@ -817,6 +821,47 @@ def refuse(path, reason):
         else:
             route.continue_()
     return path, handler
+
+
+def test_a_failed_writes_line_says_not_confirmed_where_it_may_have_been_done(blank):
+    """#366's re-review: a move's or a remove's line takes the decision its
+    key's title takes, so the two agree: "Not confirmed: move delay up"
+    where the write may have landed, "Not moved: delay up" where refused."""
+    out = rigjs(blank, """
+      const a = (status, code) => ({ok: false, status, reason: 'r', ...(code ? {code} : {})});
+      return [a(0), a(504), a(502, 'not_held'), a(502), a(409, 'busy')].map((x) =>
+        [R.failedTitle('Not moved', 'delay up', x, 'move'), R.failedTitle('Not removed from rig', 'delay', x, 'remove')]);""")
+    assert out == [["Not confirmed: move delay up", "Not confirmed: remove delay"]] * 3 \
+        + [["Not moved: delay up", "Not removed from rig: delay"]] * 2
+
+
+@pytest.mark.parametrize("which", ["remove", "move"])
+def test_a_remove_or_move_sushi_did_not_confirm_says_not_confirmed_on_the_key_and_the_line(browser, which):
+    """#366's re-review: a unit's Remove or a move answered 502 `not_held`
+    (Sushi did not confirm it; it may land after) says "Not confirmed: " in
+    the key's title, not "Refused: ", and the line says the same, not "Not
+    removed" or "Not moved"."""
+    with Served(save=True, pedals=True) as s:
+        page = desk(browser, s)
+        p = page.page
+        p.route(f"**/live/{which}", lambda route: route.fulfill(
+            status=502, json={"ok": False, "code": "not_held", "reason": "Sushi did not confirm it (test)"})
+            if route.request.method == "POST" else route.continue_())
+        if which == "remove":
+            keys = [key(p, "delay", "remove")]
+            keys[0].click()
+            said = "Not confirmed: remove delay"
+        else:
+            keys = [ear(p, "octave", "left"), ear(p, "octave", "right")]
+            ear(p, "octave").focus()
+            p.keyboard.press("ArrowUp")
+            said = "Not confirmed: move octave up"
+        for k in keys:
+            expect(k).to_have_class(re.compile(r"\bfailed\b"))
+            expect(k).to_have_attribute("title", re.compile(r"\nNot confirmed: Sushi did not confirm it \(test\)$"))
+        expect(p.locator(".desk-msg-text")).to_have_text(said)
+        p.unroute_all(behavior="wait")
+        page.close()
 
 
 def test_a_refused_key_or_ear_is_marked_failed_with_the_reason_until_one_goes_through(browser):
