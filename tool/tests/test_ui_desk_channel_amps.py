@@ -43,7 +43,8 @@ from test_ui_desk import until  # noqa: E402
 from ui_fake import RIG_FILE, Served, nam  # noqa: E402
 
 from rig_fixtures import FROZEN_LAPTOP, FROZEN_SYNTH_MACHINE  # noqa: E402
-from sushi_rig.amp import PARAMETER_INDEX  # noqa: E402
+from sushi_rig.amp import DEFAULTS, PARAMETER_INDEX  # noqa: E402
+from sushi_rig.rigedit import has_amp  # noqa: E402
 
 # --------------------------------------------------------------------------- #
 # rig.js: the decisions
@@ -235,6 +236,31 @@ def test_add_and_remove_amp_follow_the_rigs_amp_form_and_save_as_the_set_up_scre
     assert out["held"]["text"] == "Edit first" and "adding or removing a channel's amp" in out["held"]["title"]
     assert out["writing"]["busy"] is True
     assert out["noModels"]["text"] == "Reading"
+
+
+HAS_AMP_RAWS = [
+    {"amp": {}, "channels": [{"name": "board", "input": "guitar-in"}]},
+    {"amp": None, "channels": [{"name": "board", "input": "guitar-in"}]},
+    {"amp": {"plugin": "nam", "model": "amp/models/x.nam"}, "channels": [{"name": "board", "input": "guitar-in"}]},
+    {"amp": {}, "channels": [{"name": "board", "input": "guitar-in", "amp": {"model": "amp/models/x.nam"}}]},
+    {"channels": [{"name": "board", "input": "guitar-in", "amp": "none"}]},
+    {"channels": [{"name": "board", "input": "guitar-in", "amp": None}]},
+    {"amp": [1], "channels": [{"name": "board", "input": "guitar-in"}]},
+]
+
+
+def test_an_empty_or_blank_shared_amp_keeps_the_old_cards_add_amp_as_has_amp_reads_it(blank):
+    """#478 (Sonny, 26 Dec): an empty or blank rig-level `amp:` reads as the
+    shared amp's form, but `rigedit.has_amp` counts it as no amp, so the
+    agent's Add amp writes a real shared amp in its place. The channel's
+    panel leaves that offer to the old card (no Remove amp of an amp that
+    is not there); `setupHasAmp` reads each file as `has_amp` does."""
+    got = rigjs(blank, """return {has: arg.map((raw) => R.setupHasAmp(raw)),
+      keys: arg.map((raw) => { const k = R.deskChannelAmpKey('board', {raw, rig: 'r'}); return k ? k.key.label : null; })};""",
+                HAS_AMP_RAWS)
+    assert got["has"] == [has_amp(raw) for raw in HAS_AMP_RAWS]
+    assert got["has"] == [False, False, True, True, False, False, True]
+    assert got["keys"] == [None, None, "Remove amp", "Remove amp", None, None, None]
 
 
 def test_a_synth_channel_is_offered_no_amp_in_either_form_as_the_compiler_refuses_one(blank):
@@ -568,6 +594,40 @@ def test_another_writers_layout_change_landing_mid_save_is_refused_and_their_fil
         page.close()
     finally:
         s.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("empty", ["amp: {}\n", "amp:\n"], ids=["empty", "blank"])
+def test_add_amp_on_an_empty_or_blank_shared_amp_is_offered_and_replaces_it(browser, empty):
+    """#478: the agent's Add amp (`rigedit.has_amp`) takes an empty or blank
+    `amp:` for no amp, and writes a real shared amp in its place. The
+    channel's panel offers it, as for a rig of no amp, and its second press
+    replaces the empty one."""
+    with Served(save=True) as s:
+        models = s.save.root / "amp" / "models"
+        models.mkdir(parents=True)
+        nam(models / "Room.nam", "Invented Room")
+        s.lifecycle.how["electric_board"] = ("restart", [{"code": "amp", "detail": "the next rig has an amp"}])
+        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
+        text = path.read_text()
+        assert text.count("\nchannels:\n") == 1 and "\namp:" not in text
+        path.write_text(text.replace("\nchannels:\n", "\n" + empty + "channels:\n"))  # after the rig is up
+        page = amp_desk(browser, s)
+        p = page.page
+        p.locator('.desk-strip[data-channel="board"] .desk-strip-more').click()
+        offer = p.locator(".desk-amp-offer-section")
+        expect(offer).to_be_visible()
+        key = offer.locator(".desk-amp-offer")
+        expect(key).to_have_text("Add amp")  # the old card's: the channel's own key would say Remove amp
+        expect(offer.locator(".desk-amp-offer-says")).to_have_text(re.compile(r"^No amp"))
+        offer.get_by_role("combobox", name="Amp to add").select_option(label="Room")
+        expect(key).not_to_have_attribute("aria-disabled", "true")
+        key.click()
+        expect(key).to_have_text("Restart?")
+        key.click()
+        expect(line(p)).to_have_text("Amp: Room")
+        assert yaml.safe_load(path.read_text())["amp"] == {
+            "plugin": "nam", "model": "amp/models/Room.nam", "parameters": DEFAULTS}
+        page.close()
 
 
 @pytest.mark.parametrize("form", ["shared", "own"])

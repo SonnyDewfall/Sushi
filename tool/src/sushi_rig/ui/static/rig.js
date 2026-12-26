@@ -6932,7 +6932,10 @@ export function deskChannelAmpKey(name, opts = {}) {
   const { raw = null, rig = null, locked = false, writing = false, choice = null, models = null, plays = null } = opts;
   if (!rig || !raw || typeof raw !== "object") return null;
   const form = setupAmpForm(raw);
-  if (form === "none") return null;
+  // An empty or blank `amp:` is the shared amp's form but no amp (#478,
+  // `rigedit.has_amp`): it holds nothing, so the old card's Add amp, which
+  // writes a real shared amp in its place, is the offer, not Remove amp.
+  if (form === "none" || !setupHasAmp(raw)) return null;
   const c = (Array.isArray(raw.channels) ? raw.channels : []).find((x) => x && x.name === name) || null;
   const words = (text, title) => ({ text, title });
   const key = (label, base, { off = null, busy = false, title = base } = {}) => {
@@ -9181,6 +9184,19 @@ export function setupAmpForm(raw, wanted = null) {
   const channels = mapping(raw) && Array.isArray(raw.channels) ? raw.channels : [];
   if (channels.some((c) => mapping(c) && "amp" in c && c.amp !== undefined && c.amp !== "none")) return "channel";
   return wanted === "channel" ? "channel" : "none";
+}
+
+// Whether a rig file has an amp at all, as the agent's Add amp reads it
+// (`rigedit.has_amp`): a rig-level `amp:` with something in it, or a
+// channel's own (any `amp:` but "none" or blank). An empty or blank
+// rig-level `amp:` is none (#478, Sonny, 26 Dec): Add amp replaces it.
+export function setupHasAmp(raw) {
+  const mapping = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  if (!mapping(raw)) return false;
+  const empty = "amp" in raw && (raw.amp === null || (mapping(raw.amp) && !Object.keys(raw.amp).length));
+  if (raw.amp !== undefined && raw.amp !== null && !empty) return true;
+  const channels = Array.isArray(raw.channels) ? raw.channels : [];
+  return channels.some((c) => mapping(c) && c.amp !== undefined && c.amp !== null && c.amp !== "none");
 }
 
 // The role the shared amp sits on: its `input:`, else the guitar's.
