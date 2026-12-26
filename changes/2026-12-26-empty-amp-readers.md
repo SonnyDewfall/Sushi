@@ -1,0 +1,7 @@
+**What reads a rig's `amp:` agrees that an empty one is refused.** The amp
+form (`amp_form_of`, and the set-up screen's options) reads an empty or
+blank `amp:` as the shared amp's, not as a rig with no amp, so the set-up
+screen's conversion refuses it, except to no amp, which takes it away, and
+its check gives the compiler's refusal. Add amp and a load "with amp" no
+longer count it as an amp already there: it holds nothing, so they write a
+real shared amp in its place and the file compiles. *(2026-12-26)*

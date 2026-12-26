@@ -217,10 +217,12 @@ def rig_options(rig_raw: Any) -> dict[str, Any]:
     channels = raw.get("channels")
     channels = [c for c in channels if isinstance(c, dict)] if isinstance(channels, list) else []
     # The form as the agent's own conversion reads it (`rigfile.amp_form_of`):
-    # an empty `amp: {}` is no shared amp, and a channel's `amp: none` no amp
-    # of its own, so neither makes the rig one form or the other. Read over
+    # a channel's `amp: none` is no amp of its own, and an empty or blank
+    # `amp:` is the shared amp's, which the compiler refuses (Sonny, 26 Dec)
+    # and `check_layout` says so: never read as a rig with no amp. Read over
     # the channels as checked above: a file of any shape is answered.
-    form = {"shared": "shared", "per_channel": "channel"}.get(amp_form_of({"amp": raw.get("amp"), "channels": channels}))
+    shape = {"channels": channels, **({"amp": raw["amp"]} if "amp" in raw else {})}
+    form = {"shared": "shared", "per_channel": "channel"}.get(amp_form_of(shape))
     amp = raw.get("amp")
     on = amp.get("input") if isinstance(amp, dict) and isinstance(amp.get("input"), str) else SHARED_AMP_INPUT
 

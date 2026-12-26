@@ -194,6 +194,14 @@ today's rig-level one (`plugin`, `model`, `parameters`).
     a shared amp naming no model, which used to compile and start no amp,
     leaving the user's guitar dry with nothing said: a rig with no amp
     leaves `amp:` out, or gives a channel `amp: none` (decided 25 Dec).
+  - **A rig with no amp leaves `amp:` out** (decided by Sonny, 26 Dec). An
+    empty `amp: {}` or a blank `amp:` is refused, as one naming no model
+    is, and so is a channel's: the error says to name a model, or to leave
+    `amp:` out (a channel's, to write `amp: none`). Whatever reads the
+    rig-level `amp:` agrees: the amp form reads it as the shared amp's,
+    never as a rig with no amp, and the set-up screen's check gives the
+    refusal. It holds nothing to lose, so Add amp, and a load "with amp",
+    put a real shared amp in its place, and the file compiles.
   - **Two inputs never share one amp** (decided by Sonny, 24 Dec). The
     shared amp sits on one role, and only channels on that role use it.
     Nothing mixes two inputs into one NAM. Converting amps on two inputs to
