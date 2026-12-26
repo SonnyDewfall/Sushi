@@ -770,6 +770,7 @@ def test_gone_waits_on_the_command_it_is_given_after_a_refused_spawn(tmp_path):
         assert [c for c, _ in spawner.spawned] == [["slow"], ["quick"]]
         assert _gone(made, "quick") is True, "the quick one exits"
         assert _gone(made, "slow", timeout=0.3) is False, "the slow one is still running"
+        assert _gone(made, "never") is False, "nothing was started for it: not taken for gone"
         assert slow.poll() is None
     finally:
         for proc in (slow, quick):
