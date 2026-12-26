@@ -850,6 +850,20 @@ def test_a_plain_save_leaves_every_amps_rest_as_the_file_has_it(what):
     assert iosetup.amps_parts(iosetup.with_layout(raw, layout)) == iosetup.amps_parts(raw)
 
 
+def test_a_reorder_leaves_every_amps_rest_as_the_file_has_it():
+    """#473's third re-review, L1: the channel amps are keyed by name, so a
+    reorder that keeps each amp is no change to `amps_parts`."""
+    layout = iosetup.layout_request({"layout": {**PLAIN, "channels": list(reversed(PLAIN["channels"]))}})
+
+    def two_own(raw):  # one and own, each with an amp of its own
+        raw["channels"][0]["amp"] = {"plugin": "nam", "model": "amp/models/c.nam", "parameters": {"Quality": 1.0}}
+
+    raws = [_changed(two_own)] + [_changed(lambda r, c=change: (two_own(r), c(r)))
+                                  for change in AMP_REST_CHANGES.values()]
+    for raw in raws:
+        assert iosetup.amps_parts(iosetup.with_layout(raw, layout)) == iosetup.amps_parts(raw)
+
+
 def test_each_key_a_layout_sets_has_its_reader_in_the_hash():
     """The hash's readers are checked against `layout_request`'s key lists
     (`LAYOUT_KEYS`, the channel's): a key added to what a layout sets fails

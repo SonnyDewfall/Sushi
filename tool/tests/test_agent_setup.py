@@ -740,6 +740,52 @@ def test_the_same_save_with_no_knob_changed_since_the_read_goes_through(root, wh
         assert "amp" not in saved and "amp" not in saved["channels"][0]
 
 
+def _own_amps(raw):
+    for c, knob in zip(raw["channels"], (1.0, 2.0)):
+        c["amp"] = {"plugin": "nam", "model": "amp/models/Neve 2.nam", "parameters": {"Output Lvl": knob}}
+
+
+def _guitars_knob_saved(raw):
+    raw["channels"][0]["amp"]["parameters"]["Output Lvl"] = 6.0
+
+
+# (a save of guitar_vocal with an own amp on each channel, whether it keeps
+# every amp): a reorder does; a rename or a removal drops guitar's.
+OWN_AMP_SAVES = {
+    "a-reorder": ([{"name": "vocal"}, {"name": "guitar"}], True),
+    "a-rename": ([{"name": "axe", "input": "guitar-in"}, {"name": "vocal"}], False),
+    "a-removal": ([{"name": "vocal"}], False),
+}
+
+
+@pytest.mark.parametrize("what", list(OWN_AMP_SAVES))
+def test_a_reorder_after_a_knob_change_keeps_the_knobs_and_a_rename_or_removal_is_refused(root, what):
+    """#473's third re-review, L1: the amps were listed in the file's order,
+    so a plain reorder in Set up, which keeps every amp's knobs, was refused
+    `stale` when knobs were saved elsewhere meanwhile. Keyed by channel
+    name, a reorder goes through and keeps them; a rename or a removal,
+    which drops guitar's amp and the knob saved since, is still refused."""
+    _other_writer(root, "guitar_vocal", _own_amps)
+    agent = setup_agent(root)
+    status, read = call(agent, "GET", "/rigs/guitar_vocal/layout")
+    assert status == 200, read
+    theirs = _other_writer(root, "guitar_vocal", _guitars_knob_saved)
+    channels, keeps = OWN_AMP_SAVES[what]
+    status, body = call(agent, "POST", "/rigs/guitar_vocal/layout", json={
+        "layout": {"channels": channels}, "hash": read["hash"], "amps_hash": read["amps_hash"]})
+    path = root / "config" / "rigs" / "guitar_vocal.yaml"
+    if keeps:
+        assert status == 200, body
+        saved = {c["name"]: c for c in yaml.safe_load(path.read_text())["channels"]}
+        assert list(saved) == ["vocal", "guitar"]
+        assert saved["guitar"]["amp"]["parameters"] == {"Output Lvl": 6.0}
+        assert saved["vocal"]["amp"]["parameters"] == {"Output Lvl": 2.0}
+    else:
+        assert status == 409 and body["code"] == "stale", body
+        assert body["reason"].startswith("guitar_vocal.yaml's amp plugins or knobs changed since it was read")
+        assert path.read_bytes() == theirs
+
+
 def test_a_check_of_the_running_rig_says_whether_its_save_restarts_it(root):
     agent = setup_agent(root, rig="guitar_vocal")
     same = rig("guitar_vocal")

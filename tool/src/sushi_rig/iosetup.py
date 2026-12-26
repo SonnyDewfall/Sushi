@@ -863,7 +863,9 @@ def layout_hash(raw: dict[str, Any]) -> str:
 
 def amps_parts(raw: dict[str, Any]) -> dict[str, Any]:
     """The rest of every amp of rig file `raw` (`_amp_rest`: plugin, knobs),
-    the shared amp's and each channel's by name, in the file's order. A
+    the shared amp's and each channel's, keyed by the channel's name, so a
+    reorder that keeps every amp is no change here (#473's third
+    re-review, L1). A
     layout save that leaves them as they were (a plain save, which keeps
     each amp's plugin and knobs) is not checked against `amps_hash`; one
     that changes them (an Amps conversion, Remove amp, a model change) is,
@@ -872,8 +874,8 @@ def amps_parts(raw: dict[str, Any]) -> dict[str, Any]:
     amp = raw.get("amp")
     channels = raw.get("channels") if isinstance(raw.get("channels"), list) else []
     return {"amp": _amp_rest(amp, shared=True) if isinstance(amp, dict) else None,
-            "channels": [[c.get("name"), _amp_rest(c["amp"], shared=False)] for c in channels
-                         if isinstance(c, dict) and isinstance(c.get("amp"), dict)]}
+            "channels": {str(c.get("name")): _amp_rest(c["amp"], shared=False) for c in channels
+                         if isinstance(c, dict) and isinstance(c.get("amp"), dict)}}
 
 
 def amps_hash(raw: dict[str, Any]) -> str:
