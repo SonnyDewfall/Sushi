@@ -217,9 +217,14 @@ def test_stop_group_with_no_poll_leaves_a_reapers_own_child_its_status(subreaper
     since one in the middle of Python's start ends it with 1, not -SIGINT;
     and the step lasts until `stop_group`'s own tick sees the child a
     zombie, which its look at the group is told is the group gone. With no
-    `poll` nothing else ends it: so the child was a zombie while
-    `stop_group` ran, unreaped by it, however long its exit took. One that
-    reaped it would see no zombie, and find the group gone for real."""
+    `poll` nothing else ends it: so the child was a zombie at that tick,
+    unreaped by it or the ticks before, however long its exit took. One
+    that reaped it would see no zombie, and find the group gone for real.
+    That ends the step early, so a second stop, on the zombie, runs a step
+    out (#484's review): with the real look at the group, which a zombie
+    keeps a group, every tick of it and its end leave the zombie as it is,
+    and it ends with the group still there. A second SIGINT to a zombie
+    does nothing to it."""
     child = subprocess.Popen([sys.executable, "-c", "import sys, time; print('started', flush=True); time.sleep(60)"],
                              start_new_session=True, stdout=subprocess.PIPE, text=True)
     real = procs.pgid_alive
@@ -228,6 +233,9 @@ def test_stop_group_with_no_poll_leaves_a_reapers_own_child_its_status(subreaper
         assert select.select([child.stdout], [], [], 30)[0] and child.stdout.readline() == "started\n"
         assert stop_group(child.pid, ((signal.SIGINT, 30.0),)), "its tick saw the child a zombie"
         assert _state(child.pid) == "Z", "not waited for behind its Popen"
+        monkeypatch.setattr(procs, "pgid_alive", real)
+        assert stop_group(child.pid, ((signal.SIGINT, 0.3),)) is False, "a step run out reaped it"
+        assert _state(child.pid) == "Z", "reaped at a step's end"
     finally:
         if _state(child.pid) not in (None, "Z"):
             child.kill()
