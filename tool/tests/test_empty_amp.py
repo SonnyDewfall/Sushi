@@ -79,6 +79,18 @@ def test_a_conversion_refuses_an_empty_or_blank_channel_amp_in_the_compilers_wor
     assert list(refused.value.problems) == refusal(raw)
 
 
+@pytest.mark.parametrize("amp", EMPTY)
+def test_a_conversion_to_none_takes_a_channels_empty_amp_away_without_calling_it_dry(amp):
+    raw = base()
+    raw["channels"][0]["amp"] = amp
+    none, notes = rigfile.with_amp_form(raw, "none")
+    assert notes == ["guitar: the empty amp: is gone: no amp of its own"]
+    assert all("amp" not in c for c in none["channels"])
+    rigfile.parse_rig(none)
+    raw["channels"][1]["amp"] = amp
+    assert rigfile.with_amp_form(raw, "none")[1] == ["guitar, vocal: the empty amp: is gone: no amp of their own"]
+
+
 def test_a_rig_that_leaves_amp_out_compiles_with_no_amp():
     rig = rigfile.parse_rig(base())
     config = rigfile.emit_compiled(rig, *rigfile.compile_rig(rig))

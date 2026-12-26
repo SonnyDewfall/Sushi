@@ -2023,16 +2023,22 @@ def with_amp_form(raw: dict[str, Any], form: str, *, model: str | None = None,
     if form == "none":
         rig = copy.deepcopy(raw)
         rig.pop("amp", None)
-        lost = []
+        lost, emptied = [], []
         for channel in rig.get("channels") or []:
             if isinstance(channel, dict) and "amp" in channel:
-                if channel["amp"] != NO_AMP:
+                if channel["amp"] in (None, {}):
+                    # Refused by the compiler, so it never played: not "now dry".
+                    emptied.append(str(channel.get("name")))
+                elif channel["amp"] != NO_AMP:
                     lost.append(str(channel.get("name")))
                 del channel["amp"]
         notes = (["the empty amp: is gone: the rig has no amp"] if has_empty_amp(raw)
                  else ["the shared amp is gone: every channel is dry"] if was == "shared"
                  else [f"{', '.join(lost)}: no amp of {'its' if len(lost) == 1 else 'their'} own now, dry"]
                  if lost else [])
+        if emptied:
+            notes.append(f"{', '.join(emptied)}: the empty amp: is gone: no amp of "
+                         f"{'its' if len(emptied) == 1 else 'their'} own")
         return rig, notes
     problems = []
     if has_empty_amp(raw):
