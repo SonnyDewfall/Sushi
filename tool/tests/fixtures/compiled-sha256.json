@@ -1,0 +1,237 @@
+{
+ "accustomed @ example": {
+  "config": "f4f851542910cf9274c7fe9261462d9d3f14c3b748eb0c32a1014690d8af0d8a",
+  "patchbay": "254505438f0f22a185f3cc7409dce258d88355a43c36f22a78a34e26e437a38c"
+ },
+ "accustomed @ laptop": {
+  "config": "f4f851542910cf9274c7fe9261462d9d3f14c3b748eb0c32a1014690d8af0d8a",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "accustomed @ loopback-test": {
+  "config": "f4f851542910cf9274c7fe9261462d9d3f14c3b748eb0c32a1014690d8af0d8a",
+  "patchbay": "299dfef9964ab8b50e852eb0de2ef8b556d953891bf6ca846e1cb6a864ec8a97"
+ },
+ "accustomed @ rig-machine": {
+  "config": "f4f851542910cf9274c7fe9261462d9d3f14c3b748eb0c32a1014690d8af0d8a",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "accustomed @ synth-machine": {
+  "config": "f4f851542910cf9274c7fe9261462d9d3f14c3b748eb0c32a1014690d8af0d8a",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-chorus @ example": {
+  "config": "d072c42c10543dd01e26c69c481e72a0cf3772529ab390bcac4b1e70b328aded",
+  "patchbay": "254505438f0f22a185f3cc7409dce258d88355a43c36f22a78a34e26e437a38c"
+ },
+ "electric-chorus @ laptop": {
+  "config": "d072c42c10543dd01e26c69c481e72a0cf3772529ab390bcac4b1e70b328aded",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-chorus @ loopback-test": {
+  "config": "d072c42c10543dd01e26c69c481e72a0cf3772529ab390bcac4b1e70b328aded",
+  "patchbay": "299dfef9964ab8b50e852eb0de2ef8b556d953891bf6ca846e1cb6a864ec8a97"
+ },
+ "electric-chorus @ rig-machine": {
+  "config": "d072c42c10543dd01e26c69c481e72a0cf3772529ab390bcac4b1e70b328aded",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-chorus @ synth-machine": {
+  "config": "d072c42c10543dd01e26c69c481e72a0cf3772529ab390bcac4b1e70b328aded",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-chorus-2 @ example": {
+  "config": "74b2e0fbcd261d260670167854ae5176f50b17f95af6193bc37a8cdb603a65dc",
+  "patchbay": "254505438f0f22a185f3cc7409dce258d88355a43c36f22a78a34e26e437a38c"
+ },
+ "electric-chorus-2 @ laptop": {
+  "config": "74b2e0fbcd261d260670167854ae5176f50b17f95af6193bc37a8cdb603a65dc",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-chorus-2 @ loopback-test": {
+  "config": "74b2e0fbcd261d260670167854ae5176f50b17f95af6193bc37a8cdb603a65dc",
+  "patchbay": "299dfef9964ab8b50e852eb0de2ef8b556d953891bf6ca846e1cb6a864ec8a97"
+ },
+ "electric-chorus-2 @ rig-machine": {
+  "config": "74b2e0fbcd261d260670167854ae5176f50b17f95af6193bc37a8cdb603a65dc",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-chorus-2 @ synth-machine": {
+  "config": "74b2e0fbcd261d260670167854ae5176f50b17f95af6193bc37a8cdb603a65dc",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-chorus-hall @ example": {
+  "config": "081fd13f494110bb4016a64204e5041ed1a0a6e0dc0d8edb7aaa1a5f0c9ee421",
+  "patchbay": "254505438f0f22a185f3cc7409dce258d88355a43c36f22a78a34e26e437a38c"
+ },
+ "electric-chorus-hall @ laptop": {
+  "config": "081fd13f494110bb4016a64204e5041ed1a0a6e0dc0d8edb7aaa1a5f0c9ee421",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-chorus-hall @ loopback-test": {
+  "config": "081fd13f494110bb4016a64204e5041ed1a0a6e0dc0d8edb7aaa1a5f0c9ee421",
+  "patchbay": "299dfef9964ab8b50e852eb0de2ef8b556d953891bf6ca846e1cb6a864ec8a97"
+ },
+ "electric-chorus-hall @ rig-machine": {
+  "config": "081fd13f494110bb4016a64204e5041ed1a0a6e0dc0d8edb7aaa1a5f0c9ee421",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-chorus-hall @ synth-machine": {
+  "config": "081fd13f494110bb4016a64204e5041ed1a0a6e0dc0d8edb7aaa1a5f0c9ee421",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-clean @ example": {
+  "config": "1a4f55871dea3fdec58ca83d70c06cfe1a305d8799c2ee682588320acd4cbbf6",
+  "patchbay": "254505438f0f22a185f3cc7409dce258d88355a43c36f22a78a34e26e437a38c"
+ },
+ "electric-clean @ laptop": {
+  "config": "1a4f55871dea3fdec58ca83d70c06cfe1a305d8799c2ee682588320acd4cbbf6",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-clean @ loopback-test": {
+  "config": "1a4f55871dea3fdec58ca83d70c06cfe1a305d8799c2ee682588320acd4cbbf6",
+  "patchbay": "299dfef9964ab8b50e852eb0de2ef8b556d953891bf6ca846e1cb6a864ec8a97"
+ },
+ "electric-clean @ rig-machine": {
+  "config": "1a4f55871dea3fdec58ca83d70c06cfe1a305d8799c2ee682588320acd4cbbf6",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-clean @ synth-machine": {
+  "config": "1a4f55871dea3fdec58ca83d70c06cfe1a305d8799c2ee682588320acd4cbbf6",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-delay @ example": {
+  "config": "e39b71f3d0dfe4e31ec486dab63220afe712599f50b3914d53250723fb783aa2",
+  "patchbay": "254505438f0f22a185f3cc7409dce258d88355a43c36f22a78a34e26e437a38c"
+ },
+ "electric-delay @ laptop": {
+  "config": "e39b71f3d0dfe4e31ec486dab63220afe712599f50b3914d53250723fb783aa2",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-delay @ loopback-test": {
+  "config": "e39b71f3d0dfe4e31ec486dab63220afe712599f50b3914d53250723fb783aa2",
+  "patchbay": "299dfef9964ab8b50e852eb0de2ef8b556d953891bf6ca846e1cb6a864ec8a97"
+ },
+ "electric-delay @ rig-machine": {
+  "config": "e39b71f3d0dfe4e31ec486dab63220afe712599f50b3914d53250723fb783aa2",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-delay @ synth-machine": {
+  "config": "e39b71f3d0dfe4e31ec486dab63220afe712599f50b3914d53250723fb783aa2",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-octave-up @ example": {
+  "config": "c1aaa9edc38940d56b4bdf99497e740fa105c4f2adba22246cc668ff45f54cc4",
+  "patchbay": "254505438f0f22a185f3cc7409dce258d88355a43c36f22a78a34e26e437a38c"
+ },
+ "electric-octave-up @ laptop": {
+  "config": "c1aaa9edc38940d56b4bdf99497e740fa105c4f2adba22246cc668ff45f54cc4",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-octave-up @ loopback-test": {
+  "config": "c1aaa9edc38940d56b4bdf99497e740fa105c4f2adba22246cc668ff45f54cc4",
+  "patchbay": "299dfef9964ab8b50e852eb0de2ef8b556d953891bf6ca846e1cb6a864ec8a97"
+ },
+ "electric-octave-up @ rig-machine": {
+  "config": "c1aaa9edc38940d56b4bdf99497e740fa105c4f2adba22246cc668ff45f54cc4",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-octave-up @ synth-machine": {
+  "config": "c1aaa9edc38940d56b4bdf99497e740fa105c4f2adba22246cc668ff45f54cc4",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-spacey-delay @ example": {
+  "config": "85ae86f06a0b95728579efe47a19d7852386f2c47da5d9023d7e8acce6eb34ee",
+  "patchbay": "254505438f0f22a185f3cc7409dce258d88355a43c36f22a78a34e26e437a38c"
+ },
+ "electric-spacey-delay @ laptop": {
+  "config": "85ae86f06a0b95728579efe47a19d7852386f2c47da5d9023d7e8acce6eb34ee",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-spacey-delay @ loopback-test": {
+  "config": "85ae86f06a0b95728579efe47a19d7852386f2c47da5d9023d7e8acce6eb34ee",
+  "patchbay": "299dfef9964ab8b50e852eb0de2ef8b556d953891bf6ca846e1cb6a864ec8a97"
+ },
+ "electric-spacey-delay @ rig-machine": {
+  "config": "85ae86f06a0b95728579efe47a19d7852386f2c47da5d9023d7e8acce6eb34ee",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric-spacey-delay @ synth-machine": {
+  "config": "85ae86f06a0b95728579efe47a19d7852386f2c47da5d9023d7e8acce6eb34ee",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric_board @ example": {
+  "config": "1a42aef5583bfdbf0cd33487c80735a64d87a8eb6584b5c32c04c5667ff2d94a",
+  "patchbay": "254505438f0f22a185f3cc7409dce258d88355a43c36f22a78a34e26e437a38c"
+ },
+ "electric_board @ laptop": {
+  "config": "1a42aef5583bfdbf0cd33487c80735a64d87a8eb6584b5c32c04c5667ff2d94a",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric_board @ loopback-test": {
+  "config": "1a42aef5583bfdbf0cd33487c80735a64d87a8eb6584b5c32c04c5667ff2d94a",
+  "patchbay": "299dfef9964ab8b50e852eb0de2ef8b556d953891bf6ca846e1cb6a864ec8a97"
+ },
+ "electric_board @ rig-machine": {
+  "config": "1a42aef5583bfdbf0cd33487c80735a64d87a8eb6584b5c32c04c5667ff2d94a",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "electric_board @ synth-machine": {
+  "config": "1a42aef5583bfdbf0cd33487c80735a64d87a8eb6584b5c32c04c5667ff2d94a",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "guitar_vocal @ example": {
+  "config": "417d9f7e0e1ddc28331c8263b4868cec2a4b685c4d0b4b340d82b591dc8029b8",
+  "patchbay": "6a942f82eaa152a1ebfe25e964b233e29a67c6226f8d0b2655e2fb8fdda812ae"
+ },
+ "guitar_vocal @ laptop": {
+  "config": "417d9f7e0e1ddc28331c8263b4868cec2a4b685c4d0b4b340d82b591dc8029b8",
+  "patchbay": "363eb92dd9915814fd460def6b27fe68e37863e0cbdd9efa6e212e8f4505761e"
+ },
+ "guitar_vocal @ loopback-test": {
+  "config": "417d9f7e0e1ddc28331c8263b4868cec2a4b685c4d0b4b340d82b591dc8029b8",
+  "patchbay": "366a5a19a663bdadfec548324a5282968d438dda924f0c253f161124303854ba"
+ },
+ "guitar_vocal @ rig-machine": {
+  "config": "417d9f7e0e1ddc28331c8263b4868cec2a4b685c4d0b4b340d82b591dc8029b8",
+  "patchbay": "363eb92dd9915814fd460def6b27fe68e37863e0cbdd9efa6e212e8f4505761e"
+ },
+ "guitar_vocal @ synth-machine": {
+  "refused": "0297377f5d331ce8d38714ba39e98b3df9cdab5cc611406fc688b9bb3e4587ff"
+ },
+ "hard-feelings @ example": {
+  "config": "f7467723d03fc66c5e4f48703c3dc738923e10abe90ffaad88c9e49260dd7181",
+  "patchbay": "254505438f0f22a185f3cc7409dce258d88355a43c36f22a78a34e26e437a38c"
+ },
+ "hard-feelings @ laptop": {
+  "config": "f7467723d03fc66c5e4f48703c3dc738923e10abe90ffaad88c9e49260dd7181",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "hard-feelings @ loopback-test": {
+  "config": "f7467723d03fc66c5e4f48703c3dc738923e10abe90ffaad88c9e49260dd7181",
+  "patchbay": "299dfef9964ab8b50e852eb0de2ef8b556d953891bf6ca846e1cb6a864ec8a97"
+ },
+ "hard-feelings @ rig-machine": {
+  "config": "f7467723d03fc66c5e4f48703c3dc738923e10abe90ffaad88c9e49260dd7181",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "hard-feelings @ synth-machine": {
+  "config": "f7467723d03fc66c5e4f48703c3dc738923e10abe90ffaad88c9e49260dd7181",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ },
+ "synth/pad-and-bass @ example": {
+  "refused": "528a956cda1874426a4123d077380e0c8f4466fb3de2bbcb3add81077fbaf24c"
+ },
+ "synth/pad-and-bass @ laptop": {
+  "refused": "52bfb209eda1391d9abe9d879d98ad512183fe327e129a24795bb8553838d1e9"
+ },
+ "synth/pad-and-bass @ loopback-test": {
+  "refused": "0c6c32a8e040cf5efc6b13ffc36348f8cbf145e4aed70c08b92fa259a4790e7d"
+ },
+ "synth/pad-and-bass @ rig-machine": {
+  "refused": "c0722ae8c97300935ba5730c5a23a69abb808e8e79f7c05da61711d2fa0901b8"
+ },
+ "synth/pad-and-bass @ synth-machine": {
+  "config": "1e2eab02f0dbe4743d0cfe29237a5aa4349e7d1a4cc575828b25b35f555a02f9",
+  "patchbay": "49f9e71b6d2019d0f27f20c04ad7b60e2a12b8550920564ddcae3ecf35af677b"
+ }
+}

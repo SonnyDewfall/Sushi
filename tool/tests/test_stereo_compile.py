@@ -120,6 +120,32 @@ def test_a_plugin_the_compiler_cannot_place_is_refused_by_name(entry, problem):
     assert repr(entry["name"]) in str(caught.value)
 
 
+DETUNE = "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
+
+
+@pytest.mark.parametrize("where", ["channel", "master"])
+@pytest.mark.parametrize("bypassed", [False, True])
+def test_a_rig_that_loads_gx_detune_is_refused_citing_423(where, bypassed):
+    """#423: the plugin was removed. Refused by name and with why, bypassed
+    or not, on a channel or the master, and not as a plugin missing from
+    plugin-ports.txt, even with a table that lists it."""
+    entry = {"name": "octave_up", "uri": DETUNE, "bypassed": bypassed}
+    raw = rig([entry]) if where == "channel" else rig([], master=[entry])
+    with pytest.raises(rigfile.RigFileError) as caught:
+        rigfile.compile_rig(rigfile.parse_rig(raw), ports={DETUNE: Ports(1, 1)})
+    said = str(caught.value)
+    assert "plugin 'octave_up'" in said and DETUNE in said
+    assert "removed from the rig (#423)" in said and "lv2-rubberband#livemono" in said
+    assert "not in plugin-ports.txt" not in said
+
+
+def test_the_removed_plugin_is_in_neither_the_manifest_nor_the_table():
+    """Out of plugins/ too, then: `plugins assemble` takes the manifest."""
+    assert DETUNE not in read_manifest((ROOT / "plugin-manifest.txt").read_text())
+    assert DETUNE not in stereo.load_ports(ROOT)
+    assert set(stereo.RETIRED_PLUGINS) == {DETUNE}
+
+
 def test_a_plugin_with_no_audio_output_is_refused():
     with pytest.raises(rigfile.RigFileError, match="no audio output"):
         rigfile.compile_rig(rigfile.parse_rig(rig([{"name": "meter", "uri": "urn:meter"}])),

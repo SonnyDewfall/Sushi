@@ -169,7 +169,7 @@ def test_the_settings_are_what_sushi_runs(tmp_path):
 
 
 def test_a_nan_passes_and_the_master_recovers(tmp_path):
-    """A NaN from a plugin upstream (gx_detune_ has made them) is let through
+    """A NaN from a plugin upstream (gx_detune_ made them, until #423 removed it) is let through
     for as long as it lasts and no longer: the limiter's gain is not
     poisoned by it. (An infinity is: see the module docstring.)"""
     t = np.arange(48000) / 48000

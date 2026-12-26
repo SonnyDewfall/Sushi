@@ -23,7 +23,7 @@ from sushi_rig.recorder_process import RecorderCore  # noqa: E402
 from sushi_rig.take import check_take, load_take  # noqa: E402
 
 from test_agent_record import World, on_the_day, record_agent, root  # noqa: E402,F401
-from test_keep import Held, _held_is_fresh  # noqa: E402,F401
+from test_keep import Held, _held_is_fresh, closing  # noqa: E402,F401
 from test_record_session import MACHINE  # noqa: E402
 from ui_fake import CoreLink, FakeClock, Pushing  # noqa: E402
 
@@ -97,8 +97,9 @@ def test_the_agent_arms_while_keep_is_on_and_once_more_to_turn_it_off(root):
     against(agent, test)
 
 
-def test_a_keep_from_the_page_is_a_take_named_and_logged_like_a_start(root):
+def test_a_keep_from_the_page_is_a_take_named_and_logged_like_a_start(root, closing):
     agent, world, link = keep_agent(root, "recorder:\n  keep: stems\n  keep_seconds: 60\n")
+    closing(link.core)
 
     async def test(client):
         await agent.keep_arm()
@@ -145,10 +146,11 @@ def test_a_pedals_keep_job_keeps_and_says_so_and_with_keep_off_says_why(root):
     against(agent, test)
 
 
-def test_the_arm_loop_arms_at_the_start_and_a_lifecycle_change_wakes_it(root):
+def test_the_arm_loop_arms_at_the_start_and_a_lifecycle_change_wakes_it(root, closing):
     """The loop `serve` starts (`keep_arm_start`) sends an arm at once, then
     every `KEEP_ARM_S`, and sooner when the rig changes (`_midi_sync`)."""
     agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    closing(link.core)
 
     async def test(client):
         await agent.keep_arm_start()
@@ -204,11 +206,12 @@ def test_keep_turned_off_while_a_take_shares_the_buffer_is_sent_until_it_is_off(
     against(agent, test)
 
 
-def test_with_keep_off_an_arm_is_one_stat_until_the_file_changes_or_the_rig_does(root):
+def test_with_keep_off_an_arm_is_one_stat_until_the_file_changes_or_the_rig_does(root, closing):
     """Every `KEEP_ARM_S` all evening: with keep off and the machine file
     untouched, the rig is not described again; an edit, or a nudge (a rig
     up or switched), reads it all afresh."""
     agent, world, link = keep_agent(root)
+    closing(link.core)
     described = []
     real = agent.describe
 
@@ -267,8 +270,9 @@ def test_a_pedals_keep_does_not_hold_the_midi_lock_while_it_is_written(root):
     against(agent, test)
 
 
-def test_a_keep_lets_the_amps_lock_go_before_the_recorder_writes(root):
+def test_a_keep_lets_the_amps_lock_go_before_the_recorder_writes(root, closing):
     agent, world, link = keep_agent(root, "recorder:\n  keep: mix\n")
+    closing(link.core)
     held = {}
     real = agent._recorder_call
 

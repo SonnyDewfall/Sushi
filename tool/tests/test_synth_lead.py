@@ -1,14 +1,18 @@
-"""The synth lead (#177): a compressor, GxBigMuffPi, Calf's Envelope Filter and
-GxEchoCat (whose profile and tests are the pedals', #165, test_pedals.py).
+"""The synth lead (#177): a compressor, Calf's Envelope Filter and GxEchoCat
+(whose profile and tests are the pedals', #165, test_pedals.py). It had a
+fuzz, GxBigMuffPi, between the compressor and the filter until Sonny took
+that plugin off the rig on 26 Dec (#437); the lead is tested without it.
 
-The fast half needs nothing installed: GxBigMuffPi and Calf's Envelope Filter
-are in the inventory with the ports lilv reads; both profiles are clean
-against their probes, frozen in `fixtures/`; and the filter's gains, linear to
-x64, are hidden behind bounded controls.
+The fast half needs nothing installed: Calf's Envelope Filter is in the
+inventory with the ports lilv reads; its profile is clean against its probe,
+frozen in `fixtures/`; and its gains, linear to x64, are hidden behind
+bounded controls.
 
 The slow half, under Sushi: every setting the synth lead gives the filter,
-its Mode included, is an ordinary control port, and Sushi applies them. The fuzz's Volume is a level from silence up. The rig
-itself is not read (the #133 rule): the chains are written out below.
+its Mode included, is an ordinary control port, and Sushi applies them; the
+lead is mono, under the master's limiter, and echoes; and the filter's Level
+at 100 % is held where it was. The rig itself is not read (the #133 rule):
+the chains are written out below.
 """
 
 from __future__ import annotations
@@ -22,31 +26,26 @@ from sushi_rig.profile import dump_profile, load_profile, validate
 from synth_renders import HERE, PLUGINS, ROOT, SUSHI, compiled, normalised, padded, probe, render, rms_db, string
 
 PROFILES = HERE.parent / "examples" / "profiles"
-FUZZ = "http://guitarix.sourceforge.net/plugins/gx_bmp_#_bmp_"
 FILTER = "http://calf.sourceforge.net/plugins/EnvelopeFilter"
 COMPRESSOR = "http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor"
 ECHO = "http://guitarix.sourceforge.net/plugins/gxechocat#echocat"
+
+# The lead's level against the guitar's at the filter's Level at 100 %, past
+# which it fails: where the lead with its fuzz reached the guitar's own (see
+# the test at the end).
+LEVEL_TOP_DB = -4.95
 
 needs_sushi = pytest.mark.skipif(not SUSHI.exists() or not PLUGINS.is_dir(),
                                  reason="needs the Sushi binary and the rig's plugins")
 
 
-@pytest.mark.parametrize("uri, ports", [(FUZZ, (1, 1)), (FILTER, (4, 2))], ids=["fuzz", "filter"])
+@pytest.mark.parametrize("uri, ports", [(FILTER, (4, 2))], ids=["filter"])
 def test_each_plugin_is_in_the_manifest_and_the_port_table(uri, ports):
     """Calf's four inputs are its two sides and two side-chain inputs, all
     optional; the compiler's two-channel track feeds the first two."""
     assert uri in read_manifest((ROOT / "plugin-manifest.txt").read_text())
     found = stereo.load_ports(ROOT)[uri]
     assert (found.inputs, found.outputs) == ports
-
-
-def test_the_fuzzs_profile_is_clean_canonical_and_shows_its_three_knobs():
-    path = PROFILES / "gxbigmuffpi.yaml"
-    prof = load_profile(path)
-    assert validate(prof, probe("gxbigmuffpi")) == []
-    assert dump_profile(prof) == path.read_text()
-    assert [p["label"]["value"] for p in prof["parameters"] if p["visibility"]["value"] == "primary"] == \
-        ["Sustain", "Tone", "Volume"]
 
 
 def test_the_filter_is_drivable_and_its_profile_is_clean_and_canonical():
@@ -115,50 +114,35 @@ def test_sushi_sets_the_filters_controls(tmp_path):
     assert rms_db(np, lowpass) - rms_db(np, bandpass) > 10, "Mode did nothing"
 
 
-def _fuzz(volume: float) -> list[dict]:
-    # GxBigMuffPi's three run 0 to 1, so their normalised values are their own.
-    return [{"name": "fuzz", "uri": FUZZ, "parameters": {"SUSTAIN": 0.8, "TONE": 0.4, "VOLUME": volume}}]
-
-
-@needs_sushi
-@pytest.mark.slow
-def test_the_fuzzs_volume_runs_from_silence(tmp_path):
-    np = pytest.importorskip("numpy")
-    x = padded(np, string(np, 110.0))
-    silent = render(np, tmp_path, "silent", compiled(_fuzz(0.0)), x)
-    half = render(np, tmp_path, "half", compiled(_fuzz(0.5)), x)
-    assert np.max(np.abs(silent)) < 1e-6
-    assert rms_db(np, half) > rms_db(np, x) - 6, "Volume 0.5 is far quieter than the guitar"
-
-
 def _lead() -> list[dict]:
-    """#166's synth lead with GxBigMuffPi for its fuzz, at the settings the
-    guide describes: the compressor at ratio 4 and -30 dB, the fuzz at 0.8,
-    0.4 and 0.4, the filter a 24 dB low-pass swept from 300 Hz to 2.5 kHz,
-    Activation 8, Resonance 4, Output Gain 0.4, and the pedals rig's tape
-    echo (head 1 at 120 BPM, Mix 50 %, Repeats and Level 100 %)."""
+    """#166's synth lead, at the settings the guide describes: the compressor
+    at ratio 4 and -30 dB, the filter a 24 dB low-pass swept from 300 Hz to
+    2.5 kHz, Activation 8, Resonance 4, Output Gain 0.4, and the pedals rig's
+    tape echo (head 1 at 120 BPM, Mix 50 %, Repeats and Level 100 %). Its
+    fuzz, GxBigMuffPi at 0.8, 0.4 and 0.4 after the compressor, went with
+    that plugin (#437)."""
     compressor = {"name": "compressor", "uri": COMPRESSOR, "parameters": {
         "RATIO": 0.157895, "KNEE": 0.15, "THRESHOLD": 0.622642, "RELEASE": 0.03, "ATTACK": 0.005, "BYPASS": 1.0}}
     echo = {"name": "echo", "uri": ECHO, "parameters": {
         "Input": 0.25, "Swell": 0.35, "Sustain": 0.3, "Output": 0.2925, "BPM": 0.285714,
         "Head 1": 1.0, "Head 2": 0.0, "Head 3": 0.0}}
-    return [compressor, *_fuzz(0.4), *_filter(Upper=2500.0, Resonance=4.0, Mode=1, **{"Output Gain": 0.4}), echo]
+    return [compressor, *_filter(Upper=2500.0, Resonance=4.0, Mode=1, **{"Output Gain": 0.4}), echo]
 
 
 @needs_sushi
 @pytest.mark.slow
-def test_the_lead_is_about_as_loud_as_the_guitar_and_echoes(tmp_path):
+def test_the_lead_is_mono_under_the_limiter_and_echoes(tmp_path):
     """The chain whole, through the master: finite, its two sides the same
-    (everything in it is mono), within 6 dB of the note that went in
-    (measured 2026-11-18: -4.4 dB on this G3, -5.9 on a low E and +0.1 on a
-    high E, +1.6 on #153's guitar), well under the master's limiter, and
-    still sounding after the note, which is the echo. #166's band-pass, which
-    this low-pass replaced, had the G3 18 dB down and a low E 25."""
+    (everything in it is mono), well under the master's limiter, and still
+    sounding after the note, which is the echo. It also held the lead within
+    6 dB of the note that went in (-4.4 dB on this G3, 2026-11-18), but that
+    was the lead with its fuzz: without it the same chain is -9.7 dB
+    (measured under Sushi 1.3.0, 2026-12-26), and no rig plays it, so that
+    half went with the fuzz (#437)."""
     np = pytest.importorskip("numpy")
     x = padded(np, string(np, 196.0, seconds=1.0), after=2.0)
     y = render(np, tmp_path, "lead", compiled(_lead()), x)
     assert np.max(np.abs(y[:, 0] - y[:, 1])) < 1e-6
-    assert abs(rms_db(np, y[:, 0]) - rms_db(np, x)) < 6.0, f"{rms_db(np, y[:, 0]) - rms_db(np, x):+.1f} dB"
     assert 20 * np.log10(np.max(np.abs(y))) < -3.0
     after = slice(int(1.6 * 48000), int(2.4 * 48000))  # from 0.1 s after the note's end
     assert rms_db(np, y[after, 0]) > rms_db(np, x[after]) + 40, "nothing after the note: no echo"
@@ -166,12 +150,20 @@ def test_the_lead_is_about_as_loud_as_the_guitar_and_echoes(tmp_path):
 
 @needs_sushi
 @pytest.mark.slow
-def test_the_filters_level_at_100_is_no_louder_than_the_guitar(tmp_path):
+def test_the_filters_level_at_100_fails_where_it_failed_with_the_fuzz(tmp_path):
     """Level's top, worked out from the profile's own curve, on eight notes
-    from the low E to the top E through the whole lead: no louder than the
-    notes that went in (measured 2026-11-19: -0.5 dB at 0.55, +0.2 at 0.6,
-    +1.5 at 0.7, +9.7 at the plugin's own 2), so a Level widened past about
-    0.6 fails here (review of PR #186)."""
+    from the low E to the top E through the whole lead, held to LEVEL_TOP_DB,
+    so that a Level widened past about 0.58 fails here (review of PR #186).
+
+    With the fuzz the bound was 0 dB, the notes that went in: -0.5 dB at
+    0.55, +0.2 at 0.6, +1.5 at 0.7, +9.7 at the plugin's own 2 (2026-11-19),
+    and 0 was crossed between 0.58 (-0.04) and 0.585 (+0.03; 2026-12-26).
+    Without it the same chain is about 5 dB quieter, so the bound moves with
+    it to -4.95 dB, which is crossed at the same place: -5.41 dB at 0.55,
+    -4.97 at 0.58, -4.90 at 0.585, -4.69 at 0.6, -3.42 at 0.7, +4.99 at 2
+    (Sushi 1.3.0, Ubuntu 24.04's Calf and guitarix, 2026-12-26; the same
+    each time). As tight as it was: 0.46 dB under at Level's top, where it
+    was 0.47."""
     from sushi_rig.profile import driven_value
 
     np = pytest.importorskip("numpy")
@@ -186,4 +178,4 @@ def test_the_filters_level_at_100_is_no_louder_than_the_guitar(tmp_path):
                             for f in (82.41, 110.0, 146.83, 196.0, 246.94, 329.63, 440.0, 659.26)])
     y = render(np, tmp_path, "top", compiled(chain), notes)
     over = rms_db(np, y[:, 0]) - rms_db(np, notes)
-    assert over <= 0.0, f"Level at 100 % (Output Gain {top}) is {over:+.1f} dB over the guitar"
+    assert over <= LEVEL_TOP_DB, f"Level at 100 % (Output Gain {top}) is {over:+.2f} dB against the guitar, over {LEVEL_TOP_DB}"

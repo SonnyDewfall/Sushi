@@ -86,6 +86,7 @@ anything once PipeWire also holds the device, are for the rig session.
 from __future__ import annotations
 
 import errno
+import itertools
 import json
 import math
 import sys
@@ -160,6 +161,8 @@ ALSA_NAMES = (
     "SequencerClient.subscribe_port",
     "SequencerClient.unsubscribe_port",
     "SequencerClient.list_port_subscribers",
+    "SequencerClient.get_client_info",
+    "ClientInfo.pid",
     "Port.connect_from",
     "PortInfo",
     "WRITE_PORT",
@@ -1149,6 +1152,11 @@ class Plan:
     # The rig file could not be read to say which pedal its map of sweeps
     # needs: said in /health (`agent.midi.rig_problem`), not swallowed.
     rig_problem: str | None = None
+    # What the running rig needs that the plan cannot serve, a sentence each:
+    # an instrument its synth channels play from that the machine file no
+    # longer describes (#286's review). A fault, as a missing pedal is
+    # (`agent.midi.problem`), while every feed the plan does have is served.
+    faults: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.running:
@@ -1212,7 +1220,7 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
     import json
 
     from .machine import MachineError, MachineSpec, machine_path
-    from .rigfile import AGENT_BINDINGS, MIDI_CONTROLLER, load_rig
+    from .rigfile import AGENT_BINDINGS, MIDI_CONTROLLER, MIDI_INSTRUMENTS, load_rig
 
     if not described.get("running"):
         return Off("no rig is running")
@@ -1307,7 +1315,36 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
         own = tuple(b for b in bindings.controls if b.control not in jobbed)
         feeds[controller_name] = (port, Bindings(own + steps, bindings.programs))
         by_controller.setdefault(controller_name, controller)
-    if not feeds:
+    # The synth channels' instruments (#286), from the compiled config: each
+    # one's port linked to its own Sushi input, required, as a pedal the
+    # rig's map is written for is, so one not plugged in is said and the rig
+    # plays on. Nothing of what it sends is the agent's: no bindings, no
+    # Program Change rig switching, and no CC of Sushi's mappings, which are
+    # on the pedal's input. One the plan cannot serve (the machine file
+    # edited since `up`, #286's review) is a fault of its own, and takes
+    # nothing else with it: the pedal keeps its link and its bindings.
+    instruments = meta.get(MIDI_INSTRUMENTS) if isinstance(meta, dict) else None
+    played: list[Feed] = []
+    faults: list[str] = []
+    for device, sushi_input in sorted((instruments or {}).items(), key=lambda item: str(item[1])):
+        if not isinstance(device, str) or type(sushi_input) is not int:
+            faults.append(f"{name}'s compiled config names its instruments wrongly, so none is played: "
+                          f"{instruments!r}")
+            break
+        if not machine_file.is_file():
+            faults.append(f"{name} plays synth channels from {device!r}, and there is no {machine_file.name} "
+                          "to say which port it is on, so they are silent")
+            continue
+        try:
+            instrument = load_machine().instrument_for(device)
+        except MachineError as exc:
+            faults.append(f"{name} plays synth channels from {device!r}, which is not linked, so they are "
+                          f"silent: {exc}")
+            continue
+        played.append(Feed(device, instrument["port"], Bindings(), True, sushi_port=sushi_input))
+    if not feeds and not played:
+        if faults:
+            raise MidiError("; ".join(faults))
         return Off(f"{name} has no MIDI bindings for the agent" + (f"; {rig_problem}" if rig_problem else ""))
     programs_port = next((e.get("port") for e in raw or [] if isinstance(e, dict) and "programs" in e), None)
     own_port = next((m.get("port") for m in mappings if type(m.get("port")) is int), programs_port)
@@ -1327,7 +1364,8 @@ def plan_for(described: dict[str, Any], root: Path) -> Plan | Off:
                     for m in mappings if type(m.get("cc_number")) is int) if sushi_port is not None else ()
         out.append(Feed(c, port, b, c == required, *heard, sushi_port=sushi_port, link_reason=reason,
                         sushi_ccs=ccs, sweeps=_sweeps_of(by_controller.get(c))))
-    return Plan(rig_name, feeds=tuple(out), running=rig_name or name, rig_problem=rig_problem)
+    return Plan(rig_name, feeds=tuple(out + played), running=rig_name or name, rig_problem=rig_problem,
+                faults=tuple(faults))
 
 
 def _clash(controller: str, heard: tuple[tuple[tuple[str, str, int], ...], int | None],
@@ -1470,11 +1508,79 @@ NOT_ASKED = "not linked, and not asked to be"
 # record of who subscribed a port to another, so this is kept here, shared by
 # every `AlsaPort` of the process: a listener replaced by the next (a re-plan,
 # a switch) leaves its links to the one after it, which knows them as its own.
-_MADE: set[tuple[tuple[int, int], tuple[int, int]]] = set()
+#
+# Each is kept with the Sushi it was made to (#233): ALSA gives a client the
+# lowest free number, so a Sushi that stops while no listener is up to hear
+# it go and the next one share a number, and the address alone would make a
+# link to the next one, made by hand, the agent's to take down. Which Sushi
+# is its process (ALSA's client info's `pid`); where ALSA gives none, the
+# address alone is all there is to go on, as before.
+_MADE: dict[tuple[tuple[int, int], tuple[int, int]], int | None] = {}
 _MADE_LOCK = threading.Lock()
+
+# The pedals whose link asked for was taken down by hand, by the pedal's
+# port name, each with the Sushi input it was taken down from, that Sushi's
+# pid and the port that saw it (#233): the process's, as `_MADE` is, so a
+# port opened again (a read error's reopen, a refresh restarting a
+# listener) leaves it down while that Sushi runs. Another Sushi, at another
+# number or of another process at the same one, is the next, and is linked.
+# A pid not known, either side, is not the same Sushi but to the port that
+# saw it (#424's review): a hold is lifted where in doubt, so with no pid
+# from ALSA it is the port's, as before #233. `clear_by_hand` lifts every
+# hold: the agent calls it on `up`, a restart and a switch, which make the
+# link again (a refresh keeps them).
+_BY_HAND: dict[str, tuple[tuple[int, int], int | None, int]] = {}
+
+# Each port's own token, for `_BY_HAND` to say which port saw a link go:
+# not `id()`, which CPython gives the next port at the freed address, so a
+# re-plan's new port would pass for the one before it (#424's re-review).
+_PORT_TOKENS = itertools.count(1)
+
+# Which listeners' ports may still change a link: the agent's `retire_ports`
+# at each stop of its listeners moves this on, and a port opened before it,
+# its thread left reading past the stop, only reads and reports its links
+# from then on (#424's reviews): it records no hold and lifts none, and
+# makes and takes down no link, since `_MADE` is the process's and two
+# ports at once would undo each other's.
+_ERA = 0
+# The era a `Listener` was made in, for the ports its thread opens: one
+# opened after `retire_ports` by a listener already stopped (its thread in
+# the open as the stop came) is that listener's, and retired, not the
+# current era's (#424's review). Kept for the thread rather than passed to
+# the opener, whose `open_port(name[, link])` the agent's world and every
+# stand-in share; a port opened on any other thread is the current era's.
+_OPENING = threading.local()
+
+
+def clear_by_hand() -> None:
+    """Lift every hold on a link taken down by hand: the next port opened
+    links its pedal as asked. For `up`, a restart and a switch. The ports
+    open now are retired with it (`retire_ports`), so none of them records
+    a hold after it."""
+    global _ERA
+    with _MADE_LOCK:
+        _ERA += 1
+        _BY_HAND.clear()
+
+
+def retire_ports() -> None:
+    """The ports open now are past their listener's stop: from here on they
+    only read and report their links (`_ERA`)."""
+    global _ERA
+    with _MADE_LOCK:
+        _ERA += 1
+
+
+def _same_sushi(was: int | None, now: int | None) -> bool:
+    """Whether a link the agent made to a Sushi of pid `was` is to the
+    Sushi of pid `now` at the same number: unknown on either side reads as
+    the same, the address being all there is (`_MADE`). Pure."""
+    return was is None or now is None or was == now
 
 
 def _made(source: tuple[int, int], dest: tuple[int, int]) -> bool:
+    """Whether this process made the link: `_MADE` holds it, the links to
+    another Sushi at the same number already forgotten (`AlsaPort._links`)."""
     with _MADE_LOCK:
         return (tuple(source), tuple(dest)) in _MADE
 
@@ -1482,7 +1588,7 @@ def _made(source: tuple[int, int], dest: tuple[int, int]) -> bool:
 def _forget(keep: Callable[[tuple[int, int], tuple[int, int]], bool]) -> None:
     with _MADE_LOCK:
         for link in [link for link in _MADE if not keep(*link)]:
-            _MADE.discard(link)
+            del _MADE[link]
 
 
 class AlsaPort:
@@ -1521,12 +1627,16 @@ class AlsaPort:
       longer links the pedal, or links it elsewhere, unlinks it. No other link
       is ever taken down, so one made by hand stays, and is said as linked.
     - The link asked for, taken down by hand while that Sushi is still there,
-      is not made again for that Sushi (`_by_hand`, its client number): a
-      Sushi that goes, or a Sushi of another client number, lifts it, so the
-      next Sushi is linked whichever ALSA announces first, the link going
-      or Sushi going (#210's review). It is this port's: a port the
-      listener opens again after a read error (B7) is a new one, and makes
-      the link again, so a link taken down by hand comes back then.
+      is not made again for that Sushi (`_BY_HAND`, its client number and
+      process): a Sushi that goes, or another Sushi, lifts it, so the next
+      Sushi is linked whichever ALSA announces first, the link going or
+      Sushi going (#210's review). It is the process's, not this port's
+      (#233): a port the listener opens again after a read error (B7), or
+      a listener a refresh restarts, leaves it down too while that Sushi
+      runs.
+    - What this process made is the agent's only for the Sushi it was made
+      to (`_MADE`, with that Sushi's process): a link to the next Sushi, at
+      the same client number, is not (#233).
 
     The link outlives the port: it is the pedal's and Sushi's, and goes when
     either does. `linked` is whether the pedal reaches an input of Sushi's,
@@ -1547,7 +1657,13 @@ class AlsaPort:
         self.absence: str | None = None
         self._sushi_port = sushi_port
         self._linked_to: tuple[int, int] | None = None  # the input asked for, while seen linked
-        self._by_hand: int | None = None  # the Sushi whose link asked for was taken down by hand
+        # Links are changed only while this is the current one (`retire_ports`):
+        # the era of the listener opening it, on its thread (`_OPENING`).
+        self._era = getattr(_OPENING, "era", None)
+        if self._era is None:
+            with _MADE_LOCK:
+                self._era = _ERA
+        self._token = next(_PORT_TOKENS)  # which port saw a link go (`_BY_HAND`)
         self.linked: bool = False
         self.link_reason: str = "not linked yet: opening the port"
         try:
@@ -1602,6 +1718,7 @@ class AlsaPort:
             return
         sushis = sorted({client for name, client, _ in listed if name == SUSHI_CLIENT})
         inputs = {client: sorted(port for _, c, port in listed if c == client) for client in sushis}
+        pids = {client: self._pid(client) for client in sushis}
 
         def where(dest: tuple[int, int]) -> str:
             index = inputs.get(dest[0], []).index(dest[1]) if dest[1] in inputs.get(dest[0], []) else "?"
@@ -1610,11 +1727,21 @@ class AlsaPort:
         # What this process made and is gone (the pedal or Sushi went, or it
         # was taken down by hand) is forgotten; the link asked for, gone
         # while its Sushi is still there, was taken down by hand.
-        _forget(lambda src, dest: src != source or dest in held)
-        if self._linked_to is not None and self._linked_to not in held and self._linked_to[0] in sushis:
-            self._by_hand = self._linked_to[0]
-        if self._by_hand is not None and self._by_hand not in sushis:
-            self._by_hand = None  # that Sushi has gone: the next one is linked
+        # A link to a Sushi that is not the one it was made to (the next, at
+        # the same number) is not this process's either (#233).
+        with _MADE_LOCK:
+            retired = self._era != _ERA  # only read and report (`_ERA`)
+        if not retired:
+            _forget(lambda src, dest: src != source or (dest in held and _same_sushi(
+                _MADE.get((src, dest)), pids.get(dest[0]))))
+        with _MADE_LOCK:
+            if (self._linked_to is not None and self._linked_to not in held and self._linked_to[0] in sushis
+                    and not retired):
+                _BY_HAND[self.name] = (self._linked_to, pids[self._linked_to[0]], self._token)
+            down = _BY_HAND.get(self.name)
+            if down is not None and not retired and not self._holds(down, sushis, pids):
+                del _BY_HAND[self.name]  # that Sushi has gone, or may have: the next one is linked
+                down = None
         target, problem, how = None, None, None
         if self._sushi_port is not None:
             try:
@@ -1622,7 +1749,7 @@ class AlsaPort:
             except LinkProblem as exc:
                 problem = str(exc)
         said: list[str] = []
-        for dest in sorted(d for d in held if d[0] in sushis and d != target and _made(source, d)):
+        for dest in sorted(d for d in held if not retired and d[0] in sushis and d != target and _made(source, d)):
             try:
                 self._client.unsubscribe_port(source, dest)
             except a.ALSAError as exc:
@@ -1631,13 +1758,14 @@ class AlsaPort:
             held.discard(dest)
             _forget(lambda src, d, gone=dest: (src, d) != (source, gone))
             said.append(f"the agent's own link {where(dest)} taken down, as it is not asked for now")
-        if target is not None and target[0] == self._by_hand and target not in held:
+        if target is not None and down is not None and target == down[0] and target not in held:
             problem = ("the link was taken down (by hand?), and is left down while that Sushi runs; it is "
-                       "made again for the next Sushi, when the rig is next brought up, restarted or switched, "
-                       "or when the pedal's port is opened again after a read error")
+                       "made again for the next Sushi, and when the rig is next brought up, restarted or switched")
         elif target is not None and target in held:
             how = ("linked by the agent" if _made(source, target)
                    else "linked already, not by this agent, and left as it is")
+        elif target is not None and retired:
+            problem = "the listener that opened this port has stopped, so it makes no link"
         elif target is not None:
             try:
                 self._client.subscribe_port(source, target)
@@ -1649,11 +1777,18 @@ class AlsaPort:
                     held.add(target)
             else:
                 with _MADE_LOCK:
-                    _MADE.add((source, target))
+                    _MADE[(source, target)] = pids.get(target[0])
                 held.add(target)
                 how = "linked by the agent"
         others = sorted(d for d in held if d[0] in sushis and d != target)
         self._linked_to = target if target is not None and target in held else None
+        if self._linked_to is not None and down is not None and self._linked_to != down[0] and not retired:
+            # The pedal is linked elsewhere now (a re-plan onto another of
+            # Sushi's inputs): the link taken down by hand is no longer the
+            # one asked for, and a re-plan back to it makes it (#424's re-review).
+            with _MADE_LOCK:
+                if _BY_HAND.get(self.name) == down:
+                    del _BY_HAND[self.name]
         if self._linked_to is not None:
             self.linked, self.link_reason = True, f"{how}: {where(target)}"
         elif others:
@@ -1666,6 +1801,27 @@ class AlsaPort:
             self.linked, self.link_reason = False, NOT_ASKED
         if said:
             self.link_reason += " (" + "; ".join(said) + ")"
+
+    def _holds(self, down: tuple[tuple[int, int], int | None, int], sushis: list[int],
+               pids: dict[int, int | None]) -> bool:
+        """Whether a hold (`_BY_HAND`'s) still stands: its Sushi listed, and
+        known to be the same one, by pid, or, with a pid unknown on either
+        side, to this port, the one that saw the link go."""
+        (client, _), pid, seen_by = down
+        if client not in sushis:
+            return False
+        if pid is None or pids[client] is None:
+            return seen_by == self._token
+        return pid == pids[client]
+
+    def _pid(self, client: int) -> int | None:
+        """The process of an ALSA client, as its client info says, or None
+        where ALSA gives none (an older kernel or libasound) or will not say."""
+        try:
+            pid = getattr(self._client.get_client_info(client), "pid", None)
+        except self._alsa.ALSAError:
+            return None
+        return pid if isinstance(pid, int) and pid > 0 else None
 
     def read(self, timeout: float) -> bytes | None:
         a = self._alsa
@@ -1786,6 +1942,8 @@ class Listener:
         self.clock = clock
         self.heard = 0
         self._stop = threading.Event()
+        with _MADE_LOCK:
+            self.era = _ERA  # its ports' (`_OPENING`): a stop's `retire_ports` after this retires them
         self.thread = threading.Thread(target=self._run, name="midi-listener", daemon=True)
 
     def start(self) -> None:
@@ -1828,6 +1986,9 @@ class Listener:
         return self.open_port(self.port_name) if self.link is None else self.open_port(self.port_name, self.link)
 
     def _run(self) -> None:
+        _OPENING.era = self.era
+        if self._stop.is_set():
+            return  # stopped before it began: nothing opened
         try:
             port = self._open()
         except Exception as exc:  # noqa: BLE001 -- reported, never raised into a dead thread
@@ -1908,7 +2069,9 @@ def link_once(described: dict[str, Any], root: Path, *, open_port: Callable[...,
 
     Only the controller the rig's map is written for, and only when Sushi
     maps something of it (cc_mappings): without the agent nothing else of
-    the pedals is served, and nothing could be assigned live. One look, not
+    the pedals is served, and nothing could be assigned live. And each
+    instrument a synth channel plays from (#286), to its own input, which
+    is all a synth channel needs of the agent. One look, not
     a listener: a pedal plugged in later, or a Sushi restarted, is not
     linked, and the agent, started later, links it as it starts listening.
     Never raises: a rig up without its link is said, not a failed `up`."""

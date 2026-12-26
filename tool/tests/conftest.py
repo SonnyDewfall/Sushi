@@ -135,6 +135,49 @@ def _no_supervisor_asks_this_machines_pipewire(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_switch_asks_this_machines_pipewire(monkeypatch):
+    """A switch that would restart checks the next rig as `up` would first
+    (`Switching.check_restart`, `rig.check_rig`, #426). No test's switch
+    reads this machine's PipeWire, where what is plugged in would decide
+    the test, so here the check wires offline instead (`patchbay_for` with
+    no graph, as `compile_rig_draft` wires): a rig of the test's own root
+    is compiled and wired as `up` would, and refused in `up`'s words where
+    its wiring is; a rig that does not compile from that root (a test whose
+    compile is a stand-in, with no rig files) passes. The root is the
+    test's: one pointed at the checkout would read its config/rigs/, which
+    the guard above fails it for. A test of the real check puts
+    `agent._restart_switch_check` back and gives `patchbay.read_pw_dump` a
+    graph of its own (test_agent_switch_wiring.py)."""
+    from sushi_rig import agent, rig
+
+    def offline(name, root, machine):
+        from sushi_rig.patchbay import PatchbayError, patchbay_for
+
+        try:
+            path, _, spec_machine, spec, _ = rig._compile_named_rig(name, root, Path(machine) if machine else None)
+        except rig.RigError:
+            return  # not a rig of the test's own: its own compile decides
+        try:
+            patchbay_for(spec, spec_machine, None, rig_name=path.name)
+        except PatchbayError as exc:
+            raise rig.RigError(f"{path.name} cannot be wired on this machine:\n  " + "\n  ".join(exc.problems)) from exc
+
+    monkeypatch.setattr(agent, "_restart_switch_check", offline)
+
+
+@pytest.fixture(autouse=True)
+def _each_test_has_its_own_shared_pw_dump(monkeypatch):
+    """The looks of a playing rig share one `pw-dump` (`patchbay.SHARED`),
+    kept between them for up to a look's interval: each test has its own,
+    so no test is handed a dump another test's stand-in printed."""
+    from sushi_rig import patchbay
+
+    monkeypatch.setattr(patchbay, "SHARED", patchbay.SharedDump())
+    # And the `pw-link -l` the looks at links share.
+    monkeypatch.setattr(patchbay, "SHARED_LINKS", patchbay.shared_links())
+
+
+@pytest.fixture(autouse=True)
 def _no_agent_asks_logind_what_the_lid_does(monkeypatch):
     """/health carries doctor's `lid` check, looked at on a thread of the
     agent's own (`Agent.lid_status`, B6): up to four `busctl` calls to the
@@ -161,6 +204,34 @@ def _no_test_asks_the_power_profiles_daemon(monkeypatch):
 
     held = power.Look(power.PERFORMANCE, (power.Hold(power.HOLD_APP, power.PERFORMANCE, power.HOLD_REASON),))
     monkeypatch.setattr(power, "look", lambda: held)
+
+
+@pytest.fixture(autouse=True)
+def _no_test_agent_looks_at_the_id14(monkeypatch):
+    """/health looks at the iD14's volume fix (`Agent.id14_check`,
+    `doctor.id14_now`): the machine file, `pw-dump` and `amixer`. No test's
+    agent does: what they said would depend on the machine, and the machine
+    file is Sonny's. The stand-in says no iD14 is attached, which warns of
+    nothing; a test of it gives its agent its own `id14_check`."""
+    from sushi_rig import doctor
+    from sushi_rig.agent import Agent
+
+    said = doctor.Check("id14-volume", doctor.UNCHECKED, "a test's agent does not look at the iD14")
+    monkeypatch.setattr(Agent, "id14_check", staticmethod(lambda: said))
+
+
+@pytest.fixture(autouse=True)
+def _no_test_reads_the_machines_id14(monkeypatch):
+    """Doctor's iD14 check reads the card's control with `amixer` and looks
+    for the WirePlumber rule in the user's and the system's folders
+    (`doctor._id14_amixer`, `doctor._id14_rule_file`). No test does: on the
+    laptop that is Sonny's card and his ~/.config. The stand-ins say amixer
+    was not run and no rule was found; a test of either gives its own, or
+    the real one back (test_doctor_id14.py keeps them)."""
+    from sushi_rig import doctor
+
+    monkeypatch.setattr(doctor, "_id14_amixer", lambda card: (None, "amixer is not run under the tests"))
+    monkeypatch.setattr(doctor, "_id14_rule_file", lambda: None)
 
 
 @pytest.fixture(scope="session")
@@ -330,8 +401,9 @@ def pytest_terminal_summary(terminalreporter):
     """Print the stereo renders' table (test_stereo.py), the repeated
     renders' (test_render_spread.py) and the octave's (test_octave.py), when
     any ran: the CI container's log is
-    the only place those numbers can be read. Then every render the null tests
-    retried after a NaN, with a count, on every run that had one."""
+    the only place those numbers can be read. (Until #423 it then listed every
+    render the null tests retried after gx_detune_'s NaN; nothing is retried
+    now.)"""
     import octave_table
     import spread_table
     import stereo_table
@@ -356,12 +428,3 @@ def pytest_terminal_summary(terminalreporter):
         terminalreporter.section(octave_table.TITLE)
         for line in octave_table.lines(octave):
             terminalreporter.write_line(line)
-    retried = stash.get(spread_table.RETRIES, [])
-    if retried:
-        from sushi_rig.render import RETRIED_PREFIX
-
-        # One prefixed line per retry, which the CI job counts (`^RETRIED-NAN:`).
-        terminalreporter.section(spread_table.RETRIES_TITLE)
-        for note in retried:
-            terminalreporter.write_line(f"{RETRIED_PREFIX} {note}")
-        terminalreporter.write_line(f"{len(retried)} render(s) retried after a NaN, each once")

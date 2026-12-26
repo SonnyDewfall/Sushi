@@ -63,13 +63,17 @@ def crash_when(go: Path, code: int) -> list[str]:
 class Spawner:
     """`World.spawn` for real, with each command the plan names swapped for a
     stand-in: a sleeper unless `scripts` says otherwise for that program. The
-    holder (this Python) runs as itself. Records what it was asked to start,
-    and every process it started, so the test can stop them by group."""
+    holder (this Python) runs as itself. Records what it was asked to start
+    (`asked`, a refused command too), every process it started (`started`),
+    and each of those with the command it was started for (`spawned`): after
+    a refusal, `asked` has one more than `started`, so the two cannot be
+    paired by position."""
 
     def __init__(self, scripts: dict[str, list[str]] | None = None) -> None:
         self.scripts = scripts or {}
         self.asked: list[tuple[list[str], int]] = []
         self.started: list[subprocess.Popen] = []
+        self.spawned: list[tuple[list[str], subprocess.Popen]] = []
         self.refuse: set[str] = set()
 
     def __call__(self, command, *, cwd, env, log, process_group):
@@ -80,6 +84,7 @@ class Spawner:
         real = command if command[0] == sys.executable else self.scripts.get(command[0], SLEEPER)
         proc = supervisor_module._spawn(real, cwd=cwd, env=env, log=log, process_group=process_group)
         self.started.append(proc)
+        self.spawned.append((command, proc))
         return proc
 
     def commands(self) -> list[str]:
@@ -465,8 +470,10 @@ def test_a_crash_shows_in_health(world):
 def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
     world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        time.sleep(0.3)  # long enough for qpwgraph to have gone
+        gone.append(_gone(world, "qpwgraph"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -479,6 +486,7 @@ def test_an_optional_child_that_dies_at_start_is_a_warning_and_a_crash(world):
         return outcome, crashed
 
     outcome, crashed = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok
     assert "warning: qpwgraph exited during startup (status 1)" in outcome.stderr
     assert [(c["name"], c["phase"]) for c in crashed] == [("qpwgraph", "startup")]
@@ -524,8 +532,10 @@ def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machin
     _with_sleep_lock(world)
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        time.sleep(0.3)  # long enough for the lock to have gone
+        gone.append(_gone(world, "systemd-inhibit"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -540,6 +550,7 @@ def test_a_sleep_lock_logind_refuses_leaves_a_rig_that_plays_and_says_the_machin
         return outcome, playing, described
 
     outcome, playing, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok and playing
     assert "warning: sleep-lock exited during startup (status 1)" in outcome.stderr
     assert described["crashed"] == [] and described["problems"] == []
@@ -620,13 +631,16 @@ def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(worl
     _with_sleep_lock(world)
     world.spawner.scripts["systemd-inhibit"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        time.sleep(0.3)  # the lock has gone by now
+        gone.append(_gone(world, "systemd-inhibit"))  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     supervisor = Supervisor(world.world, say=lambda m: None)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "sleep-lock" not in outcome.stderr, outcome.stderr
@@ -644,7 +658,10 @@ def test_a_failed_start_does_not_list_the_sleep_locks_exit_beside_its_cause(worl
 # while its holder runs (`ppd_look`), and a change by hand drops them all
 # (`set_by_hand`). No folder is no daemon; a `refuse` file is polkit
 # refusing the hold. Both exit at once, as `powerprofilesctl` does when
-# HoldProfile fails, before running its command.
+# HoldProfile fails, before running its command. A hold is written under
+# another name and moved into place, as the daemon answers whole: written
+# where it is read, it was there empty for a moment, and a look then failed
+# on it (JSONDecodeError, 3 runs in 40 under load).
 FAKE_POWERPROFILESCTL = """
 import json, os, sys, time
 daemon = sys.argv[1]
@@ -654,8 +671,10 @@ if not os.path.isdir(daemon):
 if os.path.exists(os.path.join(daemon, "refuse")):
     sys.stderr.write("GDBus.Error:org.freedesktop.DBus.Error.AccessDenied\\n")
     sys.exit(1)
-with open(os.path.join(daemon, f"hold-{os.getpid()}"), "w") as f:
+writing = os.path.join(daemon, f".writing-{os.getpid()}")
+with open(writing, "w") as f:
     json.dump({"app": "sushi-rig", "profile": "performance", "reason": "a rig is up"}, f)
+os.replace(writing, os.path.join(daemon, f"hold-{os.getpid()}"))
 time.sleep(3600)
 """
 
@@ -703,6 +722,60 @@ def _with_power_hold(world, base: str = "power-saver", *, daemon: bool = True) -
         world.root, world.root / "config" / "t.json", sleep_lock=True, power_hold=True), **over)
     world.spawner.scripts["powerprofilesctl"] = [sys.executable, "-c", FAKE_POWERPROFILESCTL, str(folder)]
     return folder
+
+
+def _gone(world, *command: str, timeout: float = 10.0) -> bool:
+    """Block until the stand-in started last for `command` (the first words
+    of what was asked, e.g. "pw-jack", "carla") has exited, for a step that
+    must come after it, in place of a sleep long enough for it to have gone.
+    Never reaped here (`WNOWAIT`), so the agent sees the exit as its own; the
+    agent's watch may have reaped it already, and then its Popen has the code
+    (or will have, a moment after `waitid` says there is no such child). One
+    that never exits is left to the test's own assertions, after `timeout`.
+    Whether it exited is returned, for the test to assert where nothing
+    swallows it; with nothing started for `command`, which every caller has
+    started by then, that is False at once, not after `timeout`."""
+    procs = [proc for asked, proc in world.spawner.spawned if asked[:len(command)] == list(command)]
+    if not procs:
+        return False
+    proc = procs[-1]
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if proc.returncode is not None:
+            return True  # the agent reaped it
+        try:
+            if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is not None:
+                return True
+        except ChildProcessError:
+            pass  # being reaped by the agent this moment: its code comes next
+        time.sleep(0.01)
+    return False
+
+
+def test_gone_waits_on_the_command_it_is_given_after_a_refused_spawn(tmp_path):
+    """A refused spawn is asked and never started: `_gone` still waits on
+    the process started for the command it names, not on the one beside it
+    by position."""
+    spawner = Spawner(scripts={"quick": [sys.executable, "-c", "pass"]})
+    spawner.refuse.add("refused")
+    made = type("W", (), {"spawner": spawner})()
+    def spawn(command):
+        return spawner(command, cwd=tmp_path, env=dict(os.environ), log=None, process_group=None)
+
+    with pytest.raises(FileNotFoundError):
+        spawn(["refused"])
+    slow, quick = spawn(["slow"]), spawn(["quick"])
+    try:
+        assert len(spawner.asked) == len(spawner.started) + 1, "the refusal is asked, not started"
+        assert [c for c, _ in spawner.spawned] == [["slow"], ["quick"]]
+        assert _gone(made, "quick") is True, "the quick one exits"
+        assert _gone(made, "slow", timeout=0.3) is False, "the slow one is still running"
+        assert _gone(made, "never") is False, "nothing was started for it: not taken for gone"
+        assert slow.poll() is None
+    finally:
+        for proc in (slow, quick):
+            proc.kill()
+            proc.wait()
 
 
 async def _held_until(what, timeout: float = 5.0):
@@ -789,8 +862,13 @@ def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_
     daemon = _with_power_hold(world, "power-saver")
     (daemon / "refuse").write_text("")
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        time.sleep(0.3)  # long enough for the hold to have gone
+        # Ready once the hold has gone, so that it went during startup: a
+        # 0.3 s sleep was not always long enough on a loaded machine, and
+        # the exit then came after.
+        gone.append(_gone(world, "powerprofilesctl"))
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -805,6 +883,7 @@ def test_a_power_hold_refused_leaves_a_rig_that_plays_and_up_says_how_to_set_it_
         return outcome, playing, described
 
     outcome, playing, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok and playing, outcome
     assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
     assert "the performance power profile is not held" in outcome.stderr
@@ -823,8 +902,10 @@ def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
     one does. A rig that plays, a warning, no crash."""
     _with_power_hold(world, daemon=False)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_ready(alive):
-        time.sleep(0.3)
+        gone.append(_gone(world, "powerprofilesctl"))  # gone during startup, however slow the machine
         return True
 
     world.world = dataclasses.replace(world.world, sushi_ready=slow_ready)
@@ -837,6 +918,7 @@ def test_no_power_profiles_daemon_leaves_a_rig_that_plays_and_says_so(world):
         return outcome, described
 
     outcome, described = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert outcome.ok, outcome
     assert "warning: power-hold exited during startup (status 1)" in outcome.stderr
     assert described["crashed"] == [] and described["power_hold_lost"]["name"] == "power-hold"
@@ -898,13 +980,16 @@ def test_a_failed_start_does_not_list_the_power_holds_exit_beside_its_cause(worl
     daemon = _with_power_hold(world)
     (daemon / "refuse").write_text("")
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        time.sleep(0.3)  # the hold has gone by now
+        gone.append(_gone(world, "powerprofilesctl"))  # gone while starting, so it could be listed: it must not be
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     supervisor = Supervisor(world.world, say=lambda m: None)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "power-hold" not in outcome.stderr, outcome.stderr
@@ -1532,12 +1617,19 @@ def test_a_restart_that_brings_the_rig_back_keeps_the_failed_starts_logs_and_poi
 def test_a_restart_abandoned_while_bringing_the_rig_back_still_says_why_it_was(world):
     """Review of PR #324: the whole restart is one LIFECYCLE_TIMEOUT, so one
     that runs out while bringing the rig back answered a 504 that lost the
-    failure it was bringing it back for."""
+    failure it was bringing it back for.
+
+    The deadline counts from the bringing back (`DeadlineFromTheHang`): from
+    the restart's start it raced the stop and the failed start before it,
+    and a stall of 0.7 s in that start ended the step there, the agent
+    right to say so."""
     played, asked = playing_world(world)
     prepare = world.world.prepare
+    loops, answered = [], []
 
     def slow_back(config_name, *, warn, rig_bytes=None, **kwargs):
         if rig_bytes is not None:
+            loops[0].hang()
             time.sleep(1.0)
         return prepare(config_name, warn=warn, rig_bytes=rig_bytes, **kwargs)
 
@@ -1545,18 +1637,33 @@ def test_a_restart_abandoned_while_bringing_the_rig_back_still_says_why_it_was(w
     supervisor = Supervisor(world.world, say=lambda m: None)
 
     async def go():
+        loops.append(asyncio.get_running_loop())
         assert (await supervisor.up("t", amp=False)).ok
         world.fail = True
         supervisor.timeout = 0.6
+        loops[0].hold(supervisor.timeout)
         outcome = await supervisor.run(["restart"])
+        # Given up while preparing the rig brought back, nothing of it started
+        # yet: no teardown to time, as the start's test does. Its answer is
+        # the moment, on the same clock.
+        answered.append(asyncio.get_running_loop().time())
         supervisor.timeout = 30
         await asyncio.sleep(1.0)  # the abandoned bringing back gives up
         if supervisor.held is not None:
             await supervisor.down()
         return outcome
 
-    outcome = run(go())
+    with asyncio.Runner(loop_factory=DeadlineFromTheHang) as runner:
+        outcome = runner.run(go())
+    hung_at = loops[0].hung_at
+    assert hung_at is not None and loops[0].held is not None, "the bringing back, its deadline held for it"
     assert outcome.abandoned
+    # At the deadline, from the hang: not before it (a deadline other than
+    # the one held, gone already), and under 1.0 s, the length of
+    # `slow_back`'s sleep: the answer came while the prepare was still hung,
+    # not once it had finished.
+    (given_up,) = answered
+    assert 0.6 <= given_up - hung_at < 1.0, given_up - hung_at
     assert "Before that, the restart's own start had failed, and the rig was being brought back as it was: " \
            "sushi did not start" in outcome.reason
 
@@ -1817,28 +1924,107 @@ def test_a_preparation_that_hangs_is_abandoned_with_what_was_running(world):
     assert world.spawner.asked == [] and supervisor.doing is None
 
 
+class DeadlineFromTheHang(asyncio.SelectorEventLoop):
+    """A loop that holds a step's deadline back until the step hangs.
+
+    `hold(seconds)` just before the step: the first timer of that many
+    seconds set after it, which is `Supervisor.run`'s (through
+    `asyncio.wait`'s `call_later`), is armed only at `hang()`, for its whole
+    length from then (`hung_at`). The loop's clock and every other timer are
+    its own, so what the step does and waits on before it hangs runs as
+    ever, however long it takes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.holding: float | None = None
+        self.held: HeldTimer | None = None
+        self.hung_at: float | None = None
+
+    def hold(self, seconds: float) -> None:
+        self.holding = seconds
+
+    def call_later(self, delay, callback, *args, context=None):
+        if self.holding is not None and delay == self.holding:
+            self.holding = None
+            self.held = HeldTimer(self, delay, callback, args, context)
+            return self.held
+        return super().call_later(delay, callback, *args, context=context)
+
+    def hang(self) -> None:
+        """From the step's thread: it hangs now."""
+        self.call_soon_threadsafe(self._hung)
+
+    def _hung(self) -> None:
+        if self.hung_at is None:
+            self.hung_at = self.time()
+            if self.held is not None:
+                self.held.arm()
+
+
+class HeldTimer:
+    """A timer `DeadlineFromTheHang` holds: cancelled as any is, armed later."""
+
+    def __init__(self, loop, delay, callback, args, context) -> None:
+        self.loop, self.delay, self.callback, self.args, self.context = loop, delay, callback, args, context
+        self.handle: asyncio.TimerHandle | None = None
+        self.called_off = False
+
+    def arm(self) -> None:
+        if not self.called_off and self.handle is None:
+            self.handle = asyncio.SelectorEventLoop.call_later(
+                self.loop, self.delay, self.callback, *self.args, context=self.context)
+
+    def cancel(self) -> None:
+        self.called_off = True
+        if self.handle is not None:
+            self.handle.cancel()
+
+
 def test_a_start_that_hangs_is_abandoned_and_what_it_started_is_stopped(world):
+    """The deadline counts from the hang (`DeadlineFromTheHang`): from the
+    step's start it was raced by the start's own steps, and a stall of half
+    a second before qpwgraph ended the step with nothing started, or another
+    step running, the agent right both times."""
     release = threading.Event()
+    loops = []
 
     def stuck_qpwgraph(child, root, env, logs, process_group=None):
         proc = world.spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
                              process_group=process_group)
+        loops[0].hang()
         release.wait(30)
         return proc
 
     world.world = dataclasses.replace(world.world, launch_qpwgraph=stuck_qpwgraph)
     supervisor = Supervisor(world.world, say=lambda m: None, timeout=0.5)
+    # When the deadline gave the start up: its teardown begins then.
+    torn_at = []
+    tear_down = supervisor._tear_down
+
+    async def timed_tear_down(held):
+        torn_at.append(asyncio.get_running_loop().time())
+        return await tear_down(held)
+
+    supervisor._tear_down = timed_tear_down
 
     async def go():
+        loops.append(asyncio.get_running_loop())
         try:
+            loops[0].hold(supervisor.timeout)
             outcome = await supervisor.run(["up", "t"])
             pgid = world.spawner.started[0].pid
             return outcome, pgid
         finally:
             release.set()
 
-    outcome, pgid = run(go())
+    with asyncio.Runner(loop_factory=DeadlineFromTheHang) as runner:
+        outcome, pgid = runner.run(go())
+    hung_at = loops[0].hung_at
+    assert hung_at is not None and loops[0].held is not None, "the step hung, and its deadline was held for it"
     assert outcome.abandoned
+    # At the deadline, from the hang: not before it, nor at twice it.
+    (given_up,) = torn_at
+    assert 0.5 <= given_up - hung_at < 1.0, given_up - hung_at
     assert "It was starting qpwgraph" in outcome.reason
     assert "What it had started was stopped." in outcome.reason
     assert not pgid_alive(pgid) and supervisor.held is None
@@ -1911,14 +2097,17 @@ def test_a_start_whose_group_will_not_stop_keeps_it_held_and_says_which_pids_are
 def test_a_child_that_exits_during_a_failed_start_is_the_failures_not_a_crash(world):
     world.spawner.scripts["qpwgraph"] = crasher(1, after=0.0)
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def never(alive):
-        time.sleep(0.3)  # qpwgraph has gone by now
+        gone.append(_gone(world, "qpwgraph"))  # gone while starting, however slow the machine
         return False
 
     world.world = dataclasses.replace(world.world, sushi_ready=never)
     lines: list[str] = []
     supervisor = Supervisor(world.world, say=lines.append)
     outcome = run(supervisor.up("t"))
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not outcome.ok
     assert "Sushi's gRPC never came up" in outcome.reason
     assert "qpwgraph exited with status 1 while starting; see " in outcome.reason
@@ -1972,6 +2161,7 @@ class Carlas(Spawner):
             self.asked.append((command, process_group))
             proc = supervisor_module._spawn(script, cwd=cwd, env=env, log=log, process_group=process_group)
             self.started.append(proc)
+            self.spawned.append((command, proc))
             return proc
         return super().__call__(command, cwd=cwd, env=env, log=log, process_group=process_group)
 
@@ -2218,6 +2408,71 @@ def test_the_amp_restarted_after_it_exited_takes_the_dry_links_away_first(dry_wo
     assert alive and recorded["children"]["amp"] == pid
     assert recorded["amp_model"] == "amp/models/Old.nam", "the model it played"
     assert crashed == [] and dry is None
+
+
+def _killing(supervisor, name, kills):
+    """A `link_problems` that, once armed, SIGKILLs the held child `name` (the
+    Carla just started) inside the restart's patchbay check, the step just
+    before its links are looked at: `kills` times, then no more. `killed`
+    is each pid it killed."""
+    left: list[int] = []
+    killed: list[int] = []
+
+    def link_problems(plan, root, running, rig_run):
+        if left and left[0] > 0:
+            left[0] -= 1
+            proc = supervisor.held.children[name].proc
+            os.kill(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=5)
+            killed.append(proc.pid)
+        return []
+
+    return link_problems, lambda: left.append(kills), killed
+
+
+@pytest.mark.parametrize("kills", [1, 2])
+def test_a_new_model_whose_carla_exits_while_its_links_are_waited_for_is_not_kept(dry_world, kills):
+    """#128 part 4's second review, L1: Carla started on the new model and
+    exited before its links were looked at. Its model was recorded first,
+    so `restart` brought the model that crashed back. Now it is a start that
+    failed (`did_not_start`, not `not_linked`: nothing was left unlinked):
+    the previous model is put back, and the state file never names the new
+    one. Both exiting: neither came back, the guitar linked dry, and no dead
+    pid signalled."""
+    world = dry_world
+    supervisor = Supervisor(world.world, say=lambda m: None)
+    link_problems, arm, killed = _killing(supervisor, "amp", kills)
+    world.world = dataclasses.replace(world.world, link_problems=link_problems)
+    supervisor.world = world.world
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        world.events.clear()
+        arm()
+        result = await supervisor.restart_amp("<new project/>", {}, model="amp/models/New.nam",
+                                              override="New.nam")
+        out = (result, supervisor.dry, state_file.read_state(), world.project.read_text(),
+               supervisor.held.children["amp"].proc.poll(), supervisor.held.launch.amp_model)
+        await supervisor.down()
+        return out
+
+    result, dry, recorded, project, code, launched = run(go())
+    assert (result.ok, result.code) == (False, "did_not_start"), result
+    assert "Carla exited once it had started on amp/models/New.nam" in result.reason, result.reason
+    assert "exited (status -9) before its links could be looked at" in result.reason
+    assert recorded["amp_model"] == "amp/models/Old.nam", "the model that crashed is not recorded"
+    assert recorded.get("amp_model_requested") is None and launched == "amp/models/Old.nam"
+    assert len(killed) == kills
+    assert project == "<old project/>", "the previous model's project, back"
+    assert not {e[1] for e in world.events if e[0] == "stop"} & set(killed), "no Carla that had exited signalled"
+    if kills == 1:
+        assert result.restored is True and code is None and result.pid is not None
+        assert dry is None and [e[0] for e in world.events] == ["stop", "carla", "carla"]
+    else:
+        assert result.restored is False and "previous model either" in result.reason
+        assert dry["links"] == [list(GUITAR_DRY)]
+        assert [e[0] for e in world.events] == ["stop", "carla", "carla", "link"]
+
 
 
 def test_an_amp_restart_that_brings_no_amp_back_links_the_guitar_dry_again(dry_world):
@@ -2612,9 +2867,12 @@ def test_a_carla_that_exits_on_its_new_model_is_said_and_the_previous_one_comes_
     world = amp_world
     world.spawner.carlas = [CARLA, crasher(1, after=0.0), CARLA]
 
+    gone: list[bool] = []  # what each wait saw: asserted below, where nothing swallows it
+
     def slow_replay(values):
         world.replays.append(dict(values))
-        time.sleep(0.3)  # long enough for the stand-in to have exited
+        if len(world.spawner.carla_starts()) == 2:
+            gone.append(_gone(world, "pw-jack", "carla"))  # the new model's Carla has exited, however slow the machine
 
     world.world = dataclasses.replace(world.world, replay_amp=slow_replay)
     supervisor = Supervisor(world.world, say=lambda m: None)
@@ -2627,6 +2885,7 @@ def test_a_carla_that_exits_on_its_new_model_is_said_and_the_previous_one_comes_
         return result, crashed
 
     result, crashed = run(go())
+    assert gone == [True], "the stand-in was waited for, and exited"
     assert not result.ok and result.restored is True
     assert "Carla exited as it started (status 1)" in result.reason and "amp.log" in result.reason
     assert crashed == []
@@ -2842,7 +3101,7 @@ def tap_world(world, **over):
 
 
 def taps_started(world) -> list[subprocess.Popen]:
-    return [p for p, (command, _) in zip(world.spawner.started, world.spawner.asked) if command[0] == "pw-loopback"]
+    return [p for command, p in world.spawner.spawned if command[0] == "pw-loopback"]
 
 
 def test_up_never_starts_a_tap(world):
@@ -3564,7 +3823,14 @@ def test_the_graph_is_not_looked_at_for_a_sushi_that_exited_or_by_a_failing_look
 
     async def crash():
         assert (await supervisor.up("t")).ok
-        supervisor.held.children["sushi"].proc.kill()
+        # Exited, before the watch looks again: a kill takes effect when the
+        # process is next run, and on a loaded machine the watch looked twice
+        # first, at a Sushi still running, and found it gone each time
+        # (the stand-in's answer), which is a graph problem. A look Sushi
+        # exits during is the next test's.
+        sushi = supervisor.held.children["sushi"].proc
+        sushi.kill()
+        sushi.wait(timeout=5)
         await _until(lambda: supervisor.crashed)
         before = len(looks)
         await asyncio.sleep(0.3)
@@ -3574,6 +3840,41 @@ def test_the_graph_is_not_looked_at_for_a_sushi_that_exited_or_by_a_failing_look
 
     more, problems = run(crash())
     assert more <= 1 and not any(p["kind"] == "graph" for p in problems), (more, problems)
+
+
+def test_a_look_that_sushi_exits_during_is_no_finding(world):
+    """A look begun while Sushi ran, which it exited during, lands after the
+    watch has seen the exit: its crash's to say, so it is no miss. Counted,
+    it made GRAPH_MISSES with the misses before it, and a graph problem
+    beside the crash (seen under 40 busy loops, 9 runs in 40 of the test
+    above). Here the look itself kills Sushi and waits for it to go."""
+    from sushi_rig.supervisor import GRAPH_MISSES
+
+    supervisor = None
+    looks: list[int] = []
+
+    def look():
+        looks.append(1)
+        if len(looks) == GRAPH_MISSES:
+            sushi = supervisor.held.children["sushi"].proc
+            sushi.kill()
+            sushi.wait(timeout=5)
+        return "gone (test)"
+
+    world.world = dataclasses.replace(world.world, graph_look=look, graph_every=0.0)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: supervisor.crashed)
+        await asyncio.sleep(0.3)
+        out = (len(looks), list(supervisor.problems), [c["name"] for c in supervisor.crashed])
+        await supervisor.down()
+        return out
+
+    made, problems, crashed = run(go())
+    assert made == GRAPH_MISSES and crashed == ["sushi"], (made, crashed)
+    assert not any(p["kind"] == "graph" for p in problems), problems
 
 
 def test_pipewire_stalling_then_dying_keeps_its_problem_and_a_failed_look_counts_neither_way(world, monkeypatch):
@@ -3674,9 +3975,11 @@ RESTART_PIPEWIRE = 'restart PipeWire (systemctl --user restart pipewire), then r
 def test_a_supervisor_looks_at_the_graph_through_sushi_graph_problem_by_default(monkeypatch):
     """`World()`'s look is `sushi_graph_problem`, through the module's name
     (conftest stands in for it there, so no test asks this machine)."""
-    monkeypatch.setattr(supervisor_module, "sushi_graph_problem", lambda: "asked (test)")
+    reads = []
+    monkeypatch.setattr(supervisor_module, "sushi_graph_problem", lambda read=None: reads.append(read) or "asked (test)")
     monkeypatch.setattr(supervisor_module, "_graph_now", _REAL_GRAPH_NOW)
     assert World().graph_look() == "asked (test)"
+    assert len(reads) == 1 and callable(reads[0]), "on the dump the looks share (test_shared_dump.py)"
 
 
 def test_what_the_graph_says_is_read_off_pw_dump(monkeypatch):
@@ -3845,10 +4148,14 @@ _REAL_LINKS_NOW = supervisor_module._links_now
 
 def test_a_supervisor_looks_at_the_links_through_patchbay_links_now_by_default(monkeypatch, tmp_path):
     asked = []
-    monkeypatch.setattr(rig, "patchbay_links_now", lambda patchbay, running: asked.append((patchbay, running)) or DROPPED)
+    dumps = []
+    monkeypatch.setattr(rig, "patchbay_links_now",
+                        lambda patchbay, running, dump=None, listing=None: dumps.append((dump, listing))
+                        or asked.append((patchbay, running)) or DROPPED)
     monkeypatch.setattr(supervisor_module, "_links_now", _REAL_LINKS_NOW)
     assert World().links_look(tmp_path / "p.qpwgraph", {"sushi"}) == DROPPED
     assert asked == [(tmp_path / "p.qpwgraph", {"sushi"})]
+    assert callable(dumps[0][0]) and callable(dumps[0][1]), "on the dump and listing the looks share (test_shared_dump.py)"
     assert World().links_every == supervisor_module.LINKS_EVERY == 10.0
 
 
@@ -4477,3 +4784,728 @@ def test_the_agents_state_file_lists_the_children_in_the_plans_order(world):
     recorded, described, plan = run(go())
     assert "qpwgraph" in recorded and recorded[0] == "qpwgraph", recorded
     assert recorded == [name for name in plan if name in recorded] == described, (recorded, plan)
+
+
+# --- an amp per channel (#128): a Carla each, in the held group --------------
+
+CHANNEL_AMPS = ("in1-amp", "in2-amp")
+
+
+@pytest.fixture
+def channel_amp_world(world, runtime):
+    """`world`, with a rig whose two channels have amps of their own, each a
+    stand-in Carla (`CARLA`, a process with a child, in the held group),
+    planned as `plan_children` plans them. `channel_replays` records each
+    knob replay by child, `identity` each post-start check, and `events`
+    each dry link with the amp's client."""
+    runtime.mkdir(parents=True, exist_ok=True)
+    amps = []
+    for index, channel in enumerate(CHANNEL_AMPS):
+        project = runtime / f"amp-{channel}.carxp"
+        project.write_text("<project/>")
+        amps.append({"channel": channel, "child": f"amp-{channel}", "engine": f"Carla-{channel}",
+                     "client": f"NAM-{channel}", "osc_port": 22760 + 10 * index, "model": "amp/models/M.nam",
+                     "values": {"Input Lvl": float(index)}, "project": project})
+    world.amps = amps
+    world.channel_replays, world.identity, world.events = [], [], []
+    world.spawner = Carlas([CARLA])
+
+    def link_dry(patchbay, client=None):
+        world.events.append(("link", patchbay, client))
+        return {"links": [("guitar:out", f"sushi:audio_input_{CHANNEL_AMPS.index(client[4:]) * 2}")],
+                "problems": []}
+
+    def identity(running, procs):
+        world.identity.append(([a["child"] for a in running], sorted(procs)))
+        return []
+
+    def launch(name="t", **over):
+        plan = plan_children(world.root, world.root / "config" / "t.json", channel_amps=amps)
+        fields = dict(
+            root=world.root, config_name=name, config=world.root / "config" / "t.json", children=plan,
+            amp_model=None, amp_values={}, amp_requested=True, amp_model_requested=None, rig_source=None,
+            machine_file=None, channel_amps=tuple(rig._launch_amp(a) for a in amps))
+        fields.update(over)
+        return Launch(**fields)
+
+    def launch_qpwgraph(child, root, env, logs, process_group=None):
+        return world.spawner(child["command"], cwd=root, env=env, log=logs / "qpwgraph.log",
+                             process_group=process_group)
+
+    world.world = dataclasses.replace(
+        world.world, spawn=world.spawner, launch_qpwgraph=launch_qpwgraph,
+        replay_channel_amp=lambda amp: world.channel_replays.append(amp["child"]),
+        channel_amp_problems=identity, link_dry=link_dry, dry_gone=lambda links: [], dry_recheck=0.0)
+    world.state["launch"] = launch
+    yield world
+    for proc in world.spawner.started:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL) if os.getpgid(proc.pid) == proc.pid else proc.kill()
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def test_each_channel_amp_is_a_carla_of_its_own_in_the_group_with_its_knobs_and_its_check(channel_amp_world):
+    world = channel_amp_world
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        outcome = await supervisor.up("t")
+        children = {name: child.proc for name, child in supervisor.held.children.items()}
+        pgid = supervisor.held.pgid
+        await supervisor.down()
+        return outcome, children, pgid
+
+    outcome, children, pgid = run(go())
+    assert outcome.ok, outcome
+    assert len(world.spawner.carla_starts()) == 2
+    assert {"amp-in1-amp", "amp-in2-amp"} <= set(children) and "amp" not in children
+    assert all(group == pgid for command, group in world.spawner.asked if command[:2] == ["pw-jack", "carla"])
+    assert world.channel_replays == ["amp-in1-amp", "amp-in2-amp"]
+    assert world.identity == [(["amp-in1-amp", "amp-in2-amp"], ["amp-in1-amp", "amp-in2-amp"])]
+
+
+def test_a_channel_amp_that_exits_leaves_that_channel_dry_and_the_other_amp_playing(channel_amp_world):
+    world = channel_amp_world
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        os.kill(supervisor.held.children["amp-in1-amp"].proc.pid, signal.SIGKILL)
+        await settle_until(lambda: "in1-amp" in supervisor.dry_channels)
+        other = supervisor.held.children["amp-in2-amp"].proc.poll()
+        crashed = [dict(record) for record in supervisor.crashed]
+        described, quiet = supervisor.describe(), supervisor._not_sounding()
+        await supervisor.down()
+        return other, crashed, described, quiet, supervisor.describe()
+
+    other, crashed, described, quiet, after = run(go())
+    assert other is None, "the other channel's Carla plays on"
+    planned = rig._patchbay_in(world.state["launch"]().children, world.root)
+    assert world.events == [("link", planned, "NAM-in1-amp")]
+    [record] = crashed
+    assert record["name"] == "amp-in1-amp" and record["dry"] is True
+    assert record["means"].startswith("channel in1-amp is playing DRY")
+    assert described["amp_dry"] is None
+    assert described["amp_dry_channels"]["in1-amp"]["links"] == [["guitar:out", "sushi:audio_input_0"]]
+    assert quiet == [], "a channel linked dry still sounds"
+    assert any(line.startswith("CHANNEL in1-amp'S AMP IS GONE") for line in lines)
+    assert after["amp_dry_channels"] == {}
+
+
+def test_a_child_of_the_agents_own_in_the_group_that_it_does_not_know_does_not_keep_the_rig_up(channel_amp_world):
+    """#439's CI: there pytest is pid 1, so a stand-in Carla's own child,
+    orphaned when that Carla is killed, became the agent's child, which no
+    one waited for; its zombie kept the group a group, `down` failed as
+    "survived SIGKILL", and the rig and its channel's dry links stayed held.
+    Forced here, whatever the machine: a child of this process, put in the
+    held group, which the watch does not know."""
+    world = channel_amp_world
+    supervisor = Supervisor(world.world, say=lambda line: None)
+    stray: list[subprocess.Popen] = []
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        pgid = supervisor.held.pgid
+        os.kill(supervisor.held.children["amp-in1-amp"].proc.pid, signal.SIGKILL)
+        await settle_until(lambda: "in1-amp" in supervisor.dry_channels)
+        stray.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                      process_group=pgid))
+        assert os.getpgid(stray[0].pid) == pgid
+        stopped = await supervisor.down()
+        return pgid, stopped, supervisor.describe()
+
+    try:
+        pgid, stopped, after = run(go())
+    finally:
+        for proc in stray:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+    assert stopped.ok, stopped
+    assert not pgid_alive(pgid)
+    assert supervisor.held is None
+    assert after["amp_dry_channels"] == {}
+
+
+def test_a_channel_amp_gone_and_not_linked_dry_is_not_sounding(channel_amp_world):
+    world = channel_amp_world
+    world.world = dataclasses.replace(
+        world.world, link_dry=lambda patchbay, client=None: {"links": [], "problems": ["no port"]})
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        os.kill(supervisor.held.children["amp-in2-amp"].proc.pid, signal.SIGKILL)
+        await settle_until(lambda: "in2-amp" in supervisor.dry_channels)
+        said = supervisor._not_sounding(), [dict(r) for r in supervisor.crashed]
+        await supervisor.down()
+        return said
+
+    quiet, crashed = run(go())
+    assert len(quiet) == 1 and quiet[0].startswith("amp-in2-amp (pid ")
+    assert crashed[0]["means"].startswith("channel in2-amp is SILENT: linking it dry failed (no port)")
+
+
+# --- restarting one channel's amp alone (#128 part 4) ----------------------------
+
+def _restartable(world, wired=True):
+    """The channel world, with the dry links' removal and the new Carla's own
+    links stood in for: `world.unlinked` records each removal, and each look
+    at a client's links answers `wired`."""
+    world.unlinked, world.looked = [], []
+
+    def amp_wired(patchbay, client=None):
+        world.looked.append(client)
+        return {"wired": wired, "problems": [] if wired else [f"not linked: guitar:out -> {client}:Input"]}
+
+    world.world = dataclasses.replace(
+        world.world, unlink_dry=lambda links: world.unlinked.append([list(link) for link in links]) or [],
+        amp_wired=amp_wired, amp_links_now=amp_wired,
+        replay_channel_amp=lambda amp: world.channel_replays.append((amp["child"], dict(amp["values"]))))
+    return world
+
+
+def test_a_channel_amp_that_exited_is_restarted_alone_its_dry_links_gone_first(channel_amp_world):
+    """POST /channels/<name>/amp/restart's work: the channel's dry links are
+    removed before its Carla starts, the Carla is started again from its plan
+    in the held group, sent the knobs given, its own links waited for, and
+    the state file names its new pid. The other channel's Carla is the same
+    process throughout."""
+    world = _restartable(channel_amp_world)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        other = supervisor.held.children["amp-in2-amp"].proc.pid
+        os.kill(supervisor.held.children["amp-in1-amp"].proc.pid, signal.SIGKILL)
+        await settle_until(lambda: "in1-amp" in supervisor.dry_channels)
+        world.channel_replays.clear()
+        result = await supervisor.restart_channel_amp("in1-amp", {"Output Lvl": 2.0})
+        after = {name: child.proc.pid for name, child in supervisor.held.children.items()}
+        alive = supervisor.held.children["amp-in1-amp"].proc.poll() is None
+        recorded = state_file.read_state()["children"]
+        crashed, dry, pgid = list(supervisor.crashed), dict(supervisor.dry_channels), supervisor.held.pgid
+        await supervisor.down()
+        return result, other, after, alive, recorded, crashed, dry, pgid
+
+    result, other, after, alive, recorded, crashed, dry, pgid = run(go())
+    assert result.ok and result.pid == after["amp-in1-amp"] and alive, result
+    assert after["amp-in2-amp"] == other, "the other channel's Carla played on"
+    assert recorded["amp-in1-amp"] == result.pid
+    assert world.unlinked == [[["guitar:out", "sushi:audio_input_0"]]], "its dry links went first"
+    assert world.channel_replays == [("amp-in1-amp", {"Output Lvl": 2.0})]
+    assert world.looked == ["NAM-in1-amp"], "its own client's links were waited for"
+    assert dry == {} and crashed == [], "healed: its exit is no longer what the rig is"
+    assert any(line == "channel in1-amp's amp is back: it plays through it again" for line in lines)
+    assert all(group == pgid for command, group in world.spawner.asked if command[:2] == ["pw-jack", "carla"])
+
+
+def test_a_restarted_channel_carla_left_unlinked_is_stopped_and_the_channel_linked_dry(channel_amp_world):
+    world = _restartable(channel_amp_world, wired=False)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        result = await supervisor.restart_channel_amp("in2-amp", {})
+        gone = supervisor.held.children["amp-in2-amp"].proc.poll() is not None
+        dry = dict(supervisor.dry_channels)
+        await supervisor.down()
+        return result, gone, dry
+
+    result, gone, dry = run(go())
+    assert (result.ok, result.code, result.refused) == (False, "not_linked", False)
+    assert gone, "a Carla that plays unlinked is stopped again"
+    assert "in2-amp" in dry and dry["in2-amp"]["links"], "the channel is linked dry again"
+    assert "channel in2-amp's amp did not come back" in result.reason
+
+
+def test_a_channel_with_no_amp_of_its_own_is_refused_before_anything_is_touched(channel_amp_world):
+    world = _restartable(channel_amp_world)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        pids = {name: child.proc.pid for name, child in supervisor.held.children.items()}
+        result = await supervisor.restart_channel_amp("nowhere", {})
+        same = pids == {name: child.proc.pid for name, child in supervisor.held.children.items()}
+        await supervisor.down()
+        return result, same
+
+    result, same = run(go())
+    assert (result.ok, result.code, result.refused) == (False, "no_amp", True) and same
+    assert run(Supervisor(world.world, say=lambda line: None).restart_channel_amp("in1-amp", {})).code == "not_held"
+
+
+def test_a_channel_carla_still_playing_is_stopped_first_and_its_stop_is_no_crash(channel_amp_world):
+    """#128 part 4's review, L1: a channel's Carla restarted while it plays
+    is stopped before its new one starts, never left beside it, and that stop
+    is the restart's (`held.restarting`): no exit said, nothing linked dry."""
+    world = _restartable(channel_amp_world)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        old = supervisor.held.children["amp-in2-amp"].proc
+        lines.clear()
+        result = await supervisor.restart_channel_amp("in2-amp", {"Output Lvl": 1.0})
+        new = supervisor.held.children["amp-in2-amp"].proc
+        out = (result, old.poll(), old.pid, new.pid, new.poll(), list(supervisor.crashed),
+               dict(supervisor.dry_channels), [e for e in world.events if e[0] == "link"])
+        await supervisor.down()
+        return out
+
+    result, old_code, old_pid, new_pid, new_code, crashed, dry, linked = run(go())
+    assert result.ok and result.pid == new_pid != old_pid, result
+    assert old_code is not None, "the Carla that played was stopped, not left beside the new one"
+    assert new_code is None
+    assert crashed == [] and dry == {} and linked == [], "its stop was the restart's, not a crash"
+    assert not any("amp-in2-amp" in line and "exited" in line for line in lines), lines
+    assert not any("AMP IS GONE" in line for line in lines), lines
+
+
+def test_a_channel_amp_restart_leaves_that_carlas_own_links_to_its_wiring_look(channel_amp_world):
+    """As `test_an_amp_restart_leaves_the_amps_own_links_to_its_wiring_look`:
+    the patchbay check after the restart is asked with the restarted
+    channel's Carla left out, and the other channel's Carla in."""
+    world = _restartable(channel_amp_world)
+    asked: list[set] = []
+
+    def link_problems(plan, root, running, rig_run):
+        asked.append(set(running))
+        return []
+
+    world.world = dataclasses.replace(world.world, link_problems=link_problems)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        asked.clear()
+        result = await supervisor.restart_channel_amp("in1-amp", {})
+        await supervisor.down()
+        return result
+
+    result = run(go())
+    assert result.ok, result
+    assert asked and all({"qpwgraph", "amp-in2-amp"} <= running and "amp-in1-amp" not in running
+                         for running in asked), asked
+    assert world.looked == ["NAM-in1-amp"]
+
+
+@pytest.mark.parametrize("said, ok", [
+    ({"wired": False, "problems": ["not linked: guitar:out -> NAM-in1-amp:Input"]}, False),
+    ({"wired": True, "problems": []}, True),
+    (OSError("pw-dump timed out"), False),
+])
+def test_with_qpwgraph_gone_a_restarted_channel_carla_is_looked_at_once(channel_amp_world, said, ok):
+    """As the shared amp's B5 tests: with qpwgraph gone nothing links the new
+    Carla, so one look (`World.amp_links_now`, for its client) and no wait.
+    Linked (by hand, say) plays; unlinked, or a look that fails, is
+    `not_linked`: the new Carla stopped and the channel linked dry."""
+    world = _restartable(channel_amp_world)
+    looked: list = []
+
+    def links_now(patchbay, client=None):
+        looked.append(client)
+        if isinstance(said, Exception):
+            raise said
+        return said
+
+    world.world = dataclasses.replace(world.world, amp_links_now=links_now)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        os.kill(supervisor.held.children["qpwgraph"].proc.pid, signal.SIGKILL)
+        await settle_until(lambda: supervisor.held.children["qpwgraph"].exit is not None)
+        result = await supervisor.restart_channel_amp("in1-amp", {})
+        out = (result, supervisor.held.children["amp-in1-amp"].proc.poll(), dict(supervisor.dry_channels))
+        await supervisor.down()
+        return out
+
+    result, returncode, dry = run(go())
+    assert looked == ["NAM-in1-amp"], "one look, no waiting, at its own client"
+    assert world.looked == [], "not the wait qpwgraph's settle would be"
+    if ok:
+        assert result.ok and returncode is None and dry == {}, result
+    else:
+        assert (result.ok, result.code) == (False, "not_linked"), result
+        assert "qpwgraph is not running, so nothing links its Carla" in result.reason, result.reason
+        assert ("pw-dump timed out" if isinstance(said, Exception) else "NAM-in1-amp:Input") in result.reason
+        assert returncode is not None, "the unlinked Carla was stopped again"
+        assert dry["in1-amp"]["links"], "the channel is linked dry"
+
+
+def test_a_channel_carla_that_would_not_stop_leaves_the_channel_linked_dry_and_nothing_started(channel_amp_world):
+    """As `test_a_carla_that_would_not_stop_leaves_the_guitar_linked_dry_as_it_was`:
+    a channel dry beside a Carla still running, whose Carla will not stop,
+    is `would_not_stop`, no new Carla started over it, and the channel
+    linked dry again, not left silent."""
+    world = _restartable(channel_amp_world)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+    stopped: list[int] = []
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        held = supervisor.held
+        await supervisor._go_dry_channel(held, {"name": "amp-in1-amp"})
+        starts = len(world.spawner.carla_starts())
+        world.events.clear()
+        stopping = supervisor_module.stop_child
+        supervisor_module.stop_child = lambda proc, steps: stopped.append(proc.pid) or [proc.pid]
+        try:
+            result = await supervisor.restart_channel_amp("in1-amp", {})
+        finally:
+            supervisor_module.stop_child = stopping
+        out = (result, len(world.spawner.carla_starts()) - starts, dict(supervisor.dry_channels),
+               [e[0] for e in world.events], held.children["amp-in1-amp"].proc.pid)
+        await supervisor.down()
+        return out
+
+    result, started, dry, events, pid = run(go())
+    assert (result.ok, result.code, result.restored) == (False, "would_not_stop", False), result
+    assert stopped == [pid] and str(pid) in result.reason
+    assert started == 0, "no Carla started over one still running"
+    assert world.unlinked == [[["guitar:out", "sushi:audio_input_0"]]]
+    assert events == ["link"] and dry["in1-amp"]["links"], "linked dry again, not left silent"
+
+
+@pytest.mark.parametrize("how", ["gone", "another"])
+def test_a_channel_amp_restart_that_could_not_be_recorded_is_refused_with_its_carla_untouched(
+        channel_amp_world, how):
+    """As the shared amp's: the state file gone, or naming another group,
+    refuses the restart (`no_state`) before its Carla is touched."""
+    world = _restartable(channel_amp_world)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        proc = supervisor.held.children["amp-in1-amp"].proc
+        starts = len(world.spawner.carla_starts())
+        if how == "gone":
+            state_file.clear_state()
+        else:
+            state_file.write_state({**state_file.read_state(), "pgid": 1234})
+        result = await supervisor.restart_channel_amp("in1-amp", {})
+        same = supervisor.held.children["amp-in1-amp"].proc is proc and proc.poll() is None
+        out = (result, same, len(world.spawner.carla_starts()) - starts)
+        await supervisor.down()
+        return out
+
+    result, same, started = run(go())
+    assert (result.ok, result.code, result.refused, result.pid) == (False, "no_state", True, None), result
+    assert same and started == 0, "its Carla was not touched"
+
+
+@pytest.mark.parametrize("model, kills", [(False, 1), (True, 1), (True, 2)])
+def test_a_channel_carla_that_exits_while_its_links_are_waited_for_is_a_start_that_failed(
+        channel_amp_world, model, kills):
+    """L1 of part 4's second review, for a channel's own amp: its Carla gone
+    before the look at its links is `did_not_start`, not `not_linked`, and
+    is not signalled again. On a model change, the previous model is put
+    back and the state file never names the new one; both gone, the
+    channel is linked dry."""
+    world = _restartable(channel_amp_world)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+    link_problems, arm, killed = _killing(supervisor, "amp-in1-amp", kills)
+    world.world = dataclasses.replace(world.world, link_problems=link_problems)
+    supervisor.world = world.world
+    stopped: list[int] = []
+    project = world.amps[0]["project"]
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        real = supervisor_module.stop_child
+        supervisor_module.stop_child = lambda proc, steps: stopped.append(proc.pid) or real(proc, steps)
+        try:
+            arm()
+            result = await supervisor.restart_channel_amp(
+                "in1-amp", {}, **({"project": "<new/>", "model": "amp/models/New.nam", "override": "New.nam"}
+                                  if model else {}))
+        finally:
+            supervisor_module.stop_child = real
+        new = supervisor.held.children["amp-in1-amp"].proc
+        out = (result, dict(supervisor.dry_channels), state_file.read_state(), project.read_text(),
+               new.pid, new.poll())
+        await supervisor.down()
+        return out
+
+    result, dry, recorded, text, pid, code = run(go())
+    assert (result.ok, result.code, result.refused) == (False, "did_not_start", False), result
+    assert "exited (status -9) before its links could be looked at" in result.reason, result.reason
+    assert len(killed) == kills and not set(killed) & set(stopped), "no Carla that had exited was signalled"
+    assert world.looked == (["NAM-in1-amp"] if model and kills == 1 else []), \
+        "no wait for a Carla that had exited; the put-back one's links waited for"
+    assert recorded["channel_amp_models"]["in1-amp"] == "amp/models/M.nam", "the model that crashed is not recorded"
+    assert "channel_amp_models_requested" not in recorded
+    # Part 5's review, L2: the put-back, too, is looked at before it is
+    # recorded, so no Carla that exited before its look is the state file's.
+    assert recorded["children"].get("amp-in1-amp") not in killed, (recorded["children"], killed)
+    if model and kills == 1:
+        assert result.restored is True and result.pid == pid and code is None
+        assert "previous model was brought back" in result.reason and text == "<project/>"
+        assert "in1-amp" not in dry
+        assert recorded["children"]["amp-in1-amp"] == pid, "the put-back Carla, recorded once it plays linked"
+    else:
+        assert result.restored is False and dry["in1-amp"]["links"], "the channel is linked dry"
+
+
+
+def test_a_down_that_lands_while_a_channel_is_being_linked_dry_leaves_no_dry_record(channel_amp_world):
+    """#128 part 3's review, L3 (mutant V2): a channel amp exits, and while
+    its dry links are being made the rig is taken down. The linking that
+    returns after is the gone rig's: nothing is recorded as dry and nothing
+    said, as `_go_dry` does for the shared amp."""
+    import threading
+
+    world = channel_amp_world
+    entered, go = threading.Event(), threading.Event()
+
+    def link_dry(patchbay, client=None):
+        entered.set()
+        go.wait(10)
+        return {"links": [("guitar:out", "sushi:audio_input_0")], "problems": []}
+
+    world.world = dataclasses.replace(world.world, link_dry=link_dry)
+    lines: list[str] = []
+    supervisor = Supervisor(world.world, say=lines.append)
+
+    async def go_down():
+        assert (await supervisor.up("t")).ok
+        held = supervisor.held
+        os.kill(held.children["amp-in1-amp"].proc.pid, signal.SIGKILL)
+        await settle_until(entered.is_set)
+        down = asyncio.ensure_future(supervisor.down())
+        await settle_until(lambda: held.stopping)
+        go.set()
+        await down
+        tasks = [t for t in held.channel_dry_tasks.values() if t is not None]
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return dict(supervisor.dry_channels), [dict(r) for r in supervisor.crashed]
+
+    try:
+        dry, crashed = run(go_down())
+    finally:
+        go.set()
+    assert dry == {}, "the gone rig's channel is not recorded as dry"
+    assert not any("AMP IS GONE" in line for line in lines), lines
+    assert crashed and all("dry" not in record for record in crashed), crashed
+
+
+# --- one channel amp's model changed alone (#128 part 5) -------------------------
+
+def test_a_channel_amps_model_change_starts_it_on_the_new_project_and_records_it_for_restart(channel_amp_world):
+    """POST /channels/<name>/amp/model's work: the channel's project file is
+    the new one when its Carla starts again, the other channel's Carla plays
+    on, and the state file and the held launch record the new model and the
+    override, so `restart` brings it back (`restart_arguments`)."""
+    world = _restartable(channel_amp_world)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+    project = world.amps[0]["project"]
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        other = supervisor.held.children["amp-in2-amp"].proc.pid
+        result = await supervisor.restart_channel_amp("in1-amp", {"Output Lvl": 2.0}, project="<new/>",
+                                                      model="amp/models/New.nam", override="New.nam")
+        state = state_file.read_state()
+        same = supervisor.held.children["amp-in2-amp"].proc.pid == other
+        launch = supervisor.held.launch
+        await supervisor.down()
+        return result, state, same, launch
+
+    result, state, same, launch = run(go())
+    assert result.ok, result
+    assert project.read_text() == "<new/>"
+    assert same, "the other channel's Carla played on"
+    assert state["children"]["amp-in1-amp"] == result.pid
+    assert state["channel_amp_models"] == {"in1-amp": "amp/models/New.nam", "in2-amp": "amp/models/M.nam"}
+    assert state["channel_amp_models_requested"] == {"in1-amp": "New.nam"}
+    assert rig.restart_arguments(state)[1]["channel_amp_models"] == {"in1-amp": "New.nam"}
+    assert launch.channel_amp_models_requested == {"in1-amp": "New.nam"}
+    assert [a["model"] for a in launch.channel_amps] == ["amp/models/New.nam", "amp/models/M.nam"]
+
+
+def test_a_channel_carla_that_exits_on_its_new_model_gets_the_previous_project_back(channel_amp_world):
+    world = _restartable(channel_amp_world)
+    world.spawner.carlas = [CARLA, CARLA, crasher(1, after=0.0), CARLA]
+    project = world.amps[0]["project"]
+
+    def slow_replay(amp):
+        world.channel_replays.append(amp["child"])
+        time.sleep(0.3)  # long enough for the stand-in to have exited
+
+    world.world = dataclasses.replace(world.world, replay_channel_amp=slow_replay)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        result = await supervisor.restart_channel_amp("in1-amp", {}, project="<new/>",
+                                                      model="amp/models/New.nam", override="New.nam")
+        state = state_file.read_state()
+        running = supervisor.held.children["amp-in1-amp"].proc.poll() is None
+        await supervisor.down()
+        return result, state, running
+
+    result, state, running = run(go())
+    assert not result.ok and result.restored is True and result.code == "did_not_start", result
+    assert "previous model was brought back" in result.reason and running
+    assert project.read_text() == "<project/>", "the previous model's project, back"
+    assert state["children"]["amp-in1-amp"] == result.pid
+    assert state["channel_amp_models"]["in1-amp"] == "amp/models/M.nam"
+    assert "channel_amp_models_requested" not in state
+
+
+def test_a_put_back_channel_carla_that_exits_before_its_links_are_looked_at_is_not_said_brought_back(
+        channel_amp_world):
+    """L3 of part 4's review, for a model change's put-back: the previous
+    model's Carla started again, and exited before the look at its links. It
+    is not healed or said brought back: the channel is linked dry, and its
+    dead pid is not signalled."""
+    world = _restartable(channel_amp_world)
+    world.spawner.carlas = [CARLA, CARLA, crasher(1, after=0.0), CARLA]
+
+    def slow_replay(amp):
+        world.channel_replays.append(amp["child"])
+        time.sleep(0.3)  # long enough for the stand-in to have exited
+
+    armed: list[bool] = []
+    supervisor = None
+
+    def link_problems(plan, root, running, rig_run):
+        if armed:  # the put-back's check, not up's
+            proc = supervisor.held.children["amp-in1-amp"].proc
+            os.kill(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=5)
+        return []
+
+    world.world = dataclasses.replace(world.world, replay_channel_amp=slow_replay, link_problems=link_problems)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+    stopped: list[int] = []
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        real = supervisor_module.stop_child
+        supervisor_module.stop_child = lambda proc, steps: stopped.append(proc.pid) or real(proc, steps)
+        try:
+            armed.append(True)
+            result = await supervisor.restart_channel_amp("in1-amp", {}, project="<new/>",
+                                                          model="amp/models/New.nam", override="New.nam")
+        finally:
+            supervisor_module.stop_child = real
+        out = (result, supervisor.held.children["amp-in1-amp"].proc.pid, dict(supervisor.dry_channels))
+        await supervisor.down()
+        return out
+
+    result, last, dry = run(go())
+    assert not result.ok and result.restored is not True, result
+    assert "brought back" not in result.reason, result.reason
+    assert last not in stopped, "the dead Carla's pid was not signalled"
+    assert dry["in1-amp"]["links"], "the channel is linked dry"
+
+
+def test_a_channel_amps_model_change_is_refused_when_its_project_cannot_be_read(channel_amp_world):
+    world = _restartable(channel_amp_world)
+    supervisor = Supervisor(world.world, say=lambda line: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        world.amps[0]["project"].unlink()
+        pid = supervisor.held.children["amp-in1-amp"].proc.pid
+        result = await supervisor.restart_channel_amp("in1-amp", {}, project="<new/>",
+                                                      model="amp/models/New.nam", override="New.nam")
+        same = supervisor.held.children["amp-in1-amp"].proc.pid == pid
+        await supervisor.down()
+        return result, same
+
+    result, same = run(go())
+    assert (result.ok, result.code, result.refused) == (False, "project_unreadable", True) and same
+
+
+def test_a_restart_asks_up_for_the_models_chosen_for_channel_amps(world):
+    """#128 part 5: a model changed on one channel's amp alone is kept in
+    the state file as chosen (`channel_amp_models_requested`), and a restart
+    asks `up` for it, so the rig file's own does not silently come back."""
+    asked = []
+    base = world.world.prepare
+
+    def prepare(config_name, *, channel_amp_models=None, **kwargs):
+        asked.append(channel_amp_models)
+        return dataclasses.replace(base(config_name, **kwargs),
+                                   channel_amp_models_requested=dict(channel_amp_models or {}))
+
+    supervisor = Supervisor(dataclasses.replace(world.world, prepare=prepare), say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t", amp=False)).ok
+        state_file.write_state({**state_file.read_state(), "channel_amp_models_requested": {"in1-amp": "New.nam"}})
+        assert (await supervisor.restart()).ok
+        after = state_file.read_state()
+        await supervisor.down()
+        return after
+
+    after = run(go())
+    assert asked == [None, {"in1-amp": "New.nam"}]
+    assert after["channel_amp_models_requested"] == {"in1-amp": "New.nam"}
+
+
+# --- #439's review of the down fix: its two Lows ----------------------------------
+
+def test_the_agents_reap_keeps_a_killed_known_childs_status_through_the_group_wait():
+    """L1: a child the watch knows that is killed between its own poll and
+    the look at the rest of the held group: its Popen waits for it, so its
+    exit record says killed, not "exited with status 0" (the group wait had
+    reaped it from under its Popen)."""
+    from types import SimpleNamespace
+
+    from test_reap_group import ExitsAfterItsPoll
+
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], process_group=0)
+    carla = ExitsAfterItsPoll([sys.executable, "-c", "import time; time.sleep(60)"], process_group=holder.pid)
+    held = SimpleNamespace(pgid=holder.pid, holder=holder, children={"carla": SimpleNamespace(proc=carla)})
+    try:
+        Supervisor._reap(held)
+        assert carla.returncode == -signal.SIGKILL, carla.returncode
+        record = supervisor_module.exit_record("carla", carla.pid, carla.returncode, at="now",
+                                               phase="running", config_name="t", log=None)
+        assert supervisor_module.how_it_ended(record) == "was killed by SIGKILL"
+        assert holder.poll() is None
+    finally:
+        for proc in (carla, holder):
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_down_of_a_rig_the_agent_does_not_hold_reaps_its_orphan_under_a_subreaper(world, runtime):
+    """L2: a rig started --direct, or by an agent before this one, is stopped
+    through its state file with no `poll`. Where the agent is a reaper (pid 1
+    in CI's container, or a subreaper) a crashed member's orphan in that
+    group is the agent's child, and its zombie made `down` fail as "survived
+    SIGKILL"; now `stop_group` reaps the group itself there."""
+    from test_reap_group import Orphaning, _set_subreaper
+
+    from sushi_rig.procs import is_reaper
+
+    was = is_reaper()
+    _set_subreaper(True)
+    group = Orphaning()
+    try:
+        group.orphan()
+        state_file.write_state({"supervisor_pid": group.pgid, "pgid": group.pgid, "config_name": "t",
+                                "started_at": "2026-12-25T00:00:00+00:00"})
+        supervisor = Supervisor(world.world, say=lambda m: None)
+        assert supervisor.held is None
+        stopped = run(supervisor.down(force=True))
+        assert stopped.ok, stopped
+        assert not pgid_alive(group.pgid)
+    finally:
+        group.clean()
+        _set_subreaper(was and os.getpid() != 1)

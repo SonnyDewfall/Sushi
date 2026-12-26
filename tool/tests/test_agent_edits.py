@@ -1435,8 +1435,9 @@ def _hung(agent, fake, requests, settled):
 
 def test_a_timeout_while_a_plugin_is_put_back_removes_it_again_and_says_so(monkeypatch):
     from sushi_rig import agent as agent_module
+    from test_agent import HUNG_TIMEOUT
 
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.3)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     agent, fake = edit_agent()
     fake.hang_on = "set_parameter"
     fake.only = not_the_master  # Drive's set hangs, not the dip's (#137)
@@ -1445,7 +1446,7 @@ def test_a_timeout_while_a_plugin_is_put_back_removes_it_again_and_says_so(monke
         settled=lambda: 2 in fake.closed)
     status, body = out[1]
     assert status == 502, body
-    assert "did not answer within 0.3s" in body["reason"] and "so it was removed again" in body["reason"]
+    assert f"did not answer within {HUNG_TIMEOUT:g}s" in body["reason"] and "so it was removed again" in body["reason"]
     assert "'guitar' is as it was" in body["reason"]
     assert fake.chains["guitar"] == ["comp", "guitar_send"], "taken back, not left half set"
     assert [e["op"] for e in entries] == ["remove"], "nothing logged, and the remove is still the one to undo"
@@ -1455,8 +1456,9 @@ def test_a_timeout_while_a_plugin_is_put_back_removes_it_again_and_says_so(monke
 
 def test_a_timeout_reading_an_added_plugins_defaults_still_logs_the_add(monkeypatch):
     from sushi_rig import agent as agent_module
+    from test_agent import HUNG_TIMEOUT
 
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.3)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     agent, fake = edit_agent()
     fake.hang_on = "values"
     out, closed_before, entries = _hung(
@@ -1464,7 +1466,7 @@ def test_a_timeout_reading_an_added_plugins_defaults_still_logs_the_add(monkeypa
         settled=lambda: 1 in fake.closed)
     status, body = out[0]
     assert status == 200, body
-    assert body["args"]["defaults"] is None and "did not answer within 0.3s" in body["note"]
+    assert body["args"]["defaults"] is None and f"did not answer within {HUNG_TIMEOUT:g}s" in body["note"]
     assert [e["op"] for e in entries] == ["add"], "on the rig, so in the log: undo and a save know it"
     assert 1 not in closed_before and 1 in fake.closed
 
@@ -1585,8 +1587,9 @@ def test_a_batch_whose_set_does_not_answer_puts_nothing_back_through_the_stuck_c
     call. Now nothing more is sent, the answer says so, and the connection
     is closed only once the stuck call returns."""
     from sushi_rig import agent as agent_module
+    from test_agent import HUNG_TIMEOUT
 
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.3)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     agent, fake = edit_agent()
     fake.hang_on = "set_parameter"
     fake.only = lambda name, args: args[:2] == ("comp", "KNEE")

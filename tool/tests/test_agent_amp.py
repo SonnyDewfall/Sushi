@@ -1199,3 +1199,33 @@ def test_a_look_at_the_amps_links_is_stamped_when_it_began(root):
     agent.carla = amp_live.Carla(answering=lambda: True, send=lambda a, p: None, links=slow)
     asyncio.run(agent._amp_wiring_once(("run",)))
     assert agent._amp_wiring_seen[1] == 5.0
+
+
+def test_get_amp_says_the_role_the_shared_amp_sits_on_and_its_dry_channels(root):
+    """#128's review, M3: the page placed the card by guitar-in."""
+    agent, _ = amp_agent(root)
+    assert {k: call(agent, "GET", "/amp")[1][k] for k in ("role", "dry")} == {"role": "guitar-in", "dry": []}
+    config = copy.deepcopy(CONFIG)
+    config["_amp"] = {**config["_amp"], "input": "vocal-in"}
+    config["_amp_dry"] = ["mic2"]
+    agent, _ = amp_agent(root, world=World(root, config=config))
+    status, body = call(agent, "GET", "/amp")
+    assert status == 200 and (body["role"], body["dry"]) == ("vocal-in", ["mic2"]), body
+    assert amp_live.role_view(None) == {"role": "guitar-in", "dry": []}
+
+
+def test_a_take_of_a_rig_with_channel_amps_keeps_them_as_compiled(root):
+    """#128 part 3: GET /amp is the shared amp's, `no_amp` here, and a take
+    once carried `{"model": None}`, which `write_amp` now reads as no amp in
+    any form (#417's review, L3), dropping the channels' amps that ran. With
+    --no-amp none ran, and the take says so."""
+    import asyncio
+
+    config = {"tracks": [], "_amps": [{"channel": "a", "model": "amp/models/A.nam"}]}
+    world = World(root, amp=False, config=config)
+    agent, _ = amp_agent(root, world=world)
+    amp, said = asyncio.run(agent._take_amp())
+    assert amp is None and said["saved"] is False and "amps of their own" in said["why"]
+    world.state["amp_requested"] = False
+    amp, said = asyncio.run(amp_agent(root, world=world)[0]._take_amp())
+    assert amp == {"model": None, "parameters": {}}

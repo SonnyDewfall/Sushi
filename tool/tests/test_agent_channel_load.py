@@ -601,6 +601,23 @@ def test_a_guitar_channel_heard_through_the_amp_says_where_it_lands_without_one(
                                    "has no amp"}, body
 
 
+def test_a_load_onto_a_channel_behind_a_shared_amp_on_vocal_in_says_the_amp_is_in_front(root):
+    """#428's review, L2: the shared amp on vocal-in (its `input:`, #417)
+    stands in front of the vocal channel, so a guitar channel heard through
+    an amp in its rig lands behind one, and nothing is said of a lost amp."""
+    path = rig_file(root, "guitar_vocal")
+    raw = yaml.safe_load(path.read_text())
+    raw["amp"] = {"model": "amp/models/Neve 2.nam", "input": "vocal-in"}
+    rigfile.write_rig(path, raw)
+    agent, world, fake, _ = make_agent(root, amp=True)
+    status, body = load(agent, "vocal", "accustomed", "board")
+    assert status == 200, body
+    assert body["amp"] == {"in_front": True, "heard_with": "amp/models/Neve 2.nam", "note": None}, body
+    status, body = load(agent, "guitar", "accustomed", "board")
+    assert status == 200 and body["amp"]["in_front"] is False, body
+    assert body["amp"]["note"].startswith("guitar has no amp"), body["amp"]
+
+
 def test_a_channel_of_another_width_leaves_the_target_its_own(root):
     another(root, "wide", change=lambda raw: raw["channels"][1].update(width="stereo"))
     agent, world, fake, _ = make_agent(root)

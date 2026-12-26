@@ -1112,6 +1112,14 @@ button.desk-well.open { border-color: var(--accent); }
   white-space: nowrap; pointer-events: none; visibility: hidden; }
 .desk-cuff:hover .desk-cuff-pct, .desk-cuff:focus .desk-cuff-pct, .desk-cuff.dragging .desk-cuff-pct,
 .desk-cuff.keyed .desk-cuff-pct { visibility: visible; }
+/* A channel's amp tag (ADR-0003, app.js `drawDeskMixKeys`): in the fader
+   row's room right of the fader, at the top of its travel, so it comes and
+   goes without moving anything. Lit in the accent where an amp plays. */
+.desk-strip-amp {
+  grid-column: 3; grid-row: 1; justify-self: start; align-self: start; margin: 12px 0 0 var(--space-1);
+  font-size: var(--size-small); line-height: 1; color: var(--muted); white-space: nowrap; pointer-events: none;
+}
+.desk-strip-amp[data-amp="own"], .desk-strip-amp[data-amp="shared"] { color: var(--accent); }
 .desk-fader { grid-column: 2; position: relative; border-radius: var(--radius-box); cursor: ns-resize; touch-action: none; }
 .desk-fader:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .desk-fader-track {
@@ -1691,3 +1699,95 @@ html.desk-still { overflow: hidden; }
 .desk-stacked .desk-key.held, .desk-stacked .desk-unit-key.held {
   opacity: 1; background: var(--card); color: var(--muted); box-shadow: inset 0 1px 0 var(--edge), 0 2px 0 var(--rack-shadow);
 }
+
+/* ---------------------------------------------------------------- the set-up screens (#408)
+   Over the desk's body (its top row and message line stay): a head of
+   plates (which screen, the rig, what fits Sushi, Save), a line saying what
+   was refused or what Save will do, and the screen. Every choice a native
+   select, the desk's own (`.desk-lib-select`); free text only for a label
+   and a new group's name. Its plates scroll inside themselves. */
+.desk-body { position: relative; }
+.desk-setup {
+  position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; gap: var(--space-2);
+  background: var(--ground);
+}
+.desk-setup[hidden] { display: none; }
+.setup-head { display: flex; gap: var(--space-2); flex: none; }
+.setup-head .desk-plate { padding: var(--space-2) var(--space-3); gap: var(--space-1); }
+.setup-head .desk-row { height: var(--control); }
+.setup-views { flex: 1; min-width: 0; }
+.setup-views .desk-row > .desk-key { flex: 1; min-width: 0; }
+.setup-rig-plate { width: 200px; }
+.setup-fits { width: 250px; }
+.setup-fits .desk-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.setup-fit { display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--mono); font-size: 11px; line-height: 1.1; color: var(--muted); }
+.setup-fit b { font-size: var(--size-body); color: var(--text); }
+.setup-fit.over { background: var(--refused-ground); border-color: var(--refused-edge); color: var(--refused); }
+.setup-fit.over b { color: var(--refused); }
+.setup-live { width: 72px; }
+.setup-live .desk-socket { flex: 1; }
+.setup-file { width: 270px; }
+.setup-file .desk-row > .desk-key { flex: 1; min-width: 0; }
+.desk-key.setup-save:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+.setup-said {
+  flex: none; min-height: 28px; margin: 0; padding: var(--space-1) var(--space-2); font-size: var(--size-small); color: var(--muted);
+  border-radius: var(--radius-box); background: var(--panel); border: 1px solid var(--line); user-select: text;
+}
+.setup-said.refused { color: var(--refused); background: var(--refused-ground); border-color: var(--refused-edge); }
+.setup-said p { margin: 0; }
+.setup-screen { flex: 1; min-height: 0; display: flex; gap: var(--space-2); }
+.setup-screen[hidden] { display: none; }
+.setup-screen .desk-plate { min-height: 0; padding: var(--space-2) var(--space-3); }
+.setup-inputs, .setup-outputs { width: 380px; }
+.setup-tracks { flex: 1; min-width: 0; }
+.setup-rows { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-1); }
+.setup-row {
+  display: grid; grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--space-2);
+  min-height: 40px; padding: 2px var(--space-2); text-align: left; color: var(--text); font-family: var(--body); font-size: var(--size-small);
+}
+button.setup-row { cursor: pointer; border: 1px solid var(--rack-shadow); }
+button.setup-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.setup-row.free, .setup-row.unused, .setup-row.setup-group.empty { color: var(--dim); }
+.setup-row.open { border-color: var(--accent); }
+.setup-n { font-family: var(--mono); font-size: var(--size-body); }
+.setup-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setup-cell small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.setup-tag { font-family: var(--mono); font-size: 11px; padding: 0 4px; border: 1px solid var(--edge-strong); border-radius: var(--radius-box); color: var(--muted); }
+.setup-tag.amped { color: var(--accent); border-color: var(--accent-edge); }
+.setup-foot { flex: none; display: flex; flex-direction: column; gap: var(--space-1); }
+.setup-line { display: flex; align-items: center; gap: var(--space-2); font-size: var(--size-small); color: var(--muted); }
+.setup-line > label { flex: none; }
+.setup-line .desk-lib-select, .setup-line .desk-lib-field { height: 32px; }
+.setup-line.warn { color: var(--accent); }
+.setup-line.refused { color: var(--refused); }
+.setup-stale { opacity: var(--fade); }
+/* A channel's settings, over the tracks' rows while it is open. */
+.setup-channel { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); }
+.setup-channel h3 { margin: 0; font-family: var(--display); font-size: var(--size-body); }
+.setup-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--size-small); color: var(--muted); }
+.setup-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.setup-why { margin: 0; font-size: var(--size-small); color: var(--muted); }
+.setup-channel-keys { display: flex; gap: var(--space-2); }
+.setup-channel-keys .desk-key { height: var(--control); }
+/* This machine's devices: the devices, and the ports of the one picked. */
+.setup-devlist { width: 300px; }
+.setup-ports { flex: 1; min-width: 0; }
+.setup-dev { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: var(--space-1) var(--space-2); }
+.setup-dev.open { border-color: var(--accent); }
+.setup-port {
+  display: grid; grid-template-columns: minmax(0, 1.3fr) 90px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .8fr); align-items: center;
+  gap: var(--space-2); min-height: 44px; padding: 2px var(--space-2); font-size: var(--size-small);
+}
+.setup-port .setup-alias { font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setup-port .setup-picks { display: flex; flex-direction: column; gap: 2px; }
+.setup-port .desk-lib-select, .setup-port .desk-lib-field { height: 30px; }
+.setup-port.paired { color: var(--dim); }
+
+/* On a phone: the whole column, scrolled, each plate under the last. */
+.desk-stacked .desk-setup {
+  position: fixed; top: var(--desk-band); bottom: 0; left: 0; right: 0; overflow-y: auto; padding: var(--space-2);
+}
+.desk-stacked .setup-head, .desk-stacked .setup-screen { flex-direction: column; }
+.desk-stacked .setup-head .desk-plate, .desk-stacked .setup-screen .desk-plate { width: auto; }
+.desk-stacked .setup-screen { flex: none; }
+.desk-stacked .setup-rows { max-height: none; }

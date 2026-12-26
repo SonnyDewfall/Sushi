@@ -43,14 +43,14 @@ def test_each_strip_has_its_own_channels_cuffs_and_a_blend_without_fades_is_even
     assert out["even"]["fade"] == [0, 100] and out["even"]["even"] is True
     assert out["none"] is None
     assert out["assignment"]["fades"] == {"board": [0, 60], "vocal": [30, 100]}
-    assert out["range"] == [0, 127]
+    assert out["range"] == [20, 127], "the board's own, as GET /midi says it"
 
 
 def test_the_pedal_line_is_where_health_last_heard_it_on_its_own_travel(blank):
     out = rigjs(blank, """
       const b = R.pedalBoard(arg);
       return {
-        mid: R.blendCuffs(b, 'board', {pedal: {count: 3, value: 127 / 2, until: 0}}).pedal,
+        mid: R.blendCuffs(b, 'board', {pedal: {count: 3, value: (20 + 127) / 2, until: 0}}).pedal,
         unheard: R.blendCuffs(b, 'board', {}).pedal,
         typed: [R.pedalTravel(20, [20, 127]), R.pedalTravel(8, [20, 127]), R.pedalTravel(127, [20, 127]),
                 R.pedalTravel(73.5, [20, 127])],

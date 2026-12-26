@@ -91,13 +91,43 @@ most a rig can have, however its inputs are made up, and a rig over either
 limit is refused with the arithmetic rather than left to Sushi's "Failed to
 load tracks".
 
-## Names
+A rig with recording groups (#400) has no stem per channel, so its outputs
+are two for the master and two per group, at most three groups, whatever its
+channels. Its channels are held by the inputs, and by Sushi's 32 tracks
+(`MAX_TRACKS`): a synth channel takes no input, so a rig of them would
+otherwise be held by nothing, and Sushi 1.3.0 fails to load 33. A rig's
+tracks are its channels, the tuner's where it has one, each group's and the
+master's, and one that needs more is refused with that sum. See "Recording
+groups".
+
+## Recording groups
+
+A rig may say how it records, `recording: {groups: [a, b, c]}`, and put each
+channel in one group, `group: a`, or in none. Then no channel has an output of
+its own. Each group is a track of the compiler's, `group_<name>`: its return,
+which its channels' sends reach in place of the master's, then its send, at
+unity, into the master's return; its own output is its stem, the first group
+on out 2-3, the next on 4-5 and 6-7. A channel in no group sends to the
+master's return as before and is heard only there. What a group records is
+what the master hears of its channels, at their level, pan and mute.
+
+The group tracks come after every channel and the tuner and before the
+master: Sushi renders tracks in config order on one core, and a send to a
+return whose track has already run lands one chunk (64 samples) late, so
+any other place puts a group, or the whole mix, a chunk behind. A group no
+channel is in keeps its track, so a rig's outputs are the same whichever
+channels are in which group; it is silent, and a take does not record it.
+A rig without `recording:` compiles exactly as before, a stem per channel.
+The tuner (#58) is never in a group: it reaches no output.
 
 A channel's name becomes its track's, its stem's file name in a take, and its
 send's prefix, so it follows the rule takes and configs already use
 (`save.NAME_PATTERN`). `master`, `master_return`, `master_limiter`, `tuner`,
-`guitar_tuner`, `<channel>_send` and `<channel>_send_r` belong to the compiler; a name that would collide with one is
-refused by name.
+`guitar_tuner`, `<channel>_send` and `<channel>_send_r` belong to the compiler, and in a rig with recording
+groups so do `group_<name>`, `group_<name>_return` and `group_<name>_send`; a name that would collide with one is
+refused by name. A group's name follows the same rule itself, and its
+longest name, `group_<name>_return`, must still fit it: at most 51
+characters.
 """
 
 from __future__ import annotations
@@ -110,8 +140,12 @@ from pathlib import Path
 from typing import Any, Collection
 
 from . import stereo
+from .amp import AMP_CHANNEL_NAME_MAX, ENGINE_PREFIX as AMP_ENGINE_PREFIX
 from .emit import PARAMETER_DECIMALS
 from .save import NAME_PATTERN
+
+# The most characters `NAME_PATTERN` takes: a first and up to 63 more.
+_NAME_MAX = 64
 from .spec import PluginSpec, RigSpec, TrackSpec, looks_like_rig_file  # noqa: F401 (re-exported)
 
 KIND = "rig"
@@ -139,6 +173,16 @@ MIDI_CONTROLLER = "midi_controller"
 # config's `_meta` as the warnings `up` says (`ignored_warnings`): a job
 # always wins, so those lines are not compiled. Only where there are some.
 MIDI_IGNORED = "midi_ignored"
+# The rig file's values, and its pedals' ranges, a profile's limit holds
+# (#178, limits.py), kept in `_meta` as warnings `up` says
+# (`compile_warnings`): the rig plays at the limit, and says so. Only where
+# there are some.
+LIMITED = "limited"
+# The MIDI instruments a rig's synth channels play from (#286), kept in the
+# compiled config's `_meta` as `{device: Sushi's MIDI input}`: what the
+# listener links each one's port to (`midi_listener.plan_for`), and says
+# missing, as it does a pedal.
+MIDI_INSTRUMENTS = "midi_instruments"
 # Set in a running config by the agent (#210's review) when a live change to
 # Sushi's CC mappings failed and Sushi's list could not be shown to be the
 # config's again: why, as text. Never compiled; `diff` restarts on it.
@@ -226,7 +270,7 @@ MASTER_LEVEL_MAX = 0.0
 VOLUME_FLOOR_DB = 40.0
 
 _KEYS = ("kind", "schema_version", "name", "description", "meta", "host", "amp",
-         "channels", "master", "midi", "visualiser")
+         "channels", "master", "midi", "visualiser", "recording")
 # What `meta` once held and the format no longer has. A rig's version number
 # (`meta.version`, MAJOR with the chain and MINOR with the values) was a rule
 # nothing enforced: every rig said 1.0 and no save ever changed it. Dropped
@@ -258,7 +302,25 @@ TARGET_SHAPES = {
     "bypass": "channel/plugin",
     "volume": "a channel name, not the master",
 }
-_CHANNEL_KEYS = ("name", "input", "width", "strip", "chain", "level", "pan", "mute")
+_CHANNEL_KEYS = ("name", "input", "width", "strip", "chain", "level", "pan", "mute", "device", "midi_channels",
+                 "group", "amp")
+# A synth channel (#286): `input: midi` and the `device`, an instrument of
+# the machine file (`machine.INSTRUMENT`), it plays from; optionally the MIDI
+# channels it hears (`midi_channels`, 0 to 15 as the machine file counts
+# them), which is how a pickup in mono mode is split by string. It has no
+# audio input, so no `width` of its own: its chain is stereo, as every
+# channel's is. Its chain starts with a synth, with only MIDI effects before
+# it (`synth_problems`).
+MIDI_INPUT = "midi"
+# Sushi 1.3.0's internal MIDI effects and synths, by uid
+# (src/plugins/transposer_plugin.cpp:29, arpeggiator_plugin.cpp:27,
+# brickworks/simple_synth_plugin.cpp:33, sample_player_plugin.cpp:32). An LV2
+# plugin's part is read off plugin-ports.txt: a synth has no audio input and
+# an output, a MIDI effect neither.
+INTERNAL_MIDI_EFFECTS = ("sushi.testing.transposer", "sushi.testing.arpeggiator")
+INTERNAL_SYNTHS = ("sushi.brickworks.simple_synth", "sushi.testing.sampleplayer")
+# How a rig records (#400): its recording groups, by name, in output order.
+_RECORDING_KEYS = ("groups",)
 # A rig's look on the laptop's visualiser (#229): `palette`, colours by name,
 # and `looks`, its favourite looks by name, each a list. The names are the
 # page's own (ui/static/rig.js: `EQ_COLOURS`, the octave colours its
@@ -301,10 +363,35 @@ class Channel:
     # Out of the mix, its stem still recorded (#141, as #210's pedal mutes
     # it): its sends bypassed, their gain kept.
     mute: bool = False
+    # A synth channel's (#286, `input: midi`): the machine file's instrument it
+    # plays from, and the MIDI channels it hears, () for all of them.
+    device: str | None = None
+    midi_channels: tuple[int, ...] = ()
+    # The recording group it is recorded in (#400), one of the rig's
+    # `recording.groups`, or None: heard through the master only. Only in a
+    # rig with `recording:`.
+    group: str | None = None
+    # Its own amp (#128, ADR-0003): `{plugin?, model, parameters?}` as
+    # written, a NAM in a Carla of its own in front of this channel alone
+    # (`amp.channel_amp`). None: the channel is dry, or hears the rig-level
+    # amp when the rig has one and the channel is on the guitar's role. A rig
+    # has channel amps or a rig-level amp, never both (`check_rig`).
+    amp: dict[str, Any] | None = None
+    # `amp: none` (Sonny, 24 Dec): no amp on this channel in either form.
+    # Behind the shared amp, the channel takes its socket dry while the rest
+    # stay behind the NAM (`amp.DRY_KEY`); with an amp per channel, or no amp
+    # at all, it is what a channel without `amp:` already is.
+    no_amp: bool = False
+
+    @property
+    def is_midi(self) -> bool:
+        """A synth channel (#286): it plays from a MIDI instrument, not a role."""
+        return self.input == MIDI_INPUT
 
     @property
     def inputs_used(self) -> int:
-        return WIDTHS[self.width]
+        """Sushi's audio inputs it takes: none for a synth channel."""
+        return 0 if self.is_midi else WIDTHS[self.width]
 
 
 @dataclass(frozen=True)
@@ -379,6 +466,17 @@ class Rig:
     # The file's `visualiser:` (#229) as written, `{"palette"?, "looks"?}`,
     # or None: the page's to draw, nothing of the sound's.
     visualiser: dict[str, Any] | None = None
+    # How the rig records (#400): None, as every rig before it, is a stem per
+    # channel; a `Recording` is recording groups and no stem per channel.
+    recording: "Recording | None" = None
+
+
+@dataclass(frozen=True)
+class Recording:
+    """A rig's recording groups (#400): their names, in output order, the
+    first on out 2-3. See "Recording groups" in the module docstring."""
+
+    groups: tuple[str, ...]
 
 
 # --------------------------------------------------------------------------- #
@@ -1108,6 +1206,131 @@ def tuner_track(channel: "Channel") -> TrackSpec:
     )
 
 
+# Recording groups (#400). Each group a rig names is a track of the
+# compiler's, as the tuner's is: `group_<name>`, holding its return, which the
+# group's channels send to, and then its send, at unity, into the master's
+# return. Its own output is the group's stem, on out 2-3, 4-5 or 6-7.
+GROUP_PREFIX = "group_"
+# The master and three groups fill Sushi's outputs.
+MAX_GROUPS = MAX_FRONTEND_CHANNELS // 2 - 1
+# Sushi's engine holds 32 tracks (`MAX_TRACKS` in audio_engine.cpp, as 1.3.0
+# has it): a config of 33 fails to load. A compiled rig's tracks are its
+# channels, the tuner where it has one, each recording group's and the
+# master's, and `check_rig` counts them, so whatever reads a layout (the
+# set-up screens' check, #408) has the compiler's count and words.
+MAX_TRACKS = 32
+
+
+def group_track(group: str) -> str:
+    """The track of recording group `group`."""
+    return GROUP_PREFIX + group
+
+
+def group_return(group: str) -> str:
+    """The return on `group`'s track, where its channels send."""
+    return group_track(group) + "_return"
+
+
+def group_send(group: str) -> str:
+    """`group`'s send into the master's return: `<track>_send`, the name a
+    channel's send has, so `pin_monitor_path` keeps it last on its track."""
+    return group_track(group) + SEND_SUFFIX
+
+
+def group_bus(index: int) -> int:
+    """The engine bus of a rig's `index`th group: out 2-3, 4-5, 6-7."""
+    return MASTER_BUS + 1 + index
+
+
+def group_names(rig: "Rig") -> set[str]:
+    """Every name the compiler gives `rig`'s recording groups: tracks,
+    returns and sends. Empty for a rig without `recording:`."""
+    groups = rig.recording.groups if rig.recording is not None else ()
+    return {name for g in groups for name in (group_track(g), group_return(g), group_send(g))}
+
+
+def is_group_track(track: Any, groups: Collection[str] | None = None) -> bool:
+    """Whether a compiled config's track (a dict) or a spec's is a recording
+    group's (#400): a name of the compiler's, no inputs, and its plugins a
+    return and then a send, each by Sushi's uid (`RETURN_UID`, `SEND_UID`)
+    as well as by name, so a channel a rig without group x happened to call
+    `group_x`, with a plugin of its own called `group_x_return`, is not
+    taken for one (#416's re-review). `groups`, when given, are the names it
+    may be. A running rig's chains, by name, are read with `is_group_chain`
+    and the session's uids."""
+    name = track.get("name") if isinstance(track, dict) else getattr(track, "name", None)
+    if not isinstance(name, str) or not name.startswith(GROUP_PREFIX):
+        return False
+    group = name[len(GROUP_PREFIX):]
+    if groups is not None and group not in groups:
+        return False
+    plugins = track.get("plugins") if isinstance(track, dict) else getattr(track, "plugins", None)
+    inputs = track.get("inputs") if isinstance(track, dict) else getattr(track, "inputs", None)
+    if inputs or not isinstance(plugins, (list, tuple)):
+        return False
+
+    def field(plugin: Any, key: str) -> Any:
+        return plugin.get(key) if isinstance(plugin, dict) else getattr(plugin, key, None)
+
+    return ([field(p, "name") for p in plugins] == [group_return(group), group_send(group)]
+            and [field(p, "uid") for p in plugins] == [RETURN_UID, SEND_UID])
+
+
+def group_shaped(track: Any, chain: Any) -> bool:
+    """Whether a running rig's `track`, `chain` its processors by name in
+    order, has a recording group's shape by name alone: `group_<x>`, then
+    `group_<x>_return` and `group_<x>_send`. Not enough to say it is one (a
+    channel may be called so: `is_group_chain`), but what decides whether
+    the session's uids are worth reading."""
+    if not isinstance(track, str) or not track.startswith(GROUP_PREFIX) or not isinstance(chain, (list, tuple)):
+        return False
+    group = track[len(GROUP_PREFIX):]
+    return list(chain) == [group_return(group), group_send(group)]
+
+
+def is_group_chain(track: str, chain: Any, uids: Any, *, ordered: bool = True) -> bool:
+    """Whether a running rig's `track`, with `chain` its processors by name,
+    is a recording group's track (#400): `group_shaped`, and its return and
+    send are Sushi's own by `uids` (`{processor: uid}`, the session's, as
+    `live.session_uids` reads it). Without the uids it cannot be told from a
+    channel named so, and is not taken for one. Not `ordered`: the
+    processors in any order, as a read that lists them by name gives them."""
+    if not isinstance(chain, (list, tuple)) or not isinstance(uids, dict):
+        return False
+    group = track[len(GROUP_PREFIX):] if isinstance(track, str) and track.startswith(GROUP_PREFIX) else None
+    if group is None:
+        return False
+    ret, send = group_return(group), group_send(group)
+    shaped = (sorted(chain) == sorted([ret, send]) and len(chain) == 2) if not ordered else group_shaped(track, chain)
+    return shaped and uids.get(ret) == RETURN_UID and uids.get(send) == SEND_UID
+
+
+def group_tracks(chains: Any, uids: Any) -> set[str]:
+    """The recording groups' tracks among a running rig's `chains`
+    (`{track: [processor, ...]}`), by `is_group_chain`."""
+    if not isinstance(chains, dict):
+        return set()
+    return {name for name, chain in chains.items() if is_group_chain(name, chain, uids)}
+
+
+def without_groups(reading: dict[str, Any], uids: Any) -> dict[str, Any]:
+    """A `/live` answer without the recording groups' tracks or their
+    processors (#400): the compiler's, and no channel, so the rack and the
+    mixer never draw one as a strip. As `tuner.without_tuner` leaves out the
+    tuner's. `uids` the session's (`is_group_chain`). Pure."""
+    tracks = reading.get("tracks")
+    groups = group_tracks(tracks, uids)
+    if not groups:
+        return reading
+    hidden = groups | {p for name in groups for p in tracks[name]}
+    out = dict(reading)
+    for key in ("processors", "parameter_info", "tracks", "mix"):
+        value = out.get(key)
+        if isinstance(value, dict):
+            out[key] = {name: v for name, v in value.items() if name not in hidden}
+    return out
+
+
 def is_tuner_track(track: Any) -> bool:
     """Whether a compiled config's track (a dict) or a spec's is the tuner's."""
     name = track.get("name") if isinstance(track, dict) else getattr(track, "name", None)
@@ -1159,6 +1382,34 @@ def _chain(where: str, raw: Any, problems: list[str],
         if found:
             settings[entry["name"]] = found
     return tuple(plugins)
+
+
+def _midi_channel(where: str, entry: dict[str, Any],
+                  problems: list[str]) -> tuple[str | None, tuple[int, ...], str]:
+    """A synth channel's (#286) `device`, `midi_channels` and width, read
+    from its entry, every problem added to `problems`. Its width is stereo:
+    it has no audio input for a width to describe, and a file that says
+    `width: stereo` says nothing wrong."""
+    device = entry.get("device")
+    if not isinstance(device, str) or not device.strip():
+        problems.append(f"{where}: a synth channel (input: midi) names the instrument it plays from, "
+                        "device: <name>, an instrument of the machine file (type: instrument)")
+        device = None
+    raw = entry.get("midi_channels")
+    channels: tuple[int, ...] = ()
+    if raw is not None:
+        if (not isinstance(raw, list) or not raw
+                or not all(type(c) is int and 0 <= c <= 15 for c in raw) or len(set(raw)) != len(raw)):
+            problems.append(f"{where}: midi_channels must be a list of different MIDI channels, 0 to 15 "
+                            f"as the machine file counts them; leave it out to hear them all (got {raw!r})")
+        else:
+            channels = tuple(raw)
+    width = entry.get("width", "stereo")
+    if width != "stereo":
+        problems.append(f"{where}: a synth channel has no audio input for a width to describe, and its "
+                        f"chain is stereo: leave width out (got {width!r})")
+        width = "stereo"
+    return device, channels, width
 
 
 def _parse_midi(raw: Any, problems: list[str]) -> MidiMap | None:
@@ -1298,6 +1549,46 @@ def _pan(where: str, entry: dict, problems: list[str]) -> float:
     return pan_fraction(entry["pan"])
 
 
+def _parse_recording(raw: Any, problems: list[str]) -> Recording | None:
+    """The file's `recording:` (#400): `{groups: [<name>, ...]}`, at most
+    `MAX_GROUPS` names in output order. None, with the problem said, when it
+    cannot be read. No groups at all is a rig recorded as its master alone."""
+    if not isinstance(raw, dict):
+        problems.append(f"recording must be a mapping, recording: {{groups: [a, b, c]}} (got {raw!r})")
+        return None
+    problems += _unknown("recording", raw, _RECORDING_KEYS)
+    groups = raw.get("groups")
+    if not isinstance(groups, list):
+        problems.append(f"recording: groups must be a list of names (got {groups!r})")
+        return None
+    names: list[str] = []
+    for group in groups:
+        if not isinstance(group, str) or not NAME_PATTERN.fullmatch(group):
+            problems.append(
+                f"recording: group {group!r} must be a name that matches {NAME_PATTERN.pattern}: "
+                f"it names its track ({group_track('<name>')}) and its stem's file name in a take"
+            )
+        elif not NAME_PATTERN.fullmatch(group_return(group)):
+            # The longest name made from it: the track, the send and the stem
+            # are shorter, so this one holding the pattern holds them all.
+            longest = group_return(group)
+            problems.append(
+                f"recording: group {group!r} is too long: its return is {longest!r}, "
+                f"{len(longest)} characters, and a name has at most {_NAME_MAX}, so a group's name "
+                f"has at most {_NAME_MAX - len(group_return(''))}"
+            )
+        elif group in names:
+            problems.append(f"recording: group {group!r} appears twice")
+        else:
+            names.append(group)
+    if len(groups) > MAX_GROUPS:
+        problems.append(
+            f"recording: {len(groups)} groups, and Sushi has {MAX_FRONTEND_CHANNELS} outputs: 2 for the "
+            f"master and 2 for each group, so a rig has at most {MAX_GROUPS}"
+        )
+    return Recording(tuple(names))
+
+
 def _parse_visualiser(raw: Any, problems: list[str]) -> dict[str, Any] | None:
     """A rig file's `visualiser:` (#229), `{"palette"?, "looks"?}` as
     written, each a list of names the page draws (`VISUALISER_COLOURS`,
@@ -1352,6 +1643,25 @@ def parse_rig(raw: Any) -> Rig:
     for key in ("meta", "amp"):
         if raw.get(key) is not None and not isinstance(raw[key], dict):
             problems.append(f"{key} must be a mapping (got {raw[key]!r})")
+    if has_empty_amp(raw):
+        problems.append(empty_amp_problem(raw["amp"]))
+    if isinstance(raw.get("amp"), dict) and "input" in raw["amp"]:
+        # The role the shared amp sits on (#128, Sonny, 24 Dec); left out,
+        # the guitar's. One role: NAM has one input.
+        role = raw["amp"]["input"]
+        if not isinstance(role, str) or not role:
+            problems.append(f"amp: input must name the one role the shared amp sits on, as a "
+                            f"channel's input does (got {role!r})")
+        elif role == MIDI_INPUT:
+            problems.append("amp: input must be an audio role: a NAM takes audio, and midi is "
+                            "the synth channels' (#286)")
+    if isinstance(raw.get("amp"), dict) and raw["amp"]:
+        # The shared amp's plugin, model and knobs, checked as a channel's
+        # own amp is (#445's review, M1): a knob that is not a number, not
+        # one of NAM's, or out of its range was compiled and sent to Carla.
+        from .amp import SHARED_INPUT_KEY, amp_problems
+
+        problems += amp_problems("the shared amp", {k: v for k, v in raw["amp"].items() if k != SHARED_INPUT_KEY})
     for key in ("name", "description"):
         if isinstance(raw.get("meta"), dict) and key in raw["meta"]:
             problems.append(f"meta: {key!r} is the rig's own {key}, set at the top of the file")
@@ -1373,12 +1683,23 @@ def parse_rig(raw: Any) -> Rig:
         if not isinstance(entry.get("name"), str):
             problems.append(f"{where} has no name")
         if not isinstance(entry.get("input"), str) or not entry["input"].strip():
-            problems.append(f"{where}: input must name a role in the machine file")
-        if not _is_width(entry.get("width")):
-            problems.append(
-                f"{where}: width must be one of {', '.join(WIDTHS)} (got {entry.get('width')!r})"
-            )
+            problems.append(f"{where}: input must name a role in the machine file, or be midi")
+        is_midi = entry.get("input") == MIDI_INPUT
+        if is_midi:
+            device, midi_channels, width = _midi_channel(where, entry, problems)
+        else:
+            device, midi_channels, width = None, (), entry.get("width")
+            for key in ("device", "midi_channels"):
+                if key in entry:
+                    problems.append(f"{where}: {key} is a synth channel's (input: midi); this one plays "
+                                    f"from {entry.get('input')!r}")
+            if not _is_width(width):
+                problems.append(
+                    f"{where}: width must be one of {', '.join(WIDTHS)} (got {width!r})"
+                )
         chain = _chain(where, entry.get("chain"), problems, settings)
+        if is_midi and not entry.get("chain"):
+            problems.append(f"{where}: a synth channel's chain starts with its synth, and it has none")
         level = _level(where, entry, problems, "the send's")
         pan = _pan(where, entry, problems)
         if pan != 0.0 and pan_problem(level, pan):
@@ -1387,6 +1708,22 @@ def parse_rig(raw: Any) -> Rig:
         if not isinstance(mute, bool):
             problems.append(f"{where}: mute must be true or false (got {mute!r})")
             mute = False
+        group = entry.get("group")
+        if "group" in entry and not isinstance(group, str):
+            problems.append(f"{where}: group must name one of the rig's recording groups (got {group!r})")
+            group = None
+        channel_amp, no_amp = None, False
+        if "amp" in entry and is_midi:
+            # A NAM takes audio, and a synth channel (#286) has none in.
+            problems.append(f"{where}: an amp: only on an audio channel; this is a synth channel "
+                            "(input: midi), with no audio input for an amp")
+        elif "amp" in entry:
+            from .amp import NO_AMP
+
+            said = channel_amp_problems(where, entry["amp"])
+            problems += said
+            no_amp = entry["amp"] == NO_AMP
+            channel_amp = None if said or no_amp else copy.deepcopy(entry["amp"])
         if "strip" in entry and isinstance(entry.get("name"), str):
             # The track's own gain, pan and mute, normalised as Sushi stores them.
             strip = _settings(f"{where}: strip", {"parameters": entry["strip"]}, problems)
@@ -1404,12 +1741,23 @@ def parse_rig(raw: Any) -> Rig:
             elif strip:
                 problems += _strip_problems(where, strip["parameters"])
                 settings[entry["name"]] = strip
-        if isinstance(entry.get("name"), str) and _is_width(entry.get("width")):
-            channels.append(Channel(entry["name"], str(entry.get("input")), entry["width"], chain, level,
-                                    pan, mute))
+        if isinstance(entry.get("name"), str) and _is_width(width):
+            channels.append(Channel(entry["name"], str(entry.get("input")), width, chain, level,
+                                    pan, mute, device, midi_channels, group=group,
+                                    amp=channel_amp, no_amp=no_amp))
 
     midi = _parse_midi(raw.get("midi"), problems) if "midi" in raw else None
     visualiser = _parse_visualiser(raw.get("visualiser"), problems) if "visualiser" in raw else None
+    recording = _parse_recording(raw.get("recording"), problems) if "recording" in raw else None
+    for channel in channels:
+        if channel.group is None:
+            continue
+        if recording is None:
+            problems.append(f"channel {channel.name!r}: group {channel.group!r} needs the rig's "
+                            "recording: groups to name it")
+        elif channel.group not in recording.groups:
+            problems.append(f"channel {channel.name!r}: group {channel.group!r} is not one of the rig's "
+                            f"recording groups ({', '.join(recording.groups) or 'none'})")
 
     description = raw.get("description")
     if description is not None and not isinstance(description, str):
@@ -1431,7 +1779,7 @@ def parse_rig(raw: Any) -> Rig:
         raise RigFileError(problems)
     meta = {k: v for k, v in (raw.get("meta") or {}).items() if k not in RETIRED_META}
     rig = Rig(str(name), tuple(channels), master, description or "", host,
-              settings, raw.get("amp"), meta, midi, visualiser)
+              settings, raw.get("amp"), meta, midi, visualiser, recording)
     problems = check_rig(rig)
     if problems:
         raise RigFileError(problems)
@@ -1442,9 +1790,304 @@ def parse_rig(raw: Any) -> Rig:
 # Decisions
 # --------------------------------------------------------------------------- #
 
+def track_count(rig: Rig) -> dict[str, int]:
+    """The tracks `compile_rig` makes of `rig`, by kind: its channels, the
+    tuner (1 where a channel is on the guitar's role, else 0), the recording
+    groups and the master. Pure."""
+    return {
+        "channels": len(rig.channels),
+        "tuner": 1 if tuner_channel(rig) is not None else 0,
+        "groups": len(rig.recording.groups) if rig.recording is not None else 0,
+        "master": 1,
+    }
+
+
+def amp_per_channel(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """A rig file's one shared amp made an amp on each channel that heard it
+    (#128, ADR-0003): `(the new file's mapping, what to tell the user)`.
+
+    The shared amp (the rig's `amp:`) stands in front of every channel on its
+    role (its `input:`, the guitar's when it names none), so each of those
+    channels gets its own `amp:`, a copy of the shared one: the same model
+    and every knob at the value it had, except a channel with `amp: none`,
+    which stays as it is, dry. Nothing else moves. Each copy is a NAM of its
+    own, so two channels on the role become two amps, twice the CPU of one,
+    and the notes say so. Pure: `raw` is untouched. `RigFileError` when there
+    is nothing to convert: no shared amp, a channel that already has one of
+    its own, or no channel on the role to give it to."""
+    from .amp import NO_AMP, SHARED_INPUT_KEY, shared_role
+
+    rig = copy.deepcopy(raw)
+    shared = rig.get("amp")
+    channels = [c for c in rig.get("channels") or [] if isinstance(c, dict)]
+    problems: list[str] = []
+    if not isinstance(shared, dict) or not shared:
+        problems.append("the rig has no shared amp (no amp: of its own) to give its channels")
+    own = [c for c in channels if "amp" in c and c["amp"] != NO_AMP]
+    if own:
+        problems.append("a channel already has an amp: of its own ("
+                        + ", ".join(str(c.get("name")) for c in own) + ")")
+    if isinstance(shared, dict) and shared:
+        # Refused up front rather than written into each channel's amp:,
+        # which the compiler would then refuse (#128's review, M4).
+        from .amp import amp_problems
+
+        problems += amp_problems("the shared amp", {k: v for k, v in shared.items() if k != SHARED_INPUT_KEY})
+    role = shared_role(shared)
+    # A channel with `amp: none` took the socket dry, and keeps it: it gets no copy.
+    hearing = [c for c in channels if c.get("input") == role and c.get("amp") != NO_AMP]
+    if not hearing and not problems:
+        problems.append(f"no channel is on {role!r}, so the shared amp is heard by none: "
+                        "there is no channel to give it to")
+    if problems:
+        raise RigFileError(problems)
+    # The role is the channel's own `input:` now, so the copy goes without it.
+    each = {k: v for k, v in shared.items() if k != SHARED_INPUT_KEY}
+    for channel in hearing:
+        channel["amp"] = copy.deepcopy(each)
+    del rig["amp"]
+    names = ", ".join(str(c.get("name")) for c in hearing)
+    notes = [f"{names}: each now has the shared amp's model and settings as its own amp"]
+    if len(hearing) > 1:
+        notes.append(f"{len(hearing)} amps where there was one: each is a NAM of its own, so about "
+                     f"{len(hearing)} times the amp's CPU")
+    return rig, notes
+
+
+def shared_amp(raw: dict[str, Any], keep: str | None = None, *,
+               state_input: bool = False) -> tuple[dict[str, Any], list[str]]:
+    """A rig file's channel amps made one shared amp again (#128, ADR-0003):
+    `(the new file's mapping, what to tell the user)`. The way back from
+    `amp_per_channel`, and only where the shared form says the same thing.
+
+    The shared amp sits on one role and stands in front of every channel on
+    it: the amped channels' role, written as its `input:` when it is not the
+    guitar's. So this is refused, with the reason, when amped channels are
+    on two roles: two channels on different inputs may not use the same
+    shared amp (Sonny's decision, 24 Dec). A dry channel on that role is written `amp: none`, so it stays
+    dry behind the shared amp, and the notes say so. The shared amp takes
+    the first amped channel's model and settings, or those of `keep`, the
+    amped channel the caller names. Where the amped channels' models differ
+    it is refused unless `keep` names one: a model is the sound, not a
+    setting to drop in silence (#128's review, M5). Where only their knobs
+    differ, the others' are not kept, and the notes say which, for the
+    screen to show before it writes. `state_input` writes `input:` on the
+    guitar's role too, as a file that stated it had (#128's review, L2):
+    the channel amps hold no record of it, so the caller that converted
+    from it says. Pure: `raw` is untouched."""
+    from .amp import NO_AMP, SHARED_INPUT_KEY
+    from .patchbay import GUITAR_ROLE
+
+    rig = copy.deepcopy(raw)
+    channels = [c for c in rig.get("channels") or [] if isinstance(c, dict)]
+    amped = [c for c in channels if "amp" in c and c["amp"] != NO_AMP]
+    problems = []
+    if rig.get("amp"):
+        problems.append("the rig already has a shared amp (an amp: of its own)")
+    if not amped:
+        problems.append("no channel has an amp: of its own to share")
+    roles = list(dict.fromkeys(c.get("input") for c in amped))
+    if len(roles) > 1:
+        problems.append(
+            "the amped channels are on " + " and ".join(repr(r) for r in roles) + ", and the shared "
+            f"amp would be on {roles[0]!r}: two channels on different inputs may not use the same "
+            "shared amp (Sonny, 24 Dec). Keep an amp per channel for a second amped input")
+    names = [str(c.get("name")) for c in amped]
+    if keep is not None and keep not in names:
+        problems.append(f"keep: {keep!r} is not an amped channel (they are {', '.join(names) or 'none'})")
+    models = list(dict.fromkeys(c["amp"].get("model") if isinstance(c["amp"], dict) else None for c in amped))
+    if len(models) > 1 and keep is None:
+        problems.append(
+            "the amped channels play different models ("
+            + "; ".join(f"{c.get('name')}: {c['amp'].get('model') if isinstance(c['amp'], dict) else None}"
+                        for c in amped)
+            + "), and a shared amp has one: name the channel whose amp to keep (keep), and the "
+            "others' models are not kept")
+    if problems:
+        raise RigFileError(problems)
+    role = roles[0]
+    first = next(c for c in amped if keep is None or str(c.get("name")) == keep)
+    rig["amp"] = copy.deepcopy(first["amp"])
+    if role != GUITAR_ROLE or state_input:
+        rig["amp"][SHARED_INPUT_KEY] = role
+    differing = [str(c.get("name")) for c in amped if c is not first and c["amp"] != first["amp"]]
+    lost = [f"{c.get('name')}'s ({c['amp'].get('model')})" for c in amped
+            if c is not first and isinstance(c["amp"], dict) and c["amp"].get("model") != first["amp"].get("model")]
+    dry = [c for c in channels if c.get("input") == role and "amp" not in c]
+    for channel in amped:
+        del channel["amp"]
+    for channel in dry:
+        channel["amp"] = NO_AMP
+    notes = [f"the shared amp has {first.get('name')}'s model and settings"]
+    if role != GUITAR_ROLE:
+        notes.append(f"it sits on {role!r}, the amped channels' input")
+    if dry:
+        notes.append(f"{', '.join(str(c.get('name')) for c in dry)}: amp: none, so it stays dry "
+                     "behind the shared amp")
+    if differing:
+        notes.append(f"{', '.join(differing)}'s own amp settings differed and are not kept")
+    if lost:
+        notes.append(f"the model{'s' if len(lost) > 1 else ''} {', '.join(lost)} {'are' if len(lost) > 1 else 'is'} "
+                     f"not kept: the shared amp plays {first.get('name')}'s, as asked")
+    return rig, notes
+
+
+AMP_FORMS = ("none", "shared", "per_channel")
+
+
+def _stating_plugin(amp: dict[str, Any]) -> dict[str, Any]:
+    """Amp section `amp` with its plugin written: `amp.DEFAULT_PLUGIN`, which
+    the compiler takes for an amp that names none, where it names none. A
+    rig file the set-up screen writes says what it plays, so that nothing
+    reading it later has to know the default."""
+    from .amp import DEFAULT_PLUGIN
+
+    return amp if "plugin" in amp else {"plugin": DEFAULT_PLUGIN, **amp}
+
+
+def has_empty_amp(raw: Any) -> bool:
+    """Whether a rig file's document has a rig-level `amp:` with nothing in
+    it, `amp: {}` or a blank `amp:`, which `parse_rig` refuses (Sonny,
+    26 Dec): a rig with no amp leaves `amp:` out. Pure."""
+    return isinstance(raw, dict) and "amp" in raw and raw["amp"] in (None, {})
+
+
+def empty_amp_problem(amp: Any) -> str:
+    """Why an empty or blank rig-level `amp:` is refused, and what to write
+    (`has_empty_amp`), said as the shared amp's other refusals are."""
+    return (f"the shared amp: amp: is empty (got {amp!r}): name a model for the shared amp, "
+            "or leave amp: out for a rig with no amp; Add amp gives it one")
+
+
+def channel_amp_problems(where: str, amp: Any) -> list[str]:
+    """What is wrong with a channel's `amp:`, said the same by the compiler
+    and the amp-form conversion (`with_amp_form`). An `amp:` with nothing in
+    it, `{}` or blank (Sonny, 26 Dec), is said as the rig-level one is: what
+    to write instead. Anything else is `amp.amp_problems`'."""
+    from .amp import NO_AMP, amp_problems
+
+    if amp in (None, {}):
+        return [f"{where}: amp: is empty (got {amp!r}): give it a model for the channel's own "
+                f"amp, or {NO_AMP} for no amp on this channel"]
+    return amp_problems(where, amp)
+
+
+def amp_form_of(raw: dict[str, Any]) -> str:
+    """A rig file's amp form (ADR-0003, one per rig): "shared" for a
+    rig-level `amp:`, "per_channel" when a channel has an amp of its own,
+    else "none". `amp: none` on a channel is not an amp. An empty or blank
+    `amp:` is the shared amp's, as `parse_rig` refuses it (`has_empty_amp`):
+    a rig with no amp leaves `amp:` out, so the file is never read as one."""
+    from .amp import NO_AMP
+
+    if (isinstance(raw.get("amp"), dict) and raw["amp"]) or has_empty_amp(raw):
+        return "shared"
+    if any(isinstance(c, dict) and "amp" in c and c["amp"] != NO_AMP for c in raw.get("channels") or []):
+        return "per_channel"
+    return "none"
+
+
+def with_amp_form(raw: dict[str, Any], form: str, *, model: str | None = None,
+                  keep: str | None = None) -> tuple[dict[str, Any], list[str]]:
+    """A rig file switched to amp form `form`, one of `AMP_FORMS`: `(the new
+    file's mapping, what to tell the user)`, or `RigFileError` with why. The
+    set-up screen's conversion (the agent's `POST /rigs/{name}/amps`), so
+    that it converts as the CLI's and the tests' `amp_per_channel` and
+    `shared_amp` do, and is refused where they refuse.
+
+    - "per_channel" from a shared amp is `amp_per_channel`: each channel
+      behind it gets a copy, plugin, model and every knob. From no amp, the
+      file as it is: the user gives each channel its amp.
+    - "shared" from amps per channel is `shared_amp` (`keep`, the channel
+      whose amp to keep): refused for amps on two inputs (Sonny, 24 Dec)
+      and for different models with no `keep`. From no amp, a shared amp
+      of `model` on the guitar's input, refused without one.
+
+    Every amp a conversion makes, shared or a channel's, says its `plugin:`:
+    the one it had, or `amp.DEFAULT_PLUGIN` where it had none, which is what
+    the compiler plays for it anyway. A shared amp of a model alone left
+    `plugins` unable to say what the rig needs (`plugins.config_uris`).
+    - "none": every amp goes, the rig's and each channel's, `amp: none`
+      too, since there is nothing left to be dry behind: so also on a rig
+      already of no amp whose channels say `amp: none`.
+
+    An amp that is not one (a channel's `amp:` a list, a knob out of its
+    range) is refused, not converted, for any form but "none", which takes
+    it away. Otherwise the form the file already has is the file as it is.
+    Pure: `raw` is untouched."""
+    from .amp import DEFAULT_PLUGIN, NO_AMP, SHARED_INPUT_KEY, amp_problems
+
+    if form not in AMP_FORMS:
+        raise RigFileError([f"the amp form must be one of {', '.join(AMP_FORMS)} (got {form!r})"])
+    was = amp_form_of(raw)
+    if form == "none":
+        rig = copy.deepcopy(raw)
+        rig.pop("amp", None)
+        lost, emptied = [], []
+        for channel in rig.get("channels") or []:
+            if isinstance(channel, dict) and "amp" in channel:
+                if channel["amp"] in (None, {}):
+                    # Refused by the compiler, so it never played: not "now dry".
+                    emptied.append(str(channel.get("name")))
+                elif channel["amp"] != NO_AMP:
+                    lost.append(str(channel.get("name")))
+                del channel["amp"]
+        notes = (["the empty amp: is gone: the rig has no amp"] if has_empty_amp(raw)
+                 else ["the shared amp is gone: every channel is dry"] if was == "shared"
+                 else [f"{', '.join(lost)}: no amp of {'its' if len(lost) == 1 else 'their'} own now, dry"]
+                 if lost else [])
+        if emptied:
+            notes.append(f"{', '.join(emptied)}: the empty amp: is gone: no amp of "
+                         f"{'its' if len(emptied) == 1 else 'their'} own")
+        return rig, notes
+    problems = []
+    if has_empty_amp(raw):
+        problems.append(empty_amp_problem(raw["amp"]))
+    if isinstance(raw.get("amp"), dict) and raw["amp"]:
+        problems += amp_problems("the shared amp", {k: v for k, v in raw["amp"].items() if k != SHARED_INPUT_KEY})
+    for channel in raw.get("channels") or []:
+        if isinstance(channel, dict) and "amp" in channel:
+            problems += channel_amp_problems(f"channel {channel.get('name')!r}", channel["amp"])
+    if problems:
+        # Before a conversion, which would carry the bad amp along or meet
+        # it as a TypeError (#445's review, L1: a channel's amp a list).
+        raise RigFileError(problems)
+    if form == was:
+        return copy.deepcopy(raw), []
+    if form == "per_channel":
+        if was == "none":
+            return copy.deepcopy(raw), []
+        rig, notes = amp_per_channel(raw)
+        # Each a copy of the shared amp: the only amps of their own there are.
+        for channel in rig.get("channels") or []:
+            if isinstance(channel, dict) and isinstance(channel.get("amp"), dict):
+                channel["amp"] = _stating_plugin(channel["amp"])
+        return rig, notes
+    if was == "per_channel":
+        rig, notes = shared_amp(raw, keep)
+        rig["amp"] = _stating_plugin(rig["amp"])
+        return rig, notes
+    if not isinstance(model, str) or not model:
+        raise RigFileError(["the rig has no amp to share: give the shared amp's model"])
+    problems = amp_problems("the shared amp", {"model": model})
+    if problems:
+        raise RigFileError(problems)
+    rig = copy.deepcopy(raw)
+    rig["amp"] = {"plugin": DEFAULT_PLUGIN, "model": model}
+    return rig, ["a shared amp of that model, on the guitar's input, in front of every channel on it"]
+
+
 def check_rig(rig: Rig) -> list[str]:
     """Names and the channel ceiling. Every problem, with the arithmetic."""
     problems = []
+    counts = track_count(rig)
+    if sum(counts.values()) > MAX_TRACKS:
+        room = MAX_TRACKS - counts["tuner"] - counts["groups"] - counts["master"]
+        problems.append(
+            f"the rig needs {sum(counts.values())} tracks ({counts['channels']} channels + "
+            f"{counts['tuner']} for the tuner + {counts['groups']} recording groups + 1 master) "
+            f"and Sushi holds {MAX_TRACKS}: with this tuner and these groups, a rig has at most {room} channels"
+        )
     if isinstance(rig.host, dict) and rig.host.get("midi_inputs") is not None:
         # `compile_rig` raises it to hold the MIDI map's port. Here rather
         # than in `parse_rig`, so a Rig built any other way meets the same
@@ -1456,7 +2099,7 @@ def check_rig(rig: Rig) -> list[str]:
             problems.append(f"host.midi_inputs must be a whole number, 0 or more (got {count!r})")
     seen: set[str] = set()
     reserved = ({MASTER, RETURN, LIMITER, TUNER_TRACK, TUNER} | {c.name + SEND_SUFFIX for c in rig.channels}
-                | {c.name + RIGHT_SEND_SUFFIX for c in rig.channels})
+                | {c.name + RIGHT_SEND_SUFFIX for c in rig.channels} | group_names(rig))
     for channel in rig.channels:
         if not _is_width(channel.width):
             problems.append(
@@ -1471,12 +2114,57 @@ def check_rig(rig: Rig) -> list[str]:
         if channel.name in reserved:
             problems.append(
                 f"channel {channel.name!r}: a name the compiler gives the master track, "
-                "its return or limiter, the guitar's tuner, or a channel's send; rename it"
+                "its return or limiter, the guitar's tuner, a channel's send or a recording "
+                "group's track, return or send; rename it"
             )
         if channel.name in seen:
             problems.append(f"channel {channel.name!r} appears twice")
         seen.add(channel.name)
         problems += [p for p in [stereo.reserved_problem("channel", channel.name)] if p]
+        if channel.amp is not None and channel.width != "mono":
+            # NAM is mono (#128's review, L6): one input, one output.
+            problems.append(
+                f"channel {channel.name!r}: an amp: of its own only on a mono channel: a NAM has "
+                f"one input and one output, and this channel is {channel.width}. Make it width: "
+                "mono, or take its amp: out"
+            )
+        if channel.amp is not None and len(channel.name) > AMP_CHANNEL_NAME_MAX:
+            problems.append(
+                f"channel {channel.name!r}: a channel with its own amp has a name of at most "
+                f"{AMP_CHANNEL_NAME_MAX} characters: its amp's Carla is named after it "
+                f"({AMP_ENGINE_PREFIX}<channel>), and JACK holds no longer name"
+            )
+
+    from .amp import SHARED_INPUT_KEY, shared_role
+
+    role = shared_role(rig.amp)
+    behind = [c for c in rig.channels if c.input == role]
+    if rig.amp and SHARED_INPUT_KEY in rig.amp and not behind:
+        # A typo here once amped input 1 instead, in silence (#128's review,
+        # H1): an explicit role must be one a channel plays from.
+        played = sorted({c.input for c in rig.channels if not c.is_midi})
+        problems.append(
+            f"the shared amp (the rig's amp:) has input: {role!r}, and no channel plays from "
+            f"{role!r}: it would be in front of nothing. The channels play from "
+            + ", ".join(repr(r) for r in played) + "; name one of those, or leave input: out "
+            "for the guitar's"
+        )
+    if rig.amp and behind and all(c.no_amp for c in behind):
+        problems.append(
+            "the shared amp (the rig's amp:) is heard by no channel: every channel on "
+            f"{role!r} ({', '.join(c.name for c in behind)}) has amp: none. Take the "
+            "rig's amp: out, or the amp: none from a channel that should hear it"
+        )
+    if rig.amp and any(c.amp is not None for c in rig.channels):
+        problems.append(
+            "the rig has an amp: of its own and a channel with one ("
+            + ", ".join(c.name for c in rig.channels if c.amp is not None)
+            + "): a rig's amp is either the one shared amp, the rig's amp:, in front of every "
+            "channel on its input (its input:, the guitar's when it names none), or each "
+            "channel's own amp:, never both. Move the "
+            "rig's amp: into the channels that should hear it (amp_per_channel does), or take "
+            "the channels' amp: out"
+        )
 
     for owner, chain in [(f"channel {c.name!r}", c.chain) for c in rig.channels] + [
         ("master", rig.master.chain)
@@ -1485,14 +2173,16 @@ def check_rig(rig: Rig) -> list[str]:
             if plugin.name in reserved:
                 problems.append(
                     f"{owner}: plugin {plugin.name!r} has a name the compiler gives its "
-                    "own send, return, limiter, master track or the guitar's tuner; rename it"
+                    "own send, return, limiter, master track, the guitar's tuner or a "
+                    "recording group; rename it"
                 )
             problems += [f"{owner}: {p}" for p in [stereo.reserved_problem("plugin", plugin.name)] if p]
 
     if any(not _is_width(c.width) for c in rig.channels):
         return problems
     # Unreachable while every stem is stereo — three channels use at most six
-    # inputs — and kept for when a mono source can have a mono stem.
+    # inputs — and kept for when a mono source can have a mono stem. Reached
+    # by a rig with recording groups (#400), whose channels have no stems.
     # The guitar's tuner (#58) takes as many more as the guitar channel does.
     guitar = tuner_channel(rig)
     tuner = guitar.inputs_used if guitar is not None else 0
@@ -1504,6 +2194,18 @@ def check_rig(rig: Rig) -> list[str]:
                          + ([f"the guitar's tuner {tuner}"] if tuner else []))
             + f") and Sushi has {MAX_FRONTEND_CHANNELS}"
         )
+    if rig.recording is not None:
+        # Recording groups (#400): the channels have no stems of their own, so
+        # the outputs are the master's and the groups', whatever the channels.
+        # More groups than fit are refused where they are read
+        # (`_parse_recording`); this holds a Rig built any other way to it.
+        groups = len(rig.recording.groups)
+        if 2 * (1 + groups) > MAX_FRONTEND_CHANNELS:
+            problems.append(
+                f"{groups} recording groups need {2 * (1 + groups)} outputs — 2 for the master and 2 "
+                f"for each group — and Sushi has {MAX_FRONTEND_CHANNELS}, so a rig has at most {MAX_GROUPS}"
+            )
+        return problems
     outputs = 2 * (1 + len(rig.channels))
     if outputs > MAX_FRONTEND_CHANNELS:
         problems.append(
@@ -1629,7 +2331,7 @@ def map_jobs(rig: Any, machine_file: Path | None) -> frozenset[str]:
         return frozenset()
     try:
         machine = MachineSpec.load(Path(machine_file))
-        if machine.validate() or name not in (machine.controllers or {}):
+        if machine.validate() or name not in (machine.controllers or {}) or machine.is_instrument(name):
             return frozenset()
         return job_controls(machine.controller(name))
     except (MachineError, OSError, ValueError, KeyError, TypeError):
@@ -1690,15 +2392,25 @@ def ignored_controls(rig: Rig, controller: dict[str, Any] | None) -> list[dict[s
     return found
 
 
-def ignored_warnings(config: Any) -> list[str]:
+def ignored_warnings(config: Any, key: str = MIDI_IGNORED) -> list[str]:
     """The warnings a compiled config carries for its rig file's lines on a
     switch with a job (#266, `MIDI_IGNORED`), for `up` to say. Pure."""
     meta = config.get("_meta") if isinstance(config, dict) else None
-    said = meta.get(MIDI_IGNORED) if isinstance(meta, dict) else None
+    said = meta.get(key) if isinstance(meta, dict) else None
     return [w for w in said if isinstance(w, str)] if isinstance(said, list) else []
 
 
-def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def compile_warnings(config: Any) -> list[str]:
+    """Every warning a compiled config carries for `up` to say: its map's
+    lines a switch's job wins over (#266), then its values a profile's limit
+    holds (#178, `LIMITED`). Pure."""
+    return ignored_warnings(config) + ignored_warnings(config, LIMITED)
+
+
+def compile_midi(
+    rig: Rig, controller: dict[str, Any], limits: dict[str, Any] | None = None,
+    limited: list[str] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Sushi's `midi` section for the rig's map on `controller`, and the
     bindings Sushi cannot hold, which are the agent's.
 
@@ -1781,6 +2493,11 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     A note cannot sweep, so a control that sends a note may only bypass, or
     mute as a switch through the agent. `RigFileError` for a control the
     controller does not have, or a note bound to a sweep.
+
+    `limits` is the profiles' limits by plugin URI (#178, limits.py): a
+    parameter's mapping whose range goes past its plugin's limit is held to
+    it, since Sushi moves the parameter with no agent in the path, and a
+    line saying so is added to `limited`.
     """
     sends = controller["controls"]
     model = controller.get("model") or {}
@@ -1791,6 +2508,7 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     mappings: list[dict[str, Any]] = []
     agent: list[dict[str, Any]] = []
     jobs = job_controls(controller)
+    uris = {p.name: p.uri for c in rig.channels for p in c.chain} | {p.name: p.uri for p in rig.master.chain}
     # The map's targets and drivers, for the lines that are used (#266): a
     # line on a switch with a job is left out, whatever it names.
     problems: list[str] = map_problems(rig, jobs)
@@ -1841,7 +2559,19 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
             continue
         if control.binding == "parameter":
             _, plugin, parameter = control.target.split("/", 2)
-            mappings.append(mapping(plugin, parameter, *control.range, number))
+            low, high = control.range
+            held = (limits or {}).get(uris.get(plugin) or "", {}).get(parameter)
+            if held is not None:
+                to = [held.held(end) for end in (low, high)]
+                if any(t is not None for t in to):
+                    was = (low, high)
+                    low, high = (t if t is not None else end for t, end in zip(to, (low, high)))
+                    if limited is not None:
+                        limited.append(
+                            f"midi: {control.control} sweeps {plugin} {parameter} over {was[0]:.6g} to "
+                            f"{was[1]:.6g} (normalised); {held.held_to()}, so it sweeps "
+                            f"{low:.6g} to {high:.6g}")
+            mappings.append(mapping(plugin, parameter, low, high, number))
         elif control.binding == "volume":
             heel = (typed.get("range") or [0])[0] if typed else 0
             pan = pans[control.target]
@@ -1904,19 +2634,105 @@ def compile_midi(rig: Rig, controller: dict[str, Any]) -> tuple[dict[str, Any], 
     return section, agent
 
 
+def instrument_ports(rig: Rig) -> dict[str, int]:
+    """Sushi's MIDI input for each instrument the rig's synth channels play
+    from (#286), by device, in the order the channels first name them. Each
+    has one of its own, after the pedal's (the map's `port`, 0 without a map,
+    where a pedal assigned live would go), so a CC or Program Change the
+    instrument sends can never reach a pedal's mapping: Sushi 1.3.0 looks a
+    CC up by the input it came in on (`MidiDispatcher::send_midi`,
+    src/engine/midi_dispatcher.cpp:628, `_cc_routes.find(port)`). Pure: from
+    the rig alone, so the listener links the port the config was compiled
+    with."""
+    first = (rig.midi.port if rig.midi is not None else 0) + 1
+    ports: dict[str, int] = {}
+    for channel in rig.channels:
+        if channel.is_midi and channel.device is not None and channel.device not in ports:
+            ports[channel.device] = first + len(ports)
+    return ports
+
+
+def track_connections(rig: Rig, ports: dict[str, int] | None = None) -> list[dict[str, Any]]:
+    """Sushi's `midi.track_connections` for the rig's synth channels (#286):
+    each one's instrument's input to its track, once for each MIDI channel it
+    hears, or once on "all".
+
+    `raw_midi: false`, so Sushi hands each track what its keyboard events
+    carry and no more (src/engine/midi_dispatcher.cpp:594-771,
+    `send_midi`): notes, pitch bend, channel and polyphonic aftertouch, and
+    the mod wheel (CC 1), each keeping the channel it came in on
+    (`make_note_on_event` and its fellows, lines 35-87), which the LV2
+    wrapper writes into the MIDI it gives the synth
+    (src/library/lv2/lv2_wrapper.cpp:832-893). Every other CC (the pickup's
+    CC 7) and every Program Change (its buttons in Hardware Mode) reach no
+    track, so they cannot change a synth's sound behind the rig's back; a
+    raw connection would pass them on."""
+    ports = instrument_ports(rig) if ports is None else ports
+    out = []
+    for channel in rig.channels:
+        if not channel.is_midi or channel.device not in ports:
+            continue
+        for heard in channel.midi_channels or ("all",):
+            out.append({"port": ports[channel.device], "channel": heard, "track": channel.name,
+                        "raw_midi": False})
+    return out
+
+
+def _plugin_part(plugin: PluginSpec, ports: dict[str, Any]) -> str | None:
+    """"synth", "midi-effect" or None (anything else, or an LV2 plugin the
+    table does not list), for a synth channel's chain (#286)."""
+    if (plugin.type or "lv2") != "lv2":
+        return ("synth" if plugin.uid in INTERNAL_SYNTHS
+                else "midi-effect" if plugin.uid in INTERNAL_MIDI_EFFECTS else None)
+    found = ports.get(plugin.uri)
+    if found is None:
+        return None
+    if found.inputs == 0 and found.outputs > 0:
+        return "synth"
+    if found.inputs == 0 and found.outputs == 0:
+        return "midi-effect"
+    return None
+
+
+def synth_problems(where: str, chain: tuple[PluginSpec, ...], ports: dict[str, Any]) -> tuple[list[str], int]:
+    """Why a synth channel's (#286) chain does not start with a synth, with
+    only MIDI effects before it, and how many MIDI effects lead it. A plugin
+    the table does not list is `_stereo_chain`'s to refuse, and said there.
+    A synth channel has no audio input, so anything else before its synth
+    would play silence, and a MIDI effect anywhere but straight before it is
+    lost: Sushi hands a plugin's MIDI to the next plugin alone (#166's spike,
+    tool/spikes/synth_research/README.md)."""
+    for index, plugin in enumerate(chain):
+        part = _plugin_part(plugin, ports)
+        if part == "midi-effect":
+            continue
+        if part == "synth":
+            return [], index
+        if (plugin.type or "lv2") == "lv2" and plugin.uri not in ports:
+            return [], index
+        return [f"{where}: a synth channel's chain starts with its synth, with only MIDI effects before "
+                f"it, and {plugin.name!r} ({plugin.uri or plugin.uid}) is neither: a synth has no audio "
+                "input and an output in plugin-ports.txt, a MIDI effect neither"], index
+    return [f"{where}: a synth channel's chain starts with its synth, and it has only MIDI effects"], len(chain)
+
+
 def _stereo_chain(where: str, chain: tuple[PluginSpec, ...], ports: dict[str, Any],
-                  problems: list[str]) -> list[PluginSpec]:
+                  problems: list[str], midi_effects: int = 0) -> list[PluginSpec]:
     """`chain` with the compiler's copy to stereo after every LV2 plugin that
     has one output (`stereo.py`), and a problem for every LV2 plugin whose
     ports the table does not give. A plugin of another type (an internal one
     named by `uid`) is left as written: Sushi's internal plugins take a
-    track's channels as they come."""
+    track's channels as they come. The first `midi_effects` of a synth
+    channel's chain (#286) are MIDI effects in front of its synth, where no
+    audio output is lost: their silence is all the track has before it."""
     from .amp import PLUGIN_URIS as AMP_URIS
 
     out: list[PluginSpec] = []
-    for plugin in chain:
+    for index, plugin in enumerate(chain):
         out.append(plugin)
         if (plugin.type or "lv2") != "lv2":
+            continue
+        if index < midi_effects:
             continue
         problem = stereo.plugin_problem(plugin.name, plugin.uri, ports, frozenset(AMP_URIS.values()))
         if problem:
@@ -1928,7 +2744,7 @@ def _stereo_chain(where: str, chain: tuple[PluginSpec, ...], ports: dict[str, An
 
 def compile_rig(
     rig: Rig, controller: dict[str, Any] | None = None, ports: dict[str, Any] | None = None,
-    *, routing_only: bool = False,
+    *, routing_only: bool = False, limits: dict[str, Any] | None = None,
 ) -> tuple[RigSpec, dict[str, Any]]:
     """The `RigSpec` that runs `rig`, and the state its sends need.
 
@@ -1956,6 +2772,13 @@ def compile_rig(
     reads only tracks and roles and never loads the chains (the patchbay,
     SAVE's source check, `spec_of(routing_only=True)`): the chains are
     compiled as written, without the copies, and need no table.
+
+    `limits` is the profiles' limits by plugin URI (#178, `limits.by_uri`),
+    the checkout's profiles' unless given (`limits.checkout`), and none for
+    `routing_only`, which sets nothing. A value of the file's, or a pedal's
+    range, past its plugin's limit is held to it, and said in `"limited"`
+    beside the state, which `emit_compiled` keeps in `_meta` (`LIMITED`):
+    the rig comes up at the limit, saying so, rather than not at all.
     """
     problems = check_rig(rig)
     if problems:
@@ -1974,7 +2797,13 @@ def compile_rig(
         chains = {c.name: list(c.chain) for c in rig.channels}
         master_chain = list(rig.master.chain)
     else:
-        chains = {c.name: _stereo_chain(f"channel {c.name!r}", c.chain, ports, problems) for c in rig.channels}
+        chains = {}
+        for c in rig.channels:
+            leading = 0
+            if c.is_midi:
+                found, leading = synth_problems(f"channel {c.name!r}", c.chain, ports)
+                problems += found
+            chains[c.name] = _stereo_chain(f"channel {c.name!r}", c.chain, ports, problems, leading)
         master_chain = _stereo_chain("master", rig.master.chain, ports, problems)
     if problems:
         raise RigFileError(problems)
@@ -1985,15 +2814,37 @@ def compile_rig(
     agent_bindings: list[dict[str, Any]] = []
     ignored: list[dict[str, Any]] = []
     host = dict(rig.host or {"samplerate": 48000})
+    limited: list[str] = []
+    if routing_only:
+        limits = {}
+    elif limits is None:
+        from .limits import checkout
+
+        limits = checkout()
     if rig.midi is not None and controller is not None:
-        midi_section, agent_bindings = compile_midi(rig, controller)
+        midi_section, agent_bindings = compile_midi(rig, controller, limits, limited)
         ignored = ignored_controls(rig, controller)
         # Sushi opens `midi_inputs` ports and refuses a mapping on one it did
         # not open, so the host asks for enough to hold the map's port.
         # `check_rig` has already refused a value that is not a count.
         host["midi_inputs"] = max(host.get("midi_inputs") or 0, rig.midi.port + 1)
+    # The synth channels' instruments (#286), each on a Sushi MIDI input of
+    # its own after the pedal's, connected to each channel that plays from it.
+    instruments = instrument_ports(rig)
+    if instruments:
+        midi_section = {**midi_section, "track_connections": track_connections(rig, instruments)}
+        host["midi_inputs"] = max(host.get("midi_inputs") or 0, max(instruments.values()) + 1)
     tracks = []
     processors: dict[str, Any] = copy.deepcopy(rig.settings)
+    if limits:
+        from .limits import hold
+
+        uris = {p.name: p.uri for c in rig.channels for p in c.chain} | {p.name: p.uri for p in rig.master.chain}
+        for name, settings in processors.items():
+            held = limits.get(uris.get(name) or "")
+            if held and isinstance(settings.get("parameters"), dict):
+                settings["parameters"], said = hold(name, held, settings["parameters"])
+                limited += [f"the rig file sets {line}" for line in said]
     # Each send's channel, by the compiler's own names (#141's review): a
     # name's suffix cannot say it, since a plugin or a channel may itself
     # end in `_send_r`.
@@ -2003,15 +2854,21 @@ def compile_rig(
         send = channel.name + SEND_SUFFIX
         sends = channel_sends(channel.name, channel.pan != 0.0)
         owners.update({name: channel.name for name in sends})
+        # Recording groups (#400): no channel has a stem of its own, and one in
+        # a group sends to its group's return instead of the master's.
+        grouped = rig.recording is not None
+        destination = group_return(channel.group) if channel.group is not None else RETURN
         tracks.append(TrackSpec(
             name=channel.name,
             channels=2,
-            inputs=_inputs(next_input, channel.width),
-            outputs=[{"engine_bus": MASTER_BUS + 1 + index, "track_bus": 0}],
+            # A synth channel (#286) has no audio input: its notes come by
+            # its track's MIDI connections, and no role wires it.
+            inputs=[] if channel.is_midi else _inputs(next_input, channel.width),
+            outputs=[] if grouped else [{"engine_bus": MASTER_BUS + 1 + index, "track_bus": 0}],
             plugins=chains[channel.name] + [PluginSpec(name=s, uid=SEND_UID, type="internal") for s in sends],
-            source=channel.input,
+            source=None if channel.is_midi else channel.input,
         ))
-        processors[send] = {"properties": {"destination_name": RETURN}}
+        processors[send] = {"properties": {"destination_name": destination}}
         if channel.pan != 0.0:
             # Panned (#141): one send a side, each one channel wide, at its
             # side's gain. Every parameter stated, since the send's own
@@ -2019,7 +2876,7 @@ def compile_rig(
             left, right = side_gains(channel.level, channel.pan)
             processors[send]["parameters"] = {"gain": left, "channel_count": send_channel(1)}
             processors[sends[1]] = {
-                "properties": {"destination_name": RETURN},
+                "properties": {"destination_name": destination},
                 "parameters": {"gain": right, "channel_count": send_channel(1),
                                "start_channel": send_channel(1), "dest_channel": send_channel(1)},
             }
@@ -2041,6 +2898,22 @@ def compile_rig(
         # role. Its settings are the compiler's, as the limiter's are.
         tracks.append(tuner_track(guitar))
         processors[TUNER] = copy.deepcopy(TUNER_SETTINGS)
+    for index, group in enumerate(rig.recording.groups if rig.recording is not None else ()):
+        # Each recording group (#400): after every channel, so each channel's
+        # send reaches its return in the same chunk, and before the master, so
+        # its own send does; a group placed before its channels or after the
+        # master is a chunk (64 samples) late (tests/test_groups_spike.py on
+        # the spike's branch, tool/spikes/groups/). An empty group keeps its
+        # track, so the outputs are the same whichever channels are in it.
+        tracks.append(TrackSpec(
+            name=group_track(group),
+            channels=2,
+            inputs=[],
+            outputs=[{"engine_bus": group_bus(index), "track_bus": 0}],
+            plugins=[PluginSpec(name=group_return(group), uid=RETURN_UID, type="internal"),
+                     PluginSpec(name=group_send(group), uid=SEND_UID, type="internal")],
+        ))
+        processors[group_send(group)] = {"properties": {"destination_name": RETURN}}
     level = master_level(rig.master.level)
     if level != 0.0:
         # The master's level is its track's own gain, set as a channel's
@@ -2082,6 +2955,11 @@ def compile_rig(
         # `emit_compiled` keeps the warnings in `_meta`, and leaves the lines
         # out of the channels a pedal drives (#266).
         fixed["ignored"] = ignored
+    if limited:
+        fixed["limited"] = limited  # #178: `emit_compiled` keeps them in `_meta`
+    if instruments:
+        # `emit_compiled` keeps them in `_meta` for the listener (#286).
+        fixed["instruments"] = instruments
     return spec, fixed
 
 
@@ -2364,8 +3242,9 @@ def fold_state(
     files |= {p.name: (MASTER, p) for p in rig.master.chain}
     known = set(files) | {ch.name for ch in rig.channels} | {MASTER}
     # The guitar's tuner and its track (#58) are the compiler's too.
+    # So are a rig's recording groups (#400): their tracks, returns and sends.
     internal = ({ch.name + SEND_SUFFIX for ch in rig.channels} | {ch.name + RIGHT_SEND_SUFFIX for ch in rig.channels}
-                | {RETURN, LIMITER, TUNER_TRACK, TUNER})
+                | {RETURN, LIMITER, TUNER_TRACK, TUNER} | group_names(rig))
     named = set(processors) | {n for order in orders.values() for n in (order or [])}
 
     def captured_on(name: str) -> str | None:
@@ -2703,6 +3582,22 @@ def emit_compiled(
     config = pin_monitor_path(emit(spec, state))
     if rig.amp:
         config["_amp"] = copy.deepcopy(rig.amp)
+        # A channel on the shared amp's input with `amp: none` (Sonny,
+        # 24 Dec) takes it dry. Absent when none does, so every rig without
+        # one compiles as it always has.
+        from .amp import DRY_KEY, shared_role
+
+        dry = [c.name for c in rig.channels if c.no_amp and c.input == shared_role(rig.amp)]
+        if dry:
+            config[DRY_KEY] = dry
+    amped = [c for c in rig.channels if c.amp is not None]
+    if amped:
+        # Each channel's own amp (#128), in channel order: its place in the
+        # list is its OSC port's (`amp.channel_osc_port`). Absent with none,
+        # so a rig without channel amps compiles as it always has.
+        from .amp import AMPS_KEY, channel_amp
+
+        config[AMPS_KEY] = [channel_amp(c.name, i, c.amp) for i, c in enumerate(amped)]
     if rig.visualiser:
         config[VISUALISER] = copy.deepcopy(rig.visualiser)
     if bindings:
@@ -2716,6 +3611,16 @@ def emit_compiled(
         config["_meta"] = {**meta, MIDI_CONTROLLER: rig.midi.controller,
                            **({MIDI_IGNORED: [i["warning"] for i in fixed["ignored"]]}
                               if fixed.get("ignored") else {})}
+    if fixed.get("limited"):
+        # Only where a limit held something (#178), so every rig inside its
+        # limits compiles exactly as before.
+        meta = config.get("_meta") if isinstance(config.get("_meta"), dict) else {}
+        config["_meta"] = {**meta, LIMITED: list(fixed["limited"])}
+    if fixed.get("instruments"):
+        # Which of Sushi's MIDI inputs each synth channel's instrument is on
+        # (#286), for the listener to link it and say it missing.
+        meta = config.get("_meta") if isinstance(config.get("_meta"), dict) else {}
+        config["_meta"] = {**meta, MIDI_INSTRUMENTS: dict(fixed["instruments"])}
     # Which machine roles each track is wired to (#93). Sushi never sees them
     # (`TrackSpec.to_sushi` leaves them out) and only the patchbay does, so
     # without this a live switch between two rigs that differ only in a
@@ -2747,11 +3652,21 @@ def heard(config: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     master = next(t for t in config["tracks"] if t["name"] == MASTER)
     # The guitar's tuner (#58) reaches no output, so it is no part of what
     # the monitors hear, and is not rendered.
-    channels = [t for t in config["tracks"] if t["name"] != MASTER and not is_tuner_track(t)]
+    # A recording group (#400) is heard as the channels in it: each channel's
+    # view keeps the group its sends reach, ahead of the master, with no stem.
+    groups = {t["name"]: t for t in config["tracks"] if is_group_track(t)}
+    channels = [t for t in config["tracks"]
+                if t["name"] != MASTER and not is_tuner_track(t) and t["name"] not in groups]
+    destinations = {e["processor"]: (e.get("properties") or {}).get("destination_name")
+                    for e in config.get("initial_state", []) if isinstance(e, dict)}
     views = []
     for track in channels:
         view = _alone(config, track)
         view["tracks"][0]["outputs"] = []
+        reached = {destinations.get(p["name"]) for p in track["plugins"]}
+        for group in groups.values():
+            if group["plugins"][0]["name"] in reached:
+                view["tracks"].append({**copy.deepcopy(group), "outputs": []})
         view["tracks"].append(copy.deepcopy(master))
         kept = {t["name"] for t in view["tracks"]} | {
             p["name"] for t in view["tracks"] for p in t["plugins"]
@@ -2828,7 +3743,8 @@ RESTART_REASONS = {
            "only when it starts, and is started, with the patchbay wired through it, only with the rig",
     "wiring": "a channel's input or the master's output is another role, which only the patchbay wires",
     "wiring_unknown": "a config does not say which roles its tracks are wired to (compiled before #93)",
-    "track_added": "a track would be added: the live operations make no tracks",
+    "track_added": "a track would be added that is not a channel being added live (`add_tracks`): the "
+                   "live operations make no other track",
     "track_removed": "a track would be removed: the live operations remove no tracks",
     "track_order": "the tracks are in another order, which Sushi takes only at load",
     "track": "a track's channels, inputs or outputs differ, which Sushi takes only at load",
@@ -2836,12 +3752,18 @@ RESTART_REASONS = {
                  "(a rig running from before the limiter, #137, gets it on a restart)",
     "plugin_type": "a plugin to add is not LV2, the only kind the live add makes",
     "program": "a program would have to be set, and no live operation sets one",
-    "properties": "a property would have to be set, and no live operation sets one",
+    "properties": "a property would have to be set, and no live operation sets it (a channel's send "
+                  "pointed at another recording group's return, or the master's, is a `move_group`)",
     "parameter_default": "a parameter the next rig leaves at its default, whose default is not known",
     "midi_target": "a processor a cc_mapping drives would be replaced, and the mapping is bound at load",
     "drifted": "the running rig is no longer what its config says, so a plan made from it would be wrong",
     "stereo": "a plugin has a copy to stereo in one rig and not the other (plugin-ports.txt changed between them)",
     "stereo_missing": "the running rig was compiled before the copies to stereo existed, so a restart adds them",
+    "channel_amp": "a channel added live on the amp's input would have to be wired through the amp, which only "
+                   "a start wires (#128 part 4)",
+    "shared_input": "a channel added live would play from an input a running channel plays from: a track made "
+                    "live reaches the mix one chunk (64 samples) late, so the two would sum as a comb filter "
+                    "until the next start, which builds them together",
 }
 
 # The settings of the compiler's own processors that the next rig may leave
@@ -2996,6 +3918,62 @@ def _amp_plan(
     return ([], reasons) if reasons else (steps, [])
 
 
+def _channel_amps_plan(
+    running: dict[str, Any], next_config: dict[str, Any], sent: dict[str, Any] | None, *,
+    off: bool = False, root: Path | None = None,
+) -> tuple[list[SwitchStep], list[RestartReason]]:
+    """The `channel_amp` steps that set each channel amp's parameters for the
+    next rig, or the reasons it needs a restart (#128 part 4). Pure, but for
+    reading where a model is (`root`), as `_amp_plan`.
+
+    Which channels have an amp of their own, and which take the shared amp's
+    socket dry (`_amp_dry`), are the patchbay's and the rig's set of Carla
+    processes, both made at the start: any change to either is a restart,
+    each said. A channel amp in both rigs is `_amp_plan`'s, with the
+    channel's own Carla: a parameter is a step, anything else about it (its
+    model, its engine, port or client) a restart. `sent` is what the agent
+    last sent each (`{channel: {"parameters": ...}}`), from the live
+    reading; without it, the running config stands for it. `off` is a run
+    with no amp at all, where nothing about any amp matters."""
+    from .amp import AMPS_KEY, DRY_KEY
+
+    if off:
+        return [], []
+    reasons: list[RestartReason] = []
+    if (running.get(DRY_KEY) or []) != (next_config.get(DRY_KEY) or []):
+        reasons.append(RestartReason("amp", (
+            f"the channels that take the shared amp's socket dry are {running.get(DRY_KEY) or []} and "
+            f"{next_config.get(DRY_KEY) or []} in the next rig, and which links go through a NAM is the "
+            "patchbay's, loaded with the rig")))
+
+    def entries(config: dict[str, Any]) -> dict[str, Any] | None:
+        found = config.get(AMPS_KEY)
+        if found is None:
+            return {}
+        if not isinstance(found, list):
+            return None
+        return {e.get("channel"): e for e in found if isinstance(e, dict)}
+
+    was, will = entries(running), entries(next_config)
+    if was is None or will is None:
+        return [], reasons + [RestartReason("amp", "an _amps section is not a list")]
+    for channel in [c for c in will if c not in was]:
+        reasons.append(RestartReason("amp", f"channel {channel} has an amp of its own in the next rig, "
+                                            "a Carla that is started with the rig"))
+    for channel in [c for c in was if c not in will]:
+        reasons.append(RestartReason("amp", f"channel {channel} has no amp of its own in the next rig, and its "
+                                            "Carla and links are the rig's, made at the start"))
+    steps: list[SwitchStep] = []
+    for channel in [c for c in will if c in was]:
+        live_sent = (sent or {}).get(channel) if sent is not None else None
+        own_steps, own_reasons = _amp_plan(
+            was[channel], will[channel],
+            live_sent.get("parameters") if isinstance(live_sent, dict) else None, root=root)
+        reasons.extend(RestartReason(r.code, f"channel {channel}'s own amp: {r.detail}") for r in own_reasons)
+        steps.extend(SwitchStep("channel_amp", {"channel": channel, **step.args}) for step in own_steps)
+    return ([], reasons) if reasons else (steps, [])
+
+
 def _cc_targets(midi: Any) -> set[str]:
     """Every processor Sushi's midi section names, cc_mappings above all:
     a mapping is bound to the processor when the config loads (a guess about
@@ -3011,9 +3989,40 @@ def _cc_targets(midi: Any) -> set[str]:
     return names
 
 
+def _returns(tracks: dict[str, Any]) -> set[str]:
+    """Every return in a compiled rig, by name: the master's and each
+    recording group's (#400), the only processors a send may point at."""
+    return {p.get("name") for t in tracks.values() for p in t.get("plugins") or []
+            if isinstance(p, dict) and p.get("uid") == RETURN_UID}
+
+
+def _group_move(track: str, name: str, plugin: dict[str, Any], was: dict[str, Any], will: dict[str, Any],
+                returns: set[str], chain: list[dict[str, Any]]) -> str | None:
+    """The return a channel's send moves to, where its only change of
+    property is that (`move_group`), or None. A channel's send is one of
+    `channel_sends(track)`, by Sushi's uid, on the channel's own track,
+    which holds no return (`chain`, the track's processors in both rigs): a
+    group's track and the master's each hold one. The return it leaves and
+    the one it goes to are both in the running rig and the next (`returns`).
+    A group's own send, a send to anything that is not a return, or any
+    other property is not a move: that stays a restart."""
+    if plugin.get("uid") != SEND_UID or name not in channel_sends(track, True):
+        return None
+    if any(p.get("uid") == RETURN_UID for p in chain):
+        return None
+    before, after = was.get("properties") or {}, will.get("properties") or {}
+    if set(before) != {"destination_name"} or set(after) != {"destination_name"}:
+        return None
+    source, target = before["destination_name"], after["destination_name"]
+    if source == target or source not in returns or target not in returns:
+        return None
+    return target
+
+
 def diff(
     running: dict[str, Any], next_config: dict[str, Any], live: dict[str, Any] | None = None,
     *, root: Path | None = None, amp_off: bool = False, remove_tracks: Collection[str] = (),
+    add_tracks: Collection[str] = (),
 ) -> SwitchPlan | NeedsRestart:
     """How to turn the running rig into the next one live, or why not. Pure.
 
@@ -3041,6 +4050,27 @@ def diff(
     between two rigs removes a track live. A collection of names, never one
     name as a bare `str` (`TypeError`), whose letters would each be a name.
 
+    `add_tracks` names channel tracks the caller means to put in (a channel
+    added to the running rig, #400): one the next rig has and the running
+    rig lacks is an `add_track` step (`_track_added`), the track built whole
+    in one step, its chain, its sends, their destination and every value
+    the next rig states for them, rather than the `track_added` restart
+    every other new track is. Never the master, a recording group's track
+    or the tuner's. The rest must stay as it is, as with `remove_tracks`:
+    another track that moves (a channel's engine input or stem) is `track`,
+    a MIDI section that differs by more than the added and removed tracks'
+    own `track_connections` is `midi`, and Sushi's host config (the MIDI
+    inputs it opens) is read only at the start, so a synth channel on an
+    instrument the running rig has no input for is `host`. A channel on
+    the amp's input while the amp runs is `channel_amp`: the amp's
+    patchbay wires it at the start. One on an input a running channel plays
+    from (its role, or an engine input) is `shared_input`: the blend would
+    sum a chunk apart, a comb filter, until the next start (#428's review,
+    M2). Sushi appends a track made live after
+    the master, so until the next start such a channel reaches its return
+    one chunk (64 samples) later than the others (ADR-0002); the next start
+    builds it in the file's order.
+
     A processor survives the switch when the next rig has one of the same
     name, on the same track, of the same plugin. Its parameters and bypass are
     set where they differ. It is replaced (removed, then added fresh) where
@@ -3054,8 +4084,19 @@ def diff(
     1. **Bypass on**, for processors that stay and are off in the next rig: a
        pedal the next rig does not use goes quiet before anything around it
        changes, so it is never heard part-way between two settings.
-    1a. **Tracks removed** (`remove_tracks`), each whole, before anything
-       else changes shape.
+    1a. **Group moves** (`move_group`, #400): a channel whose sends point
+       at another recording group's return, or at the master's, in the next
+       rig, its sends moved together, one step a channel, each send pointed
+       as it plays (`live.move_live_sends`, which says why that is safe on
+       Sushi 1.3.0): the master does not change, and each group's stem is
+       cut, so the agent refuses a switch with one while a take records
+       (`take_running`). Here, after the bypasses that go on; not
+       structural, so not in the master's dip (`ramp.STRUCTURAL`). Adding,
+       removing or renaming a group adds or removes a track, and is a
+       restart (`track_added`, `track_removed`).
+    1b. **Tracks removed** (`remove_tracks`), each whole, before anything
+       else changes shape. Each ramps its own sends out first
+       (`live.remove_live_track`), so no dip of the master goes round it.
     2. **Removes.** Sushi's processor names are one namespace, tracks
        included, so a replaced processor, or one moving to another track, can
        be created only once the old one is gone; and every move after this is
@@ -3081,6 +4122,10 @@ def diff(
        ones are at the plugin's defaults), the ones that differ otherwise.
        Then **the amp's parameters** (`amp` steps, `_amp_plan`), the ones that
        differ from what was last sent Carla, in Carla's parameter order.
+    6a. **Tracks added** (`add_tracks`), each whole, after the chains of
+       the tracks that stay are the next rig's and before their parameters:
+       a track comes in by its own sends' ramp (`live.add_live_track`), so,
+       like a removal, it is never inside the master's dip.
     7. **Bypass off** last: a pedal comes in only once its parameters are the
        next rig's.
 
@@ -3096,9 +4141,11 @@ def diff(
     assumes in writing none (a guess about Sushi: see the list above this
     section).
     """
-    if isinstance(remove_tracks, (str, bytes)):
-        raise TypeError(f"remove_tracks is a collection of track names, not one name: {remove_tracks!r}")
+    for named, value in (("remove_tracks", remove_tracks), ("add_tracks", add_tracks)):
+        if isinstance(value, (str, bytes)):
+            raise TypeError(f"{named} is a collection of track names, not one name: {value!r}")
     remove_tracks = frozenset(remove_tracks)
+    add_tracks = frozenset(add_tracks)
     reasons: list[RestartReason] = []
 
     def need(code: str, detail: str) -> None:
@@ -3110,10 +4157,14 @@ def diff(
 
     # -- what Sushi takes only at load, and what the agent cannot reach -------
     handled = {"tracks", "initial_state", "host_config", "midi", "_amp", WIRING,
-               "_meta", AGENT_BINDINGS, MIDI_UNCONFIRMED, VISUALISER}
+               "_meta", AGENT_BINDINGS, MIDI_UNCONFIRMED, VISUALISER, "_amps", "_amp_dry"}
     if running.get("host_config") != next_config.get("host_config"):
         need("host", f"host config {running.get('host_config')} is {next_config.get('host_config')} in the next rig")
-    if (running.get("midi") or {}) != (next_config.get("midi") or {}):
+    # A track taken out or put in whole takes its own keyboard connections
+    # with it (#286's `track_connections`), which its step makes or Sushi's
+    # delete_track lets go: the rest of the section must be the same.
+    own = frozenset(n for n in remove_tracks | add_tracks if n != MASTER)
+    if _midi_without(running.get("midi"), own) != _midi_without(next_config.get("midi"), own):
         need("midi", "the cc_mappings (Sushi's midi section) differ, and Sushi loads them only with the config")
     if running.get(MIDI_UNCONFIRMED):
         need("midi_unconfirmed", f"the running rig's CC mappings are not known: {running[MIDI_UNCONFIRMED]}")
@@ -3129,6 +4180,11 @@ def diff(
         ((live or {}).get("amp") or {}).get("parameters") if live is not None and "amp" in live else None,
         off=amp_off, root=root)
     reasons.extend(amp_reasons)
+    channel_amp_steps, channel_amp_reasons = _channel_amps_plan(
+        running, next_config, (live or {}).get("channel_amps") if live is not None else None,
+        off=amp_off, root=root)
+    amp_steps = amp_steps + channel_amp_steps
+    reasons.extend(channel_amp_reasons)
     wiring_r, wiring_n = running.get(WIRING), next_config.get(WIRING)
     if not isinstance(wiring_r, dict) or not isinstance(wiring_n, dict):
         which = "the running rig's" if not isinstance(wiring_r, dict) else "the next rig's"
@@ -3143,9 +4199,33 @@ def diff(
     by_track_n = {t.get("name"): t for t in tracks_n if isinstance(t, dict)}
     order_r = [t.get("name") for t in tracks_r if isinstance(t, dict)]
     order_n = [t.get("name") for t in tracks_n if isinstance(t, dict)]
+    wiring_of = wiring_n if isinstance(wiring_n, dict) else {}
+    tracks_added = [name for name in order_n if name not in by_track_r and name in add_tracks
+                    and _addable_track(by_track_n[name])]
     for name in order_n:
-        if name not in by_track_r:
+        if name not in by_track_r and name not in tracks_added:
             need("track_added", f"track {name!r}")
+    wired_r = wiring_r if isinstance(wiring_r, dict) else {}
+    for name in tracks_added:
+        source = (wiring_of.get(name) or {}).get("source") if isinstance(wiring_of.get(name), dict) else None
+        if _amp_runs(running, next_config, amp_off) and source == _amp_role(next_config):
+            need("channel_amp", f"channel {name!r} is on {source}, which the amp is wired in front of")
+        # A blend (two channels on one input) made live: the new one a chunk
+        # behind the one playing, summed into a notch near 375 Hz at 48 kHz
+        # (#428's review, M2). A restart builds the two in step.
+        inputs = _engine_inputs(by_track_n[name])
+        for other in order_r:
+            # The tuner's track reads its input and plays nothing into the mix.
+            if other in (name, MASTER, TUNER_TRACK) or other not in by_track_n:
+                continue
+            theirs = (wired_r.get(other) or {}).get("source") if isinstance(wired_r.get(other), dict) else None
+            if (source and theirs == source) or inputs & _engine_inputs(by_track_r[other]):
+                on = f"{source}" if source and theirs == source else "the same Sushi input"
+                need("shared_input", f"channel {name!r} plays from {on}, as {other!r} does: added live it "
+                                     f"would reach the mix 64 samples after {other!r}, and the two would sum "
+                                     "as a comb filter (its first notch near 375 Hz at 48 kHz) until the "
+                                     "next start; a restart builds them together")
+                break
     gone = [name for name in order_r if name not in by_track_n and name in remove_tracks and name != MASTER]
     for name in order_r:
         if name not in by_track_n and name not in gone:
@@ -3191,16 +4271,22 @@ def diff(
                 if isinstance(p, dict) and stereo.is_copy(str(p.get("name", "")), p.get("uid"))}
 
     # A track taken out whole (`remove_tracks`) takes its processors with it:
-    # none of them is compared, removed or kept on its own.
+    # none of them is compared, removed or kept on its own. One put in whole
+    # (`add_tracks`) brings its own, set by its step (`_track_added`).
     staying_r = {n: t for n, t in by_track_r.items() if n not in gone}
+    staying_n = {n: t for n, t in by_track_n.items() if n not in tracks_added}
     gone_processors = {p.get("name") for n in gone for p in by_track_r[n].get("plugins") or [] if isinstance(p, dict)}
-    chains_r, chains_n = chains(staying_r), chains(by_track_n)
-    copied_r, copied_n = copied(staying_r), copied(by_track_n)
+    chains_r, chains_n = chains(staying_r), chains(staying_n)
+    copied_r, copied_n = copied(staying_r), copied(staying_n)
     where_r = {p["name"]: (track, p) for track, ps in chains_r.items() for p in ps}
     where_n = {p["name"]: (track, p) for track, ps in chains_n.items() for p in ps}
     state_r = {e.get("processor"): e for e in running.get("initial_state") or [] if isinstance(e, dict)}
     state_n = {e.get("processor"): e for e in next_config.get("initial_state") or [] if isinstance(e, dict)}
     live_procs = (live or {}).get("processors") or {}
+    # The returns a channel's send may move between: in both rigs, since a
+    # group's track added or removed is a restart already.
+    returns = _returns(staying_r) & _returns(by_track_n)
+    moving: dict[str, str] = {}  # send -> the return it goes to
 
     survivors = {
         name for name, (track, plugin) in where_n.items()
@@ -3222,7 +4308,11 @@ def diff(
         was, will = state_r.get(name) or {}, state_n.get(name) or {}
         protected = protected_processor(track, name, plugin.get("uid"))
         if was.get("properties") != will.get("properties"):
-            if will.get("properties") or protected:
+            target = _group_move(track, name, plugin, was, will, returns,
+                                 chains_r[track] + chains_n[track])
+            if target is not None:
+                moving[name] = target
+            elif will.get("properties") or protected:
                 need("properties", f"{name!r}: {was.get('properties')} becomes {will.get('properties')}")
                 continue
         if will.get("program") is not None and will.get("program") != was.get("program"):
@@ -3282,6 +4372,12 @@ def diff(
         need("midi_target", f"{name!r} is driven by a cc_mapping and would be replaced")
     for name in sorted(_cc_targets(running.get("midi")) & gone_processors):
         need("midi_target", f"{name!r} is driven by a cc_mapping and its track would be removed")
+    tracks_in: list[SwitchStep] = []
+    for name in tracks_added:
+        step, why = _track_added(by_track_n[name], state_n, next_config.get("midi"), wiring_of.get(name))
+        reasons.extend(why)
+        if step is not None:
+            tracks_in.append(step)
     if reasons:
         return NeedsRestart(tuple(reasons))
 
@@ -3320,7 +4416,7 @@ def diff(
                     continue
             parameters.append(SwitchStep("parameter", {"processor": name, "parameter": parameter, "value": value}))
 
-    for track in by_track_n:  # the strips, which are the tracks' own parameters
+    for track in staying_n:  # the strips, which are the tracks' own parameters
         set_values(track, fresh=False)
     # The master's mute is Mute all's (#224), never a rig's: no step sets
     # it, so a muted rig stays muted through a switch, and a rig started
@@ -3330,12 +4426,19 @@ def diff(
     for name in where_n:
         set_values(name, fresh=name not in survivors)
 
+    group_moves: list[SwitchStep] = []
+    for track in staying_n:  # a channel's sends together, in its chain's order (an added track has none to move)
+        sends = [p["name"] for p in chains_n[track] if p["name"] in moving]
+        for target in dict.fromkeys(moving[name] for name in sends):
+            group_moves.append(SwitchStep("move_group", {
+                "track": track, "sends": [name for name in sends if moving[name] == target],
+                "destination": target}))
     tracks_out = [SwitchStep("remove_track", {"track": name}) for name in gone]
     removes = [SwitchStep("remove", {"processor": name}) for name in removed]
     moves: list[SwitchStep] = []
     adds: list[SwitchStep] = []  # each add, and the bypass that follows it
     comes_in: list[SwitchStep] = []  # what was added and the next rig has on
-    for track in by_track_n:
+    for track in staying_n:
         current = [p["name"] for p in chains_r[track] if p["name"] in survivors]
         target = [p["name"] for p in chains_n[track] if p["name"] in survivors]
         for index, name in enumerate(target):
@@ -3357,8 +4460,127 @@ def diff(
             adds.append(SwitchStep("bypass", {"processor": name, "bypassed": True}))
             if not (state_n.get(name) or {}).get("bypassed", False):
                 comes_in.append(SwitchStep("bypass", {"processor": name, "bypassed": False}))
-    return SwitchPlan(tuple(bypass_on + tracks_out + removes + moves + adds + parameters + amp_steps + comes_in
-                            + bypass_off))
+    return SwitchPlan(tuple(bypass_on + group_moves + tracks_out + removes + moves + adds + tracks_in + parameters
+                            + amp_steps + comes_in + bypass_off))
+
+
+def _midi_without(midi: Any, tracks: Collection[str]) -> Any:
+    """Sushi's midi section without the `track_connections` of `tracks`, for
+    `diff` to compare what stays: an empty list is no list, so a rig that
+    loses its last synth channel compares as one that never had one. Pure."""
+    if not isinstance(midi, dict):
+        return midi or {}
+    out = dict(midi)
+    connections = out.get("track_connections")
+    if isinstance(connections, list):
+        kept = [c for c in connections if not (isinstance(c, dict) and c.get("track") in tracks)]
+        if kept:
+            out["track_connections"] = kept
+        else:
+            out.pop("track_connections")
+    return out
+
+
+def _engine_inputs(track: dict[str, Any]) -> frozenset[int]:
+    """The engine channels compiled track `track` reads (a bus entry is its
+    two), for whether two tracks read one input."""
+    out: set[int] = set()
+    for entry in track.get("inputs") or []:
+        if not isinstance(entry, dict):
+            continue
+        if isinstance(entry.get("engine_channel"), int):
+            out.add(entry["engine_channel"])
+        elif isinstance(entry.get("engine_bus"), int):
+            out.update((2 * entry["engine_bus"], 2 * entry["engine_bus"] + 1))
+    return frozenset(out)
+
+
+def _addable_track(track: dict[str, Any]) -> bool:
+    """Whether a compiled track may be put in live as a channel: not the
+    master, the tuner's track or a recording group's, which are the
+    compiler's and come and go with the rig."""
+    name = track.get("name")
+    return name not in (MASTER, TUNER_TRACK) and not is_group_track(track)
+
+
+def _amp_role(config: dict[str, Any]) -> str:
+    """The role compiled config `config`'s shared amp sits on
+    (`amp.shared_role`: its `input:`, the guitar's when it names none), so
+    a shared amp on another input is followed (#428's review, L2)."""
+    from .amp import shared_role
+
+    return shared_role(config.get("_amp"))
+
+
+def _amp_runs(running: dict[str, Any], next_config: dict[str, Any], amp_off: bool) -> bool:
+    """Whether the amp is wired in front of the guitar's role through the
+    switch: a model in both rigs' `_amp` and a run with the amp on."""
+    def model(config: dict[str, Any]) -> Any:
+        amp = config.get("_amp")
+        return amp.get("model") if isinstance(amp, dict) else None
+
+    return not amp_off and bool(model(running)) and bool(model(next_config))
+
+
+# The one property `_track_added` sets on a processor it makes: where a send
+# goes, the master's return or a recording group's (#400).
+ADDED_PROPERTIES = {SEND_UID: frozenset({"destination_name"})}
+
+
+def _track_added(
+    track: dict[str, Any], state: dict[str, dict[str, Any]], midi: Any, wiring: Any,
+) -> tuple[SwitchStep | None, list[RestartReason]]:
+    """The `add_track` step that builds compiled track `track` in a running
+    Sushi, or why it cannot be built live. Pure.
+
+    The step's args are everything `live.add_live_track` needs, read off
+    the next config and nothing else: the track's `channels`, its engine
+    `inputs` and `outputs` as the config writes them, its `plugins` in chain
+    order (each its name, type and uri or uid), `state`, the next rig's
+    initial state for the track and each of its processors (parameters,
+    bypass, and a send's destination), `keyboard`, its `track_connections`
+    (a synth channel's, #286), and `source`, the machine role its inputs are
+    wired to (`_wiring`), for the patchbay.
+
+    Refused, each as the processor adds of `diff` refuse: a plugin that is
+    neither LV2 nor internal (`plugin_type`), a program (`program`), and a
+    property other than a send's destination (`properties`): none is set
+    live."""
+    name = track["name"]
+    reasons: list[RestartReason] = []
+    plugins: list[dict[str, Any]] = []
+    for plugin in track.get("plugins") or []:
+        if not isinstance(plugin, dict):
+            continue
+        kind = plugin.get("type")
+        if kind not in ("lv2", "internal"):
+            reasons.append(RestartReason("plugin_type", f"{plugin.get('name')!r} on {name!r} is {kind}"))
+            continue
+        plugins.append({k: plugin[k] for k in ("name", "type", "uri", "uid", "path") if plugin.get(k)})
+    states: dict[str, dict[str, Any]] = {}
+    for processor in [name] + [p["name"] for p in plugins]:
+        entry = state.get(processor) or {}
+        uid = next((p.get("uid") for p in plugins if p["name"] == processor), None)
+        if entry.get("program") is not None:
+            reasons.append(RestartReason("program", f"{processor!r}, added, would need program {entry['program']}"))
+        extra = sorted(set(entry.get("properties") or {}) - ADDED_PROPERTIES.get(uid, frozenset()))
+        if extra:
+            reasons.append(RestartReason("properties", f"{processor!r}, added, would need {extra}"))
+        kept = {k: copy.deepcopy(entry[k]) for k in ("parameters", "bypassed", "properties") if k in entry}
+        if kept:
+            states[processor] = kept
+    keyboard = [
+        {k: c.get(k) for k in ("port", "channel", "raw_midi")}
+        for c in ((midi or {}).get("track_connections") or [] if isinstance(midi, dict) else [])
+        if isinstance(c, dict) and c.get("track") == name
+    ]
+    if reasons:
+        return None, reasons
+    return SwitchStep("add_track", {
+        "track": name, "channels": track.get("channels"), "inputs": copy.deepcopy(track.get("inputs") or []),
+        "outputs": copy.deepcopy(track.get("outputs") or []), "plugins": plugins, "state": states,
+        "keyboard": keyboard, "source": wiring.get("source") if isinstance(wiring, dict) else None,
+    }), []
 
 
 def apply_to_chains(chains: dict[str, list[str]], plan: SwitchPlan) -> dict[str, list[str]]:
@@ -3372,6 +4594,8 @@ def apply_to_chains(chains: dict[str, list[str]], plan: SwitchPlan) -> dict[str,
         args = step.args
         if step.op == "remove_track":
             out.pop(args["track"], None)
+        elif step.op == "add_track":
+            out[args["track"]] = [p["name"] for p in args["plugins"]]
         elif step.op == "remove":
             # The processor's unit, as `agent.check_remove` takes it: with its
             # copy to stereo only when that directly follows it.
@@ -3413,20 +4637,32 @@ def unapplied(plan: SwitchPlan, reading: dict[str, Any]) -> list[str]:
     acknowledged and did not apply would pass `diff_state` there and be
     reported as a live switch that worked (found by review). So the switch is
     checked against the plan's own targets too: each parameter's last value,
-    and each processor's last bypass, since an added processor is bypassed
-    and then brought in. Not the `amp` steps: Carla cannot be read back, so
+    each processor's last bypass, since an added processor is bypassed
+    and then brought in, and where each send a `move_group` moved points
+    (which `diff_state` checks too, from the next config). That is the name
+    Sushi holds, which it stores whether or not a return of that name was
+    found (`live.move_live_sends`): it shows the change ran, not that the
+    send moved, which the agent checks before it points (the return's uid
+    in Sushi's session). Not the `amp` steps: Carla cannot be read back, so
     a step it took is one it answered for (see `agent._amp_send`), and that
     is all a switch can check of it."""
     want_values: dict[tuple[str, str], float] = {}
     want_bypass: dict[str, bool] = {}
+    want_destination: dict[str, str] = {}
     for step in plan.steps:
         args = step.args
         if step.op == "parameter":
             want_values[(args["processor"], args["parameter"])] = args["value"]
         elif step.op == "bypass":
             want_bypass[args["processor"]] = bool(args["bypassed"])
+        elif step.op == "move_group":
+            want_destination.update({send: args["destination"] for send in args["sends"]})
     processors = reading.get("processors") or {}
     problems = []
+    for send, destination in want_destination.items():
+        got = ((processors.get(send) or {}).get("properties") or {}).get("destination_name")
+        if got != destination:
+            problems.append(f"{send}: was pointed at {destination} and reads back {got!r}")
     for (processor, parameter), value in want_values.items():
         got = ((processors.get(processor) or {}).get("parameters") or {}).get(parameter)
         if not (isinstance(got, (int, float)) and not isinstance(got, bool)

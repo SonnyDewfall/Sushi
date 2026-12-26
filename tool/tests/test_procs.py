@@ -22,6 +22,15 @@ import pytest
 
 from sushi_rig import procs
 
+# How a child here that handles a signal waits for it. Not one long
+# `time.sleep`: a signal that lands after the child's `ready` and before its
+# sleep has begun is taken by CPython's C handler, but the Python handler
+# runs only once the sleep has ended, 60 s later. The test then reads a
+# child that acted on its signal as one that did not (SIGINT sent at once
+# after `ready` was missed 11 times in 40 on 3.14, 0 in 100 on 3.13; sent
+# 0.2 s after it, never). In short sleeps the handler runs within 50 ms.
+HANDLED_WAIT = "while True: time.sleep(0.05)\n"
+
 
 def _exited_child(**kwargs) -> int:
     """The pid of a process that has run and been reaped, so it does not exist."""
@@ -244,7 +253,7 @@ def test_a_step_is_waited_out_while_a_member_still_acts_on_it():
          "    sys.exit(7)\n"
          "signal.signal(signal.SIGINT, finish)\n"
          "print('ready', flush=True)\n"
-         "time.sleep(60)\n"],
+         + HANDLED_WAIT],
         stdout=subprocess.PIPE, text=True, process_group=deaf.pid,
     )
     try:
@@ -345,7 +354,7 @@ def test_a_group_with_a_stopped_member_is_continued_after_half_a_second_and_the_
          "import signal, sys, time\n"
          f"signal.signal(signal.SIGINT, lambda *_: (open({str(clean)!r}, 'w').write('yes'), sys.exit(0)))\n"
          "print('ready', flush=True)\n"
-         "time.sleep(60)\n"],
+         + HANDLED_WAIT],
         stdout=subprocess.PIPE, text=True, process_group=0,
     )
     frozen = subprocess.Popen(
@@ -353,7 +362,7 @@ def test_a_group_with_a_stopped_member_is_continued_after_half_a_second_and_the_
          "import signal, sys, time\n"
          f"signal.signal(signal.SIGINT, lambda *_: (open({str(woke)!r}, 'w').write('yes'), sys.exit(0)))\n"
          "print('ready', flush=True)\n"
-         "time.sleep(60)\n"],
+         + HANDLED_WAIT],
         stdout=subprocess.PIPE, text=True, process_group=polite.pid)
     try:
         assert polite.stdout.readline().strip() == "ready" and frozen.stdout.readline().strip() == "ready"
@@ -404,7 +413,7 @@ def _handles(signals_file, exit_after=None):
          + "signal.signal(signal.SIGINT, got)\n"
          "signal.signal(signal.SIGTERM, got)\n"
          "print('ready', flush=True)\n"
-         "while True: time.sleep(60)\n"],
+         + HANDLED_WAIT],
         stdout=subprocess.PIPE, text=True, process_group=0)
 
 

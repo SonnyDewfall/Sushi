@@ -64,6 +64,12 @@ def state_dir() -> Path:
     return root / "sushi-rig"
 
 
+def live_mode_path() -> Path:
+    """Live mode (the agent's: recording off for the night), kept where it
+    outlives a crash and a reboot, so neither turns recording back on."""
+    return state_dir() / "live-mode.json"
+
+
 def playlog_dir() -> Path:
     """The play log's day files (`playlog.py`)."""
     return state_dir() / "playlogs"

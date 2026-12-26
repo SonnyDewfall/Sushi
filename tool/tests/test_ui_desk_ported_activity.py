@@ -155,7 +155,13 @@ def test_a_write_whose_answer_never_came_is_not_said_as_made_elsewhere(browser, 
     p.route("**/live/move", made_then_lost)
     ear(p, "delay").focus()
     p.keyboard.press("ArrowUp")
-    until(lambda: served.rig.chains["board"].index("delay") == 1)
+    # The route's handler runs only while Playwright is waited on (the sync
+    # API dispatches its events then); `until`'s sleep never dispatches it,
+    # so a move sent after the press had returned never reached the agent
+    # (CI, 26 Dec). The line's "Not confirmed" is said only after the
+    # handler's fetch, so once it is, the agent has moved it.
+    expect(line(p)).to_have_text("Not confirmed: move delay up")
+    assert served.rig.chains["board"].index("delay") == 1, "the agent moved it"
     p.wait_for_timeout(2500)
     expect(line(p)).to_have_text("Not confirmed: move delay up")
     messages(p)

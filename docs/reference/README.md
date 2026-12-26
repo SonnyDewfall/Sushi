@@ -21,4 +21,6 @@ The detail, for looking things up. To play the rig, start with the
 | [The v1 workflow](v1-workflow.md) | retired: the v1 configs and the Open Stage Control panel, and what each part, and each of the panel's jobs, is now |
 | [Repository layout](repository-layout.md) | what each folder is for |
 
-The dated record of what was done and found is [MANIFEST.md](../../MANIFEST.md).
+The dated record of what was done and found is [changes/](../../changes/README.md),
+a file per change (`sushi-rig changes` prints it newest first), and before
+2026-12-24 [MANIFEST.md](../../MANIFEST.md).
