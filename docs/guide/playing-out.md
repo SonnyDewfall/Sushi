@@ -286,12 +286,13 @@ systemd-inhibit --list
 
 lists `sushi-rig` while a rig is up.
 
-The system can refuse it, which can happen when the agent runs as a user
-service. The rig still plays, but the notice Start leaves says **1
-warning**, and the laptop may still sleep when the lid closes. Starting the
-rig from a terminal on the laptop instead, with `sushi-rig up`, avoids
-that. Set the lid as below as well: it holds whether the lock is held or
-not. The lock is not yet tried on the rig.
+The system can refuse it, which may happen when the agent runs as a user
+service. The rig still plays, but the notice Start leaves says it has a
+warning, and the laptop may still sleep when the lid closes. Even with the
+lock held, a desktop that holds the lid switch itself (GNOME's gsd-power,
+say) can still suspend the laptop on systemd older than 257. So set the lid
+as below as well: it holds whether the lock is held or not. The lock is not
+yet tried on the rig.
 
 ### The lid must not suspend the laptop
 
