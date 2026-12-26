@@ -1235,3 +1235,58 @@ def test_save_and_mute_all_wait_while_this_pages_undo_runs_and_send_nothing(brow
         page.close()
     finally:
         s.close()
+
+
+def test_mute_all_waits_for_this_pages_undo_and_the_live_switch_does_not(browser, monkeypatch):
+    """#410 beside #482: while this page's Undo is in flight, Mute all is
+    held (the agent refuses it, 409 `busy`) and comes back once the Undo has
+    answered; the Live switch, on the set-up screen's head, stays pressable
+    throughout, since the agent takes live mode while busy ("not refused
+    while a lifecycle command runs: it changes nothing of the rig"), and a
+    press of it then lands. /health is held as it was before the Undo (the
+    page between two polls)."""
+    from test_ui_desk_back import undo_held, undoable_setlist_step
+    from test_ui_desk_left import left_page, setlist_served
+    from test_ui_song_band import freeze_health
+
+    s = setlist_served(record=True)
+    try:
+        undoable_setlist_step(s)
+        page = left_page(browser, s, unlocked=True)
+        p = page.page
+        p.locator('[data-opener="rig"]').click()
+        p.locator('#desk-panel [data-key="r:setup"]').click()
+        live = p.locator('#desk-setup [data-setup="live-mode"]')
+        mute = p.locator(".desk-mute")
+        expect(live).to_have_attribute("aria-pressed", "false")
+        for k in (live, mute):
+            expect(k).to_be_enabled()
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Undo songs of probe")
+        muted = posts(p, "/rig/mute")
+        switched = posts(p, "/live-mode")
+        frozen = freeze_health(p)
+        with undo_held(monkeypatch) as (written, release):
+            undo.click()
+            assert written.wait(10), "the Undo never wrote the setlist back"
+            status, answer = agent_client.ask(s.url, "POST", "/rig/mute", {"muted": True})
+            assert status == 409 and answer.get("code") == "busy", (status, answer)
+            expect(mute).to_be_disabled()
+            expect(live).to_be_enabled()
+            press_held(p, mute)
+            with p.expect_response(re.compile(r"/live-mode$")) as said:
+                live.click()
+            assert said.value.status == 200, said.value.text()
+            expect(live).to_have_attribute("aria-pressed", "true")
+            settled(p)
+            assert muted == [], muted
+            assert switched == [("live-mode", {"live": True})], switched
+            assert agent_client.ask(s.url, "GET", "/live-mode")[1]["live"] is True
+            release.set()
+            expect(undo).not_to_have_attribute("title", "Undoing…")
+            for k in (live, mute):
+                expect(k).to_be_enabled()
+        p.unroute(frozen)
+        page.close()
+    finally:
+        s.close()
