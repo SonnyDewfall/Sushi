@@ -236,9 +236,9 @@ def test_a_name_read_from_the_bundle_is_marked_as_such():
 def test_a_name_that_could_not_be_read_falls_back_to_the_uri_and_says_why():
     found, _ = read_bundle(FIXTURES / "mda.lv2")
     entries = {e["uri"]: e for e in build_library(MANIFEST, found, {})["plugins"]}
-    combo = entries["http://drobilla.net/plugins/mda/Combo"]
-    assert (combo["name"], combo["name_from"]) == ("Combo", "uri")
-    assert "lilv" in combo["note"] and "doap:name" in combo["note"]
+    overdrive = entries["http://drobilla.net/plugins/mda/Overdrive"]
+    assert (overdrive["name"], overdrive["name_from"]) == ("Overdrive", "uri")
+    assert "lilv" in overdrive["note"] and "doap:name" in overdrive["note"]
     reverb = entries["urn:ardour:a-reverb"]
     assert (reverb["name"], reverb["name_from"], reverb["bundle"]) == ("a-reverb", "uri", None)
     assert "not found in plugins/" in reverb["note"]
@@ -327,17 +327,17 @@ def test_every_kind_is_read_from_a_captured_bundle_and_an_unread_one_has_none():
         "http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo": ("mod", ["ChorusPlugin"]),
         "http://drobilla.net/plugins/mda/Delay": ("delay", ["DelayPlugin"]),
         "http://distrho.sf.net/plugins/MVerb": ("reverb", ["ReverbPlugin"]),
-        "http://gareus.org/oss/lv2/darc#mono": ("dynamics", ["CompressorPlugin"]),
         "http://gareus.org/oss/lv2/darc#stereo": ("dynamics", ["CompressorPlugin"]),
         "http://distrho.sf.net/plugins/3BandEQ": ("eq", ["EQPlugin"]),
     }
-    # The octave shifts pitch, which is none of the six; mda's Combo is
+    # The octave shifts pitch, which is none of the six; mda's Overdrive is
     # declared, its data file missing (classes not known: None, not []);
     # a-reverb's bundle is not there at all (None), so it is not called a
     # reverb by its name.
     assert (entries["http://breakfastquay.com/rdf/lv2-rubberband#mono"]["kind"],
             entries["http://breakfastquay.com/rdf/lv2-rubberband#mono"]["classes"]) == (None, ["PitchPlugin"])
-    assert (entries["http://drobilla.net/plugins/mda/Combo"]["kind"], entries["http://drobilla.net/plugins/mda/Combo"]["classes"]) == (None, None)
+    assert (entries["http://drobilla.net/plugins/mda/Overdrive"]["kind"],
+            entries["http://drobilla.net/plugins/mda/Overdrive"]["classes"]) == (None, None)
     assert (entries["urn:ardour:a-reverb"]["kind"], entries["urn:ardour:a-reverb"]["classes"]) == (None, None)
 
 

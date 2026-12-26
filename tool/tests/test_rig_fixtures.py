@@ -381,6 +381,10 @@ CHECKSUMS = {
     # config/ or machines/: a machine with a placeholder pickup, and a rig.
     "synth/machine.yaml": "794bca9bfce5f31fe81cec0744be57d7d3c7bac491c4a1bb8a69b02f445a034c",
     "synth/pad-and-bass.yaml": "6e0b9116c870c4dd6e1b66366f07b0896671315cb3fd7bbcc53e82973c24071c",
+    # config/rigs/clean.yaml as master held it on 2026-12-26 (9b0a392, last
+    # changed in e63e266), byte for byte: the rig pickup day's synth rigs
+    # copy their guitar channel and amp from (test_pickup_day_rigs.py).
+    "pickup-day/clean.yaml": "ae98d62099442f0bb432e4035d71c5a687591d0dd44bc30fbd9941748383c052",
 }
 
 

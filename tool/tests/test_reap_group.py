@@ -25,6 +25,7 @@ from __future__ import annotations
 import ctypes
 import io
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -32,7 +33,7 @@ import time
 
 import pytest
 
-from sushi_rig import rig, verify
+from sushi_rig import procs, rig, verify
 from sushi_rig.procs import is_reaper, pgid_alive, reap_group, stop_group
 from sushi_rig.supervisor import exit_record, how_it_ended
 
@@ -204,21 +205,42 @@ def test_a_child_the_caller_does_not_know_is_reaped_and_one_still_running_is_lef
 
 # --- L2: a stop with no poll, under a reaper ---------------------------------------
 
-def test_stop_group_with_no_poll_leaves_a_reapers_own_child_its_status(subreaper):
+def test_stop_group_with_no_poll_leaves_a_reapers_own_child_its_status(subreaper, monkeypatch):
     """#452's review, High: as a reaper, `stop_group` with no `poll` reaped
     the group itself, the caller's own Popen children with it, whose
     `wait` then read 0 where SIGINT had stopped them. It waits for nothing
     with no `poll`, reaper or not; the zombie is the caller's to wait for,
-    as `test_stop_group_without_poll_cannot_see_past_a_zombie` says."""
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    as `test_stop_group_without_poll_cannot_see_past_a_zombie` says.
+
+    Timed by the child, not by a grace (the flake of 26 Dec, under the
+    gate's load): SIGINT is sent once the child says it is past its start,
+    since one in the middle of Python's start ends it with 1, not -SIGINT;
+    and the step lasts until `stop_group`'s own tick sees the child a
+    zombie, which its look at the group is told is the group gone. With no
+    `poll` nothing else ends it: so the child was a zombie at that tick,
+    unreaped by it or the ticks before, however long its exit took. One
+    that reaped it would see no zombie, and find the group gone for real.
+    That ends the step early, so a second stop, on the zombie, runs a step
+    out (#484's review): with the real look at the group, which a zombie
+    keeps a group, every tick of it and its end leave the zombie as it is,
+    and it ends with the group still there. A second SIGINT to a zombie
+    does nothing to it."""
+    child = subprocess.Popen([sys.executable, "-c", "import sys, time; print('started', flush=True); time.sleep(60)"],
+                             start_new_session=True, stdout=subprocess.PIPE, text=True)
+    real = procs.pgid_alive
+    monkeypatch.setattr(procs, "pgid_alive", lambda pgid: _state(child.pid) != "Z" and real(pgid))
     try:
-        assert _until(lambda: _state(child.pid) in ("S", "R"))
-        stop_group(child.pid, ((signal.SIGINT, 0.3),))
+        assert select.select([child.stdout], [], [], 30)[0] and child.stdout.readline() == "started\n"
+        assert stop_group(child.pid, ((signal.SIGINT, 30.0),)), "its tick saw the child a zombie"
         assert _state(child.pid) == "Z", "not waited for behind its Popen"
+        monkeypatch.setattr(procs, "pgid_alive", real)
+        assert stop_group(child.pid, ((signal.SIGINT, 0.3),)) is False, "a step run out reaped it"
+        assert _state(child.pid) == "Z", "reaped at a step's end"
     finally:
         if _state(child.pid) not in (None, "Z"):
             child.kill()
-        returncode = child.wait(timeout=5)
+        returncode = child.wait(timeout=30)
+        child.stdout.close()
     assert returncode == -signal.SIGINT, returncode
 
 

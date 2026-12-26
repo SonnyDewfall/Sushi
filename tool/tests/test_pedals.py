@@ -234,14 +234,14 @@ def committed_channels():
 
 # What the channel presets of #165 and #166 held (#208 removed them; their
 # channels are in the pedals, string-machine and synth-lead rigs): the four
-# pedals, and the string machine's and the synth lead's plugins. The check
-# below was theirs, and stays over these plugins wherever a rig has them.
+# pedals, and the string machine's and the synth lead's plugins (less the
+# lead's fuzz, GxBigMuffPi, which left the rig in #437). The check below was
+# theirs, and stays over these plugins wherever a rig has them.
 PRESET_PLUGINS = set(PEDALS) | {
     "http://hippie.lt/lv2/gate",
     "http://jpcima.sdf1.org/lv2/string-machine-chorus",
     "http://guitarix.sourceforge.net/plugins/gx_zita_rev1_stereo#_zita_rev1_stereo",
     "http://breakfastquay.com/rdf/lv2-rubberband#livemono",
-    "http://guitarix.sourceforge.net/plugins/gx_bmp_#_bmp_",
     "http://calf.sourceforge.net/plugins/EnvelopeFilter",
 }
 

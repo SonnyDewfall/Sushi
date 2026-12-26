@@ -177,6 +177,13 @@ FROZEN_LOOPBACK = FROZEN_SETUP / "loopback-test.yaml"
 FROZEN_SYNTH = FIXTURES / "synth"
 FROZEN_SYNTH_MACHINE = FROZEN_SYNTH / "machine.yaml"
 FROZEN_SYNTH_RIG = FROZEN_SYNTH / "pad-and-bass.yaml"
+# config/rigs/clean.yaml as master held it on 2026-12-26, frozen for pickup
+# day's synth rigs, which copy its board channel and its amp
+# (docs/design/pickup-day.md, Part 5; test_pickup_day_rigs.py). A folder of
+# its own: it is the day's starting point, not one more rig of the frozen set
+# that test_compiled_unchanged.py compiles on every machine.
+FROZEN_PICKUP_DAY = FIXTURES / "pickup-day"
+FROZEN_PICKUP_DAY_CLEAN = FROZEN_PICKUP_DAY / "clean.yaml"
 # Two rigs with an amp per channel (#128, 2026-12-24): test data written for
 # ADR-0003, not copied from anywhere, wired against FROZEN_MACHINE.
 FROZEN_AMPS = FIXTURES / "amps"
@@ -224,7 +231,7 @@ def frozen_files() -> list[Path]:
     """Every file of the frozen set, for the checksums."""
     return sorted([*FROZEN.glob("*.yaml"), *FROZEN_V1.glob("*.json"), *FROZEN_SRC.glob("*.yaml"), FROZEN_MACHINE,
                    *FROZEN_SOUND.glob("*.yaml"), *FROZEN_SETUP.iterdir(), *FROZEN_SYNTH.iterdir(),
-                   *FROZEN_AMPS.iterdir()])
+                   *FROZEN_AMPS.iterdir(), *FROZEN_PICKUP_DAY.iterdir()])
 
 
 def frozen_controller_entry(name: str, machine: Path = FROZEN_EXAMPLE) -> str:

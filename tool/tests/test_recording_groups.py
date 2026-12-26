@@ -59,7 +59,7 @@ RIG = {
     "recording": {"groups": ["a", "b", "c"]},
     "channels": [
         {"name": "in1_nam", "input": "in-1", "width": "mono", "level": -12.0, "group": "a",
-         "chain": chain(("in1_amp", MDA + "Combo"), ("in1_eq", EQ))},
+         "chain": chain(("in1_amp", MDA + "Overdrive"), ("in1_eq", EQ))},
         {"name": "in1_dry", "input": "in-1", "width": "mono", "level": -9.0, "pan": -40, "group": "a",
          "chain": []},
         {"name": "in2_nam", "input": "in-2", "width": "mono", "level": -12.0, "pan": 30, "group": "b",

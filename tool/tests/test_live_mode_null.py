@@ -49,7 +49,7 @@ RIG = {
     "kind": "rig", "schema_version": 1, "name": "live-mode-null",
     "channels": [
         {"name": "in1_nam", "input": "in-1", "width": "mono", "level": -12.0,
-         "chain": [{"name": "in1_amp", "uri": MDA + "Combo"}, {"name": "in1_eq", "uri": EQ}]},
+         "chain": [{"name": "in1_amp", "uri": MDA + "Overdrive"}, {"name": "in1_eq", "uri": EQ}]},
         {"name": "in2_dry", "input": "in-2", "width": "mono", "level": -9.0, "pan": -30,
          "chain": [{"name": "in2_delay", "uri": MDA + "Delay"}]},
     ],

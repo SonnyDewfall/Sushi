@@ -1147,8 +1147,8 @@ def test_a_plugin_added_from_the_library_at_the_place_chosen_and_undo_takes_it_o
         expect(line(p)).to_have_text(re.compile(r"^Added "))
         expect(p.locator(".desk-rack .desk-unit .desk-light")).to_have_count(4)
         # The search narrows the list in place.
-        p.locator('#desk-panel input[name="desk-library-search"]').fill("dubdelay")
-        expect(p.locator("#desk-panel .desk-lib-plugin:visible .desk-lib-name")).to_have_text(["DubDelay"])
+        p.locator('#desk-panel input[name="desk-library-search"]').fill("thruzero")
+        expect(p.locator("#desk-panel .desk-lib-plugin:visible .desk-lib-name")).to_have_text(["ThruZero"])
         expect(p.locator("#desk-panel .desk-lib-group:visible")).to_have_count(1)
         p.locator(".desk-undo").click()
         expect(p.locator(".desk-rack .desk-unit .desk-light")).to_have_count(3)
