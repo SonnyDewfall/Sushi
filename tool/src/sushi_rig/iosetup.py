@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import devices as devices_module
+from .amp import DEFAULT_PLUGIN, plugin_of
 from .machine import ROLE_KINDS, MachineError, MachineSpec
 # Sushi's engine holds `MAX_TRACKS` (32), the compiler's own (`check_layout`).
 from .rigfile import GROUP_PREFIX, MASTER, MAX_FRONTEND_CHANNELS, MAX_TRACKS, amp_form_of, is_group_track, is_tuner_track
@@ -789,16 +790,14 @@ def _amp_rest(amp: dict[str, Any], *, shared: bool) -> dict[str, Any]:
     return {k: v for k, v in amp.items() if k not in _amp_named(shared)}
 
 
-DEFAULT_AMP_PLUGIN = "nam"  # an amp's plugin where its file names none, as `amp.amp_problems` reads one
-
-
 def _channel_amp_plugin(raw: dict[str, Any], model: Any) -> Any:
-    """The plugin of a channel's own amp of `model` in rig file `raw`, if any
-    names one: what a shared amp kept from that channel's amp carries."""
+    """The plugin a channel's own amp of `model` in rig file `raw` plays
+    (`amp.plugin_of`), if a channel has one: what a shared amp kept from
+    that channel's amp carries."""
     for c in raw.get("channels") if isinstance(raw.get("channels"), list) else []:
         amp = c.get("amp") if isinstance(c, dict) else None
-        if isinstance(amp, dict) and amp.get("model") == model and amp.get("plugin"):
-            return amp["plugin"]
+        if isinstance(amp, dict) and amp.get("model") == model:
+            return plugin_of(amp)
     return None
 
 
@@ -890,7 +889,7 @@ def amps_parts(raw: dict[str, Any]) -> dict[str, Any]:
     channels = raw.get("channels") if isinstance(raw.get("channels"), list) else []
 
     def rest(amp: dict[str, Any], *, shared: bool) -> dict[str, Any]:
-        return {"plugin": DEFAULT_AMP_PLUGIN, **_amp_rest(amp, shared=shared)}
+        return {**_amp_rest(amp, shared=shared), "plugin": plugin_of(amp)}
 
     return {"amp": rest(amp, shared=True) if isinstance(amp, dict) else None,
             "channels": {str(c.get("name")): rest(c["amp"], shared=False) for c in channels
@@ -1039,7 +1038,7 @@ def with_layout(raw: dict[str, Any], layout: dict[str, Any]) -> dict[str, Any]:
             # amp the conversion keeps sends it), else a channel's amp of the
             # file on that model, else the compiler's default.
             kept.setdefault("plugin", amp.get("plugin") or _channel_amp_plugin(raw, amp["model"])
-                            or DEFAULT_AMP_PLUGIN)
+                            or DEFAULT_PLUGIN)
             if amp.get("input") not in (None, SHARED_AMP_INPUT):
                 kept["input"] = amp["input"]
             out["amp"] = kept
