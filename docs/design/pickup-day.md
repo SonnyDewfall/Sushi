@@ -15,16 +15,21 @@ The session writes `~/pickup-day-writeup.md` as it goes, for Sonny to upload
 to the session that builds the MIDI rig. It is in the same shape as #207's
 prompt: what to read, the rules, the steps, and what to send back.
 
-**What it needs in `~/Sushi` first:** synth channels (#286) and the #289 spike
-(`tool/spikes/synth_pick/`). Its first step checks for both and stops if
-either is missing; Sonny updates `~/Sushi` himself.
+**What it needs in `~/Sushi` first:** synth channels (#286), the #289 spike
+(`tool/spikes/synth_pick/`), and in that folder the day's own two files,
+`day-ports.txt` (the ports lines) and `ksvoice-midi.ttl` (the plucked string
+a synth channel can lead with). Its first step checks for all of them and
+stops if any is missing, so a laptop on an older master stops there and not in
+Part 5. Sonny updates `~/Sushi` himself.
 
 **It uses no render figure from #289.** Those results are held back. Where the
 day needs a bend range or a CPU figure, the session measures it on the rig.
 
 **What it asks of Sonny:** to play, and to say what he hears. Before anything
 gets built or copied into the rig's plugins folder, the session asks. The same
-goes for the one file it would add to `~/Sushi`, for taking his rig down, and
+goes for each rig file it would add to `~/Sushi/config/rigs/`, for the three
+lines it would append to `~/Sushi/plugin-ports.txt` (which it offers to take
+out again at the end), for taking his rig down, and
 for turning live mode off (no take can start while it is on), which it offers
 to put back at the end.
 It also leaves two things for him to do himself: adding the `pickup:` lines to
@@ -53,12 +58,17 @@ If ~/pickup-day-writeup.md already exists, an earlier session got part of the wa
 - Don't change, commit, push, stash or reset anything in ~/Sushi. Spike files go in ~/midi-spike/: rig files, configs, scripts, logs, recordings. Record `git -C ~/Sushi status -sb` at the start and at the end.
   - One exception, already agreed: `sushi-rig up` and the agent start rigs only from ~/Sushi/config/rigs/, so the spike's rigs go there, named pickup-day-*.yaml. Show me each file before you write it. They are test rigs I'm happy to keep in the repo, so at the end list them and ask which to keep in config/rigs/ and which to move to ~/midi-spike/. Committing the ones I keep is mine to do, unless I ask you to.
   - My machine file is mine. You show me the pickup: lines to add, and I add them.
+  - A second exception, once I say yes in Part 5: append the spike's ports lines to ~/Sushi/plugin-ports.txt, as Part 5 says, and change nothing else in that file. Just before the append, copy it byte for byte to ~/midi-spike/plugin-ports.txt.before; that copy is how it is put back. The copy is taken fresh at each append, overwriting any older one, so it is always the file as it was just before the lines went in. A resumed day that finds them already in takes no copy and uses the one already there.
+    - At the end, show me `diff ~/midi-spike/plugin-ports.txt.before ~/Sushi/plugin-ports.txt`, which is what putting it back would undo, and ask whether to put it back. Don't put it back without asking.
+    - To put it back: `cp -p ~/midi-spike/plugin-ports.txt.before ~/Sushi/plugin-ports.txt`, then show me `git -C ~/Sushi diff plugin-ports.txt`. It should show only edits of mine from before the append, if there were any. This restores the file exactly, whatever it held. Then remove the copy, `rm ~/midi-spike/plugin-ports.txt.before`, and record that in the writeup, so no stale copy is left for a later day. If I say not to put it back, leave the copy where it is.
+    - Any edit I make to plugin-ports.txt during the day is lost when it is put back. That's acceptable, since you show me the diff and ask first.
+    - A pickup-day rig naming string-machine or ksvoice doesn't compile once the file is put back.
 - Start by checking the rig. Run `sushi-rig status`. If a rig is up, tell me which one, and ask before you run `sushi-rig down`. Only one Sushi runs at a time. At the end, ask whether to bring my rig back up.
 - One agent. Before you start `sushi-rig agent`, check whether one already answers: `curl -s localhost:8029/health`. If it does (my systemd service, say), use that one and don't start a second: a second agent would not see the first's live mode, and could not take its port. Start it at most once, and keep it running across Part 5's rigs.
 - Live mode. Read it at the start, with the agent up: `curl -s localhost:8029/live-mode` (`live` true or false). While it is on, a take is refused (`409 live`), and steps 12 and 13 need takes. It holds through `down`, `up`, switches and reboots, so it may still be on from a gig. If it is on, tell me and ask before you turn it off with `curl -X POST localhost:8029/live-mode -d '{"live": false}'`. At the end, tell me what it was at the start and ask before putting it back. Record it in the writeup both times. Until the desk has its switch, `curl` is the only way to set it.
 - Moving between rigs. `sushi-rig up` refuses while a rig is running. To go from one pickup-day rig to the next, either run `sushi-rig down` and then `sushi-rig up pickup-day-<name>`, or switch the running rig through the agent: `curl -X POST localhost:8029/rig/switch -d '{"config_name": "pickup-day-<name>"}'`, or the page's rig picker. A switch that has to restart first checks that the next rig would come up; if not, it is refused (`409 rig_problem`, "Nothing was stopped") and the rig plays on. Quote the refusal in the writeup. Start the first rig that plays from the pickup with `up`, after I have edited the machine file, so the edit is compiled and checked: a switch made live is not checked.
 - Processes. Start everything yourself, in the background. Record each pid and stop each by its pid. Never pkill, pkill -f or killall.
-- Installing. Install, build or download nothing without asking me first, and that includes copying a plugin into ~/Sushi/plugins/. Check first whether it is already there (`lv2ls | grep -i -E 'string-machine|ksvoice'`, `ls ~/Sushi/plugins`). The rig runs with ~/Sushi/plugins/ alone on its LV2_PATH (tool/src/sushi_rig/supervisor.py), so a plugin found only by `lv2ls` is installed but not yet the rig's. If it isn't, tell me exactly what you'd run, what it fetches and from where, and wait. Building string-machine needs network, git, g++ and lv2-dev; ksvoice needs gcc and lv2-dev.
+- Installing. Install, build or download nothing without asking me first, and that includes copying a plugin into ~/Sushi/plugins/. Check first whether it is already there (`lv2ls | grep -i -E 'string-machine|ksvoice'`, `ls ~/Sushi/plugins`). The rig runs with ~/Sushi/plugins/ alone on its LV2_PATH (tool/src/sushi_rig/supervisor.py), so a plugin found only by `lv2ls` is installed but not yet the rig's. If it isn't, tell me exactly what you'd run, what it fetches and from where, and wait. Building string-machine needs network, git, g++ and lv2-dev. ksvoice and ksvoice-midi need gcc and lv2-dev, and `tool/spikes/synth_pick/build.sh` builds both from ksvoice.c.
 - Ears first.
   - Synths can be loud. A rig's master already ends in a limiter. Any config you write by hand must also end every track or bus that reaches the outputs with an mda Limiter, as the rig's master does.
   - Start each synth channel at level -18 and bring it up only when I ask.
@@ -69,7 +79,7 @@ If ~/pickup-day-writeup.md already exists, an earlier session got part of the wa
 - Save as you go. Update ~/pickup-day-writeup.md at the end of every part, so I can stop at any point.
 
 ## Part 1: before anything is set up
-1. Check that ~/Sushi has what this needs: `grep -n "type: instrument" ~/Sushi/docs/reference/machine-file.md`, `ls ~/Sushi/tool/spikes/synth_pick/`, and `grep -n "Which synth: the #289 findings" ~/Sushi/docs/design/midi-rig.md`. If any is missing, stop and tell me; I update ~/Sushi myself.
+1. Check that ~/Sushi has what this needs: `grep -n "type: instrument" ~/Sushi/docs/reference/machine-file.md`, `ls ~/Sushi/tool/spikes/synth_pick/day-ports.txt ~/Sushi/tool/spikes/synth_pick/ksvoice-midi.ttl` (both must be there; master had the folder before it had these), and `grep -n "Which synth: the #289 findings" ~/Sushi/docs/design/midi-rig.md`. If any is missing, stop and tell me; I update ~/Sushi myself.
 2. Record the git status, `sushi-rig status`, and `sushi-rig doctor` as they stand, and live mode: `curl -s localhost:8029/live-mode` if an agent answers, else `cat ~/.local/state/sushi-rig/live-mode.json` (no file means off; a file that doesn't say true or false means on). If it is on, ask me now before turning it off (Rules), since Part 5's takes need it off.
 3. Plug-in check, with the pickup as it came from the box (the factory default should be Poly mode, MIDI channel 1, bend range ±2, Trigger):
    - Run `lsusb` before and after I plug it in, and record its line.
@@ -107,13 +117,29 @@ If I don't go into Windows today, carry on with Hardware Mode, preset 004 (or 00
 11. Run `sushi-rig machine check` and `sushi-rig doctor`. Record both in full.
 
 ## Part 5: the synth rigs
-Each rig is a rig file of channels: a guitar channel and one or two synth channels (rig-file.md, "Synth channels (#286)"). For the guitar channel, copy the board channel of config/rigs/clean.yaml, and copy that file's rig-level `amp:` too: clean.yaml's amp is the shared one, in front of every channel on the guitar's input, and the board channel alone would play dry. Don't give any channel an `amp:` of its own: a rig with one is refused at the start until an amp per channel is built (#128), and a rig with both forms is refused. Once recording groups land (#416), give the rig none: in a grouped rig the channels have no stems of their own, and steps 12 and 13 need the guitar's dry stem and the synth's. Each rig also gets a midi: map with the FBV's pedal on the first synth channel's volume, so the CC 7 check can be run. The map can use A, B and the pedals only: C and D have jobs in my machine file (Next and Mute all), and a rig cannot assign a switch that has one.
+Each rig is a rig file of channels: a guitar channel and one or two synth channels (rig-file.md, "Synth channels (#286)"). For the guitar channel, copy the board channel of config/rigs/clean.yaml, and copy that file's rig-level `amp:` too: clean.yaml's amp is the shared one, in front of every channel on the guitar's input, and the board channel alone would play dry. Keep that one shared amp, and don't give any channel an `amp:` of its own. An amp per channel is built (#128) and starts a Carla per amp, but the compiler refuses it on each channel here: on the board channel, because a channel's own amp is only for a mono channel (a NAM has one input and one output) and the board channel is `width: stereo`; on a synth channel, because it has no audio input for an amp; and alongside the rig's `amp:`, because a rig has the shared amp or channel amps, never both. Once recording groups land (#416), give the rig none: in a grouped rig the channels have no stems of their own, and steps 12 and 13 need the guitar's dry stem and the synth's. Each rig also gets a midi: map with the FBV's pedal on the first synth channel's volume, so the CC 7 check can be run. The map can use A, B and the pedals only: C and D have jobs in my machine file (Next and Mute all), and a rig cannot assign a switch that has one.
 
 Start the agent first, once (see Rules), if one isn't already answering: it runs with no rig up. Before you show me a rig file, check it with the agent: `curl -X POST localhost:8029/layout/check -d '{"rig": <the rig file as JSON>}'`. It compiles and wires the rig against the machine file as a start would, writes nothing, and says any problem in the compiler's words. Start the first rig with `sushi-rig up pickup-day-<name>`; the agent, already running, links the pickup. Move to the next rig as the Rules say.
 
-Check the plugins first. string-machine and ksvoice have to be built and copied into ~/Sushi/plugins/; ask me (Rules). mda JX10 is already in the manifest. Run `LV2_PATH=~/Sushi/plugins sushi-rig probe <uri>` on each, so probe reads the bundles the rig will load and not whatever else is installed, and record what it says. A "not drivable" from probe isn't a reason to stop: start the rig, and record whether it plays.
+Check the plugins first. string-machine's synth (`tool/spikes/synth_research/build_extras.sh`: string-machine.lv2, not its chorus) and ksvoice-midi (`tool/spikes/synth_pick/build.sh`: spike-ksvoice-midi.lv2) have to be built and copied into ~/Sushi/plugins/, and ksvoice (spike-ksvoice.lv2) too if Part 6 is to be tried; ask me (Rules). mda JX10 is already in the manifest. Run `LV2_PATH=~/Sushi/plugins sushi-rig probe <uri>` on each, so probe reads the bundles the rig will load and not whatever else is installed, and record what it says. A "not drivable" from probe isn't a reason to stop: start the rig, and record whether it plays.
 
-12. **string-machine:** one synth channel, all six strings (leave midi_channels out). Its URI is whatever `LV2_PATH=~/Sushi/plugins lv2ls` gives for the synth, not its chorus. Then, in this order:
+Then their ports lines. The compiler refuses a plugin that plugin-ports.txt doesn't list ("is not in plugin-ports.txt"), and that table lists none of these three, so without them every rig below except JX10's stops at the layout check. `tool/spikes/synth_pick/day-ports.txt` has the three lines: `0 2 http://jpcima.sdf1.org/lv2/string-machine-mk2`, `0 1 urn:sushi-rig:spike:ksvoice-midi` and `1 1 urn:sushi-rig:spike:ksvoice`. Before appending them:
+- Check what `grep -c -E 'string-machine-mk2|spike:ksvoice' ~/Sushi/plugin-ports.txt` prints. A URI listed twice makes every compile refuse.
+  - 0: they aren't there yet. Append them, as below.
+  - 3, with the writeup recording that an earlier session appended them: a resumed day. Take no copy and don't append again. Check that the copy to put it back from is there: `test -f ~/midi-spike/plugin-ports.txt.before`. If it fails, stop and tell me: there is no safe copy to restore from. If it passes, carry on from where the writeup stops.
+  - Anything else, or 3 with no such record: stop and tell me.
+- Check that probe's `audio` line for each built bundle matches its line: 0 in / 2 out, 0 in / 1 out and 1 in / 1 out. If one differs, stop and tell me: the line would be wrong.
+- ksvoice's `1 1` line goes in with the other two even if its bundle isn't built, since Part 6 is optional. Append the file whole and record that line as unchecked against a bundle. A ports line loads nothing: only a rig naming ksvoice reads it. Its counts come from ksvoice.ttl in ~/Sushi, which the repo's tests hold the line to. Appending the file whole keeps the append, the count of 3 above and the put-back to one block.
+
+Then, when the count was 0, ask me. Once I say yes, in this order:
+1. Check that the file ends with a newline: `[ ! -s ~/Sushi/plugin-ports.txt ] || [ -z "$(tail -c1 ~/Sushi/plugin-ports.txt)" ]`. If that fails, the file's last line has no newline, and appending would join the day's first line onto it, so every compile would refuse. Stop and tell me. Don't add the newline yourself: the file is mine. Once I've fixed it, start again from the count.
+2. Copy it, fresh, overwriting any older copy: `mkdir -p ~/midi-spike && cp -p ~/Sushi/plugin-ports.txt ~/midi-spike/plugin-ports.txt.before`. Record in the writeup that the copy was taken.
+3. Append: `cat ~/Sushi/tool/spikes/synth_pick/day-ports.txt >> ~/Sushi/plugin-ports.txt`. Record it in the writeup.
+4. Count again, with the grep above. It should print 3. If it doesn't, stop and tell me.
+
+A rig naming ksvoice-midi or string-machine should then pass `/layout/check`.
+
+12. **string-machine:** one synth channel, all six strings (leave midi_channels out). Its URI is http://jpcima.sdf1.org/lv2/string-machine-mk2, the synth, not its chorus (http://jpcima.sdf1.org/lv2/string-machine-chorus). Check that `LV2_PATH=~/Sushi/plugins lv2ls` lists it, and if it doesn't, stop and tell me. Then, in this order:
     - **The link.** Is the pickup linked to Sushi's second MIDI input? Record `aconnect -l`'s lines for the Sushi client (two inputs, listen:in_1 and listen:in_2, are expected) and what the agent says about the pickup: `curl -s localhost:8029/health`, its `agent.midi` (the pickup's feed, any `faults`, and `problem`). `sushi-rig status` says nothing about MIDI.
     - **First sound.** Warn me, then I play single notes, chords and a strum. What do I hear? Ask me how it sounds, as a pad and against the dry guitar, and write down what I say.
     - **Per-string bend.** I hold a chord and bend one string. Does only that string's note move? Then exactly: write ~/midi-spike/send.py, using the alsa-midi package the agent uses (see how ~/Sushi/tool opens a port). Have it hold a note on channel 0 and another on channel 1 into Sushi's second input, then send a full-scale bend on channel 1 only. Does only the second note bend?
@@ -122,7 +148,7 @@ Check the plugins first. string-machine and ksvoice have to be built and copied 
     - **What reaches the synth.** In Hardware Mode, or on whichever setting has them, I turn the receiver's knob (CC 7) and press its buttons (Program Changes) while a chord rings. Nothing should change: not the synth's sound, and not the volume the FBV's pedal is mapped to. Then I move the FBV's pedal: that volume should follow.
     - **Sustain.** With send.py, hold a note, send CC 64 = 127, then release the note. Expected: it doesn't sustain, because keyboard connections drop CC 64. Ask me whether I'd want a sustain pedal for pads.
     - **Unplugged.** I unplug the pickup while the rig is up. What do `/health`'s `agent.midi` and the page say? (Expected: the pickup's feed waiting, and "not connected".) Do the guitar and the rest play on? I plug it back in. Is it linked again with no restart, and does it play?
-13. **The plucked string of our own (ksvoice, urn:sushi-rig:spike:ksvoice):** one synth channel, all six strings, with bend_range set to the pickup's range as measured in step 6 or 9.
+13. **The plucked string of our own, MIDI only (ksvoice-midi, urn:sushi-rig:spike:ksvoice-midi):** one synth channel, all six strings, with bend_range set to the pickup's range as measured in step 6 or 9. It is ksvoice with no audio input, since a synth channel takes none. ksvoice itself, with its audio input, is refused at the head of a synth channel, and is step 16's.
     - What do I hear? Ask me what I think.
     - Is the per-string bend right by ear? Measure its bend range as in step 12.
     - CPU, as in step 12.
@@ -131,11 +157,11 @@ Check the plugins first. string-machine and ksvoice have to be built and copied 
     - What do I hear? Ask me what I think.
     - Per-string bend, as in step 12. Expected: a bend on one channel moves every note, because JX10 ignores the channel.
     - Bend range and CPU, as in step 12.
-15. **A split by string.** Two synth channels: string-machine on the top four strings, JX10 on the bottom two (midi_channels from step 5 or 9). Does each string play only its own synth? Can I set each level on its own?
+15. **A split by string.** Two synth channels: string-machine on the top four strings, JX10 on the bottom two (midi_channels from step 5 or 9). midi_channels counts MIDI channels 0 to 15, as aseqdump and the machine file do, so a pickup's channels 1–6 are 0–5. If high E to low E send on 0 to 5, that is `midi_channels: [0, 1, 2, 3]` for string-machine and `[4, 5]` for JX10. Does each string play only its own synth? Can I set each level on its own?
 
 ## Part 6: Sushi by hand (only if there is time, and the rig is down)
 These need configs the rig can't make yet, so you write them and start Sushi yourself. Copy how the rig starts Sushi: the pw-jack command line is in tool/src/sushi_rig/rig.py, and LV2_PATH, ~/Sushi/plugins/ alone, is set in tool/src/sushi_rig/supervisor.py. Make each config with `sushi-rig emit ~/midi-spike/<rig>.yaml -o ~/midi-spike/<name>.json`, edit the copy, and link the ports with pw-link and aconnect. Put an mda Limiter on every output (Rules). Stop Sushi by its pid after each step.
-16. **One track taking audio and MIDI at once.** Put ksvoice in the guitar channel's chain, with input set to 1. In the JSON, add track_connections from Sushi's second input to the guitar's track, on the six strings' channels. Does Sushi load it? Does a pluck set the strings ringing from the guitar's sound and the pickup's notes together? What do I hear?
+16. **One track taking audio and MIDI at once.** Put ksvoice (urn:sushi-rig:spike:ksvoice, the one with an audio input, not ksvoice-midi) in the guitar channel's chain of the rig file you emit, with input set to 1. Its line from day-ports.txt lets that rig file compile. In the JSON, add track_connections from Sushi's second input to the guitar's track, on the six strings' channels. Does Sushi load it? Does a pluck set the strings ringing from the guitar's sound and the pickup's notes together? What do I hear?
 17. **A raw connection** (raw_midi: true) to one synth track:
     - CC 64 into string-machine: does it sustain now?
     - The bend-range RPN into string-machine on each of the six channels (CC 101 = 0, CC 100 = 0, CC 6 = 12, CC 38 = 0), sent by send.py: does its bend range become 12? Measure it as in step 12.
@@ -170,7 +196,7 @@ Write ~/pickup-day-writeup.md with:
 - Each step: the rig file or config (in full, or the part that matters), the port names, the commands run, what happened, what I heard, and whether it worked.
 - Every error, quoted exactly.
 - What wasn't tried, and why.
-- What I chose at the end: my rig back up or left down; live mode as it was at the start and at the end; the pickup-day rigs and plugins kept or removed.
+- What I chose at the end: my rig back up or left down; live mode as it was at the start and at the end; the pickup-day rigs and plugins kept or removed; plugin-ports.txt's three lines kept or put back.
 - What's in ~/midi-spike/, and `git -C ~/Sushi status -s` from before and after.
 
 Keep it factual. I'll upload it to my other Claude session, which will build the MIDI rig from it.
@@ -192,4 +218,9 @@ re-checked on 25 Dec against live mode (#420), the switch check (#426), amp
 per channel (#417), the set-up back end (#418) and the recording groups and
 live channels then about to land (#416, #428). Its prerequisites
 (`tool/spikes/synth_pick/` and midi-rig.md's "Which synth: the #289
-findings") are still on a branch of their own, not on master.
+findings") come to master with the #289 spike's PR (#480). On 26 Dec Part 5's
+synth rigs were made to compile: ksvoice-midi for step 13, and
+`tool/spikes/synth_pick/day-ports.txt` for the ports lines.
+`tool/tests/test_pickup_day_rigs.py` compiles each of those rigs, and step 16's,
+against a machine with a pickup, with no bundle built. That proves they
+compile and wire, not that they load or play.

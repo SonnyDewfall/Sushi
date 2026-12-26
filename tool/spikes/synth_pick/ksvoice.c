@@ -20,6 +20,14 @@
  * up: no RPN, no MPE configuration message. Every setting is a control port,
  * so a Sushi config holds all of it.
  *
+ * Built with -DKS_MIDI_ONLY it is ksvoice-midi (urn:sushi-rig:spike:ksvoice-midi,
+ * ksvoice-midi.ttl): the same strings with no audio input and so no `input`
+ * control, the ports renumbered from 0 (audio out, MIDI in, bend_range, decay,
+ * brightness, level). That is the one a synth channel can lead with: the rig
+ * file's synth is a plugin with no audio input and an output (#286, rig-file.md,
+ * "Synth channels"), and the compiler refuses ksvoice itself there. ksvoice,
+ * fed audio, stays for #290's one track taking audio and MIDI at once.
+ *
  * How it works: Karplus-Strong (Karplus and Strong 1983): a delay line one
  * period long, read with linear interpolation so that the period can glide
  * under a bend, through a one-pole low-pass and a loss set from `decay`. A
@@ -36,11 +44,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef KS_MIDI_ONLY
+#define KS_URI "urn:sushi-rig:spike:ksvoice-midi"
+#else
 #define KS_URI "urn:sushi-rig:spike:ksvoice"
+#endif
 #define LINE 8192           /* longest period: 48 kHz / 8192 = 5.9 Hz */
 #define STRINGS 16
 
+#ifdef KS_MIDI_ONLY
+/* no audio input and no `input` control: they take numbers no host connects */
+enum { P_OUT, P_MIDI, P_RANGE, P_DECAY, P_BRIGHT, P_LEVEL, P_IN = 100, P_INPUT };
+#else
 enum { P_IN, P_OUT, P_MIDI, P_RANGE, P_DECAY, P_BRIGHT, P_INPUT, P_LEVEL };
+#endif
 
 typedef struct {
     float line[LINE];
@@ -130,7 +147,8 @@ static void run(LV2_Handle h, uint32_t n) {
     KS *k = h;
     float range = *k->range, decay = *k->decay > 0.05f ? *k->decay : 0.05f;
     float bright = *k->bright < 0 ? 0 : *k->bright > 1 ? 1 : *k->bright;
-    float in_gain = *k->input, level = powf(10.0f, *k->level / 20.0f);
+    /* ksvoice-midi has neither: its strings sound from the pluck alone */
+    float in_gain = k->input ? *k->input : 0.0f, level = powf(10.0f, *k->level / 20.0f);
     float release = expf(-1.0f / (0.08f * (float)k->rate));
     float a = 0.05f + 0.9f * bright;
     const LV2_Atom_Event *ev = lv2_atom_sequence_begin(&k->midi->body);
@@ -140,7 +158,7 @@ static void run(LV2_Handle h, uint32_t n) {
             if (ev->body.type == k->midi_event) midi(k, LV2_ATOM_BODY_CONST(&ev->body), ev->body.size);
             ev = lv2_atom_sequence_next(ev);
         }
-        float x = in_gain * k->in[i], out = 0;
+        float x = k->in ? in_gain * k->in[i] : 0.0f, out = 0;
         for (int c = 0; c < STRINGS; c++) {
             String *s = &k->s[c];
             if (s->note == -1) continue;
