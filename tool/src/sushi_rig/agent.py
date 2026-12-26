@@ -1836,6 +1836,13 @@ class NotWired(Unconfirmed):
     and is refused rather than restarted into (#428's review, M1)."""
 
 
+# The switch steps after which the session a switch read once (#462, its
+# `seen`) still holds: none of them changes which processors a chain has, or
+# a uid. Any other step (a track or a processor put in or taken out) lets it
+# go, so a later move reads the session again (`Agent._switch_step`).
+KEEPS_SEEN = ("parameter", "bypass", "move", "amp", amp_live.CHANNEL_OP, "move_group")
+
+
 def derive_name(plugin_name: str) -> str:
     """A processor name from a plugin's name: lower case, every run of anything
     but a-z and 0-9 one '_', at most 64 characters (`save.NAME_PATTERN`, which
@@ -8488,13 +8495,18 @@ class Agent:
                     # leaves the dip with the level put back, before the
                     # restart the failure leads to.
                     span = ramp.switch_span([step.op for step in plan.steps])
+                    # What the steps share (`_switch_step`'s `context`): the
+                    # two configs and the state for a channel's wiring, and
+                    # `seen`, what they read of Sushi once for the whole
+                    # switch (the session, for its moves, #462).
+                    context: dict[str, Any] = {"running": running, "upcoming": upcoming, "state": state,
+                                               "seen": {}}
                     async with contextlib.AsyncExitStack() as dipped:
                         for index, step in enumerate(plan.steps):
                             if span and index == span[0]:
                                 await dipped.enter_async_context(
                                     self._dip(origin, controller, (before or {}).get("tracks")))
-                            await self._switch_step(origin, controller, step,
-                                                    {"running": running, "upcoming": upcoming, "state": state})
+                            await self._switch_step(origin, controller, step, context)
                             progress["applied"] += 1
                             if span and index == span[1]:
                                 await dipped.aclose()
@@ -8607,8 +8619,22 @@ class Agent:
         """One step of a plan, through what the route for it uses: the same
         reads and checks (`check_remove`, `_apply_move`, ...) and each chain
         edit confirmed by reading the chain back. `AgentError` (or an HTTP
-        error from `_sushi`) when the rig is not as the plan expects."""
+        error from `_sushi`) when the rig is not as the plan expects.
+
+        `context` is what the switch's steps share: the running and the
+        next config and the state, for a channel's wiring (#400), and
+        `seen`, what the switch's earlier steps read of Sushi and a later
+        one may use: the session with its uids, read by the first
+        `move_group` and used by the rest (#448's review). The plan puts its
+        moves together, after the bypasses and before any track is taken
+        out, and pointing a send changes no chain and no uid, so the one
+        reading holds for every move in the switch. A step that changes a
+        chain's processors or the uids (a track or a processor put in or
+        taken out) lets it go, so no later step reads a session from before
+        it; an add does its own walks either way."""
         args = step.args
+        if context is not None and step.op not in KEEPS_SEEN:
+            context.pop("seen", None)
         if step.op not in ("parameter", "bypass", "move", "amp"):
             self._plugins_changed()  # #178: the processors change under this step
         if step.op == "parameter":
@@ -8693,7 +8719,10 @@ class Agent:
                 raise AgentError("this agent's Sushi link cannot point a send at another return, so a channel "
                                  "moved between recording groups needs a restart")
             track, sends, destination = args["track"], list(args["sends"]), args["destination"]
-            reading = await self._sushi(origin, self.live.walk, controller, True, reading=True)
+            seen = {} if context is None else context.setdefault("seen", {})
+            if "session" not in seen:
+                seen["session"] = await self._sushi(origin, self.live.walk, controller, True, reading=True)
+            reading = seen["session"]
             chain = ((reading or {}).get("chains") or {}).get(track) or []
             missing = [send for send in sends if send not in chain]
             if missing:
@@ -12791,8 +12820,11 @@ class Agent:
             self._remember(command or ["revert", name], reason, kind="lifecycle")
             return {"ok": False, "code": "not_switched", "reason": reason, "written": True,
                     **({"take": exc.take} if getattr(exc, "take", None) else {})}
+        # `notes`: what a live switch did that nothing else shows (the keep
+        # buffer's cut at a group move, #400), for a reload or a revert that
+        # moved a channel as for a switch (#448's review).
         out = {k: switched.get(k) for k in ("how", "why", "seconds", "plan", "applied", "counts", "entry",
-                                            "state", "take", "abandoned", "half_switched", "warnings")
+                                            "state", "take", "abandoned", "half_switched", "warnings", "notes")
                if k in switched}
         if not switched.get("ok"):
             reason = " ".join((f"{name}'s file was {done} ({said['what']}), but the rig did not come up "
@@ -13170,7 +13202,7 @@ class Agent:
                         return {"how": "restart", "offer": "restart", "rig": name, "reason": switched.get("reason"),
                                 **({"take": switched["take"]} if switched.get("take") else {})}
                     return {"how": "switched", "rig": name,
-                            **{k: switched[k] for k in ("why", "seconds") if k in switched},
+                            **{k: switched[k] for k in ("why", "seconds", "notes") if k in switched},
                             **({"discard": discard_said(discarded, switched)} if discarded else {})}
                 async with self._live_lock:
                     await self._rigfile_thread(request, path, put_back)

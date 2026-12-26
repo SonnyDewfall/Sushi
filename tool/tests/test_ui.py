@@ -1803,6 +1803,9 @@ def test_what_a_lifecycle_answer_says_how_and_why_a_switch_was_made(blank):
     assert said[6]["text"] == "Stopped electric_board."
     assert said[7]["text"] == ("Switched to grouped live in 0.0 s: Sushi was not restarted. "
                                "Note: the keep buffer's group stems have a cut at the move.")
+    # The title is what the notice shows; the text is only its hover.
+    assert said[7]["title"] == "Switched to grouped · Note: the keep buffer's group stems have a cut at the move"
+    assert said[0]["title"] == "Switched to electric-delay"
 
 
 class Watched(Page):

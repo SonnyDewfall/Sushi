@@ -8,6 +8,7 @@ hear while a channel moves, is test_live_group_move_sushi.py's (slow)."""
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from types import SimpleNamespace
 
@@ -205,12 +206,15 @@ class _Sushi:
     lists (command, send) pairs that raise, each once for each time it is
     listed."""
 
-    def __init__(self, sends=("ch_send",), destination="group_a_return", muted=(), fail=()):
+    def __init__(self, sends=("ch_send",), destination="group_a_return", muted=(), fail=(), silent=()):
         self.audio_graph = self.parameters = self
         self.names = dict(enumerate(sends, start=10))
         self.props = {pid: destination for pid in self.names}
         self.bypassed = {pid: self.names[pid] in muted for pid in self.names}
         self.fail = list(fail)
+        # (command, send, held): answered with no notice, ever, each once;
+        # the change made only where `held`.
+        self.silent = list(silent)
         self.done: list[tuple[str, str, object]] = []
 
     def get_processor_id(self, name):
@@ -230,6 +234,12 @@ class _Sushi:
         if (what, self.names[pid]) in self.fail:
             self.fail.remove((what, self.names[pid]))
             raise RuntimeError(f"Sushi refused {what} on {self.names[pid]}")
+        for quiet in self.silent:
+            if quiet[:2] == (what, self.names[pid]):
+                self.silent.remove(quiet)
+                if quiet[2]:
+                    change()
+                return _Unanswered()
         change()
         return _Done()
 
@@ -425,3 +435,140 @@ def test_a_destination_sushi_holds_no_return_of_is_not_pointed_at(grouped_rigs):
     assert "'group_b_return' is not a return on the rig (Sushi's session gives it uid 'sushi.testing.other')" \
         in str(body), body
     assert not [c for c in fake.calls if c[0] == "move_group"]
+
+
+class _Unanswered:
+    """A command Sushi took, whose notice never comes."""
+
+    error = False
+
+    def is_set(self):
+        return False
+
+
+@pytest.fixture
+def quick_confirm(monkeypatch):
+    monkeypatch.setattr(live, "CONFIRM_TIMEOUT", 0.3)
+    monkeypatch.setattr(live, "READBACK_AFTER", 0.02)
+    monkeypatch.setattr(live, "READBACK_EVERY", 0.02)
+
+
+def test_a_point_sushi_took_and_did_not_hold_is_refused_and_put_back(quick_confirm):
+    """No notice, and the property reads back as before: not applied, which
+    only the read-back can tell (#448's review)."""
+    sushi = _Sushi(silent=[("point", "ch_send", False)])
+    with pytest.raises(live.LiveError, match="not applied"):
+        live.move_live_sends(["ch_send"], "group_b_return", controller=sushi)
+    assert sushi.done == [("point", "ch_send", "group_b_return"), ("point", "ch_send", "group_a_return")]
+    assert sushi.props[10] == "group_a_return"
+
+
+def test_a_point_sushi_holds_with_its_notice_lost_is_made(quick_confirm):
+    sushi = _Sushi(silent=[("point", "ch_send", True)])
+    live.move_live_sends(["ch_send"], "group_b_return", controller=sushi)
+    assert sushi.done == [("point", "ch_send", "group_b_return")]
+    assert sushi.props[10] == "group_b_return"
+
+
+def test_a_destination_sushi_does_not_list_at_all_is_not_pointed_at(grouped_rigs):
+    t = grouped_rigs
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+    del fake.plugins["group_b_return"]
+    status, body = t.call(agent, "POST", "/rig/switch", json={"config_name": "grouped-moved"})
+    assert body["how"] == "restart", body
+    assert "'group_b_return' is not a return on the rig (Sushi's session gives it no processor)" in str(body), body
+    assert not [c for c in fake.calls if c[0] == "move_group"]
+
+
+def test_a_switch_reads_the_session_once_for_all_its_moves(grouped_rigs):
+    t = grouped_rigs
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+    status, body = t.call(agent, "POST", "/rig/switch", json={"config_name": "grouped-moved"})
+    assert body["how"] == "live", body
+    assert len([c for c in fake.writes() if c[0] == "move_group"]) == 2
+    assert len([c for c in fake.calls if c[0] == "walk" and c[1] is True]) == 1, fake.calls
+
+
+def test_a_track_added_in_the_switch_lets_the_session_it_read_go(grouped_rigs):
+    """#462's one reading with #428's add in the same switch (`context`):
+    the add does its own walks, not the moves' session, and a move after it
+    reads the session again, so it finds the send the add put in. Against
+    the session from before the add, that send is not on its track."""
+    t = grouped_rigs
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+    origin = SimpleNamespace(method="POST", path="/rig/switch")
+    context = {"running": None, "upcoming": None, "state": None, "seen": {}}
+    steps = [
+        rigfile.SwitchStep("move_group", {"track": "in1_dry", "sends": ["in1_dry_send", "in1_dry_send_r"],
+                                          "destination": "group_b_return"}),
+        rigfile.SwitchStep("add_track", {"track": "extra", "plugins": [
+            {"name": "extra_send", "uri": None, "uid": rigfile.SEND_UID, "type": "internal"}],
+            "state": {"extra_send": {"properties": {"destination_name": rigfile.RETURN}}}, "keyboard": []}),
+        rigfile.SwitchStep("move_group", {"track": "extra", "sends": ["extra_send"],
+                                          "destination": "group_b_return"}),
+    ]
+
+    async def go():
+        connection = fake.connect()
+        for step in steps:
+            await agent._switch_step(origin, connection, step, context)
+
+    try:
+        asyncio.run(go())
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+    read = [c for c in fake.calls if c[0] in ("walk", "add_track", "move_group")]
+    assert read == [("walk", True), ("move_group", ["in1_dry_send", "in1_dry_send_r"], "group_b_return"),
+                    ("walk", False), ("add_track", "extra"), ("walk", False),
+                    ("walk", True), ("move_group", ["extra_send"], "group_b_return")], fake.calls
+    assert fake.properties["extra_send"] == {"destination_name": "group_b_return"}
+    assert "extra_send" in context["seen"]["session"]["chains"]["extra"]
+
+
+def _reloaded_with_a_move(tmp_path, monkeypatch):
+    """A rig up with in1_dry in group a, its file edited to put it in b, and
+    Reload pressed: against a real file and the real compiler, as
+    test_agent_reload.py runs a reload. (agent, runner, call, the answer)."""
+    pytest.importorskip("aiohttp")
+    import yaml
+    from test_agent_channel_load import MACHINE, World, call, frozen_checkout, make_agent  # noqa: F401
+    from test_recording_groups import MACHINE as GROUPED_MACHINE
+
+    root = frozen_checkout(tmp_path / "checkout")
+    (root / MACHINE).write_text(GROUPED_MACHINE)
+    path = root / "config" / "rigs" / "grouped.yaml"
+    path.write_text(yaml.safe_dump(RIG, sort_keys=False))
+    agent, world, fake, runner = make_agent(root, "grouped")
+
+    async def idle():
+        return None, True
+
+    monkeypatch.setattr(agent, "_take_now", idle)
+    path.write_text(yaml.safe_dump(with_group(RIG, "in1_dry", "b"), sort_keys=False))
+    status, body = call(agent, "POST", "/rig/reload", json={"rig": "grouped", "restart": False})
+    assert status == 200 and body["how"] == "live", body
+    return agent, runner, call, body
+
+
+def test_a_reload_that_moves_a_channel_says_the_cut_too(tmp_path, monkeypatch):
+    """A channel moved by editing the running rig's file and pressing Reload
+    says the keep buffer's cut, as a switch does: `_revert_switch`, which a
+    reload, a revert, a load and Undo go through, passes the switch's notes
+    on (#448's review)."""
+    agent, runner, call, body = _reloaded_with_a_move(tmp_path, monkeypatch)
+    assert [s["op"] for s in body["plan"]] == ["move_group"], body["plan"]
+    assert body.get("notes") == ["the keep buffer's group stems have a cut at the move"], body
+    assert runner.calls == []
+
+
+def test_an_undo_that_moves_the_channel_back_says_the_cut_too(tmp_path, monkeypatch):
+    """Undo of that reload puts the file back and switches live, moving the
+    channel back to group a: a second cut, said in Undo's answer as the
+    reload's was (#462's review). Its switched answer once copied only `why`
+    and `seconds` of the switch."""
+    agent, runner, call, _ = _reloaded_with_a_move(tmp_path, monkeypatch)
+    status, body = call(agent, "POST", "/undo", json={})
+    assert status == 200 and body["how"] == "switched", body
+    assert body["logged"][0]["args"]["plan"] == {"move_group": 1}, body["logged"]
+    assert body.get("notes") == ["the keep buffer's group stems have a cut at the move"], body
+    assert runner.calls == []

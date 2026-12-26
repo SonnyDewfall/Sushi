@@ -1953,9 +1953,12 @@ export function lifecycleOutcome(op, name, answer) {
       // `notes`: what a live switch did that nothing else shows, a channel
       // moved while the keep buffer holds every stem (#400's review, L2).
       const notes = (body.notes || []).filter((n) => typeof n === "string");
+      // The title is what the notice shows; the text is its hover, which a
+      // touch screen never sees, so a note goes in both (#448's review).
+      const noted = notes.length ? ` Note: ${notes.join("; ")}.` : "";
       return body.how === "live"
-        ? { ok: true, title: `Switched to ${name}`,
-          text: `Switched to ${name} live${secs}: Sushi was not restarted.${notes.length ? ` Note: ${notes.join("; ")}.` : ""}` }
+        ? { ok: true, title: `Switched to ${name}${notes.length ? ` · Note: ${notes.join("; ")}` : ""}`,
+          text: `Switched to ${name} live${secs}: Sushi was not restarted.${noted}` }
         : { ok: true, ...tagged(`Switched to ${name}`, `Switched to ${name} by restart${secs}, because ${why || "the agent gave no reason"}.`) };
     }
     return { ok: false, title: `Not switched to ${name}${body.how === "restart" ? " (by restart)" : ""}`,
@@ -2266,7 +2269,24 @@ export function revertOutcome(rig, answer) {
   else if (b.how === "live") text += ` The rig was switched to it live${secs}: Sushi was not restarted.`;
   else text += ` The rig was switched to it by restart${secs}, because ${why || "the agent gave no reason"}.`;
   if (b.discarded) text += " The unsaved changes were dropped.";
-  return { ok: true, title: `Reverted ${rig}`, text, commit: commitText(b.library) };
+  // What the live switch did that nothing else shows (a group move's cut,
+  // #400): in the title, which shows, and the text, the hover (#462's review).
+  const cut = switchNotes(b);
+  if (cut.length) text += ` Note: ${cut.join("; ")}.`;
+  return { ok: true, title: `Reverted ${rig}${noteSuffix(cut)}`, text, commit: commitText(b.library) };
+}
+
+// The notes a live switch answered with (`notes`: the keep buffer's cut at
+// a group move, #400), for a reload, revert, load or Undo that switched:
+// [] for one that restarted, which has no such cut.
+export function switchNotes(body) {
+  if (!body || body.how === "restart") return [];
+  return (body.notes || []).filter((n) => typeof n === "string");
+}
+
+// The notes in a few visible words: " · Note: a; b", or "".
+export function noteSuffix(notes) {
+  return notes.length ? ` · Note: ${notes.join("; ")}` : "";
 }
 
 // What a save's answer says, for the page: `{ok: true, title, text, commit}`
@@ -3571,10 +3591,13 @@ export function loadOutcome(channel, from, answer, asked = {}) {
   for (const d of body.dropped || []) notes.push(`Dropped MIDI ${d.control} (${d.binding} ${d.target}).`);
   if (body.provenance_note) notes.push(`Where the chain came from is not written in the file: ${body.provenance_note}.`);
   if (body.discard && body.discard.note) notes.push(`${body.discard.note}.`);
+  // A group move's cut (#400): in the title, which shows, and the notes.
+  const cut = switchNotes(body);
+  notes.push(...cut.map((n) => `Note: ${n}.`));
   const how = body.how === "live" ? "Played live."
     : `Played by a restart${(body.why || []).length ? ` (${body.why.map((r) => r.detail).join("; ")})` : ""}.`;
   const kept = body.kept_before && body.kept_before.id ? " Revert… goes back." : "";
-  return { ok: true, title: `Loaded ${name} onto ${channel}${body.amp_copied ? " with amp" : ""}`, notes, offer: null,
+  return { ok: true, title: `Loaded ${name} onto ${channel}${body.amp_copied ? " with amp" : ""}${noteSuffix(cut)}`, notes, offer: null,
     text: `${how} Wrote ${body.file}; not committed.${kept}` };
 }
 
@@ -3729,7 +3752,13 @@ export function reloadOutcome(answer, asked = {}) {
   if (body.discard && body.discard.note) notes.push(`${body.discard.note}.`);
   const live = body.how === "live";
   const why = whyText(body.why);
-  return { ok: true, title: "Reloaded", said: live ? "Live" : "Restarted", notes, offer: null, ask: null,
+  // What a live reload did that nothing else shows (the keep buffer's cut
+  // at a group move, #400): in `said`, which shows, as well as the notes,
+  // which are the hover (#448's review).
+  const cut = (body.notes || []).filter((n) => typeof n === "string");
+  notes.push(...cut.map((n) => `Note: ${n}.`));
+  const said = (live ? "Live" : "Restarted") + (live && cut.length ? ` · Note: ${cut.join("; ")}` : "");
+  return { ok: true, title: "Reloaded", said, notes, offer: null, ask: null,
     text: live ? `Played ${body.file} live, with no restart.` : `Restarted to play ${body.file}${why ? ` (${why})` : ""}.` };
 }
 
@@ -4891,7 +4920,11 @@ export function undoOutcome(answer) {
   const body = answer.body || {};
   if (answer.ok) {
     const restart = body.how === "restart";
-    return { ok: true, text: restart ? `${body.said} · restart` : body.said, title: body.reason || null,
+    // An Undo that switched the rig back live and moved a channel's group
+    // (#400): its cut in the text, which shows, and the title (#462's review).
+    const cut = switchNotes(body);
+    const title = [body.reason, ...cut.map((n) => `Note: ${n}.`)].filter(Boolean).join(" ") || null;
+    return { ok: true, text: restart ? `${body.said} · restart` : `${body.said}${noteSuffix(cut)}`, title,
       offer: restart && body.rig ? { op: "restart", name: body.rig } : null, ask: null };
   }
   const refused = (text) => ({ ok: false, text, title: answer.reason, offer: null, ask: null });
