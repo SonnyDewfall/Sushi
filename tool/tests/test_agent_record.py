@@ -22,6 +22,7 @@ import copy
 import json
 import re
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -169,6 +170,21 @@ def record_agent(root, world=None, *, link=None, clock=None):
                   takes_dir=root / "takes",
                   midi=midi_listener.World(plan=lambda described, root: midi_listener.Off("no pedals here")))
     return agent, world, link, clock
+
+
+def writers_alive() -> list:
+    """The take writers (`recorder.Recorder`'s threads) still running."""
+    return [t for t in threading.enumerate() if t.name == "recorder-writer" and t.is_alive()]
+
+
+def finish_take(link) -> None:
+    """A take a test leaves recording, finished as the recorder process
+    finishes it at its end (`RecorderCore.close`), and its writer joined.
+    Left running, the writer drains an empty ring for the rest of the run,
+    and met a later test's hidden numpy (`test_signals`) as an unhandled
+    SystemExit in its thread."""
+    link.core.close()
+    assert writers_alive() == [], "a take's writer outlived its stop"
 
 
 def calls(agent, *requests, between=None):
@@ -659,22 +675,28 @@ def test_a_restart_switch_the_wiring_check_refuses_leaves_the_take_recording(roo
         raise RigError(f"{name}.yaml cannot be wired on this machine:\n  a port went (test)")
 
     monkeypatch.setattr(agent_module, "_restart_switch_check", refuse)
-    agent, world, _, _ = record_agent(root)
-    _, (status, refused), (_, now) = calls(
-        agent, START, ("POST", "/rig/switch", {"json": {"config_name": "other"}}), STATUS)
-    assert (status, refused["code"]) == (409, "rig_problem"), refused
-    assert "a port went (test)" in refused["reason"] and "take" not in refused, refused
-    assert now["state"] == "recording", "a switch the check refuses leaves the take alone"
-    assert world.ran == []
+    agent, world, link, _ = record_agent(root)
+    try:
+        _, (status, refused), (_, now) = calls(
+            agent, START, ("POST", "/rig/switch", {"json": {"config_name": "other"}}), STATUS)
+        assert (status, refused["code"]) == (409, "rig_problem"), refused
+        assert "a port went (test)" in refused["reason"] and "take" not in refused, refused
+        assert now["state"] == "recording", "a switch the check refuses leaves the take alone"
+        assert world.ran == []
+    finally:
+        finish_take(link)
 
 
 def test_the_agent_tells_a_take_recording_from_none(root):
     """What a live move between recording groups is refused for (#400,
     `take_running`): asked of the recorder, idle and then recording."""
-    agent, _, _, _ = record_agent(root)
-    assert asyncio.run(agent._take_now()) == (None, False)
-    assert call(agent, *START[:2], **START[2])[0] == 200
-    assert asyncio.run(agent._take_now()) == ("take 'riff-idea' is recording", False)
+    agent, _, link, _ = record_agent(root)
+    try:
+        assert asyncio.run(agent._take_now()) == (None, False)
+        assert call(agent, *START[:2], **START[2])[0] == 200
+        assert asyncio.run(agent._take_now()) == ("take 'riff-idea' is recording", False)
+    finally:
+        finish_take(link)
 
 
 class _Asked:

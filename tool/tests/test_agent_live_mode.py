@@ -22,7 +22,7 @@ from sushi_rig.agent import LIVE_MODE_REFUSAL  # noqa: E402
 from sushi_rig.recorder_process import LIVE_MODE_OFF, RequestError, parse_request  # noqa: E402
 
 from test_agent_keep import against, arms, keep_agent  # noqa: E402
-from test_agent_record import START, STATUS, STOP, World, call, calls, record_agent, root  # noqa: E402,F401
+from test_agent_record import START, STATUS, STOP, World, call, calls, finish_take, record_agent, root  # noqa: E402,F401
 from test_keep import Held, _held_is_fresh  # noqa: E402,F401
 
 ON = ("POST", "/live-mode", {"json": {"live": True}})
@@ -132,10 +132,13 @@ def test_a_take_that_cannot_be_confirmed_stopped_leaves_live_mode_off(root):
         return asked(request, timeout)
 
     link.ask = timing_out
-    (status, said), (_, mode) = calls(agent, ON, MODE)
-    assert status == 502 and said["code"] == "take_running"
-    assert said["reason"].startswith("live mode is still off: a take may still be recording")
-    assert mode["live"] is False and not path.exists()
+    try:
+        (status, said), (_, mode) = calls(agent, ON, MODE)
+        assert status == 502 and said["code"] == "take_running"
+        assert said["reason"].startswith("live mode is still off: a take may still be recording")
+        assert mode["live"] is False and not path.exists()
+    finally:
+        finish_take(link)  # the stop the agent asked for never reached the take
 
 
 # --------------------------------------------------------------------------- #
