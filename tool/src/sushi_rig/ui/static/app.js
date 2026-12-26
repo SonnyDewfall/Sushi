@@ -8880,10 +8880,14 @@ async function setupSave() {
       render();
       // The machine file was written: read again for its new hash, the
       // refusal (and a stale one's Read again) kept through it, since the
-      // read clears what was said (#473's re-review, M2).
+      // read clears what was said (#473's re-review, M2). A read that
+      // failed is said beside the refusal, not hidden by it.
       if (machine) {
         await setupRead();
-        if (state.setup === S) { S.said = said; render(); }
+        if (state.setup !== S) return;
+        const failed = S.said ? S.said.lines : [];
+        S.said = { ...said, lines: [...said.lines, ...failed] };
+        render();
       }
       return;
     }

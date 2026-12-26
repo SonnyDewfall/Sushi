@@ -787,6 +787,35 @@ def test_a_stale_rig_refused_after_the_machine_file_saved_stays_said_with_read_a
     page.close()
 
 
+def test_a_failed_read_after_the_machine_file_saved_is_said_beside_the_rigs_refusal(browser, setup_served):
+    """#473's second re-review, N1: after the machine file saved and the rig
+    was refused, the read for the new hash failed ("could not be read"),
+    and putting the refusal back hid that. Both are said now."""
+    page, p = opened(browser, setup_served)
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    pick(p, "ch-input:vocal", "guitar-in")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    pick(p, "kind:Audient iD14:capture_AUX2", "mic")
+    checked(p)
+    other_writer(rig_file(setup_served), ANOTHER_WRITERS["a-channel-added"])
+
+    def refuse_reads(route):
+        if route.request.method == "GET":
+            route.fulfill(status=500, json={"ok": False, "reason": "a read refused for the test"})
+        else:
+            route.continue_()
+
+    p.route("**/rigs/electric_board/layout", refuse_reads)
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    said = p.locator(SAID)
+    expect(said).to_contain_text("electric_board could not be read: a read refused for the test")
+    expect(said).to_have_attribute("data-setup-said", "refused")
+    expect(said).to_contain_text("electric_board not saved: electric_board.yaml's channels, inputs, amps or "
+                                 "groups changed since it was read")
+    page.close()
+
+
 def test_a_name_a_rig_uses_cannot_be_taken_away(browser, setup_served):
     page, p = opened(browser, setup_served)
     p.locator(f'{SETUP} [data-setup="view:devices"]').click()
