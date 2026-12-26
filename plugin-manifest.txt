@@ -19,7 +19,6 @@ http://drobilla.net/plugins/mda/Piano
 http://drobilla.net/plugins/mda/SubSynth
 http://drobilla.net/plugins/mda/TestTone
 http://drobilla.net/plugins/mda/ThruZero
-http://gareus.org/oss/lv2/darc#mono
 http://gareus.org/oss/lv2/darc#stereo
 http://github.com/mikeoliphant/neural-amp-modeler-lv2
 http://guitarix.sourceforge.net/plugins/gx_bmp_#_bmp_

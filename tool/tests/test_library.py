@@ -327,7 +327,6 @@ def test_every_kind_is_read_from_a_captured_bundle_and_an_unread_one_has_none():
         "http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo": ("mod", ["ChorusPlugin"]),
         "http://drobilla.net/plugins/mda/Delay": ("delay", ["DelayPlugin"]),
         "http://distrho.sf.net/plugins/MVerb": ("reverb", ["ReverbPlugin"]),
-        "http://gareus.org/oss/lv2/darc#mono": ("dynamics", ["CompressorPlugin"]),
         "http://gareus.org/oss/lv2/darc#stereo": ("dynamics", ["CompressorPlugin"]),
         "http://distrho.sf.net/plugins/3BandEQ": ("eq", ["EQPlugin"]),
     }
