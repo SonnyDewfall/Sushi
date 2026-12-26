@@ -20,7 +20,7 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import FIRST, TAKE_DAY, browser, expect, record_served  # noqa: E402,F401
+from test_ui import FIRST, TAKE_DAY, browser, count_fetches, expect, record_served, run_clock  # noqa: E402,F401
 from test_ui_desk import LONG_ARM_MS, until  # noqa: E402
 from test_ui_desk_phone import assert_fits, phone_page  # noqa: E402
 from test_ui_rigbin import pause_clock  # noqa: E402
@@ -41,6 +41,7 @@ class DeskPage:
         p.on("request", lambda r: self.asked.append(r.url[len(served.url):]))
         if clock:
             p.clock.install()
+            count_fetches(p)  # a jump of the clock lets them come back (`run_clock`)
         p.add_init_script(f"window.SUSHI_TEST_UNLOCK_MS = {LONG_ARM_MS}; window.SUSHI_TEST_ARM_MS = {LONG_ARM_MS};")
         p.goto(served.url + "/#desk")
         p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
@@ -115,7 +116,7 @@ def test_open_folder_with_no_opener_installed_says_so_and_stays(browser, record_
     expect(msg(p)).to_have_attribute("title", re.compile(re.escape("neither xdg-open nor gio open is installed")))
     expect(msg(p)).to_have_attribute("title", re.compile(re.escape(f"The takes are in {takes_dir(record_served)}")))
     expect(msg(p)).to_have_attribute("data-tone", "bad")
-    p.clock.run_for(60_000)
+    run_clock(p, 60_000)
     expect(line(p)).to_have_text("Not opened")  # a refusal stays until it is dismissed
     messages(p)
     row = p.locator("#desk-panel .desk-msg-row.standing", has_text="Not opened")
@@ -174,9 +175,9 @@ def test_a_whole_takes_result_goes_after_15_s_and_a_broken_ones_stays(browser, r
     record_and_stop(p)
     expect(line(p)).to_have_text(f"Recorded {FIRST}")
     expect(msg(p)).to_have_attribute("title", re.compile("Whole · 5 stems · nothing lost"))
-    p.clock.run_for(14_000)
+    run_clock(p, 14_000)
     expect(line(p)).to_have_text(f"Recorded {FIRST}")
-    p.clock.run_for(1_500)
+    run_clock(p, 1_500)
     expect(line(p)).not_to_have_text(f"Recorded {FIRST}")
     # A broken take: the same stop, a problem added on its way to the page.
     p.route("**/record/stop", broken_stop("this take was never finished"))
@@ -184,7 +185,7 @@ def test_a_whole_takes_result_goes_after_15_s_and_a_broken_ones_stays(browser, r
     record_and_stop(p)
     expect(line(p)).to_have_text(f"Recorded {second}")
     expect(msg(p)).to_have_attribute("title", re.compile(re.escape("1 problem: this take was never finished")))
-    p.clock.run_for(60_000)
+    run_clock(p, 60_000)
     expect(line(p)).to_have_text(f"Recorded {second}")  # a take with problems is never gone unread
     expect(msg(p)).to_have_attribute("data-tone", "bad")
     page.close()
