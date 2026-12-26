@@ -47,7 +47,7 @@ If ~/pickup-day-writeup.md already exists, an earlier session got part of the wa
 - tool/spikes/synth_pick/README.md: the plucked string of our own (ksvoice), its controls, and build.sh, which builds it.
 - tool/spikes/synth_research/build_extras.sh: how string-machine is built.
 - docs/guide/recording.md: how a take is started, and which stem is which.
-- docs/reference/agent.md, "Live mode": while it is on, no take can start. There is no switch on the desk for it yet, so it is read and set with `curl`.
+- docs/reference/agent.md, "Live mode": while it is on, no take can start. Its switch on the desk is **Live**, at the top of the set-up screens (docs/guide/playing-live.md, "Live mode"); `curl` reads and sets it too.
 
 ## Rules
 - Don't change, commit, push, stash or reset anything in ~/Sushi. Spike files go in ~/midi-spike/: rig files, configs, scripts, logs, recordings. Record `git -C ~/Sushi status -sb` at the start and at the end.

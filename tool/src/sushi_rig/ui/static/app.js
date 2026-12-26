@@ -271,6 +271,9 @@ const state = {
   // Mute all (#224): a tap in flight, and what the last tap said (with its
   // time, gone after R.NOTICE_MS when it worked).
   muteUi: { pending: false, asked: null, said: null },
+  // Live mode's switch on the set-up screen: as Mute all's, a press in
+  // flight and what the last press said (`setLiveMode`).
+  liveModeUi: { pending: false, asked: null, said: null },
   // Setlists (#224, part 3): the rig column's side ("rigs" or "setlists"),
   // GET /setlists (when, and for what it was read: `setlistsDue`), and the
   // panel: the setlist open and its GET /setlists/<name>, the song chosen
@@ -1602,6 +1605,43 @@ async function setMuted(muted) {
   kick();
 }
 
+// ---------------------------------------------------------------- Live mode
+// Recording off for the night (`R.liveModeView`): the switch on the set-up
+// screen's head. Its state is /health's, read on load and on every poll, so
+// a change made elsewhere (curl, another page) shows within one. What a
+// press said goes to the message line, as Mute all's does. Not an Undo
+// step and not held by Play, as Mute all is not: one more press turns it
+// back.
+
+async function setLiveMode(live) {
+  const ui = state.liveModeUi;
+  if (ui.pending) return;
+  ui.pending = true;
+  ui.asked = live;
+  render();
+  let answer;
+  try {
+    const call = R.liveModeCall(live);
+    answer = await request("POST", call.path, call.json);
+  } finally {
+    ui.pending = false;
+  }
+  const said = R.liveModeOutcome(live, answer);
+  if (!answer || !answer.ok) {
+    // "Not confirmed" (past `R.LIVE_MODE_TIMEOUT_MS`, or no answer) may
+    // have landed: said until a poll after it reads /health, which the
+    // switch then shows (`R.unconfirmedOver`). "Not changed" stands.
+    const settles = R.writeUncertain(answer) ? { settleAfter: state.pollSeq } : {};
+    fail(said.title, { ...answer, reason: said.reason, ...settles });
+    ui.said = null;
+  } else {
+    ui.said = { ...said, at: noticeClock() };
+    armNotices();
+  }
+  render();
+  kick();
+}
+
 // The page's own refusals and notices, in the activity zone (#245): what a
 // tap here was refused (`fail`), and what a start, stop, switch or model
 // change said (`state.notice`).
@@ -2079,7 +2119,7 @@ function armNotices() {
   clearTimeout(noticeTimer);
   noticeTimer = null;
   const wait = R.nextNoticeIn([state.takesOpen.result, state.recordResult, undoNotice(), state.muteUi.said, state.setlistUi.said,
-    state.bin.note, ...state.elsewhere], noticeClock());
+    state.bin.note, state.liveModeUi.said, ...state.elsewhere], noticeClock());
   if (wait !== null) noticeTimer = setTimeout(expireNotices, wait);
 }
 
@@ -2092,13 +2132,15 @@ function expireNotices() {
   const muteDone = R.noticeDone(state.muteUi.said, now);
   const setlistDone = R.noticeDone(state.setlistUi.said, now);
   const binNoteDone = R.noticeDone(state.bin.note, now);
-  if (openDone || recordDone || undoDone || elsewhereDone || muteDone || setlistDone || binNoteDone) {
+  const liveModeDone = R.noticeDone(state.liveModeUi.said, now);
+  if (openDone || recordDone || undoDone || elsewhereDone || muteDone || setlistDone || binNoteDone || liveModeDone) {
     if (undoDone) state.undo.said = null;
     if (openDone) state.takesOpen.result = null;
     if (recordDone) state.recordResult = null;
     if (muteDone) state.muteUi.said = null;
     if (setlistDone) state.setlistUi.said = null;
     if (binNoteDone) state.bin.note = null;
+    if (liveModeDone) state.liveModeUi.said = null;
     state.elsewhere = state.elsewhere.filter((e) => !R.noticeDone(e, now));
     render();
   }
@@ -8581,6 +8623,13 @@ function renderDesk(regions, model = null, unsaved = null) {
     actResult({ id: actId(`mute sending ${ui.asked}`, "m"), ok: true, title: "Sending…",
       detail: `${ui.asked ? "Mute all" : "Unmute"}: waiting for the agent's answer.` });
   }
+  // Live mode's press (`setLiveMode`), said the same way.
+  const lmUi = state.liveModeUi;
+  if (lmUi.said) actResult({ id: actId(lmUi.said, "lm"), ok: lmUi.said.ok, title: lmUi.said.title, detail: lmUi.said.detail });
+  if (lmUi.pending) {
+    actResult({ id: actId(`live mode sending ${lmUi.asked}`, "lm"), ok: true, title: "Sending…",
+      detail: `Live mode ${lmUi.asked ? "on" : "off"}: waiting for the agent's answer.` });
+  }
 
   const mode = R.deskMode(state.locked, state.armed);
   for (const [el, m] of [[regions.play, mode.play], [regions.edit, mode.edit]]) {
@@ -8931,13 +8980,18 @@ function setupSelect(id, label, { options = null, groups = null, value = null, o
     onchange: (event) => onchange(event.target.value) }, children);
 }
 
+// The live mode switch as the last poll read it (`R.liveModeView`).
+function setupLiveView() {
+  return R.liveModeView(state.health, state.heard);
+}
+
 function setupDraw(s) {
   const S = state.setup;
   s.el.hidden = !S.open;
   if (!S.open) { s.drawn = null; return; }
   const key = JSON.stringify([S.view, S.rig, S.draft, S.edit, S.check, S.layout, S.checking, S.said, S.ampSaid, S.saving, S.channel,
     S.device, S.form, S.reading, S.showAll, S.devicesAt, state.locked, S.machine && S.machine.hash, !!S.devices, S.models.length,
-    state.rigs && state.rigs.ok ? state.rigs.body.rigs : null]);
+    state.rigs && state.rigs.ok ? state.rigs.body.rigs : null, setupLiveView(), state.liveModeUi.pending]);
   if (s.drawn === key) return;
   s.drawn = key;
   const focused = document.activeElement && s.el.contains(document.activeElement)
@@ -8970,9 +9024,13 @@ function setupHead(S) {
     title: "Put back what was read: nothing is written.", onclick: () => setupRevert() });
   const close = deskKey("setup-close", "Close", { "data-setup": "close", title: "Close the set-up screens.",
     onclick: () => setupClose() });
-  // Live mode (Sonny, 24 Dec: a switch on the desk) is #400's and Lane 7's
-  // back end: its place is kept here, and nothing is built in it yet.
-  const live = h("span", { class: "desk-socket setup-live-slot", "data-slot": "live-mode", title: "Live mode: its switch comes with #400's back end." });
+  // Live mode (Sonny, 24 Dec: a switch on the desk): `setLiveMode`.
+  const lm = setupLiveView();
+  const ui = state.liveModeUi;
+  const live = deskKey(`setup-live-key${lm.live ? " lit" : ""}`, lm.label, {
+    "data-setup": "live-mode", "aria-label": lm.name, "aria-pressed": String(lm.live),
+    title: ui.pending ? `Sending: live mode ${ui.asked ? "on" : "off"}…` : lm.title,
+    disabled: ui.pending || !lm.can, onclick: () => setLiveMode(!lm.live) });
   return h("div", { class: "setup-head" },
     deskPlate("setup-views", "Set up", h("div", { class: "desk-row", role: "group", "aria-label": "Screens" }, views)),
     deskPlate("setup-rig-plate", "Rig", h("div", { class: "desk-row" }, rigPick)),
