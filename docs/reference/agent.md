@@ -2029,7 +2029,8 @@ in Chromium (`tool/tests/test_ui_mute_all.py`, `tool/tests/test_ui_tuner.py`).
 
 ## Live mode
 
-Recording off for the night: a switch the desk will show (Sonny, 24 Dec),
+Recording off for the night: a switch on the desk (Sonny, 24 Dec), **Live**
+on the set-up screens' head (docs/guide/playing-live.md, "Live mode"), and
 the agent's side of it here. The agent's own state, not a rig's, so it holds
 through every switch, restart and `down`, and can be set with no rig up.
 

@@ -1725,7 +1725,7 @@ html.desk-still { overflow: hidden; }
 .setup-fit.over { background: var(--refused-ground); border-color: var(--refused-edge); color: var(--refused); }
 .setup-fit.over b { color: var(--refused); }
 .setup-live { width: 72px; }
-.setup-live .desk-socket { flex: 1; }
+.setup-live .desk-row > .desk-key { flex: 1; min-width: 0; }
 .setup-file { width: 270px; }
 .setup-file .desk-row > .desk-key { flex: 1; min-width: 0; }
 .desk-key.setup-save:not(:disabled) { background: var(--accent); color: var(--on-accent); }
