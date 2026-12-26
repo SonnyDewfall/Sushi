@@ -26,7 +26,8 @@ from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 from sushi_rig import iosetup, midi_listener, patchbay  # noqa: E402
 from sushi_rig.agent import Agent, Switching  # noqa: E402
-from sushi_rig.rig import compile_named_rig  # noqa: E402
+from sushi_rig.plugins import config_uris  # noqa: E402
+from sushi_rig.rig import compile_named_rig, compile_rig_draft  # noqa: E402
 
 from rig_fixtures import FROZEN as RIGS  # noqa: E402
 from rig_fixtures import FROZEN_LAPTOP  # noqa: E402
@@ -734,7 +735,7 @@ def test_the_same_save_with_no_knob_changed_since_the_read_goes_through(root, wh
     if what == "shared-to-own-from-no-knobs":
         assert "amp" not in saved and saved["channels"][0]["amp"] == {"plugin": "nam", "model": "amp/models/Neve 2.nam"}
     elif what == "own-to-shared-keeping-no-knobs":
-        assert saved["amp"]["model"] == "amp/models/Neve 2.nam" and "parameters" not in saved["amp"]
+        assert saved["amp"] == {"plugin": "nam", "model": "amp/models/Neve 2.nam"}
         assert "amp" not in saved["channels"][0]
     else:
         assert "amp" not in saved and "amp" not in saved["channels"][0]
@@ -784,6 +785,29 @@ def test_a_reorder_after_a_knob_change_keeps_the_knobs_and_a_rename_or_removal_i
         assert status == 409 and body["code"] == "stale", body
         assert body["reason"].startswith("guitar_vocal.yaml's amp plugins or knobs changed since it was read")
         assert path.read_bytes() == theirs
+
+
+@pytest.mark.parametrize("sends_plugin", [True, False], ids=["with-the-channels-plugin", "with-none"])
+def test_back_to_one_shared_amp_writes_it_with_its_plugin(root, sends_plugin):
+    """#473's third re-review, L2: keeping a channel's amp as the shared one,
+    a layout amp with no knobs took only the file's shared plugin, of which
+    there is none, and wrote `amp: {model}`. It plays (the compiler
+    defaults to nam), but `plugins assemble`, `add` and `check` read the
+    plugin from the compiled `_amp` and refuse one without. Written with
+    it now: the layout's, else the kept channel amp's, else nam."""
+    _other_writer(root, "accustomed", _knobless_own)
+    agent = setup_agent(root)
+    status, read = call(agent, "GET", "/rigs/accustomed/layout")
+    body = _to_shared_keeping_board(read)
+    if not sends_plugin:
+        body["layout"]["amp"].pop("plugin")
+    status, answer = call(agent, "POST", "/rigs/accustomed/layout", json=body)
+    assert status == 200, answer
+    saved = yaml.safe_load((root / "config" / "rigs" / "accustomed.yaml").read_text())
+    assert saved["amp"] == {"plugin": "nam", "model": "amp/models/Neve 2.nam"}
+    compiled = compile_rig_draft(saved, root, machine_file(root))
+    assert compiled["_amp"]["plugin"] == "nam"
+    assert config_uris(compiled, "accustomed")  # refuses an `_amp` naming no plugin
 
 
 def test_a_check_of_the_running_rig_says_whether_its_save_restarts_it(root):

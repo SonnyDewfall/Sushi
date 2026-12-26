@@ -864,6 +864,18 @@ def test_a_reorder_leaves_every_amps_rest_as_the_file_has_it():
         assert iosetup.amps_parts(iosetup.with_layout(raw, layout)) == iosetup.amps_parts(raw)
 
 
+def test_a_plain_save_writing_a_shared_amps_plugin_in_is_no_change_to_its_amps():
+    """#473's third re-review, L2: a shared amp is always written with its
+    plugin, so a plain save over one naming none (as `with_amp_form` writes
+    from no amp) writes `plugin: nam` in. That is the plugin it played with,
+    so `amps_parts` reads it as no change: the save is not checked against
+    the amps hash, and knobs saved since are kept."""
+    raw = _changed(lambda r: r["amp"].pop("plugin"))
+    out = iosetup.with_layout(raw, iosetup.layout_request({"layout": PLAIN}))
+    assert out["amp"]["plugin"] == "nam"
+    assert iosetup.amps_parts(out) == iosetup.amps_parts(raw)
+
+
 def test_each_key_a_layout_sets_has_its_reader_in_the_hash():
     """The hash's readers are checked against `layout_request`'s key lists
     (`LAYOUT_KEYS`, the channel's): a key added to what a layout sets fails
@@ -941,7 +953,9 @@ def test_an_amp_that_gives_its_knobs_is_written_with_them():
     back = iosetup.with_layout(out, {"amp": {**shared, "input": "vocal-in"}, "channels": [{"name": name, "amp": None}]})
     assert back["amp"] == {**shared, "input": "vocal-in"} and "amp" not in back["channels"][0]
     knobs = {"model": shared["model"], "parameters": {"Output Lvl": 4.0}}
-    assert iosetup.with_layout(raw, {"amp": knobs})["amp"] == knobs  # as given: the file's others are not merged in
+    # As given, the file's knobs not merged in; with the plugin, which a
+    # shared amp is always written with (#473's third re-review, L2).
+    assert iosetup.with_layout(raw, {"amp": knobs})["amp"] == {**knobs, "plugin": "nam"}
     out["channels"][0]["amp"] = {**shared, "parameters": {"Input Lvl": 1.0, "Quality": 0.0}}
     given = iosetup.with_layout(out, {"channels": [{"name": name, "amp": knobs}]})
     assert given["channels"][0]["amp"] == knobs  # a channel's too

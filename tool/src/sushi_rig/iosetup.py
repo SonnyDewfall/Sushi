@@ -789,6 +789,19 @@ def _amp_rest(amp: dict[str, Any], *, shared: bool) -> dict[str, Any]:
     return {k: v for k, v in amp.items() if k not in _amp_named(shared)}
 
 
+DEFAULT_AMP_PLUGIN = "nam"  # an amp's plugin where its file names none, as `amp.amp_problems` reads one
+
+
+def _channel_amp_plugin(raw: dict[str, Any], model: Any) -> Any:
+    """The plugin of a channel's own amp of `model` in rig file `raw`, if any
+    names one: what a shared amp kept from that channel's amp carries."""
+    for c in raw.get("channels") if isinstance(raw.get("channels"), list) else []:
+        amp = c.get("amp") if isinstance(c, dict) else None
+        if isinstance(amp, dict) and amp.get("model") == model and amp.get("plugin"):
+            return amp["plugin"]
+    return None
+
+
 def _gives_knobs(amp: Any) -> bool:
     """Whether a layout's amp gives knobs (`parameters`, not empty): then
     `with_layout` writes it whole, plugin and knobs, over the file's."""
@@ -870,11 +883,17 @@ def amps_parts(raw: dict[str, Any]) -> dict[str, Any]:
     each amp's plugin and knobs) is not checked against `amps_hash`; one
     that changes them (an Amps conversion, Remove amp, a model change) is,
     since it writes over or drops what may have been saved since the read
-    (#473's re-reviews, M1 and M1b)."""
+    (#473's re-reviews, M1 and M1b). An amp naming no plugin is read as
+    the default's, as the compiler reads it, so a save writing that plugin
+    in (`with_layout`'s shared amp, L2) changes nothing here."""
     amp = raw.get("amp")
     channels = raw.get("channels") if isinstance(raw.get("channels"), list) else []
-    return {"amp": _amp_rest(amp, shared=True) if isinstance(amp, dict) else None,
-            "channels": {str(c.get("name")): _amp_rest(c["amp"], shared=False) for c in channels
+
+    def rest(amp: dict[str, Any], *, shared: bool) -> dict[str, Any]:
+        return {"plugin": DEFAULT_AMP_PLUGIN, **_amp_rest(amp, shared=shared)}
+
+    return {"amp": rest(amp, shared=True) if isinstance(amp, dict) else None,
+            "channels": {str(c.get("name")): rest(c["amp"], shared=False) for c in channels
                          if isinstance(c, dict) and isinstance(c.get("amp"), dict)}}
 
 
@@ -1015,6 +1034,12 @@ def with_layout(raw: dict[str, Any], layout: dict[str, Any]) -> dict[str, Any]:
                 kept = {k: v for k, v in was.items() if k == "plugin"}
             kept.pop("input", None)
             kept["model"] = amp["model"]
+            # Always with its plugin (#473's third re-review, L2): `plugins
+            # assemble` reads it from the file. The layout's own (a channel's
+            # amp the conversion keeps sends it), else a channel's amp of the
+            # file on that model, else the compiler's default.
+            kept.setdefault("plugin", amp.get("plugin") or _channel_amp_plugin(raw, amp["model"])
+                            or DEFAULT_AMP_PLUGIN)
             if amp.get("input") not in (None, SHARED_AMP_INPUT):
                 kept["input"] = amp["input"]
             out["amp"] = kept
