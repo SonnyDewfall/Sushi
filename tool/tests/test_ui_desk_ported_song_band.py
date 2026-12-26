@@ -8,7 +8,7 @@ Not here: a song pressed from a list that has changed since it was shown.
 The desk does that since #314, in test_ui_desk_library.py
 (REPLACED-TESTS.md, SONGGUARD).
 
-Each keeps the old test's name. tool/tests/REPLACED-TESTS.md lists each
+Each keeps the old test's name. REPLACED-TESTS.md listed each
 beside the one it came from, with what did not come across.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`), with

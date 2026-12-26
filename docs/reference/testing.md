@@ -132,7 +132,50 @@ workflows because no single runner has everything:
   (cents per note, the lag) are printed at the end of the run. They include
   string-machine chorus too, built by `scripts/build-string-machine-chorus.sh`,
   and `tests/test_string_machine.py` checks the build and what the string
-  machine's plugins do under Sushi.
+  machine's plugins do under Sushi. The image has the amp too (#212):
+  Ubuntu's Carla and a jackd, and NAM built by `scripts/build-nam.sh` into
+  `/opt/nam` with NAM Core's small example model. `tests/test_amp_e2e.py`
+  plays a 220 Hz sine through Carla hosting NAM on a dummy JACK server,
+  wired by the amp's own patchbay, and asserts on what comes out: finite,
+  not silent, a different level and harmonics the dry sine lacks (selftest's
+  own verdicts), that `Output Lvl` and `Input Lvl` sent as `up` sends them
+  do what they say, and that the same Carla with no model passes the sine
+  dry. Its jackd runs without realtime scheduling, so each take is played in
+  JACK's freewheel mode, where no cycle can be missed, and one with an xrun
+  reported while freewheeling is taken again, up to three times.
+  `tests/test_amp_channels_e2e.py` starts two Carlas, an amp per channel
+  (#128), as the rig plans them, in one process group, and checks each has
+  its exact JACK ports and holds its own OSC port, that killing one leaves
+  the other, and that a Carla given another's name and port is caught.
+  Elsewhere each needs `SUSHI_RIG_NAM=DIR`, `DIR` as the script was
+  given, and `carla` and `jackd` on `PATH`; without them it skips.
+  The same jackd runs Sushi on JACK for `tests/test_live_add_sushi.py`
+  (#400), the probe of adding a channel to a running Sushi (ADR-0002's
+  option C1): twenty times it adds a channel over gRPC (a plain one on
+  input 1, or mda JX10 played by a note sent over gRPC), points its send at
+  the master's return and bypasses it before its source is connected (a
+  send bypassed with no destination leaves its ramp half-way, and played
+  9 ms into the master once pointed: found by this probe), un-bypasses the
+  send, then mutes it again, and asserts that the channel
+  already playing never leaves its input by a sample, that each added
+  channel comes in and goes out on the send's ramp with no step, and that
+  it reaches the master one 64-frame chunk after the playing channel. It
+  runs in JACK's freewheel mode, held to the clock by its own client, so a
+  loaded runner cannot miss a cycle. Its numbers are a warning at the end
+  of the run. Sushi's JACK frontend will
+  not start without `/dev/snd/seq`, so the image builds the tuner spike's
+  sequencer stand-in into `/opt/alsa-seq-standin`, which the test preloads
+  into Sushi alone; it delivers no MIDI. Elsewhere it needs `./sushi`,
+  mda's plugins in `plugins/`, `jackd`, and `/dev/snd/seq` or
+  `SUSHI_RIG_SEQ_STANDIN` naming a build of the stand-in.
+  `tests/test_live_channels_sushi.py` (#400) is the same, with the agent's
+  own commands: twenty times over, in a rig without recording groups and
+  in one with them, it plans a channel's add as a rig file would
+  (`rigfile.diff`, `add_tracks`), makes it (`live.add_live_track`), and
+  takes it out again (`live.remove_live_track`, Sushi's `delete_track`).
+  It asserts what the probe asserts, the coming in and the going out both
+  on the send's ramp; in the grouped rig, of the group's stem, and that the
+  master is exactly its two groups. Each run's numbers are a warning.
 - The same job runs `nulltest --all --only frozen`, so **a change in the
   code or a plugin that alters the sound fails the build**. `--only frozen`
   is the frozen rigs and any v1 config; `--only committed`, the rigs of
@@ -225,38 +268,30 @@ workflows because no single runner has everything:
   `tests/test_tuner.py` (the compiler's track and settings, the patchbay's
   dry link, `verify`, the cents against A4 = 440 Hz and their edges, the
   agent's reader and its lease against a fake Sushi) and
-  `tests/test_ui_tuner.py` (the page's states on the rack, the stage, a
+  `tests/test_ui_tuner.py` (the desk's Tuner plate's states, on a laptop, a
   phone and muted, in Chromium). What the dummy frontend cannot show, and
   nothing here does: the JACK frontend's input 7 under PipeWire, a real
   string, and the amp in front of the guitar and not the tuner.
-- **One config did not render the same twice**: the v1 config
-  `electric_board.json` (retired to `config/retired/v1/`, #218), the only one
-  that still runs gx_detune_ unbypassed
-  (no rig in `config/rigs/` has it since #152; electric-octave-up, which had
-  the other, is retired). The plugin plans its FFTs by timing them
-  (`FFTW_MEASURE`), so each Sushi rounds a little differently; inside that
-  chain that is at most a few thousandths of a dB, and its reference
-  (`electric_board.v1-mono.yaml`) carries a hand-set 0.01 dB tolerance for it.
-  Every other plugin of electric-octave-up's chain, rendered alone, came out
-  bit for bit the same (CI, 2026-11-03, 40 renders each:
-  `tests/test_render_spread.py`, which renders the frozen copy of that rig and
-  whose table prints at the end of the run). An octave up, as
-  electric-octave-up's was, also reads past the end of
-  two of the plugin's arrays, and one or two loads in a hundred render NaN
-  from some point on (`tool/spikes/gx_detune_nan/`). The null tests render
-  such a NaN once more, and only that NaN (a config running gx_detune_, starting on
-  its hop grid): any other NaN, or the same one twice, fails. A retry is never
-  quiet: `nulltest` prints "retried after a NaN" beside the channel and a
-  `RETRIED-NAN:` line per retry in a summary at the end, pytest prints the same
-  lines at the end of the run, and the job counts those lines and puts them on
-  the check run as a warning. The 520-render table that found all this is
-  opt-in (marker `spread`, deselected unless `SUSHI_RIG_SPREAD=1`); every run
-  has a five-render guard of the octave up instead. To print the table again:
+- **A NaN render fails, the first time.** Nothing is rendered twice. Until
+  #423 there was one exception: gx_detune_, the octave pair's plugin, reads
+  past the end of two of its arrays, and one or two loads in a hundred
+  rendered NaN from some point on (`tool/spikes/gx_detune_nan/`), so the null
+  tests rendered that one NaN once more and the jobs counted each retry.
+  #423 removed the plugin, and the retry and its counting went with it: the
+  compiler refuses a rig that loads gx_detune_, and the frozen test rigs that
+  had it run Rubber Band's live shifter in its place.
+  `tests/test_render_spread.py` renders the frozen electric-octave-up and
+  electric_board, the two that ran the plugin unbypassed, and each plugin of
+  electric-octave-up's chain alone, again and again, and fails on any render
+  that is not finite. Its table is opt-in (marker `spread`, deselected unless
+  `SUSHI_RIG_SPREAD=1`); every run has a five-render guard of the octave up
+  instead. To print the table again:
   `docker run --rm -e SUSHI_RIG_SPREAD=1 sushi-rig-ci python -m pytest -rs -m spread`.
 
 Only `-m slow` used to run in the container, so the lilv- and Sushi-guarded
 tests ran in neither workflow and nothing said so. If a test genuinely cannot
-run in the container (it would need the NAM amp or Carla, which the image
-deliberately lacks), give it a registered marker that says what it needs and why
-CI cannot provide it, and exclude that marker in the container run — a declared
-exemption, not a silent skip. There are none today: `tests/test_amp.py` is pure.
+run in the container (it would need PipeWire or the rig's audio interface,
+which the image lacks), give it a registered marker that says what it needs and
+why CI cannot provide it, and exclude that marker in the container run — a
+declared exemption, not a silent skip. There are none today: the amp, which
+used to be the example, is in the image since #212.

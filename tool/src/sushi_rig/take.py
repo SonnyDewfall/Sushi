@@ -41,6 +41,12 @@ A stem is named after its channel, which is the track's name in the config, and
 its tap: the processed stem gets the plain name because it is what you heard,
 and the dry tap carries the suffix.
 
+A rig with recording groups (#400) has no stem per channel. Its take holds
+one stem per group a channel is in, `group_<name>.wav`, the group track's
+output, with `groups:` in take.yaml saying which channels are summed in each;
+a group with no channel is silent and is not written. `take check` holds a
+take of such a rig to that (`check_groups`).
+
 ## The offset is carried, not compensated
 
 The dry tap leads the processed stem by the rig's buffering — 257 samples, 5.35
@@ -497,6 +503,74 @@ def rig_input_roles(rig_text: str | None) -> set[str]:
     }
 
 
+def recorded_groups(rig_text: str | None) -> dict[str, list[str]] | None:
+    """For a rig with recording groups (#400), each group a take records, by
+    its stem's track (`group_<name>`), and the channels in it, in the rig's
+    order. A group no channel is in is left out: its track is silent, so a
+    take has no stem of it. None for a rig without `recording:`, for no rig,
+    or one that cannot be read (its own check reports that)."""
+    import yaml
+
+    from .rigfile import group_track
+
+    if rig_text is None:
+        return None
+    try:
+        parsed = yaml.safe_load(rig_text)
+    except yaml.YAMLError:
+        return None
+    recording = parsed.get("recording") if isinstance(parsed, dict) else None
+    groups = recording.get("groups") if isinstance(recording, dict) else None
+    if not isinstance(groups, list):
+        return None
+    channels = parsed.get("channels")
+    channels = [c for c in (channels if isinstance(channels, list) else []) if isinstance(c, dict)]
+    recorded = {}
+    for group in groups:
+        members = [c["name"] for c in channels if c.get("group") == group and isinstance(c.get("name"), str)]
+        if isinstance(group, str) and members:
+            recorded[group_track(group)] = members
+    return recorded
+
+
+def check_groups(stems: Sequence[Stem], groups: dict[str, list[str]] | None) -> list[str]:
+    """A take of a rig with recording groups (#400) records the master and
+    each group with a channel in it, and no channel's own output, which such a
+    rig does not have: a stem of one is the compiler's assumption from before
+    groups, and a stem of an empty group is silence under a name. Each group
+    with a channel in it must have its stem: without it, what those channels
+    played is in the master alone. `groups` is `recorded_groups`'s answer;
+    None checks nothing."""
+    from .rigfile import GROUP_PREFIX, MASTER
+
+    if groups is None:
+        return []
+    problems = []
+    recorded = {stem.channel for stem in stems if stem.tap == PROCESSED}
+    for group, channels in groups.items():
+        if group not in recorded:
+            problems.append(
+                f"{stem_filename(group, PROCESSED)} is not in the take, and {_listed(list(channels))} "
+                f"{'is' if len(channels) == 1 else 'are'} in that group: what {'it' if len(channels) == 1 else 'they'} "
+                f"played is in no stem but the master"
+            )
+    for stem in stems:
+        if stem.tap != PROCESSED or stem.channel == MASTER or stem.channel in groups:
+            continue
+        if stem.channel.startswith(GROUP_PREFIX):
+            problems.append(
+                f"stem {stem.filename} is a recording group no channel is in, so its track is "
+                f"silent and a take does not record it"
+            )
+        else:
+            problems.append(
+                f"stem {stem.filename} is the own output of channel {stem.channel!r}, and in a rig with "
+                f"recording groups a channel has none: it is recorded in its group's stem, or in the "
+                f"master alone"
+            )
+    return problems
+
+
 def describe_alignment(take: "Take") -> str | None:
     """The sentence to show a person: recomputed for a finished take, so a
     corrected number is never undercut by a stale sentence; the stored one for a
@@ -530,6 +604,7 @@ def take_metadata(
     rig: str | None = None,
     library: dict[str, Any] | None = None,
     kept: dict[str, Any] | None = None,
+    groups: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """take.yaml as written: what a person needs first, first.
 
@@ -550,6 +625,10 @@ def take_metadata(
     (its `recorded_at` being when that began) and which of the buffer's
     modes held it, `mix` or `stems`. Left out of any other take, whose
     take.yaml is as it always was.
+
+    `groups` is for a take of a rig with recording groups (#400,
+    `recorded_groups`): each group recorded, by its stem's track, and the
+    channels summed in it. Left out of any other take.
     """
     failure = capture_failure(capture)
     if complete:
@@ -582,6 +661,7 @@ def take_metadata(
         "config_source": config_source,
         "rig": rig,
         "library": library,
+        **({"groups": {k: list(v) for k, v in groups.items()}} if groups is not None else {}),
         "stems": [
             {
                 "file": stem.filename,
@@ -955,6 +1035,18 @@ def check_take(take: Take) -> list[str]:
                 except OSError:
                     pass  # reported by _check_rig_file below
             problems += check_channels(take.stems, parsed, rig_input_roles(rig_text))
+            expected = recorded_groups(rig_text)
+            problems += check_groups(take.stems, expected)
+            written = meta.get("groups")
+            if expected is not None and written != expected:
+                problems.append(
+                    f"take.yaml's groups are {written!r}, but {RIG_FILE} records {expected!r}: "
+                    "a group's stem no longer says which channels are summed in it"
+                )
+            elif expected is None and written is not None:
+                problems.append(
+                    f"take.yaml lists groups {written!r}, but {RIG_FILE} has no recording groups"
+                )
 
     rig = meta.get("rig")
     if rig is not None:
@@ -1112,6 +1204,7 @@ def start_take(
         problems.append("the config has no tracks, so it is not a Sushi config")
     else:
         problems += check_channels(stems, config, rig_input_roles(rig_text))
+        problems += check_groups(stems, recorded_groups(rig_text))
     if rig_text is not None:
         problems += _check_rig_text(rig_text)
     problems += check_library(library)
@@ -1145,6 +1238,7 @@ def start_take(
             name, stems, sample_rate=sample_rate, subtype=subtype, quantum=quantum,
             recorded_at=now, config_source=config_source, complete=False,
             rig=RIG_FILE if rig_text is not None else None, library=library, kept=kept,
+            groups=recorded_groups(rig_text),
         ))
     except OSError:
         # A full disk here would leave a folder that is not a take and does not
@@ -1237,6 +1331,7 @@ def finish_take(
         rig=meta.get("rig"),
         library=meta.get("library"),
         kept=meta.get("kept") if isinstance(meta.get("kept"), dict) else None,
+        groups=meta.get("groups") if isinstance(meta.get("groups"), dict) else None,
     ))
     return load_take(folder)
 

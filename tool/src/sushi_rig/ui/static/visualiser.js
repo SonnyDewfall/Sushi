@@ -333,6 +333,11 @@ export async function create(canvas, onLost = () => {}, options = {}) {
       out.getContext("2d", { alpha: false }).drawImage(from, (from.width - s) / 2, (from.height - s) / 2, s, s, 0, 0, side, side);
       return out;
     },
+    // The input let go, the drawing kept: it draws on silence (#230, while
+    // a rig is brought up). The capture leaves the graph.
+    unhear() {
+      detach();
+    },
     // Stopped and the input let go: the browser's capture leaves the graph.
     // A hidden tab is the same: nothing is heard while nothing is drawn.
     stop,

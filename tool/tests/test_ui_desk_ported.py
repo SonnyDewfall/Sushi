@@ -2,7 +2,7 @@
 2026, its pull request 14), where nothing on the desk held what they held.
 
 Each keeps the old test's name where its words still fit, and says which
-it came from; tool/tests/REPLACED-TESTS.md lists every test the switch
+it came from; REPLACED-TESTS.md listed every test the switch
 removed, replaced or ported. Ported tests that fitted their own file (the
 tuner's, the push's, the install's) were ported in place; these are here
 because their files are imported by the desk's own tests, which would make
@@ -35,7 +35,7 @@ from test_ui_desk_phone import assert_fits, phone_page  # noqa: E402
 from test_ui_desk_switch import desk_at  # noqa: E402
 from test_ui_desk_rest import cuff  # noqa: E402
 from test_ui_midi_assign import midi_of  # noqa: E402
-from ui_fake import Served  # noqa: E402
+from ui_fake import FBV_HEEL, Served  # noqa: E402
 
 from sushi_rig import agent_client  # noqa: E402
 
@@ -132,7 +132,7 @@ def test_the_pedal_moved_is_a_line_on_the_travel(browser, blended):
     s.pedals.sweep(127)
     expect(line).to_be_visible()
     expect(line).to_have_attribute("style", re.compile(r"bottom: 100%"))
-    s.pedals.sweep(0)
+    s.pedals.sweep(FBV_HEEL)  # the board's heel, its least (#414's review)
     expect(line).to_have_attribute("style", re.compile(r"bottom: 0%"))
     page.close()
 
@@ -211,7 +211,7 @@ def test_a_switch_is_assigned_to_an_effects_on_off_from_its_key_and_plays_now(br
     expect(does(p, "a")).to_have_text("nothing on this rig")
     closed_panel(p)
     onoff = unit_pedal(p, "overdrive").get_by_label("overdrive on/off")
-    expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all"])
+    expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all", "toe"])
     onoff.select_option("a")
     expect(gear(p, "overdrive")).to_have_attribute("aria-label", "Pedal for overdrive: A")
     expect(line(p)).to_have_text("Assigned A: board/overdrive on/off")
@@ -234,7 +234,7 @@ def test_a_control_in_use_says_where_it_is_and_moves_at_once_saying_where_it_cam
     until(lambda: midi_of(s) is not None)
     mute = channel_pedal(p, "vocal").get_by_label("vocal on/off")
     expect(mute.locator("option")).to_have_text(
-        ["none", "A (now board/overdrive on/off)", "B", "C · Next", "D · Mute all"])
+        ["none", "A (now board/overdrive on/off)", "B", "C · Next", "D · Mute all", "toe"])
     mute.select_option("a")
     until(lambda: midi_of(s)["controls"] == [{"control": "a", "mute": "vocal"}])
     expect(p.locator(".pedal-panel .confirm")).to_have_count(0)
@@ -299,12 +299,93 @@ def test_a_pedal_on_a_channels_volume_from_its_panel(browser, pedals_served):
     page = pedal_desk(browser, s)
     p = page.page
     volume = channel_pedal(p, "vocal").get_by_label("vocal volume")
-    expect(volume.locator("option")).to_have_text(["none", "pedal"])
+    expect(volume.locator("option")).to_have_text(["none", "pedal", "wah"])
     volume.select_option("pedal")
     until(lambda: (midi_of(s) or {}).get("controls") == [{"control": "pedal", "volume": "vocal"}])
     closed_panel(p)
     pedals_list(p)
     expect(does(p, "pedal")).to_have_text("vocal volume")
+    page.close()
+
+
+def test_the_wah_sweeps_an_effects_parameter_from_its_key_and_says_it_plays_on_a_restart(browser, pedals_served):
+    """From test_ui_midi_assign.py's wah test (#205), which came to master
+    after the switch: the wah, the pedal in the toe's other mode (CC 11),
+    sweeps a parameter as the pedal does, from its own select in the unit's
+    pedal popover. As the pedal's port above, the line holds "Not playing
+    yet" and the assignment's words are in Messages; the desk offers no
+    Restart."""
+    s = pedals_served
+    page = pedal_desk(browser, s)
+    p = page.page
+    recorder_ready(p)
+    group = unit_pedal(p, "overdrive")
+    expect(group.get_by_label("overdrive pedal sweeps")).to_be_visible()
+    sweep = group.get_by_label("overdrive wah sweeps")
+    expect(sweep.locator("option")).to_have_text(["none", "Drive", "Tone", "Level"])
+    sweep.select_option("Tone")
+    until(lambda: midi_of(s) is not None)
+    assert midi_of(s)["controls"] == [{"control": "wah", "parameter": "board/overdrive/Tone"}]
+    expect(line(p)).to_have_text("Not playing yet")
+    said = messages(p).filter(has_text="Assigned wah: board/overdrive/Tone")
+    expect(said).to_have_count(1)
+    expect(said).to_contain_text("It plays when electric_board restarts")
+    p.keyboard.press("Escape")
+    pedals_list(p)
+    expect(does(p, "wah")).to_have_text("board/overdrive/Tone")
+    expect(does(p, "pedal")).to_have_text("nothing on this rig")
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
+def test_the_toe_on_an_effects_on_off_plays_now_and_each_press_of_it_flips_the_effect(browser, pedals_served):
+    """From test_ui_midi_assign.py's toe test (#205, #414's review): the toe
+    switch, latching, is offered beside A to D for an effect's on/off;
+    assigned, it plays now. The effect is off (bypassed) first, so each
+    press changes it: on, off, on again."""
+    s = pedals_served
+    page = pedal_desk(browser, s)
+    p = page.page
+    onoff = unit_pedal(p, "overdrive").get_by_label("overdrive on/off")
+    expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all", "toe"])
+    onoff.select_option("toe")
+    expect(line(p)).to_have_text("Assigned toe: board/overdrive on/off")
+    expect(gear(p, "overdrive")).to_have_attribute("aria-label", "Pedal for overdrive: toe")
+    assert midi_of(s) == {"controller": "fbv", "controls": [{"control": "toe", "bypass": "board/overdrive"}]}
+    p.keyboard.press("Escape")
+    pedals_list(p)
+    expect(does(p, "toe")).to_have_text("board/overdrive on/off")
+    toe = p.locator('#desk-panel .desk-pedal-row[data-control="toe"]')
+    calls = lambda: [c[2] for c in s.rig.calls if c[:2] == ("set_bypass", "overdrive")]  # noqa: E731
+    with s.rig.lock:
+        s.rig.bypassed["overdrive"] = True  # off, as a press of the unit's light leaves it
+    assert calls() == []
+    s.pedals.press("toe")
+    expect(toe).to_have_class(re.compile(r"\bheard-once\b"))
+    until(lambda: calls() == [False] and s.rig.bypassed["overdrive"] is False)
+    s.pedals.press("toe")
+    until(lambda: calls() == [False, True] and s.rig.bypassed["overdrive"] is True)
+    s.pedals.press("toe")
+    until(lambda: calls() == [False, True, False] and s.rig.bypassed["overdrive"] is False)
+    page.close()
+
+
+def test_after_the_toe_the_pedals_sweep_is_heard_on_the_wahs_row(browser, pedals_served):
+    """From test_ui_midi_assign.py (#205): the Pedals list's rows say what
+    the board sent. The pedal's row has the sweep's value; after a press of
+    the toe, the wah's does, and the pedal's keeps its last."""
+    s = pedals_served
+    page = pedal_desk(browser, s, edit=False)
+    p = page.page
+    pedals_list(p)
+    value = lambda control: p.locator(f'#desk-panel .desk-pedal-row[data-control="{control}"] .desk-pedal-value')  # noqa: E731
+    s.pedals.sweep(40)
+    expect(value("pedal")).to_have_text("40")
+    s.pedals.press("toe")
+    s.pedals.sweep(90)
+    expect(value("wah")).to_have_text("90")
+    expect(value("pedal")).to_have_text("40")
+    assert midi_of(s) is None, "heard, not assigned"
     page.close()
 
 
@@ -616,6 +697,53 @@ def test_add_channel_on_the_desks_form_refuses_past_the_ceiling_with_the_compile
     page.close()
 
 
+def new_rig_rows(p):
+    """Each field of the open New rig form: its word's box, its control's
+    box and the word drawn."""
+    return p.evaluate("""() => [...document.querySelectorAll(
+        '#desk-panel .desk-newrig .text-field, #desk-panel .desk-newrig .selector')].map((f) => {
+      const word = f.querySelector(':scope > span').getBoundingClientRect();
+      const control = f.querySelector('input, select').getBoundingClientRect();
+      return { said: f.querySelector(':scope > span').textContent, name: f.querySelector('input, select').getAttribute('aria-label'),
+        word: [word.left, word.top, word.right, word.bottom], control: [control.left, control.top, control.right, control.bottom] };
+    })""")
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["laptop", "phone"])
+def test_the_desks_new_rig_form_draws_each_field_a_thumb_high_on_a_row_beside_its_word(browser, files_served, size):
+    """The New rig screen's form, in the panel: its name fields and pickers
+    were drawn 142 and 177 px tall, the old screen's share of a wrapping
+    row taken as a height in the panel's column. Each is the desk's thumb,
+    44 px, its word to its left on the same row, a word or two, and they
+    hold there as channels are added and its fields are typed in."""
+    if size[0] > 932:
+        page = new_rig_desk(browser, files_served)
+        p = page.page
+    else:
+        page = phone_page(browser, files_served, size, edit=True)
+        p = page.page
+        p.locator('[data-opener="rig"]').click()
+        p.locator('#desk-panel [data-key="r:newrig"]').click()
+        expect(p.get_by_label("Channel 1 input")).to_have_value("guitar-in")
+    p.get_by_role("button", name="Add channel").click()
+    expect(p.locator(".channel-draft")).to_have_count(2)
+    p.get_by_label("Rig name").fill("two-guitars")
+    p.get_by_label("Channel 2 name").fill("dirty")
+    rows = new_rig_rows(p)
+    assert [r["name"] for r in rows] == ["Rig name"] + [f"Channel {i} {part}" for i in (1, 2)
+                                                         for part in ("name", "input", "width", "starts from")]
+    assert [r["said"] for r in rows] == ["Rig name"] + ["Name", "Input", "Width", "Start from"] * 2
+    assert [r["control"][3] - r["control"][1] for r in rows] == [44] * 9, rows
+    for r in rows:
+        left, top, right, bottom = r["control"]
+        assert r["word"][2] <= left, r  # the word to the control's left
+        assert top <= r["word"][1] and r["word"][3] <= bottom, r  # on its row
+        assert right <= size[0], r
+    if size[0] <= 932:
+        assert_fits(p, "the New rig form")
+    page.close()
+
+
 def test_the_agents_refusals_of_a_new_rig_are_shown_in_place_on_the_desk(browser, files_served):
     rigs = files_served.save.root / "config" / "rigs"
     page = new_rig_desk(browser, files_served)
@@ -902,6 +1030,7 @@ def test_a_toggle_control_on_a_linear_scale_says_whether_it_is_on_in_the_desks_p
         expect(switch).to_have_attribute("aria-pressed", "false")  # 0.30
         with served.rig.lock:
             served.rig.info["delay"]["FX Mix"]["value"] = 0.7
+        served.push()  # as a pedal moving it is pushed
         expect(switch).to_have_attribute("aria-pressed", "true")
         switch.click()
         until(lambda: served.rig.info["delay"]["FX Mix"]["value"] == 0.0)

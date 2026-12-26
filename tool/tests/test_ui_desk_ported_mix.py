@@ -8,7 +8,7 @@ message line; the one Undo, held in Play as the lock held it.
 Each keeps the old test's name. Where the old page asked in the activity
 zone with Yes and No, the desk asks on the key pressed (the owner's one
 rule, PLAN.md steps 9 to 11): a first press arms it, the second answers.
-tool/tests/REPLACED-TESTS.md lists each test beside the one it came from.
+REPLACED-TESTS.md listed each test beside the one it came from.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`); not the
 real rig or Sushi.

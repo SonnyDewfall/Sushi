@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<!--
+  #408: setting up inputs, amps and recording on the desk, for any device.
+  A mock-up, standalone: no agent, no network, nothing saved. Open it in a
+  browser from the repository (the fonts are the desk's, read from
+  ../../src/sushi_rig/ui/static/fonts/). docs/design/io-setup.md is the
+  design it illustrates.
+
+  The arithmetic here (which input, track and output each part takes, and
+  the checks) is the mock's own, written to show the screen. On the desk it
+  is the agent's: the compiler allocates, and the page shows what it said
+  (the design note, "The API").
+
+  Two machines: Sonny's laptop, its ports as the rig's pw-dump capture
+  (tool/tests/fixtures/pw-dump-rig.json) and Sonny's machine file name them,
+  and a studio desktop that is invented, to show another interface.
+-->
+<html lang="en" class="skin-glass">
+<head>
+<meta charset="utf-8">
+<title>Inputs, amps and recording (#408): mock-up</title>
+<style>
+@font-face { font-family: Newsreader; font-weight: 200 800; src: url("../../src/sushi_rig/ui/static/fonts/newsreader/Newsreader.woff2") format("woff2"); }
+@font-face { font-family: "Instrument Sans"; font-weight: 400 700; font-stretch: 75% 100%; src: url("../../src/sushi_rig/ui/static/fonts/instrument-sans/InstrumentSans.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-weight: 100 900; src: url("../../src/sushi_rig/ui/static/fonts/geist-mono/GeistMono.woff2") format("woff2"); }
+
+/* The desk's named colours, copied from style.css (Rack) and skins/glass.css
+   (Glass) as they stand on the desk's branch; a rule below names one,
+   never writes one, as the desk's own sheets do. */
+:root {
+  --ground: #0F1012; --panel: #141519; --card: #1C1D22; --card-low: #1A1B20; --line: #26272E; --edge: #2C2E36;
+  --text: #ECECEF; --muted: #A1A3AD; --dim: #6E717C; --accent: #F5A524; --accent-soft: #FFD38A; --accent-ground: #2A2416;
+  --accent-edge: #5A4A22; --on-accent: #1A1206; --ok: #7FB24A; --in-tune: #7FB24A; --refused: #F2A08F;
+  --refused-ground: #2A1715; --refused-edge: #7A3A30; --note: #9CCBFA; --note-ground: #16283A;
+  --recording: #E0514B; --recording-soft: #F0C0C0; --rack-shadow: #08090A; --key-highlight: #454853;
+  --well-shade: rgba(0, 0, 0, .6); --led-off: #3A3C46; --glow-ok: rgba(127, 178, 74, .45);
+  --glow-accent: rgba(245, 165, 36, .45); --glow-red: rgba(224, 81, 75, .45); --white: #FFFFFF;
+  --shadow-deep: rgba(0, 0, 0, .55);
+
+  --sea: #04263F; --sea-wash-top: rgba(2, 21, 38, .5); --sea-wash-foot: rgba(2, 21, 38, .75);
+  --glass-rim: rgba(255, 255, 255, .6); --glass-sheen-top: rgba(255, 255, 255, .3); --glass-sheen-mid: rgba(255, 255, 255, .07);
+  --glass-sheen-low: rgba(255, 255, 255, .01); --glass-sheen-end: rgba(255, 255, 255, .13); --glass-tint: rgba(4, 40, 60, .14);
+  --glass-light: rgba(255, 255, 255, .9); --glass-light-side: rgba(255, 255, 255, .4); --glass-light-foot: rgba(255, 255, 255, .28);
+  --glass-light-far: rgba(255, 255, 255, .18); --glass-drop: rgba(0, 10, 25, .5); --glass-deep: rgba(4, 38, 63, .94);
+  --lens: rgba(2, 21, 38, .4); --lens-bad: rgba(58, 0, 12, .55); --lens-sun: rgba(58, 42, 0, .55); --lens-solid: #062238;
+  --lens-text: #DFF8FF; --lens-text-dim: #7FA3B5; --lens-glow: rgba(95, 224, 255, .7);
+  --gel-top: rgba(255, 255, 255, .92); --gel-upper: rgba(213, 225, 236, .8); --gel-lower: rgba(175, 192, 208, .76);
+  --gel-foot: rgba(232, 240, 247, .86); --gel-ink: #06304F; --gel-rim: #2B4A66; --gel-drop: #1D3A55;
+  --gel-shadow: rgba(0, 30, 70, .45); --gel-shine: rgba(255, 255, 255, .95);
+  --lime-top: #E4FFB0; --lime: #9BEA2C; --lime-low: #6CC400; --lime-foot: #B4F24A; --lime-ink: #1F3A00; --lime-deep: #3F7A00;
+  --coral-top: #FFD0D8; --coral-soft: #FF7B8E; --coral: #FF4D6D; --coral-foot: #FF94A4; --coral-ink: #3A000C; --coral-deep: #8A0A2A;
+  --sun-top: #FFF6C2; --sun: #FFD23F; --sun-low: #F5B400; --sun-foot: #FFE680; --sun-ink: #3A2A00;
+  --aqua-top: #E0FBFF; --aqua: #5FE0FF; --aqua-low: #1FB6F0; --aqua-foot: #8FEBFF; --aqua-ink: #04304F;
+  --orb-off-light: rgba(200, 220, 235, .9); --orb-off-mid: rgba(58, 80, 104, .75); --orb-off-deep: rgba(27, 44, 64, .8);
+
+  /* The desk's scale. */
+  --size-small: 12px; --size-body: 14px; --size-strong: 16px; --size-name: 20px;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --radius-box: 10px; --radius-round: 999px;
+  --control: 44px; --fade: .45;
+  --display: Newsreader, Georgia, serif;
+  --body: "Instrument Sans", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, Menlo, monospace;
+  color-scheme: dark;
+}
+
+/* The mock's own roles for those colours, one set a skin. */
+html.skin-rack {
+  --m-page: var(--ground); --m-plate: var(--panel); --m-plate-edge: var(--line);
+  --m-plate-shade: inset 0 1px 0 var(--edge), 0 2px 0 var(--rack-shadow);
+  --m-legend: var(--muted); --m-lens: var(--ground); --m-lens-edge: var(--rack-shadow); --m-lens-text: var(--text);
+  --m-lens-dim: var(--muted); --m-lens-glow: transparent; --m-lens-solid: var(--card);
+  --m-key: var(--edge); --m-key-ink: var(--text); --m-key-edge: var(--rack-shadow);
+  --m-key-shade: inset 0 1px 0 var(--key-highlight), 0 4px 0 var(--rack-shadow);
+  --m-key-lit: var(--accent); --m-key-lit-ink: var(--on-accent); --m-key-lit-shade: inset 0 1px 0 var(--accent-soft), 0 4px 0 var(--rack-shadow), 0 0 14px var(--glow-accent);
+  --m-tab-on: var(--accent-ground); --m-tab-on-ink: var(--accent-soft); --m-tab-on-edge: var(--accent);
+  --m-bad: var(--refused-ground); --m-bad-edge: var(--refused-edge); --m-bad-text: var(--refused);
+  --m-warn: var(--accent-ground); --m-warn-text: var(--accent-soft); --m-pop: var(--card); --m-pop-edge: var(--accent-edge);
+  --m-group-a: var(--note); --m-group-b: var(--accent); --m-group-c: var(--recording-soft); --m-group-d: var(--refused);
+  --m-tuner: var(--in-tune); --m-master: var(--text); --m-led-off: var(--led-off); --m-ok: var(--ok);
+}
+html.skin-glass {
+  --m-page: var(--sea); --m-plate: linear-gradient(125deg, var(--glass-sheen-top) 0%, var(--glass-sheen-mid) 26%, var(--glass-sheen-low) 58%, var(--glass-sheen-end) 100%), var(--glass-tint);
+  --m-plate-edge: var(--glass-rim);
+  --m-plate-shade: inset 0 1px 0 var(--glass-light), inset 1px 0 0 var(--glass-light-side), inset 0 -1px 0 var(--glass-light-foot), inset -1px 0 0 var(--glass-light-far), 0 16px 32px var(--glass-drop);
+  --m-legend: var(--lens-text); --m-lens: var(--lens); --m-lens-edge: var(--glass-light-side); --m-lens-text: var(--lens-text);
+  --m-lens-dim: var(--lens-text-dim); --m-lens-glow: var(--lens-glow); --m-lens-solid: var(--lens-solid);
+  --m-key: linear-gradient(180deg, var(--gel-top) 0%, var(--gel-upper) 48%, var(--gel-lower) 52%, var(--gel-foot) 100%);
+  --m-key-ink: var(--gel-ink); --m-key-edge: var(--gel-rim);
+  --m-key-shade: inset 0 1px 0 var(--white), 0 3px 0 var(--gel-drop), 0 7px 12px var(--gel-shadow);
+  --m-key-lit: linear-gradient(180deg, var(--sun-top) 0%, var(--sun) 48%, var(--sun-low) 52%, var(--sun-foot) 100%);
+  --m-key-lit-ink: var(--sun-ink); --m-key-lit-shade: inset 0 1px 0 var(--white), 0 3px 0 var(--sun-ink), 0 0 18px var(--sun);
+  --m-tab-on: linear-gradient(180deg, var(--aqua-top) 0%, var(--aqua) 48%, var(--aqua-low) 52%, var(--aqua-foot) 100%);
+  --m-tab-on-ink: var(--aqua-ink); --m-tab-on-edge: var(--aqua-ink);
+  --m-bad: var(--lens-bad); --m-bad-edge: var(--coral); --m-bad-text: var(--coral-top);
+  --m-warn: var(--lens-sun); --m-warn-text: var(--sun-foot); --m-pop: var(--glass-deep); --m-pop-edge: var(--glass-rim);
+  --m-group-a: var(--aqua); --m-group-b: var(--sun); --m-group-c: var(--coral-soft); --m-group-d: var(--coral);
+  --m-tuner: var(--lime); --m-master: var(--white); --m-led-off: var(--orb-off-mid); --m-ok: var(--lime);
+}
+
+* { box-sizing: border-box; }
+html { background: var(--m-page); }
+html.skin-glass {
+  /* The desk's sea photo, where the Glass skin is on master; until then,
+     and here if it is not, the sea's deep colour. */
+  background: linear-gradient(180deg, var(--sea-wash-top) 0%, var(--sea-wash-foot) 100%),
+    url("../../src/sushi_rig/ui/static/skins/sea/sea.jpg") center 70% / cover no-repeat, var(--sea);
+  background-attachment: fixed;
+}
+body { margin: 0; color: var(--m-lens-text); font-family: var(--body); font-size: var(--size-body); }
+button, input, select { font: inherit; color: inherit; }
+
+.screen { width: 1280px; height: 800px; margin: 0 auto; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); user-select: none; }
+.top { display: flex; gap: var(--space-3); height: 112px; flex: none; }
+.line { display: flex; gap: var(--space-3); align-items: center; height: 48px; flex: none; }
+.body { position: relative; display: flex; gap: var(--space-3); height: 584px; flex: none; }
+.body[hidden] { display: none; }
+
+.plate {
+  position: relative; flex: none; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3);
+  border-radius: var(--radius-box); border: 1px solid var(--m-plate-edge); background: var(--m-plate); box-shadow: var(--m-plate-shade);
+  backdrop-filter: blur(2.5px) saturate(1.25) brightness(1.08); overflow: hidden;
+}
+.legend { font-family: var(--display); font-weight: 600; font-size: var(--size-small); line-height: 1; letter-spacing: .1em; text-transform: uppercase; color: var(--m-legend); display: flex; gap: var(--space-2); align-items: baseline; }
+.legend .count { margin-left: auto; font-family: var(--mono); letter-spacing: 0; text-transform: none; font-weight: 500; }
+.legend .count.over { color: var(--m-bad-text); }
+.row1 { display: flex; gap: var(--space-2); align-items: stretch; height: 64px; flex: none; min-width: 0; }
+.well {
+  min-width: 0; border: 1px solid var(--m-lens-edge); border-radius: var(--radius-box); background: var(--m-lens);
+  box-shadow: inset 0 3px 8px var(--shadow-deep); color: var(--m-lens-text); text-shadow: 0 0 8px var(--m-lens-glow);
+}
+.key {
+  flex: none; margin: 0; padding: 0 var(--space-3); height: var(--control); border: 1px solid var(--m-key-edge); border-radius: var(--radius-box);
+  background: var(--m-key); color: var(--m-key-ink); box-shadow: var(--m-key-shade); font-weight: 600; white-space: nowrap; cursor: pointer;
+  text-shadow: 0 1px 0 var(--gel-shine);
+}
+html.skin-rack .key { text-shadow: none; }
+.key:active:not(:disabled) { transform: translateY(3px); }
+.key:disabled { opacity: var(--fade); cursor: default; }
+.key.lit { background: var(--m-key-lit); color: var(--m-key-lit-ink); box-shadow: var(--m-key-lit-shade); border-color: var(--m-key-lit-ink); text-shadow: none; }
+.key.on { background: var(--m-tab-on); color: var(--m-tab-on-ink); border-color: var(--m-tab-on-edge); text-shadow: none; }
+.key.small { height: 32px; padding: 0 var(--space-2); font-size: var(--size-small); }
+
+/* The top row. */
+.p-rig { width: 260px; }
+.p-screen { width: 284px; }
+.p-fits { width: 276px; }
+.p-machine { width: 196px; }
+.p-file { flex: 1; }
+.rig-well { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 var(--space-3); }
+.rig-name { font-family: var(--display); font-weight: 600; font-size: var(--size-name); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rig-sub { font-size: var(--size-small); color: var(--m-lens-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tabs { display: flex; gap: var(--space-2); align-items: center; height: 64px; }
+.tabs .key { flex: 1; height: 52px; white-space: normal; line-height: 1.1; }
+.fits { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-1); height: 64px; }
+.fit { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; }
+.fit b { font-family: var(--mono); font-size: var(--size-name); font-weight: 500; }
+.fit span { font-size: var(--size-small); color: var(--m-lens-dim); }
+.fit.over { background: var(--m-bad); border-color: var(--m-bad-edge); }
+.fit.over b, .fit.over span { color: var(--m-bad-text); }
+.machine-pick { height: 64px; display: flex; flex-direction: column; gap: var(--space-1); }
+.machine-pick .key { height: 30px; font-size: var(--size-small); text-align: left; padding: 0 var(--space-2); overflow: hidden; text-overflow: ellipsis; }
+.file-keys { display: flex; gap: var(--space-2); height: 64px; align-items: center; }
+.file-keys .key { flex: 1; height: 52px; padding: 0 var(--space-1); }
+
+/* The message line. */
+.msg { flex: 1; height: 48px; display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4); }
+.msg .tag { flex: none; font-family: var(--mono); font-size: var(--size-small); color: var(--m-lens-dim); border: 1px dashed var(--m-lens-dim); border-radius: var(--radius-box); padding: 2px 6px; text-shadow: none; }
+.msg .text { flex: 1; min-width: 0; font-weight: 600; font-size: var(--size-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg[data-tone="bad"] { background: var(--m-bad); border-color: var(--m-bad-edge); }
+.msg[data-tone="bad"] .text { color: var(--m-bad-text); }
+.msg[data-tone="warn"] .text { color: var(--m-warn-text); }
+.msg[data-tone="ok"] .text { color: var(--m-ok); }
+.skins { display: flex; gap: var(--space-1); }
+
+/* The three tables. */
+.p-inputs { width: 412px; }
+.p-tracks { width: 420px; }
+.p-outputs { width: 344px; }
+.arrow { flex: none; width: 0; display: flex; align-items: flex-start; padding-top: 270px; }
+.arrow::before { content: "→"; margin-left: -13px; font-size: 26px; color: var(--m-legend); opacity: .7; }
+.thead, .trow { display: grid; align-items: center; column-gap: var(--space-2); }
+.p-inputs .thead, .p-inputs .trow { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1.25fr); }
+.p-tracks .thead, .p-tracks .trow { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 64px; }
+.p-outputs .thead, .p-outputs .trow { grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr); }
+.thead { padding: 0 var(--space-2); font-size: var(--size-small); font-weight: 600; color: var(--m-lens-dim); height: 16px; }
+.rows { display: flex; flex-direction: column; gap: var(--space-1); min-height: 0; }
+.rows.scroll { flex: 1; overflow-y: auto; padding-right: 2px; }
+.rows > * { flex: none; }
+.trow {
+  position: relative; height: 52px; padding: 0 var(--space-2) 0 var(--space-3); border: 1px solid var(--m-lens-edge); border-radius: var(--radius-box);
+  background: var(--m-lens); color: var(--m-lens-text); text-align: left; cursor: pointer; box-shadow: inset 0 3px 8px var(--shadow-deep);
+}
+.p-tracks .trow { height: 38px; }
+.p-tracks .cell small { line-height: 1.15; }
+.trow::before { content: ""; position: absolute; left: 4px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--swatch, transparent); }
+.trow:hover:not(.free) { border-color: var(--m-legend); }
+.trow.open { border-color: var(--m-tab-on-edge); outline: 2px solid var(--m-group-a); outline-offset: 1px; }
+.trow.free { opacity: var(--fade); box-shadow: none; }
+.trow.fixed { cursor: default; }
+.trow.optional { opacity: .8; border-style: dashed; box-shadow: none; }
+.trow.optional .cell { color: var(--m-lens-dim); }
+.trow.free .cell { color: var(--m-lens-dim); }
+.trow.over { background: var(--m-bad); border-color: var(--m-bad-edge); }
+.trow.over .cell { color: var(--m-bad-text); }
+.trow.warn .from { color: var(--m-warn-text); }
+.cell { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 8px var(--m-lens-glow); }
+.cell small { display: block; font-size: var(--size-small); color: var(--m-lens-dim); text-shadow: none; overflow: hidden; text-overflow: ellipsis; }
+.slot { font-family: var(--mono); font-weight: 600; }
+.who { font-weight: 600; }
+.chip { display: inline-block; font-family: var(--mono); font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: var(--radius-round); border: 1px solid currentColor; margin-left: 4px; vertical-align: 1px; text-shadow: none; }
+.chip.amp { color: var(--m-group-b); }
+.chip.dry { color: var(--m-lens-dim); }
+.chip.midi { color: var(--m-group-a); }
+.note[hidden] { display: none; }
+.ampmode { flex: none; display: flex; flex-direction: column; gap: 4px; }
+.ampmode[hidden] { display: none; }
+.ampmode .line2 select { height: 26px; }
+.ampmode .line2 { display: flex; gap: var(--space-2); align-items: center; font-size: var(--size-small); color: var(--m-lens-dim); height: 22px; white-space: nowrap; overflow: hidden; }
+.ampmode .line2.warn { color: var(--m-warn-text); }
+.ampmode select { flex: 1; min-width: 0; height: 22px; padding: 0 4px; font-size: var(--size-small); }
+.note { font-size: var(--size-small); color: var(--m-lens-dim); line-height: 1.35; flex: none; }
+.adds { display: flex; gap: var(--space-2); flex: none; }
+.adds .key { flex: 1; height: 36px; font-size: var(--size-small); }
+
+/* The pop-up a row opens, over the tables, as the desk's pedal pop-up. */
+.pop {
+  position: absolute; z-index: 5; width: 372px; padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2);
+  border: 1px solid var(--m-pop-edge); border-radius: var(--radius-box); background: var(--m-pop); backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 var(--glass-light-far), 0 16px 32px var(--glass-drop); color: var(--m-lens-text);
+}
+.pop[hidden] { display: none; }
+.pop h3 { margin: 0; font-family: var(--display); font-size: var(--size-strong); font-weight: 600; display: flex; align-items: center; gap: var(--space-2); }
+.pop h3 .x { margin-left: auto; }
+.pop label { font-size: var(--size-small); font-weight: 600; color: var(--m-lens-dim); }
+.field { height: 36px; padding: 0 var(--space-2); border: 1px solid var(--m-lens-edge); border-radius: var(--radius-box); background: var(--m-lens-solid); color: var(--m-lens-text); }
+.field.bad { border-color: var(--m-bad-edge); color: var(--m-bad-text); }
+select.field { appearance: auto; width: 100%; height: 32px; padding: 0 6px; cursor: pointer; }
+.pop .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+.seg { display: flex; gap: var(--space-1); }
+.seg .key { flex: 1; height: 34px; padding: 0 var(--space-1); font-size: var(--size-small); }
+.amp-line { display: flex; gap: var(--space-2); align-items: center; }
+.amp-line select { flex: 1; min-width: 0; }
+.pop .why { font-size: var(--size-small); color: var(--m-lens-dim); line-height: 1.35; }
+.pop .why.bad { color: var(--m-bad-text); }
+.pop .foot { display: flex; gap: var(--space-2); }
+.pop .foot .key { height: 36px; flex: 1; }
+.key.armed { background: linear-gradient(180deg, var(--coral-top) 0%, var(--coral-soft) 48%, var(--coral) 52%, var(--coral-foot) 100%); color: var(--coral-ink); border-color: var(--coral-ink); text-shadow: none; }
+html.skin-rack .key.armed { background: var(--recording); color: var(--on-accent); }
+
+/* The devices screen. */
+.p-devices { width: 330px; }
+.p-ports { flex: 1; }
+.devlist { display: flex; flex-direction: column; gap: var(--space-1); flex: 1; overflow-y: auto; min-height: 0; }
+.dev-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; height: 52px; padding: 0 var(--space-3); cursor: pointer; text-align: left; }
+.dev-row.open { border-color: var(--m-tab-on-edge); outline: 2px solid var(--m-group-a); outline-offset: 1px; }
+.dev-row.quiet { opacity: .7; }
+.led { width: 10px; height: 10px; border-radius: var(--radius-round); background: var(--m-led-off); border: 1px solid var(--rack-shadow); }
+.led.on { background: var(--m-ok); box-shadow: 0 0 10px var(--m-ok); }
+.led.away { background: transparent; border: 1px dashed var(--m-lens-dim); }
+.dev-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dev-name small { display: block; font-weight: 400; font-size: var(--size-small); color: var(--m-lens-dim); }
+.dev-count { font-family: var(--mono); font-size: var(--size-small); color: var(--m-lens-dim); }
+.p-ports .thead, .p-ports .prow { display: grid; grid-template-columns: minmax(0, 1.2fr) 86px minmax(0, 1fr) 238px minmax(0, .9fr); column-gap: var(--space-2); align-items: center; }
+.prow { min-height: 48px; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); }
+.prow.unnamed { opacity: .72; }
+.prow .alias { font-family: var(--mono); font-size: var(--size-small); overflow-wrap: anywhere; line-height: 1.3; }
+.prow .dir { font-size: var(--size-small); color: var(--m-lens-dim); }
+.prow .field { height: 32px; width: 100%; }
+.prow .seg .key { height: 30px; font-size: 11px; }
+.prow .used { font-size: var(--size-small); color: var(--m-lens-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow.paired { border-style: dashed; }
+.prow .key.small { height: 30px; }
+.devfoot { display: flex; gap: var(--space-3); align-items: center; flex: none; }
+.devfoot .note { flex: 1; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--size-small); color: var(--m-lens-dim); cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="screen" id="screen">
+  <div class="top">
+    <section class="plate p-rig"><div class="legend">Rig</div>
+      <div class="row1"><div class="well rig-well"><div class="rig-name" id="rig-name"></div><div class="rig-sub" id="rig-sub"></div></div></div>
+    </section>
+    <section class="plate p-screen"><div class="legend">Set up</div>
+      <div class="tabs" role="tablist">
+        <button class="key" role="tab" data-screen="io">Inputs, tracks and outputs</button>
+        <button class="key" role="tab" data-screen="devices">This machine's devices</button>
+      </div>
+    </section>
+    <section class="plate p-fits"><div class="legend">Fits Sushi</div>
+      <div class="fits">
+        <div class="well fit" id="fit-inputs"><b></b><span>inputs of 8</span></div>
+        <div class="well fit" id="fit-tracks"><b></b><span>tracks of 32</span></div>
+        <div class="well fit" id="fit-outputs"><b></b><span>outputs of 8</span></div>
+      </div>
+    </section>
+    <section class="plate p-machine"><div class="legend">Machine</div>
+      <div class="machine-pick" id="machine-pick"></div>
+    </section>
+    <section class="plate p-file"><div class="legend" id="file-legend">Rig file</div>
+      <div class="file-keys"><button class="key" id="save">Save</button><button class="key" id="revert">Revert</button></div>
+    </section>
+  </div>
+
+  <div class="line">
+    <div class="well msg" id="msg"><span class="tag">MOCK-UP · no agent · nothing is saved</span><span class="text" id="msg-text"></span></div>
+    <div class="skins"><button class="key small" data-skin="glass">Glass</button><button class="key small" data-skin="rack">Rack</button></div>
+  </div>
+
+  <div class="body" id="io">
+    <section class="plate p-inputs">
+      <div class="legend">Sushi's inputs <span class="count" id="count-inputs"></span></div>
+      <div class="thead"><span>Input</span><span>Used by</span><span>Comes from</span></div>
+      <div class="rows" id="inputs"></div>
+      <div class="ampmode" id="ampmode"></div>
+    </section>
+    <div class="arrow"></div>
+    <section class="plate p-tracks">
+      <div class="legend">Sushi's tracks <span class="count" id="count-tracks"></span></div>
+      <div class="thead"><span>Track</span><span>Sends to</span><span>Stem</span></div>
+      <div class="rows scroll" id="tracks"></div>
+      <div class="adds">
+        <button class="key" id="add-channel">+ Channel</button>
+        <button class="key" id="add-synth">+ Synth channel</button>
+        <button class="key" id="add-group">+ Group</button>
+      </div>
+    </section>
+    <div class="arrow"></div>
+    <section class="plate p-outputs">
+      <div class="legend">Sushi's outputs <span class="count" id="count-outputs"></span></div>
+      <div class="thead"><span>Output</span><span>Used by</span><span>Goes to</span></div>
+      <div class="rows" id="outputs"></div>
+      <div class="note" id="outputs-note">Dry files (each instrument and mic input before any amp) are recorded from the device itself, and use none of Sushi's outputs.</div>
+    </section>
+    <div class="pop" id="pop" hidden></div>
+  </div>
+
+  <div class="body" id="devices" hidden>
+    <section class="plate p-devices">
+      <div class="legend">Devices <span class="count" id="dev-when"></span></div>
+      <div class="devlist" id="devlist"></div>
+      <label class="check"><input type="checkbox" id="show-all"> Show devices with nothing named, and monitors</label>
+    </section>
+    <section class="plate p-ports">
+      <div class="legend" id="ports-legend">Ports</div>
+      <div class="thead"><span>Port, as PipeWire names it</span><span>Direction</span><span>Name</span><span>Kind</span><span>Used by</span></div>
+      <div class="rows scroll" id="ports"></div>
+      <div class="devfoot"><div class="note" id="dev-note"></div></div>
+    </section>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- the data
+// Amp models: the files in amp/models/, as the rig has them.
+const AMP_MODELS = ["Neve 1", "Neve 2", "Neve 3", "Twin-DI002-V5 T6 M8 B5", "Twin-DI012-V8 T6 M3 B5",
+  "Justin Chancellor Clean GK 2001RB", "double-bass"];
+const GROUP_KEYS = ["A", "B", "C", "D", "E", "F"];
+// The tuner always hears the guitar role, input 1 (Sonny, 24 Dec): a fixed
+// row, not something a rig picks.
+const TUNER_ROLE = "guitar-in";
+// The shared amp sits on one role, guitar-in unless the rig says (#128:
+// an optional `input:` on the rig-level `amp:`; Sonny, 24 Dec, so a channel
+// on iD14 input 2 can use it). One input only: a second is refused, and is
+// amped with an amp per channel (Sonny, 24 Dec).
+const ampRole = () => L().rig.sharedAmpRole || TUNER_ROLE;
+
+// A port: alias, dir ("out": the rig reads it; "in": the rig writes it),
+// media, and the name the user gave it (a role), if any. `pair` joins it with the
+// next port as one stereo name. `role` is the machine file's key; `label` is
+// what the screens show (proposed: docs/design/io-setup.md).
+function aux(prefix, from, to, dir) {
+  const out = [];
+  for (let n = from; n <= to; n++) out.push({ alias: `${prefix}:${dir === "out" ? "capture" : "playback"}_AUX${n}`, dir, media: "audio" });
+  return out;
+}
+const MACHINES = {
+  sonny: {
+    label: "Sonny's laptop",
+    sub: "Real ports, from the rig's capture",
+    when: "snapshot: pw-dump-rig.json",
+    devices: [
+      { name: "Audient iD14", bus: "USB", present: true, ports: [
+        { alias: "Audient iD14:capture_AUX0", dir: "out", media: "audio", role: "guitar-in", label: "iD14 input 1", kind: "instrument" },
+        { alias: "Audient iD14:capture_AUX1", dir: "out", media: "audio", role: "vocal-in", label: "iD14 input 2", kind: "instrument" },
+        ...aux("Audient iD14", 2, 9, "out"),
+        { alias: "Audient iD14:playback_FL", dir: "in", media: "audio", role: "monitor-out", label: "Monitors", kind: "output", pair: true },
+        { alias: "Audient iD14:playback_FR", dir: "in", media: "audio" },
+        { alias: "Audient iD14:playback_RL", dir: "in", media: "audio" },
+        { alias: "Audient iD14:playback_RR", dir: "in", media: "audio" },
+        { alias: "Audient iD14:monitor_FL", dir: "out", media: "audio", monitor: true },
+        { alias: "Audient iD14:monitor_FR", dir: "out", media: "audio", monitor: true },
+      ] },
+      { name: "RØDE NT-USB Mini", bus: "USB", present: true, ports: [
+        { alias: "RØDE NT-USB Mini:capture_MONO", dir: "out", media: "audio", role: "usb-mic", label: "RØDE mic", kind: "mic", fresh: true },
+        { alias: "RØDE NT-USB Mini:playback_FL", dir: "in", media: "audio" },
+        { alias: "RØDE NT-USB Mini:playback_FR", dir: "in", media: "audio" },
+      ] },
+      { name: "FBV Express Mk II", bus: "USB MIDI", present: false, ports: [
+        { alias: "FBV Express Mk II:FBV Express Mk II MIDI 1", dir: "out", media: "midi", role: "fbv", label: "FBV", kind: "pedal" },
+      ] },
+      { name: "The pickup", bus: "USB MIDI", present: false, placeholder: true, ports: [
+        { alias: "(its port, once it is plugged in)", dir: "out", media: "midi", role: "pickup", label: "Pickup", kind: "midi-instrument", fresh: true },
+      ] },
+      { name: "sof-soundwire", bus: "the laptop's own", present: true, ports: [
+        { alias: "SoundWire microphones:capture_FL", dir: "out", media: "audio" },
+        { alias: "SoundWire microphones:capture_FR", dir: "out", media: "audio" },
+        { alias: "Speaker:playback_FL", dir: "in", media: "audio" },
+        { alias: "Speaker:playback_FR", dir: "in", media: "audio" },
+      ] },
+      { name: "Logitech BRIO", bus: "USB", present: true, ports: [
+        { alias: "Logitech BRIO:capture_FL", dir: "out", media: "audio" },
+        { alias: "Logitech BRIO:capture_FR", dir: "out", media: "audio" },
+      ] },
+      { name: "Triple-display Mini Docking sta", bus: "USB", present: true, ports: [
+        { alias: "Triple-display Mini Docking sta:capture_FL", dir: "out", media: "audio" },
+        { alias: "Triple-display Mini Docking sta:capture_FR", dir: "out", media: "audio" },
+        { alias: "Triple-display Mini Docking sta:playback_FL", dir: "in", media: "audio" },
+        { alias: "Triple-display Mini Docking sta:playback_FR", dir: "in", media: "audio" },
+      ] },
+      { name: "Midi Through", bus: "ALSA MIDI", present: true, ports: [
+        { alias: "Midi Through:Midi Through Port-0", dir: "out", media: "midi" },
+      ] },
+    ],
+    rig: {
+      name: "amped-and-dry",
+      // An amp per channel: the layout needs input 1 amped and dry at once.
+      ampMode: "channel", sharedAmp: "Neve 2",
+      // Sonny's layout, 24 Dec: in 0/1 iD14 input 1 amped / dry, in 2/3 iD14
+      // input 2 amped / dry, in 7 the tuner; the groups as drawn on 24 Dec.
+      channels: [
+        { name: "in1-nam", source: "guitar-in", amp: "Neve 2", group: "A" },
+        { name: "in1-dry", source: "guitar-in", amp: null, group: "C" },
+        { name: "in2-nam", source: "vocal-in", amp: "Twin-DI002-V5 T6 M8 B5", group: "B" },
+        { name: "in2-dry", source: "vocal-in", amp: null, group: "C" },
+        { name: "pickup-synth", source: "pickup", amp: null, group: "B" },
+      ],
+      // Not in the layout (Sonny, 24 Dec: no vocal mic while an instrument is
+      // on iD14 input 2); offered on the first free input, to be tested.
+      optional: { name: "mic", source: "usb-mic", amp: null, group: "C", why: "RØDE USB mic · to be tested" },
+      groups: [{ key: "A", name: "Group A" }, { key: "B", name: "Group B" }, { key: "C", name: "Group C" }],
+      master: "monitor-out",
+    },
+  },
+  studio: {
+    label: "Studio desktop",
+    sub: "Invented: no such machine or capture",
+    when: "invented",
+    invented: true,
+    devices: [
+      { name: "Scarlett 4i4", bus: "USB", present: true, ports: [
+        { alias: "Scarlett 4i4:capture_AUX0", dir: "out", media: "audio", role: "guitar-in", label: "Front 1 (Hi-Z)", kind: "instrument" },
+        { alias: "Scarlett 4i4:capture_AUX1", dir: "out", media: "audio", role: "front-2", label: "Front 2 (XLR)", kind: "mic" },
+        { alias: "Scarlett 4i4:capture_AUX2", dir: "out", media: "audio", role: "keys", label: "Keys (line 3–4)", kind: "instrument", pair: true },
+        { alias: "Scarlett 4i4:capture_AUX3", dir: "out", media: "audio" },
+        { alias: "Scarlett 4i4:playback_AUX0", dir: "in", media: "audio", role: "monitor-out", label: "Monitors", kind: "output", pair: true },
+        { alias: "Scarlett 4i4:playback_AUX1", dir: "in", media: "audio" },
+        { alias: "Scarlett 4i4:playback_AUX2", dir: "in", media: "audio" },
+        { alias: "Scarlett 4i4:playback_AUX3", dir: "in", media: "audio" },
+        { alias: "Scarlett 4i4:Scarlett 4i4 MIDI 1", dir: "out", media: "midi" },
+      ] },
+      { name: "MPD218", bus: "USB MIDI", present: true, ports: [
+        { alias: "MPD218:MPD218 Port A", dir: "out", media: "midi", role: "pads", label: "Pads", kind: "pedal" },
+      ] },
+      { name: "HD-Audio Generic", bus: "the desktop's own", present: true, ports: [
+        { alias: "HD-Audio Generic:capture_FL", dir: "out", media: "audio" },
+        { alias: "HD-Audio Generic:capture_FR", dir: "out", media: "audio" },
+        { alias: "HD-Audio Generic:playback_FL", dir: "in", media: "audio" },
+        { alias: "HD-Audio Generic:playback_FR", dir: "in", media: "audio" },
+      ] },
+    ],
+    rig: {
+      name: "keys-and-guitar",
+      // One shared amp, as every existing rig keeps (Sonny, 24 Dec).
+      ampMode: "shared", sharedAmp: "Neve 1",
+      channels: [
+        { name: "guitar", source: "guitar-in", amp: null, group: "A" },
+        { name: "keys", source: "keys", amp: null, group: "B" },
+        { name: "vocal", source: "front-2", amp: null, group: "C" },
+      ],
+      groups: [{ key: "A", name: "Guitar" }, { key: "B", name: "Keys" }, { key: "C", name: "Vocal" }],
+      master: "monitor-out",
+    },
+  },
+};
+
+// ---------------------------------------------------------------- state
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const saved = {};
+const state = { machine: "sonny", screen: "io", skin: "glass", open: null, device: 0, showAll: false, armed: null, said: null };
+for (const k of Object.keys(MACHINES)) saved[k] = { devices: clone(MACHINES[k].devices), rig: clone(MACHINES[k].rig) };
+const live = {};
+for (const k of Object.keys(MACHINES)) live[k] = clone(saved[k]);
+const M = () => MACHINES[state.machine];
+const L = () => live[state.machine];
+
+// The named inputs and outputs (roles) the machine's ports make.
+function roles() {
+  const found = {};
+  for (const dev of L().devices) {
+    dev.ports.forEach((p, i) => {
+      if (!p.role) return;
+      const ports = [p.alias];
+      if (p.pair && dev.ports[i + 1]) ports.push(dev.ports[i + 1].alias);
+      found[p.role] = { key: p.role, label: p.label || p.role, kind: p.kind, media: p.media, dir: p.dir, ports,
+        width: ports.length, device: dev.name, present: dev.present, placeholder: dev.placeholder };
+    });
+  }
+  return found;
+}
+const aliasHtml = (a) => esc(a).replace(":", ":<wbr>");
+const short = (dev) => dev.replace("Audient ", "").replace(" NT-USB Mini", "");
+
+// ---------------------------------------------------------------- the arithmetic
+// What the compiler would allocate (rigfile.compile_rig's order: channels'
+// inputs from 0, the tuner at the top of the frontend, the master on out 0-1),
+// with the groups after it, per #400. The mock's own copy, for the screen only.
+function layout() {
+  const rig = L().rig, R = roles();
+  const problems = [];
+  const inputs = Array.from({ length: 8 }, (_, n) => ({ n, kind: "free" }));
+  const tunerRole = R[TUNER_ROLE] || null;
+  const tunerWidth = tunerRole ? tunerRole.width : 0;
+  let next = 0;
+  const overflow = [];
+  rig.channels.forEach((ch, i) => {
+    const role = R[ch.source];
+    if (!role) { problems.push({ bad: true, text: `${ch.name}: its input, ${ch.source}, is not named on this machine. Name it on Devices, or pick another.` }); return; }
+    if (role.media === "midi") return;
+    for (let k = 0; k < role.width; k++) {
+      const slot = { n: next, kind: "channel", ch: i, part: role.width === 2 ? (k ? "right" : "left") : null };
+      if (next < 8 - tunerWidth) inputs[next] = slot; else overflow.push({ ...slot, over: true });
+      next++;
+    }
+  });
+  if (tunerRole) for (let k = 0; k < tunerWidth; k++) inputs[8 - tunerWidth + k] = { n: 8 - tunerWidth + k, kind: "tuner", part: tunerWidth === 2 ? (k ? "right" : "left") : null };
+  const inputsNeeded = next + tunerWidth;
+  if (inputsNeeded > 8) {
+    problems.unshift({ bad: true, where: "inputs", text: `Refused: needs ${inputsNeeded} inputs, Sushi has 8 (channels ${next}${tunerWidth ? `, the tuner ${tunerWidth}` : ""}). Take a channel off, or make one a synth.` });
+  }
+  // Tracks: each channel, the tuner, each group (#400: a track per group,
+  // empty or not, and a stereo pair of outputs each, in the groups' order),
+  // the master.
+  const used = rig.groups.map((g) => g.key);
+  const tracks = [];
+  rig.channels.forEach((ch, i) => tracks.push({ kind: "channel", ch: i }));
+  if (tunerRole) tracks.push({ kind: "tuner" });
+  rig.groups.forEach((g) => tracks.push({ kind: "group", key: g.key, used: rig.channels.some((c) => c.group === g.key) }));
+  tracks.push({ kind: "master" });
+  const tracksNeeded = rig.channels.length + (tunerRole ? 1 : 0) + used.length + 1;
+  if (tracksNeeded > 32) problems.unshift({ bad: true, where: "tracks", text: `Refused: needs ${tracksNeeded} tracks; Sushi has 32. Take ${tracksNeeded - 32} channel${tracksNeeded - 32 > 1 ? "s" : ""} off.` });
+  // Outputs: the master on 0-1, then each group in use, a stereo pair each.
+  const outputs = Array.from({ length: 8 }, (_, n) => ({ n, kind: "free" }));
+  outputs[0] = { n: 0, kind: "master", part: "left" }; outputs[1] = { n: 1, kind: "master", part: "right" };
+  const stems = {};
+  used.forEach((g, k) => {
+    const a = 2 + 2 * k; stems[g] = a;
+    if (a < 8) outputs[a] = { n: a, kind: "group", key: g, part: "left" };
+    if (a + 1 < 8) outputs[a + 1] = { n: a + 1, kind: "group", key: g, part: "right" };
+  });
+  const outputsNeeded = 2 + 2 * used.length;
+  if (outputsNeeded > 8) {
+    const extra = used.slice(3).map((g) => groupName(g)).join(" and ");
+    problems.unshift({ bad: true, where: "outputs", text: `Refused: ${used.length} groups need ${outputsNeeded} outputs, Sushi has 8 (the master 2, 3 groups 2 each). Remove ${extra}.` });
+  }
+  // Names: the rule takes and rigs share, unique, not the compiler's.
+  const seen = new Set();
+  rig.channels.forEach((ch) => {
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(ch.name)) problems.unshift({ bad: true, text: `Refused: "${ch.name}" is not a channel name: lowercase letters, digits, - and _ only.` });
+    else if (["master", "tuner"].includes(ch.name)) problems.unshift({ bad: true, text: `Refused: "${ch.name}" is the compiler's name.` });
+    else if (seen.has(ch.name)) problems.unshift({ bad: true, text: `Refused: two channels are called ${ch.name}.` });
+    seen.add(ch.name);
+    if (rig.groups.some((g) => g.name.toLowerCase() === ch.name)) problems.unshift({ bad: true, text: `Refused: "${ch.name}" is a group's name too.` });
+  });
+  // Warnings: saved, but not heard until fixed.
+  const onGuitar = rig.channels.filter((c) => c.source === ampRole() && !c.ampNone);
+  if (rig.ampMode === "shared" && rig.sharedAmp && onGuitar.length > 1 && R[ampRole()]) problems.push({ bad: false, text: `One shared amp: ${onGuitar.map((c) => c.name).join(", ")} play through it. Set a channel to No amp to keep it dry.` });
+  if (rig.ampMode === "channel" && ampCount() > 1) problems.push({ bad: false, text: `${ampCount()} amps: ${ampCount()} NAMs, each its own process. Their CPU at the rig's quantum is not measured yet.` });
+  rig.channels.forEach((ch) => {
+    const role = R[ch.source];
+    if (role && !role.present) problems.push({ bad: false, text: `${ch.name}: ${role.label} is not plugged in. The rig saves; that channel is silent until it is.` });
+  });
+  if (tunerRole && tunerRole.kind !== "instrument") problems.push({ bad: false, text: `The tuner listens to ${tunerRole.label}, which is not named an instrument.` });
+  if (!R[rig.master]) problems.unshift({ bad: true, text: `Refused: the master goes to ${rig.master}, which this machine does not name.` });
+  return { inputs, overflow, tracks, outputs, stems, used, problems,
+    counts: { inputs: inputsNeeded, tracks: tracksNeeded, outputs: Math.min(outputsNeeded, 99) } };
+}
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+// The amp a channel plays through: its own, or the rig's shared one, which
+// is in front of every channel on the guitar role (ADR-0003).
+function ampOf(ch) {
+  const rig = L().rig;
+  if (rig.ampMode === "shared") return ch.source === ampRole() && !ch.ampNone && rig.sharedAmp ? { model: rig.sharedAmp, shared: true } : null;
+  return ch.amp ? { model: ch.amp, shared: false } : null;
+}
+function ampCount() {
+  const rig = L().rig;
+  if (rig.ampMode === "shared") return rig.sharedAmp && rig.channels.some((c) => c.source === ampRole() && !c.ampNone) ? 1 : 0;
+  return rig.channels.filter((c) => c.amp).length;
+}
+function groupName(key) { const g = L().rig.groups.find((x) => x.key === key); return g ? g.name : `Group ${key}`; }
+function groupVar(key) { return key ? `var(--m-group-${key.toLowerCase()})` : "var(--m-lens-dim)"; }
+
+// ---------------------------------------------------------------- drawing
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+function dirty() { return JSON.stringify(L()) !== JSON.stringify(saved[state.machine]); }
+
+function draw() {
+  document.documentElement.className = `skin-${state.skin}`;
+  document.querySelectorAll("[data-skin]").forEach((b) => b.classList.toggle("on", b.dataset.skin === state.skin));
+  document.querySelectorAll("[data-screen]").forEach((b) => b.classList.toggle("on", b.dataset.screen === state.screen));
+  $("io").hidden = state.screen !== "io"; $("devices").hidden = state.screen !== "devices";
+  const m = M(), lay = layout();
+  $("rig-name").textContent = state.screen === "io" ? L().rig.name : m.label;
+  $("rig-sub").textContent = state.screen === "io" ? `on ${m.label}${m.invented ? " (invented)" : ""}` : m.sub;
+  $("machine-pick").innerHTML = Object.entries(MACHINES).map(([k, x]) =>
+    `<button class="key${k === state.machine ? " on" : ""}" data-machine="${k}">${esc(x.label)}${x.invented ? " · invented" : ""}</button>`).join("");
+  for (const [k, n, max] of [["inputs", lay.counts.inputs, 8], ["tracks", lay.counts.tracks, 32], ["outputs", lay.counts.outputs, 8]]) {
+    const el = $(`fit-${k}`); el.querySelector("b").textContent = n; el.classList.toggle("over", n > max);
+    $(`count-${k}`).textContent = `${n} of ${max}`; $(`count-${k}`).classList.toggle("over", n > max);
+  }
+  const bad = lay.problems.filter((p) => p.bad), warn = lay.problems.filter((p) => !p.bad);
+  $("file-legend").textContent = state.screen === "io" ? "Rig file" : "Machine file";
+  const isDirty = dirty();
+  $("save").disabled = !isDirty || (state.screen === "io" && bad.length > 0) || devProblems().some((p) => p.bad);
+  $("save").classList.toggle("lit", !$("save").disabled);
+  $("revert").disabled = !isDirty;
+  const msg = $("msg");
+  if (state.said) { msg.dataset.tone = "ok"; $("msg-text").textContent = state.said; }
+  else if (state.screen === "devices") {
+    const dp = devProblems();
+    if (dp.length) { msg.dataset.tone = dp[0].bad ? "bad" : "warn"; $("msg-text").textContent = dp[0].text; }
+    else { msg.dataset.tone = ""; $("msg-text").textContent = isDirty ? "Changed: Save writes this machine's file, keeping its comments." : "The ports PipeWire sees on this machine, and the names a rig may use."; }
+  } else if (bad.length) { msg.dataset.tone = "bad"; $("msg-text").textContent = bad[0].text; }
+  else if (warn.length) { msg.dataset.tone = "warn"; $("msg-text").textContent = warn[0].text; }
+  else { msg.dataset.tone = "ok"; $("msg-text").textContent = `Fits: ${lay.counts.inputs} of 8 inputs, ${lay.counts.tracks} of 32 tracks, ${lay.counts.outputs} of 8 outputs.${isDirty ? " Save writes the rig file." : ""}`; }
+  if (state.screen === "io") drawIO(lay); else drawDevices();
+}
+
+function inputRow(slot, lay) {
+  const rig = L().rig, R = roles();
+  const part = slot.part ? `, ${slot.part}` : "";
+  const open = state.open && state.open.type === "input" && state.open.n === slot.n ? " open" : "";
+  if (slot.kind === "channel") {
+    const ch = rig.channels[slot.ch], role = R[ch.source], a = ampOf(ch);
+    const amp = a ? `<span class="chip amp">${a.shared ? "shared NAM" : "NAM"}</span>` : `<span class="chip dry">dry</span>`;
+    const warn = role && !role.present ? " warn" : "";
+    const over = slot.over ? " over" : "";
+    return `<button class="trow${open}${warn}${over}" style="--swatch:${groupVar(ch.group)}" data-input="${slot.n}" data-ch="${slot.ch}">
+      <span class="cell slot">${slot.over ? "—" : "in " + slot.n}</span>
+      <span class="cell who">${esc(ch.name)}${amp}<small>${slot.over ? "no input left" : a ? (a.shared ? "the shared amp: " : "its own amp: ") + esc(a.model) : "no amp"}${part}</small></span>
+      <span class="cell from">${esc(role ? role.label : ch.source)}<small>${role ? esc(short(role.device)) + (role.present ? "" : " · not plugged in") : "not named here"}</small></span></button>`;
+  }
+  if (slot.kind === "tuner") {
+    const role = R[TUNER_ROLE];
+    return `<div class="trow fixed" style="--swatch:var(--m-tuner)">
+      <span class="cell slot">in ${slot.n}</span>
+      <span class="cell who">Tuner<span class="chip dry">fixed</span><small>before any amp${part}</small></span>
+      <span class="cell from">${esc(role ? role.label : "")}<small>always input 1${role ? " · " + esc(short(role.device)) : ""}</small></span></div>`;
+  }
+  const opt = L().rig.optional;
+  if (opt && !L().rig.channels.some((c) => c.name === opt.name) && slot.n === lay.inputs.findIndex((x) => x.kind === "free")) {
+    const role = roles()[opt.source];
+    return `<button class="trow optional" data-optional="1"><span class="cell slot">in ${slot.n}</span>
+      <span class="cell who">+ ${esc(opt.name)}<small>optional</small></span>
+      <span class="cell from">${esc(role ? role.label : opt.source)}<small>${esc(opt.why)}</small></span></button>`;
+  }
+  return `<button class="trow free${open}" data-input="${slot.n}" data-free="1"><span class="cell slot">in ${slot.n}</span><span class="cell">free</span><span class="cell"><small>+ a channel here</small></span></button>`;
+}
+
+function drawIO(lay) {
+  const rig = L().rig, R = roles();
+  $("inputs").innerHTML = lay.inputs.map((s) => inputRow(s, lay)).join("") + lay.overflow.slice(0, 1).map((s) => inputRow(s, lay)).join("");
+  $("tracks").innerHTML = lay.tracks.map((t) => {
+    if (t.kind === "channel") {
+      const ch = rig.channels[t.ch], role = R[ch.source];
+      const open = state.open && state.open.type === "track" && state.open.ch === t.ch ? " open" : "";
+      const midi = role && role.media === "midi";
+      const sub = midi ? `MIDI from ${esc(role.label)}, no input` : role ? `${esc(role.label)}${ampOf(ch) ? ", NAM" : ", dry"}` : "";
+      return `<button class="trow${open}" style="--swatch:${groupVar(ch.group)}" data-track-ch="${t.ch}">
+        <span class="cell who">${esc(ch.name)}${midi ? '<span class="chip midi">MIDI</span>' : ""}<small>${sub}</small></span>
+        <span class="cell">${ch.group ? esc(groupName(ch.group)) : "Master only"}</span><span class="cell"><small>none</small></span></button>`;
+    }
+    if (t.kind === "tuner") return `<div class="trow" style="--swatch:var(--m-tuner);cursor:default"><span class="cell who">Tuner<small>hears, sends nothing</small></span><span class="cell">nothing</span><span class="cell"><small>none</small></span></div>`;
+    if (t.kind === "group") {
+      const a = lay.stems[t.key]; const open = state.open && state.open.type === "group" && state.open.key === t.key ? " open" : "";
+      const over = a !== undefined && a >= 8 ? " over" : "";
+      return `<button class="trow${t.used ? "" : " free"}${open}${over}" style="--swatch:${groupVar(t.key)}" data-group="${t.key}">
+        <span class="cell who">${esc(groupName(t.key))}<small>${t.used ? plural(rig.channels.filter((c) => c.group === t.key).length, "channel") : "no channel yet: its stem is silent"}</small></span>
+        <span class="cell">Master</span><span class="cell">${a === undefined ? "<small>none</small>" : a >= 8 ? `out ${a}, ${a + 1}` : `out ${a}, ${a + 1}`}</span></button>`;
+    }
+    return `<div class="trow" style="--swatch:var(--m-master);cursor:default"><span class="cell who">Master<small>+ limiter</small></span><span class="cell"></span><span class="cell">out 0, 1</span></div>`;
+  }).join("");
+  const mr = R[rig.master];
+  $("outputs").innerHTML = lay.outputs.map((o) => {
+    if (o.kind === "master") return `<button class="trow${state.open && state.open.type === "master" ? " open" : ""}" style="--swatch:var(--m-master)" data-master="1"><span class="cell slot">out ${o.n}</span><span class="cell who">Master<small>${o.part}</small></span><span class="cell">${esc(mr ? mr.label : rig.master)}<small>${mr ? esc(short(mr.device)) : ""}, and the take</small></span></button>`;
+    if (o.kind === "group") return `<button class="trow" style="--swatch:${groupVar(o.key)}" data-group="${o.key}"><span class="cell slot">out ${o.n}</span><span class="cell who">${esc(groupName(o.key))}<small>its stem, ${o.part}</small></span><span class="cell">Recorder<small>a stem in each take</small></span></button>`;
+    return `<div class="trow free"><span class="cell slot">out ${o.n}</span><span class="cell">free</span><span class="cell"></span></div>`;
+  }).join("") + Object.entries(lay.stems).filter(([, a]) => a >= 8).slice(0, 1).map(([g, a]) =>
+    `<div class="trow over"><span class="cell slot">—</span><span class="cell who">${esc(groupName(g))}<small>needs out ${a}, ${a + 1}</small></span><span class="cell">no output left<small>Sushi has 8</small></span></div>`).join("");
+  $("outputs-note").hidden = Object.values(lay.stems).some((a) => a >= 8);
+  $("ampmode").hidden = lay.overflow.length > 0;
+  const n = ampCount();
+  $("ampmode").innerHTML = `<div class="line2">Amps <select class="field" data-amp-mode-pick>${[["shared", "One shared amp"], ["channel", "An amp per channel"]].map(([k, t]) => `<option value="${k}"${rig.ampMode === k ? " selected" : ""}>${t}</option>`).join("")}</select></div>`
+    + (rig.ampMode === "shared"
+      ? `<div class="line2">On <select class="field" data-shared-amp-role>${Object.values(R).filter((r) => r.media !== "midi" && r.kind !== "output").map((r) => `<option value="${r.key}"${ampRole() === r.key ? " selected" : ""}>${esc(r.label)}</option>`).join("")}</select><select class="field" data-shared-amp>${AMP_MODELS.map((x) => `<option${x === rig.sharedAmp ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></div>`
+      : `<div class="line2${n > 1 ? " warn" : ""}">${n} NAM${n === 1 ? "" : "s"}, a process each${n > 1 ? ": CPU not yet measured on the rig" : ""}</div>`);
+  drawPop(lay);
+}
+
+// ---------------------------------------------------------------- the pop-up
+function sourcePicker(chosen, want, attr = "data-source") {
+  // A dropdown (Sonny, 24 Dec: dropdowns wherever possible): every port of
+  // this machine's devices a channel could take, by device; the named ones
+  // to pick, the rest shown and disabled, to be named on Devices first.
+  const R = roles();
+  let h = chosen ? "" : `<option value="" selected disabled>Pick a named input…</option>`;
+  for (const dev of L().devices) {
+    const rows = [];
+    dev.ports.forEach((p, i) => {
+      if (p.dir !== "out" || p.monitor) return;
+      if (want === "audio" && p.media !== "audio") return;
+      if (want === "midi" && p.media !== "midi") return;
+      const prev = dev.ports[i - 1];
+      if (prev && prev.pair && prev.role) return; // the right half of a stereo name
+      if (p.role) {
+        const r = R[p.role];
+        const what = `${r.kind === "midi-instrument" ? "MIDI" : r.kind}${r.width === 2 ? ", stereo" : ""}${r.present ? "" : ", not plugged in"}`;
+        rows.push(`<option value="${esc(p.role)}"${chosen === p.role ? " selected" : ""}>${esc(r.label)} · ${esc(what)}</option>`);
+      } else if (state.showAll || dev.ports.some((q) => q.role)) {
+        rows.push(`<option disabled>${esc(p.alias.split(":").pop())} · not named</option>`);
+      }
+    });
+    if (rows.length) h += `<optgroup label="${esc(dev.name)}">${rows.join("")}</optgroup>`;
+  }
+  return `<select class="field" ${attr}>${h}</select><div class="why">A port that is not named yet is named on <b>This machine's devices</b> first, so every rig on this machine can use it.</div>`;
+}
+
+function drawPop(lay) {
+  const pop = $("pop"), o = state.open;
+  if (!o) { pop.hidden = true; return; }
+  const rig = L().rig, R = roles();
+  let h = "", top = 60, left = 16;
+  if (o.type === "input" || o.type === "track") {
+    const ch = rig.channels[o.ch], role = R[ch.source];
+    const midi = role && role.media === "midi";
+    const nameBad = !/^[a-z0-9][a-z0-9_-]*$/.test(ch.name) || rig.channels.filter((c) => c.name === ch.name).length > 1;
+    h = `<h3>Channel ${o.ch + 1}<button class="key small x${state.armed === "remove" ? " armed" : ""}" data-remove>${state.armed === "remove" ? "Sure? Remove" : "Remove"}</button><button class="key small" data-close>Done</button></h3>
+      <label>Name</label><input class="field${nameBad ? " bad" : ""}" data-name value="${esc(ch.name)}">
+      <label>${midi ? "Plays from (MIDI)" : "Comes from"}</label>${sourcePicker(ch.source, midi ? "midi" : "audio")}`;
+    // Any channel can be set to no amp (Sonny, 24 Dec). The field for a
+    // Any channel can be set to no amp (Sonny, 24 Dec). On the shared amp's
+    // role that is `amp: none` on the channel (#128, compiled to `_amp_dry`).
+    if (!midi) {
+      const can = ch.source === ampRole();
+      const now = rig.ampMode === "channel" ? (ch.amp ? "own" : "none") : (can && !ch.ampNone ? "shared" : "none");
+      const choices = rig.ampMode === "channel" ? [["none", "No amp"], ["own", "Its own amp"]]
+        : [["none", "No amp"], ["shared", "The shared amp", !can]];
+      h += `<label>Amp <span style="font-weight:400">(ADR-0003${rig.ampMode === "shared" ? "; No amp writes <code>amp: none</code>" : ""})</span></label>
+      <div class="row2"><select class="field" data-amp-pick>${choices.map(([k, t, off]) => `<option value="${k}"${now === k ? " selected" : ""}${off ? " disabled" : ""}>${t}</option>`).join("")}</select>
+      ${now === "own" ? `<select class="field" data-amp>${AMP_MODELS.map((x) => `<option${x === ch.amp ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>` : now === "shared" ? `<select class="field" disabled><option>${esc(rig.sharedAmp)}</option></select>` : "<span></span>"}</div>
+      <div class="why">${now === "none" ? "Dry: its input as it comes, into its chain." : now === "shared" ? "The rig's one amp; its model is set under the inputs." : "A NAM of its own, a process of its own."}${rig.ampMode === "shared" && !can ? ` The shared amp is greyed: the shared amp is on ${esc(R[ampRole()] ? R[ampRole()].label : ampRole())} (set under the inputs); use an amp per channel to amp a second input.` : ""}${rig.ampMode === "shared" ? " An amp of its own needs <b>An amp per channel</b>, under the inputs." : ""}</div>`;
+    }
+    else h += `<div class="why">A synth channel takes no Sushi input: the pickup's MIDI plays the synth on its track (#286).</div>`;
+    h += `<label>Records in <span style="font-weight:400">(#400)</span></label><select class="field" data-group-pick>${rig.groups.map((g) =>
+      `<option value="${g.key}"${ch.group === g.key ? " selected" : ""}>${esc(g.name)}</option>`).join("")}<option value=""${ch.group ? "" : " selected"}>None</option></select>
+      <div class="why">None: heard in the master, and in no stem of its own.</div>`;
+    if (o.type === "input") { left = 440; top = 8; }
+    else { left = 862 - 372 - 20; top = 8; }
+  } else if (o.type === "free") {
+    h = `<h3>Add a channel<button class="key small x" data-close>Cancel</button></h3>
+      <label>Comes from</label>${sourcePicker(null, "audio", "data-source-new")}
+      <div class="why">The new channel takes the next free input, after the channels before it.</div>`;
+    left = 440; top = 8;
+  } else if (o.type === "group") {
+    const g = rig.groups.find((x) => x.key === o.key);
+    h = `<h3>${esc(g.name)}<button class="key small x" data-close>Done</button></h3>
+      <label>Name <span style="font-weight:400">(#400: the rig names its groups)</span></label><input class="field" data-group-name value="${esc(g.name)}">
+      <div class="why">Its channels are summed into one stereo stem, which goes on to the master. A group with no channel takes no output.</div>
+      <div class="foot"><button class="key" data-remove-group ${rig.channels.some((c) => c.group === o.key) ? "disabled" : ""}>Remove group</button></div>`;
+    left = 862 - 372 - 20; top = 200;
+  } else if (o.type === "master") {
+    h = `<h3>Master<button class="key small x" data-close>Done</button></h3>
+      <label>Goes to</label><select class="field" data-master-pick>${Object.values(R).filter((r) => r.kind === "output").map((r) =>
+        `<option value="${r.key}"${rig.master === r.key ? " selected" : ""}>${esc(r.label)} · ${r.width === 2 ? "stereo" : "mono"}</option>`).join("")}</select>
+      <div class="why">The monitors hear the master; the recorder takes it as the take's mix.</div>`;
+    left = 1248 - 372 - 344 - 12; top = 8;
+  }
+  pop.innerHTML = h; pop.hidden = false; pop.style.left = left + "px"; pop.style.top = top + "px";
+}
+
+// ---------------------------------------------------------------- the devices screen
+function usedBy(roleKey) {
+  const rig = L().rig, out = [];
+  rig.channels.forEach((c) => { if (c.source === roleKey) out.push(c.name); });
+  if (roleKey === TUNER_ROLE) out.push("tuner");
+  if (rig.master === roleKey) out.push("master");
+  return out;
+}
+function devProblems() {
+  const problems = [], seen = {};
+  for (const dev of L().devices) dev.ports.forEach((p) => {
+    if (!p.role) return;
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(p.role)) problems.push({ bad: true, text: `Refused: "${p.role}" is not a name a rig can use: lowercase letters, digits and - only.` });
+    if (seen[p.role]) problems.push({ bad: true, text: `Refused: two ports are called ${p.role}.` });
+    seen[p.role] = true;
+  });
+  const R = roles();
+  const rig = L().rig;
+  for (const key of new Set([...rig.channels.map((c) => c.source), TUNER_ROLE, rig.master])) {
+    if (key && !R[key]) problems.push({ bad: true, text: `Refused: ${L().rig.name} uses ${key}, so its name cannot go. Change the rig first.` });
+  }
+  return problems;
+}
+function kindKeys(p, i) {
+  // One dropdown names a port and says what it is: "Not used" leaves it
+  // unnamed (or unnames it), anything else names it as that kind.
+  const opts = p.media === "midi" ? [["pedal", "Pedal board"], ["midi-instrument", "MIDI instrument"]]
+    : p.dir === "in" ? [["output", "Output"]] : [["instrument", "Instrument"], ["mic", "Mic"]];
+  return `<select class="field" data-kind-pick="${i}"><option value=""${p.role ? "" : " selected"}>Not used</option>${opts.map(([k, t]) => `<option value="${k}"${p.role && p.kind === k ? " selected" : ""}>${t}</option>`).join("")}</select>`;
+}
+function pairPick(p, i) {
+  return `<select class="field" data-pair-pick="${i}" style="margin-top:4px"><option value=""${p.pair ? "" : " selected"}>Mono</option><option value="1"${p.pair ? " selected" : ""}>Stereo, with the next port</option></select>`;
+}
+function drawDevices() {
+  const devs = L().devices;
+  $("dev-when").textContent = M().when;
+  const list = devs.map((d, i) => ({ d, i })).filter(({ d }) => state.showAll || d.ports.some((p) => p.role));
+  if (!list.some(({ i }) => i === state.device)) state.device = list.length ? list[0].i : 0;
+  $("devlist").innerHTML = list.map(({ d, i }) => {
+    const named = d.ports.filter((p) => p.role).length;
+    return `<button class="well dev-row${i === state.device ? " open" : ""}${named ? "" : " quiet"}" data-device="${i}">
+      <span class="led ${d.present ? "on" : "away"}"></span>
+      <span class="dev-name">${esc(d.name)}<small>${esc(d.bus)}${d.present ? "" : d.placeholder ? " · not here yet" : " · in the file, not plugged in"}</small></span>
+      <span class="dev-count">${named} named</span></button>`;
+  }).join("");
+  const dev = devs[state.device];
+  $("ports-legend").innerHTML = `Ports · ${esc(dev.name)} <span class="count">${dev.present ? "plugged in" : "not plugged in"}</span>`;
+  $("ports").innerHTML = dev.ports.map((p, i) => {
+    if (p.monitor && !state.showAll) return "";
+    const prev = dev.ports[i - 1];
+    const right = prev && prev.pair && prev.role;
+    if (right) return `<div class="well prow paired"><span class="alias">${aliasHtml(p.alias)}</span><span class="dir">${p.dir === "out" ? "into the rig" : "out of the rig"}</span><span class="used">the right of ${esc(prev.label)}</span><span></span><span></span></div>`;
+    const dir = p.monitor ? "a monitor" : p.dir === "out" ? (p.media === "midi" ? "MIDI in" : "into the rig") : "out of the rig";
+    if (!p.role) return `<div class="well prow unnamed"><span class="alias">${aliasHtml(p.alias)}</span><span class="dir">${dir}</span>
+      <span class="dir">${p.media === "midi" ? "MIDI" : "audio"}, not named</span><span>${kindKeys(p, i)}</span><span class="used"></span></div>`;
+    const users = usedBy(p.role);
+    const next = dev.ports[i + 1];
+    const pairable = next && !next.role && next.media === p.media && next.dir === p.dir;
+    return `<div class="well prow"><span class="alias">${aliasHtml(p.alias)}${p.pair && next ? `<br>+ ${aliasHtml(next.alias)}` : ""}</span><span class="dir">${dir}</span>
+      <span><input class="field" data-label="${i}" value="${esc(p.label)}"><span class="dir" style="font-family:var(--mono)">role: ${esc(p.role)}${p.fresh ? " · new" : ""}</span></span>
+      <span>${kindKeys(p, i)}${p.media === "audio" && (pairable || p.pair) ? pairPick(p, i) : ""}</span>
+      <span class="used">${users.length ? esc(users.join(", ")) : "no rig"}</span></div>`;
+  }).join("");
+  $("dev-note").innerHTML = dev.placeholder
+    ? "The pickup has not arrived: its name is kept with no port, and a rig that uses it saves but is silent until it is plugged in and its port picked here."
+    : "Save writes this machine's file, and nothing else does; its comments are kept. A name is what rigs use; the label is what the screens show. Changing devices is a restart.";
+}
+
+// ---------------------------------------------------------------- doing
+function change(fn) { fn(); state.said = null; draw(); }
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("button, input[type=checkbox]");
+  if (!t) { return; }
+  const d = t.dataset, rig = L().rig;
+  if (d.skin) return change(() => { state.skin = d.skin; });
+  if (d.screen) return change(() => { state.screen = d.screen; state.open = null; });
+  if (d.machine) return change(() => { state.machine = d.machine; state.open = null; state.device = 0; });
+  if (t.id === "save") return change(() => {
+    saved[state.machine] = clone(L());
+    state.open = null;
+    setTimeout(() => { state.said = state.screen === "io" ? `Saved (mock): the desk would send it to the agent, which writes config/rigs/${rig.name}.yaml.` : "Saved (mock): the desk would send it to the agent, which writes this machine's file."; draw(); }, 0);
+  });
+  if (t.id === "revert") return change(() => { live[state.machine] = clone(saved[state.machine]); state.open = null; });
+  if (t.id === "add-channel") return change(() => {
+    const R = roles(); const src = Object.values(R).find((r) => r.media === "audio" && r.dir === "out");
+    rig.channels.push({ name: `ch${rig.channels.length + 1}`, source: src.key, amp: null, group: null });
+  });
+  if (t.id === "add-synth") return change(() => {
+    const R = roles(); const src = Object.values(R).find((r) => r.media === "midi" && r.kind === "midi-instrument") || Object.values(R).find((r) => r.media === "midi");
+    if (src) rig.channels.push({ name: `synth${rig.channels.length + 1}`, source: src.key, amp: null, group: null });
+  });
+  if (t.id === "add-group") return change(() => {
+    const key = GROUP_KEYS.find((g) => !rig.groups.some((x) => x.key === g));
+    if (key) { rig.groups.push({ key, name: `Group ${key}` }); state.open = { type: "group", key }; }
+  });
+  if (d.close !== undefined) return change(() => { state.open = null; state.armed = null; });
+  if (d.input !== undefined) return change(() => {
+    const n = +d.input; state.armed = null;
+    if (d.free) state.open = { type: "free", n };
+    else state.open = { type: "input", n, ch: +d.ch };
+  });
+  if (d.optional) return change(() => {
+    const opt = clone(rig.optional); delete opt.why; rig.channels.push(opt);
+    const lay = layout(); const slot = lay.inputs.find((x) => x.kind === "channel" && x.ch === rig.channels.length - 1);
+    state.open = { type: "input", n: slot ? slot.n : 0, ch: rig.channels.length - 1 };
+  });
+  if (d.trackCh !== undefined) return change(() => { state.open = { type: "track", ch: +d.trackCh }; state.armed = null; });
+  if (d.group !== undefined) return change(() => { state.open = { type: "group", key: d.group }; });
+  if (d.master) return change(() => { state.open = { type: "master" }; });
+  if (d.ampMode) return change(() => setAmpMode(d.ampMode));
+  if (d.remove !== undefined) return change(() => {
+    if (state.armed !== "remove") { state.armed = "remove"; return; }
+    rig.channels.splice(state.open.ch, 1); state.open = null; state.armed = null;
+  });
+  if (d.removeGroup !== undefined) return change(() => { rig.groups = rig.groups.filter((g) => g.key !== state.open.key); state.open = null; });
+  if (d.device !== undefined) return change(() => { state.device = +d.device; });
+  if (t.id === "show-all") return change(() => { state.showAll = t.checked; });
+});
+document.addEventListener("input", (e) => {
+  const t = e.target, d = t.dataset, rig = L().rig;
+  const keep = () => { const pos = t.selectionStart; draw(); const again = document.querySelector(t.dataset.name !== undefined ? "[data-name]" : t.dataset.groupName !== undefined ? "[data-group-name]" : `[data-label="${t.dataset.label}"]`); if (again) { again.focus(); again.setSelectionRange(pos, pos); } };
+  if (d.name !== undefined) { rig.channels[state.open.ch].name = t.value; state.said = null; keep(); }
+  if (d.groupName !== undefined) { rig.groups.find((g) => g.key === state.open.key).name = t.value; state.said = null; keep(); }
+  if (d.label !== undefined) { L().devices[state.device].ports[+d.label].label = t.value; state.said = null; keep(); }
+});
+function setAmpMode(mode) {
+  const rig = L().rig;
+  if (rig.ampMode === mode) return;
+  if (mode === "channel") {
+    // Each channel through the shared amp gets an amp of its own, of its model.
+    rig.channels.forEach((c) => { c.amp = c.source === ampRole() && !c.ampNone && rig.sharedAmp ? rig.sharedAmp : null; delete c.ampNone; });
+  } else {
+    const first = rig.channels.find((c) => c.amp);
+    if (first) rig.sharedAmp = first.amp;
+    rig.channels.forEach((c) => { if (c.source === ampRole() && !c.amp) c.ampNone = true; c.amp = null; });
+  }
+  rig.ampMode = mode;
+}
+function nameIt(dev, p) {
+  const base = p.alias.split(":").pop().toLowerCase().replace(/^capture_|^playback_/, "").replace(/[^a-z0-9]+/g, "-");
+  const key = dev.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 12);
+  p.role = `${key}-${base}`.replace(/-+/g, "-"); p.label = `${dev.name} ${p.alias.split(":").pop()}`; p.fresh = true;
+}
+document.addEventListener("change", (e) => {
+  const t = e.target, d = t.dataset, rig = L().rig;
+  if (d.source !== undefined) return change(() => { rig.channels[state.open.ch].source = t.value; });
+  if (d.sourceNew !== undefined) return change(() => {
+    rig.channels.push({ name: `ch${rig.channels.length + 1}`, source: t.value, amp: null, group: null });
+    state.open = { type: "input", n: state.open.n, ch: rig.channels.length - 1 };
+  });
+  if (d.masterPick !== undefined) return change(() => { rig.master = t.value; });
+  if (d.groupPick !== undefined) return change(() => { rig.channels[state.open.ch].group = t.value || null; });
+  if (d.ampModePick !== undefined) return change(() => setAmpMode(t.value));
+  if (d.ampPick !== undefined) return change(() => {
+    const ch = rig.channels[state.open.ch];
+    if (t.value === "none") { ch.amp = null; ch.ampNone = true; }
+    else if (t.value === "own") ch.amp = ch.amp || rig.sharedAmp || AMP_MODELS[1];
+    else delete ch.ampNone;
+  });
+  if (d.kindPick !== undefined) return change(() => {
+    const dev = L().devices[state.device], p = dev.ports[+d.kindPick];
+    if (!t.value) { delete p.role; delete p.label; delete p.kind; delete p.pair; return; }
+    if (!p.role) nameIt(dev, p);
+    p.kind = t.value;
+  });
+  if (d.pairPick !== undefined) return change(() => { L().devices[state.device].ports[+d.pairPick].pair = !!t.value; });
+  if (e.target.dataset.amp !== undefined) change(() => { L().rig.channels[state.open.ch].amp = e.target.value; });
+  if (e.target.dataset.sharedAmpRole !== undefined) return change(() => { L().rig.sharedAmpRole = e.target.value; });
+  if (e.target.dataset.sharedAmp !== undefined) change(() => { L().rig.sharedAmp = e.target.value; });
+});
+// For the renders (tool/spikes/io-setup/render.mjs): the state to start in.
+window.mock = { state, live, MACHINES, draw, roles, layout };
+draw();
+</script>
+</body>
+</html>

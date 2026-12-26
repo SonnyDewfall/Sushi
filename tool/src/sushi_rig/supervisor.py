@@ -96,12 +96,14 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from . import amp_live
+from .amp import AMP_NODE, CHANNEL_CHILD_PREFIX, CLIENT_PREFIX, is_amp_child
 from . import rig as rig_module
 from . import setlist as setlist_module
 from . import vistap
 from .paths import log_dir
 from .procs import (
-    SHUTDOWN_STEPS, group_members, pgid_alive, stop_group, stop_recorded, stop_signals_preexec, threads_of,
+    SHUTDOWN_STEPS, group_members, pgid_alive, reap_group, stop_group, stop_recorded, stop_signals_preexec,
+    threads_of,
 )
 from .qpwgraph import keep_qpwgraph, launch_qpwgraph
 from .state import read_state, write_state
@@ -115,11 +117,17 @@ WATCH_INTERVAL = 0.2
 # this many looks in a row found it so. A PipeWire restarted left Sushi, the
 # amp, the recorder and qpwgraph alive with no ports in the graph, the rig
 # silent for good and /health green; a PipeWire stopped for 12 s was 12 s of
-# silence with /health green. Every 5 s, not every tick: a `pw-dump` of the
+# silence with /health green. Every 10 s, not every tick: a `pw-dump` of the
 # rig's graph is a process and a full listing, on the machine running the
 # audio. Two looks, so one slow answer under load is not an alarm. Guesses
 # with room in them, not measured on the rig.
-GRAPH_EVERY = 5.0
+#
+# It was every 5 s until 24 Dec; at the links' and the amp's pace, and with
+# their `pw-dump` shared (`patchbay.SHARED`), the three looks take about 0.1
+# dumps a second between them while a page is open, where they took about
+# 0.4. A PipeWire stopped or stalled is said within about 20 to 30 s, where
+# it was about 10 s (Sonny accepted that).
+GRAPH_EVERY = 10.0
 GRAPH_TIMEOUT = 2.0
 GRAPH_MISSES = 2
 
@@ -162,15 +170,18 @@ _RESTART_PIPEWIRE = ("restart PipeWire (systemctl --user restart pipewire), then
                      "start is refused as cannot be wired, wait a moment and try again")
 
 
-def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT) -> str | None:
+def sushi_graph_problem(timeout: float = GRAPH_TIMEOUT,
+                        read: Callable[[float], str] | None = None) -> str | None:
     """What is wrong with Sushi's place in the audio graph, or None when
     PipeWire answers and lists a node called `sushi`. A PipeWire that does
     not answer in time (stalled) or that `pw-dump` cannot reach (down) is a
-    finding; a look that cannot be made raises `GraphUnseen`. Blocking."""
+    finding; a look that cannot be made raises `GraphUnseen`. `read` is
+    what reads the graph (`read_pw_dump` when None; the shared dump,
+    `_graph_now`). Blocking."""
     from .patchbay import PatchbayError, live_node_names, read_pw_dump
 
     try:
-        dump = read_pw_dump(timeout)
+        dump = (read or read_pw_dump)(timeout)
     except PatchbayError as exc:
         said = "; ".join(exc.problems)
         if "did not answer" in said:
@@ -206,15 +217,29 @@ _LINKS_NOT_MADE = re.compile(r"\d+ link\(s\) in .* were not made")
 def _links_now(patchbay: Path, running: set[str]) -> dict[str, Any]:
     """`World.links_look`'s default: `rig.patchbay_links_now`, through this
     module's name so that the tests' conftest can stand in for this
-    machine's PipeWire in every supervisor at once."""
-    return rig_module.patchbay_links_now(patchbay, running)
+    machine's PipeWire in every supervisor at once. On the dump the looks
+    share (`patchbay.SHARED`), at most a look's interval old."""
+    from .patchbay import shared_pw_dump, shared_pw_links
+    from .qpwgraph import PATCHBAY_TIMEOUT
+
+    # Never one begun within a settle of its own last (#419's review, L2):
+    # the look made again `LINKS_SETTLE` on must see the graph as it is then.
+    # The `pw-link -l` likewise (`patchbay.SHARED_LINKS`).
+    return rig_module.patchbay_links_now(
+        patchbay, running, dump=lambda: shared_pw_dump("links", LINKS_EVERY, gap=LINKS_SETTLE),
+        listing=lambda: shared_pw_links("links", LINKS_EVERY, PATCHBAY_TIMEOUT, gap=LINKS_SETTLE))
 
 
 def _graph_now() -> str | None:
     """`World.graph_look`'s default: `sushi_graph_problem`, called through
     this module's name so that the tests' conftest can stand in for this
-    machine's PipeWire in every supervisor at once."""
-    return sushi_graph_problem()
+    machine's PipeWire in every supervisor at once. On the dump the looks
+    share (`patchbay.SHARED`), with the look's own timeout: one another look
+    waited longer for than that is not handed to it (#419's review, M1), so
+    a PipeWire slow to answer is still a miss here."""
+    from .patchbay import shared_pw_dump
+
+    return sushi_graph_problem(read=lambda timeout: shared_pw_dump("graph", GRAPH_EVERY, timeout))
 
 # The group holder: a Python that waits for a signal and dies of it. `-I -S`
 # so it imports nothing from the environment or the site. SIGINT and SIGTERM
@@ -498,6 +523,14 @@ def running(pid: int) -> bool:
         return pid_alive(pid)
 
 
+def _exited_before_its_links(child: Any) -> str:
+    """A restarted Carla that exited before its links were looked at, in
+    words: what `_amp_unwired` and `_channel_amp_unwired` answer for it."""
+    code = child.proc.poll()
+    return (f"it exited (status {code}) before its links could be looked at"
+            + (f": see {child.log}" if getattr(child, "log", None) else ""))
+
+
 def stop_child(proc: subprocess.Popen, steps: tuple) -> list[int]:
     """Stop one child of the rig, and what it started, by pid, through the
     shutdown escalation `steps`: the pids still alive afterwards, empty when
@@ -597,6 +630,11 @@ class World:
     sushi_ready: Callable[["Callable[[], bool] | None"], bool] = rig_module.sushi_ready
     link_problems: Callable[[list, Path, set, bool], list[str]] = rig_module.link_problems
     replay_amp: Callable[[dict[str, float]], None] = rig_module._replay_amp
+    # A channel's own amp (#128): its knobs, sent to its own Carla, and the
+    # check of each Carla's names and ports after the start (`amp_group`).
+    # None: `rig.start_children`'s own.
+    replay_channel_amp: "Callable[[dict[str, Any]], None] | None" = None
+    channel_amp_problems: "Callable[[tuple, dict], list[str]] | None" = None
     link_tap: Callable[[Path], list[str]] = vistap.link
     tap_threads: Callable[[int], tuple] = threads_of
     clock: Callable[[], float] = time.monotonic
@@ -686,6 +724,8 @@ class Held:
     # The guitar being linked dry after the amp exited (`Supervisor._go_dry`),
     # while it runs: an amp restart waits for it before unlinking.
     dry_task: "asyncio.Task | None" = None
+    # The same for each channel's own amp (#128), by child name.
+    channel_dry_tasks: dict = field(default_factory=dict)
     # Sushi's place in the audio graph (B2d): the look under way, when the
     # next is due, and how many looks in a row found it wrong.
     graph_task: "asyncio.Task | None" = None
@@ -776,6 +816,9 @@ class Supervisor:
         # when, the links made (by `pw-link -l`'s names) and what could not
         # be. None while the amp plays, or no rig is held.
         self.dry: dict[str, Any] | None = None
+        # The same for each channel's own amp (#128), by channel: that
+        # channel linked dry after its Carla exited, the others playing on.
+        self.dry_channels: dict[str, dict[str, Any]] = {}
         self.doing: str | None = None  # what the step running now is doing, for a 504
         # When each part of the last lifecycle step began, `(what, clock)`,
         # ending with ("end", clock): timing marks for the play log
@@ -886,7 +929,7 @@ class Supervisor:
         amp: bool = True, amp_model: str | None = None,
         machine: str | None = None, visualiser_tap: bool = True, muted: bool = False,
         setlist: str | None = None, song: int = 0, rig_bytes: bytes | None = None,
-        quantum: int | None = None,
+        quantum: int | None = None, channel_amp_models: dict[str, str] | None = None,
     ) -> Outcome:
         """Start a rig and hold it. Refused, compiled and planned by
         `rig.prepare_launch`, which refuses a second rig (the agent's own
@@ -912,6 +955,7 @@ class Supervisor:
                 **({"setlist": setlist, "song": song} if setlist else {}),
                 **({"rig_bytes": rig_bytes} if rig_bytes is not None else {}),
                 **({"quantum": quantum} if quantum is not None else {}),
+                **({"channel_amp_models": channel_amp_models} if channel_amp_models else {}),
             )
         except Exception as exc:
             if not _plain(exc):
@@ -930,6 +974,7 @@ class Supervisor:
         held = Held(launch=launch, holder=holder, logs=logs,
                     tap_leases=vistap.Leases(world.tap_lease, world.tap_linger))
         self.held, self.crashed, self.problems, self.dry = held, [], [], None
+        self.dry_channels = {}
         self.sleep_lock_lost = self.power_hold_lost = None
         self.tap_refused = self.tap_stopped = None
         self.qpwgraph_attempts = None
@@ -951,6 +996,7 @@ class Supervisor:
                 keep_qpwgraph=functools.partial(world.keep_qpwgraph, process_group=held.pgid),
                 sushi_ready=world.sushi_ready,
                 link_problems=world.link_problems, replay_amp=world.replay_amp,
+                replay_channel_amp=world.replay_channel_amp, channel_amp_problems=world.channel_amp_problems,
                 on_start=held.add, step=step, abandoned=abandoned.is_set,
                 say=self._say, qpwgraph_attempts=attempts,  # each retry in the agent's log (#349)
             )
@@ -972,7 +1018,7 @@ class Supervisor:
                         continue
                     self.crashed.append(exited)
                     self._say(crash_message(exited))
-                    if exited["name"] == "amp":
+                    if is_amp_child(exited["name"]):
                         self._dry_after(held, exited)
         except BaseException:
             # Whatever did start must not be left running, even on a bug or a
@@ -1028,8 +1074,18 @@ class Supervisor:
         if hung:
             print("Sushi is not answering, so it is not waited for: SIGKILL after half a second.", file=out)
         try:
+            # The children of the agent's own in the group are reaped as it
+            # is polled (`_reap`): a zombie still counts as a member, so one the
+            # watch does not know made the stop fail as "survived SIGKILL", and
+            # the rig and its dry links stayed held (#439's CI). A rig the
+            # agent does not hold (started --direct, or by an agent before
+            # this) is stopped with no `poll`: `rig.down` then reaps the
+            # group itself where the agent is a reaper (pid 1, a subreaper),
+            # the only way an orphan in that group is the agent's (L2), and
+            # the agent holds no Popen in it whose status that could take.
             code = await asyncio.to_thread(lambda: rig_module.down(
-                force, out=out, err=err, state=state, **({"hung": True} if hung else {})))
+                force, out=out, err=err, state=state, **({"hung": True} if hung else {}),
+                **({"poll": lambda: self._reap(held)} if held is not None else {})))
         finally:
             # A stop that failed, or was abandoned at LIFECYCLE_TIMEOUT (the
             # await is cancelled, so nothing after it runs), leaves the rig
@@ -1043,6 +1099,7 @@ class Supervisor:
             # A graph problem was the rig's that is down now (#344's review).
             self.problems = [p for p in self.problems if p["kind"] not in ("stuck", "graph")]
             self.dry = None
+            self.dry_channels = {}
             self.sleep_lock_lost = self.power_hold_lost = None
         return Outcome(code == 0, code, out.getvalue(), err.getvalue())
 
@@ -1160,23 +1217,34 @@ class Supervisor:
             failure = await self._start_amp(held, planned, env, path, project, values)
             if failure is None:
                 problems = await self._amp_links(held)
-                await self._record_amp(held, recorded, model=model, override=override)
                 unwired = await self._amp_unwired(held)
-                if unwired is not None:
-                    return await self._played_unlinked(held, unwired, problems, restored=None)
-                self._healed(held)
-                return AmpRestart(True, pid=held.children["amp"].proc.pid, problems=tuple(problems))
+                if unwired is not None and self._gone(held, "amp"):
+                    # Exited while its links were waited for (part 4's second
+                    # review, L1): a start that failed, not a Carla left
+                    # unlinked, and its model never recorded, so `restart`
+                    # does not bring the model that crashed back.
+                    failure = f"Carla exited once it had started on {named} ({'; '.join(unwired)})"
+                else:
+                    await self._record_amp(held, recorded, model=model, override=override)
+                    if unwired is not None:
+                        return await self._played_unlinked(held, unwired, problems, restored=None)
+                    self._healed(held)
+                    return AmpRestart(True, pid=held.children["amp"].proc.pid, problems=tuple(problems))
             self._say(f"the amp did not come up on {named}: {failure}; putting the previous model back")
             back = await self._start_amp(held, planned, env, path, previous, values)
             if back is None:
                 problems = await self._amp_links(held)
-                await self._record_amp(held, recorded, model=None, override=None)
                 unwired = await self._amp_unwired(held)
-                if unwired is not None:
-                    return await self._played_unlinked(held, unwired, problems, restored=True, failure=failure)
-                self._healed(held)
-                return AmpRestart(False, failure, pid=held.children["amp"].proc.pid, restored=True,
-                                  problems=tuple(problems), code="did_not_start")
+                if unwired is not None and self._gone(held, "amp"):
+                    back = "Carla exited once it had started on the previous model (" + "; ".join(unwired) + ")"
+                else:
+                    await self._record_amp(held, recorded, model=None, override=None)
+                    if unwired is not None:
+                        return await self._played_unlinked(held, unwired, problems, restored=True,
+                                                           failure=failure)
+                    self._healed(held)
+                    return AmpRestart(False, failure, pid=held.children["amp"].proc.pid, restored=True,
+                                      problems=tuple(problems), code="did_not_start")
             await self._go_dry(held, None)
             dry = bool((self.dry or {}).get("links"))
             said = (f"the amp did not come back on its previous model either: {back}. There is NO AMP "
@@ -1193,6 +1261,12 @@ class Supervisor:
             held.restarting.discard("amp")
             self.doing = None
 
+    @staticmethod
+    def _gone(held: Held, name: str) -> bool:
+        """Whether the held child `name` (a Carla just started) has exited."""
+        child = held.children.get(name)
+        return child is not None and child.proc.poll() is not None
+
     async def _amp_unwired(self, held: Held) -> "list[str] | None":
         """What of the new Carla's own links is missing once qpwgraph has had
         its settle to make them (`World.amp_wired`): None when the guitar
@@ -1207,12 +1281,20 @@ class Supervisor:
         the links: one look with no wait (`World.amp_links_now`), and a look
         that fails, or a patchbay file that cannot be read, is taken as
         unlinked too, since nothing would have linked it (B5's review: Carla restarted with qpwgraph dead was healed, the
-        dry links gone, the guitar silent)."""
+        dry links gone, the guitar silent).
+
+        A Carla that has exited by then is a failure too (#128 part 4's
+        review, L3): it was once read as "nothing to look at", and the
+        restart answered ok with no amp playing."""
         amp = held.children.get("amp")
         running = {name for name, child in list(held.children.items())
                    if child.exit is None and child.proc.poll() is None}
-        if amp is None or "amp" not in running:
+        if amp is None:
             return None
+        if "amp" not in running:
+            # Gone before its links were looked at (#128 part 4's review, L3):
+            # nothing plays through it, so it is no success.
+            return [_exited_before_its_links(amp)]
         patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
         if "qpwgraph" not in running:
             self.doing = "looking at the new Carla's links (no qpwgraph runs to make them)"
@@ -1251,8 +1333,11 @@ class Supervisor:
         stop and still runs (#334's review). Called inside `restart_amp`, so
         the stop is the restart's and not a crash."""
         child = held.children["amp"]
-        self.doing = f"stopping the unlinked Carla (pid {child.proc.pid})"
-        left = await asyncio.to_thread(stop_child, child.proc, self.world.shutdown_steps)
+        gone = child.proc.poll() is not None  # exited of itself: its pid is not signalled again
+        left = []
+        if not gone:
+            self.doing = f"stopping the unlinked Carla (pid {child.proc.pid})"
+            left = await asyncio.to_thread(stop_child, child.proc, self.world.shutdown_steps)
         if left:
             # A Carla that would not stop is not linked dry beside: anything
             # that links it later would double the guitar (#330's
@@ -1263,8 +1348,8 @@ class Supervisor:
         else:
             await self._go_dry(held, None)
             dry = bool((self.dry or {}).get("links"))
-            said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), so it was "
-                    "stopped again and the guitar "
+            said = ("Carla started, but its links were not made (" + "; ".join(unwired) + "), so "
+                    + ("" if gone else "it was stopped again and ") + "the guitar "
                     + ("is linked dry again, straight into Sushi" if dry else "is SILENT (it could not be linked dry)")
                     + ": POST /amp/restart tries again, POST /rig/restart restarts the rig")
         self._say(said)
@@ -1273,7 +1358,7 @@ class Supervisor:
                           pid=child.proc.pid if left else None,
                           restored=restored, problems=tuple(problems), code="not_linked")
 
-    def _healed(self, held: Held) -> None:
+    def _healed(self, held: Held, name: str = "amp") -> None:
         """An amp playing again after it exited: its exits in this run are
         no longer what the rig is, so they leave `crashed` (the journal
         keeps the line `crash_message` said), and the page stops saying the
@@ -1281,9 +1366,10 @@ class Supervisor:
         run = self._run_of(held)
         before = len(self.crashed)
         self.crashed = [r for r in self.crashed if not (
-            r.get("name") == "amp" and r.get("pgid") == run["pgid"] and r.get("started_at") == run["started_at"])]
+            r.get("name") == name and r.get("pgid") == run["pgid"] and r.get("started_at") == run["started_at"])]
         if len(self.crashed) != before:
-            self._say("the amp is back: the guitar plays through it again")
+            self._say("the amp is back: the guitar plays through it again" if name == "amp" else
+                      f"channel {name[len(CHANNEL_CHILD_PREFIX):]}'s amp is back: it plays through it again")
             self.changed()
 
     async def _start_amp(
@@ -1320,15 +1406,16 @@ class Supervisor:
 
         return await asyncio.to_thread(start)
 
-    async def _amp_links(self, held: Held) -> list[str]:
+    async def _amp_links(self, held: Held, leave: str = "amp") -> list[str]:
         """The patchbay's links, checked as `start_children` checks them once
         the rig is up: only when qpwgraph is one of the children running.
         The amp's own links are left out, as if it were not running: they
         are `_amp_unwired`'s, which decides on them, and checked here too
         (since #274 the check takes `NAM` to the amp) a Carla left unlinked
-        would wait out the settle twice and be said twice."""
+        would wait out the settle twice and be said twice. `leave` is the
+        amp child restarted: a channel's own (#128) is `amp-<channel>`."""
         running = {name for name, child in list(held.children.items())
-                   if child.exit is None and child.proc.poll() is None and name != "amp"}
+                   if child.exit is None and child.proc.poll() is None and name != leave}
         if "qpwgraph" not in running:
             return []
         self.doing = "checking the patchbay's other links after the amp restarted"
@@ -1366,6 +1453,316 @@ class Supervisor:
         held.record = await asyncio.to_thread(write)
         if model is not None:
             held.launch = dataclasses.replace(held.launch, amp_model=model, amp_model_requested=override)
+
+    # ------------------------------------------- one channel's own amp (#128)
+
+    async def restart_channel_amp(
+        self, channel: str, values: dict[str, float], *, project: str | None = None,
+        model: str | None = None, override: str | None = None,
+    ) -> AmpRestart:
+        """Restart one channel's own Carla alone (#128 part 4), on the model it
+        plays, in the held group: the rest of the rig plays on, the other
+        channels' amps included, and that channel's sound stops only while
+        its Carla stops and starts (not measured on the rig).
+
+        As `restart_amp`, for `amp-<channel>`:
+        1. Refused, with that Carla untouched, unless this agent holds a rig
+           that is up with that channel's amp planned, and the state file
+           names the held group.
+        2. The channel's dry links, made when its Carla exited
+           (`_go_dry_channel`), are removed first, so the dry channel never
+           sounds under the amped one; one that will not go refuses the
+           restart (`dry_stuck`), the channel linked dry again.
+        3. Its Carla is stopped by its pid (`stop_child`), if it still runs;
+           one that will not stop is a failure, and nothing is started over
+           it.
+        4. It is started again by `rig.start_child` from its plan, the same
+           command, project and environment (its engine name and OSC port)
+           `up` gave it; `World.replay_channel_amp` sends `values`; the check
+           of its names and ports (`World.channel_amp_problems`) is said in
+           `problems`. Carla exiting, or its knobs not going, is a failure.
+        5. Its own links are waited for (`World.amp_wired`, for its client):
+           one that plays unlinked is stopped again (`not_linked`).
+        6. On success the state file's children name the new pid.
+        On any failure after its Carla was stopped, the channel is linked dry
+        again.
+
+        With `project` (amp.carla_project's text for the channel's plugin
+        name), a model change of that channel's amp alone (#128 part 5): its
+        planned project file is read first (to put back; unreadable refuses,
+        `project_unreadable`) and replaced once its Carla has stopped. On
+        success `model` (stored as `prepare` stores it) is recorded as what
+        the channel runs, and `override` as what `restart` brings back (None:
+        the rig file's own model, so none is kept), in the state file and in
+        the held launch. A new Carla that does not start has the previous
+        project put back and started the same way; `restored` says whether
+        that worked. The caller holds the agent's lifecycle lock."""
+        from .amp import amp_child
+
+        held = self.held
+        if held is None or not held.ready or held.stopping:
+            return AmpRestart(False, (
+                "this agent does not hold a running rig, so it cannot restart a channel's amp: a rig "
+                "started with 'up --direct', or by an agent before this one, is restarted whole "
+                "(POST /rig/restart)"), code="not_held")
+        name = amp_child(channel)
+        planned = next((c for c in held.launch.children if c.get("name") == name), None)
+        amp = next((a for a in held.launch.channel_amps if a.get("child") == name), None)
+        child = held.children.get(name)
+        if planned is None or amp is None or child is None:
+            return AmpRestart(False, f"channel {channel} has no amp of its own in the rig this agent holds, so "
+                                     "there is no Carla to restart", code="no_amp")
+        recorded = await asyncio.to_thread(read_state)
+        if not recorded or recorded.get("pgid") != held.pgid:
+            return AmpRestart(False, (
+                "the state file does not name the rig this agent holds (it is gone, or names group "
+                f"{(recorded or {}).get('pgid')} and not {held.pgid}), so the new Carla could not be "
+                "recorded: not restarted. POST /rig/restart writes it again"), code="no_state")
+        path = Path(str((planned.get("command") or [""])[-1])) if project is not None else None
+        previous = None
+        if path is not None:
+            try:
+                previous = await asyncio.to_thread(path.read_text)
+            except OSError as exc:
+                return AmpRestart(False, f"channel {channel}'s amp's project {path} cannot be read ({exc}), so "
+                                         "the model it plays could not be put back: not restarted",
+                                  code="project_unreadable")
+        world = self.world
+        env = _rig_env(held.launch)
+        client = str(amp.get("client") or CLIENT_PREFIX + channel)
+        record = {"name": name}
+        held.restarting.add(name)
+        try:
+            self.sound_stops()
+            had_dry = bool((self.dry_channels.get(channel) or {}).get("links"))
+            unlinked = await self._undry_channel(held, channel)
+            if unlinked:
+                await self._go_dry_channel(held, record)
+                return AmpRestart(False, (
+                    "the channel's dry links could not all be removed (" + "; ".join(unlinked) + "), so no "
+                    f"Carla was started next to them: the dry channel would sound under the amped one. "
+                    f"Channel {channel} is linked dry again; POST /rig/restart restarts the rig"),
+                    code="dry_stuck")
+            left = []
+            if child.exit is None:
+                self.doing = f"stopping channel {channel}'s amp (Carla, pid {child.proc.pid})"
+                left = await asyncio.to_thread(stop_child, child.proc, world.shutdown_steps)
+            self._sweep(held)
+            if left:
+                if had_dry:
+                    await self._go_dry_channel(held, record)
+                return AmpRestart(False, (
+                    f"channel {channel}'s Carla would not stop: pid(s) {', '.join(map(str, left))} are still "
+                    "running, so no new Carla was started over it: POST /rig/restart"),
+                    restored=False, code="would_not_stop")
+            failure, problems = None, []
+            if path is not None:
+                try:
+                    await asyncio.to_thread(path.write_text, project)
+                except OSError as exc:
+                    failure = f"its new project could not be written ({exc})"
+            if failure is None:
+                failure, problems = await self._start_channel_amp(held, planned, amp, env, values)
+            unwired = None
+            if failure is None:
+                problems += await self._amp_links(held, leave=name)
+                unwired = await self._channel_amp_unwired(held, name, client)
+                if unwired is not None and self._gone(held, name):
+                    # Exited while its links were waited for: a start that
+                    # failed, its model never recorded (part 4's second
+                    # review, L1), and the previous one put back.
+                    failure = "its Carla exited once it had started (" + "; ".join(unwired) + ")"
+            if failure is not None and path is not None and previous is not None:
+                back = await self._channel_amp_put_back(held, planned, amp, env, values, path, previous,
+                                                        recorded, client)
+                if back is not None:
+                    said = (f"channel {channel}'s amp's model was not changed ({failure}): its previous model "
+                            "was brought back")
+                    self._say(said)
+                    return AmpRestart(False, said, pid=back, restored=True, problems=tuple(problems),
+                                      code="did_not_start")
+            if failure is None:
+                await self._record_channel_amp(held, recorded, name,
+                                               **({"model": model, "override": override}
+                                                  if project is not None else {}))
+                if unwired is None:
+                    self._healed(held, name)
+                    return AmpRestart(True, pid=held.children[name].proc.pid, problems=tuple(problems))
+                failure = "its Carla started, but its links were not made (" + "; ".join(unwired) + ")"
+                new = held.children[name]
+                self.doing = f"stopping channel {channel}'s unlinked Carla (pid {new.proc.pid})"
+                left = await asyncio.to_thread(stop_child, new.proc, world.shutdown_steps)
+                if left:
+                    said = (f"{failure}, and it would not stop: pid(s) {', '.join(map(str, left))} are still "
+                            f"running, so channel {channel} was not linked dry beside it and is SILENT. "
+                            "POST /rig/restart is needed")
+                    self._say(said)
+                    self.problems.append({"kind": "no_amp", "at": _now(), "message": said})
+                    return AmpRestart(False, said, pid=new.proc.pid, restored=False, problems=tuple(problems),
+                                      code="not_linked")
+                code = "not_linked"
+            else:
+                code = "did_not_start"
+            await self._go_dry_channel(held, record)
+            said = f"channel {channel}'s amp did not come back ({failure}): {record.get('means') or 'no amp'}"
+            self._say(said)
+            self.problems.append({"kind": "no_amp", "at": _now(), "message": said})
+            return AmpRestart(False, said, restored=False, problems=tuple(problems), code=code)
+        finally:
+            self._sweep(held)
+            held.restarting.discard(name)
+            self.doing = None
+
+    async def _undry_channel(self, held: Held, channel: str) -> list[str]:
+        """Remove `channel`'s dry links (`_go_dry_channel`'s), once its linking
+        has finished, as `_undry` does the shared amp's. What could not be
+        removed."""
+        from .amp import amp_child
+
+        task = held.channel_dry_tasks.get(amp_child(channel))
+        if task is not None and not task.done():
+            await asyncio.gather(task, return_exceptions=True)
+        dry = self.dry_channels.pop(channel, None)
+        if not dry or not dry.get("links"):
+            return []
+        self.doing = f"removing channel {channel}'s dry links before its amp's come back"
+        try:
+            return await asyncio.to_thread(self.world.unlink_dry, [tuple(link) for link in dry["links"]])
+        except Exception as exc:  # noqa: BLE001 -- said by the caller
+            return [f"removing the dry links failed: {type(exc).__name__}: {exc}"]
+
+    async def _start_channel_amp(
+        self, held: Held, planned: dict[str, Any], amp: dict[str, Any], env: dict[str, str],
+        values: dict[str, float],
+    ) -> tuple[str | None, list[str]]:
+        """Start a channel's Carla from its plan into the held group, replay
+        `values` and check its names and ports: `(None, problems)` once it
+        plays, or `(what went wrong, problems)` with what did start stopped
+        again."""
+        world = self.world
+        name = planned["name"]
+        self.doing = f"starting channel {amp.get('channel')}'s amp (Carla) and restoring its knobs"
+
+        def start() -> tuple[str | None, list[str]]:
+            try:
+                proc, log = rig_module.start_child(
+                    planned, root=held.launch.root, env=env, logs=held.logs,
+                    spawn=functools.partial(world.spawn, process_group=held.pgid))
+            except OSError as exc:
+                return f"Carla did not start: {exc}", []
+            held.add(name, proc, log)
+            sent = {**amp, "values": dict(values)}
+            failed = None
+            try:
+                (world.replay_channel_amp or (lambda a: rig_module._replay_amp(
+                    a.get("values") or {}, port=a["osc_port"], engine=a["engine"])))(sent)
+            except Exception as exc:  # noqa: BLE001 -- said, and the channel goes dry
+                failed = f"its knobs could not be restored ({exc})"
+            problems: list[str] = []
+            if failed is None:
+                try:
+                    from .amp_group import identity_problems
+
+                    problems = list((world.channel_amp_problems or identity_problems)((sent,), {name: proc}))
+                except Exception as exc:  # noqa: BLE001 -- a check, never the restart's end
+                    problems = [f"could not check its Carla's names and ports: {type(exc).__name__}: {exc}"]
+            if proc.poll() is not None:
+                failed = f"Carla exited as it started (status {proc.returncode}): see {log}"
+            if failed is not None and proc.poll() is None:
+                stop_child(proc, world.shutdown_steps)
+            return failed, problems
+
+        return await asyncio.to_thread(start)
+
+    async def _channel_amp_unwired(self, held: Held, name: str, client: str) -> "list[str] | None":
+        """What of a channel Carla's own links is missing once qpwgraph has
+        had its settle (`World.amp_wired` for `client`), as `_amp_unwired`
+        for the shared amp: None when wired or when a look fails; with no
+        qpwgraph running, one look and no wait, unlinked unless it says
+        wired. A Carla that has exited by then is said as such, a failure:
+        the channel is linked dry and the restart answers not-ok."""
+        running = {n for n, child in list(held.children.items())
+                   if child.exit is None and child.proc.poll() is None}
+        if name not in running:
+            # Gone before its links were looked at (#128 part 4's review, L3).
+            return [_exited_before_its_links(held.children[name])] if name in held.children else None
+        patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
+        if "qpwgraph" not in running:
+            try:
+                said = await asyncio.to_thread(functools.partial(self.world.amp_links_now, patchbay, client=client))
+            except Exception as exc:  # noqa: BLE001 -- said as the reason
+                said = {"wired": None, "problems": [f"{type(exc).__name__}: {exc}"]}
+            if said is not None and said.get("wired") is True:
+                return None
+            return ["qpwgraph is not running, so nothing links its Carla"
+                    + (": " + "; ".join(said["problems"]) if said and said.get("problems") else "")]
+        self.doing = "waiting for the patchbay to link the channel's new Carla"
+        try:
+            said = await asyncio.to_thread(functools.partial(self.world.amp_wired, patchbay, client=client))
+        except Exception:  # noqa: BLE001 -- cannot tell: not a reason to go dry
+            return None
+        if said is None or said.get("wired") is not False:
+            return None
+        return list(said.get("problems") or ["its links were not made"])
+
+    async def _record_channel_amp(self, held: Held, recorded: dict[str, Any], name: str, *,
+                                  model: str | None = None, override: str | None = None) -> None:
+        """The state file after a channel's Carla was restarted: its new pid,
+        over the run as it is now (`_record_amp`'s rule). With `model`, a
+        model change (`rig.channel_amp_restarted_state`), which the held
+        launch follows, so a restart keeps it."""
+        pid = held.children[name].proc.pid
+        channel = next((a.get("channel") for a in held.launch.channel_amps if a.get("child") == name), None)
+
+        def write() -> dict[str, Any]:
+            now = read_state()
+            base = now if now and now.get("pgid") == held.pgid else recorded
+            if model is not None and channel is not None:
+                updated = rig_module.channel_amp_restarted_state(base, channel=channel, child=name, model=model,
+                                                                 override=override, pid=pid)
+            else:
+                updated = {**base, "children": {**(base.get("children") or {}), name: pid}}
+            write_state(updated)
+            return updated
+
+        held.record = await asyncio.to_thread(write)
+        if model is not None and channel is not None:
+            requested = dict(held.launch.channel_amp_models_requested or {})
+            if override:
+                requested[channel] = override
+            else:
+                requested.pop(channel, None)
+            held.launch = dataclasses.replace(
+                held.launch, channel_amp_models_requested=requested,
+                channel_amps=tuple({**a, "model": model} if a.get("child") == name else a
+                                   for a in held.launch.channel_amps))
+
+    async def _channel_amp_put_back(
+        self, held: Held, planned: dict[str, Any], amp: dict[str, Any], env: dict[str, str],
+        values: dict[str, float], path: Path, previous: str, recorded: dict[str, Any], client: str,
+    ) -> int | None:
+        """After a model change's new Carla did not start: the previous
+        project put back and started the same way, linked, and its pid
+        recorded. Its pid once it plays linked, or None, with what started
+        stopped again (the caller then links the channel dry)."""
+        name = planned["name"]
+        try:
+            await asyncio.to_thread(path.write_text, previous)
+        except OSError:
+            return None
+        failure, _ = await self._start_channel_amp(held, planned, amp, env, values)
+        if failure is not None:
+            return None
+        await self._amp_links(held, leave=name)
+        if await self._channel_amp_unwired(held, name, client) is not None:
+            proc = held.children[name].proc
+            if proc.poll() is None:  # one that exited of itself is not signalled again
+                await asyncio.to_thread(stop_child, proc, self.world.shutdown_steps)
+            self._sweep(held)
+            return None
+        await self._record_channel_amp(held, recorded, name)
+        self._healed(held, name)
+        return held.children[name].proc.pid
 
     def keep_muted(self, muted: bool) -> None:
         """Mute all (#224) in the agent's own record of the rig it holds, as
@@ -1470,13 +1867,20 @@ class Supervisor:
             return rig_module.not_sounding(state or {})
         dry = self.dry is not None and self.dry.get("pgid") == held.pgid and self.dry.get("links") \
             and not self.dry.get("problems")
+        def dry_channel(name: str) -> bool:
+            said = self.dry_channels.get(name[len(CHANNEL_CHILD_PREFIX):]) or {}
+            return bool(said.get("pgid") == held.pgid and said.get("links") and not said.get("problems"))
+
+        sounding = [*rig_module.SOUNDING_CHILDREN,
+                    *(n for n in held.children if n.startswith(CHANNEL_CHILD_PREFIX) and is_amp_child(n))]
         return [f"{name} (pid {child.proc.pid}) has exited; its log is {child.log}"
-                for name in rig_module.SOUNDING_CHILDREN
+                for name in sounding
                 if (child := held.children.get(name)) is not None
                 and (child.exit is not None or child.proc.poll() is not None)
                 # An amp gone with the guitar linked dry still sounds (B1):
-                # `amp_dry` in /health says how.
-                and not (name == "amp" and dry)]
+                # `amp_dry` in /health says how; a channel's, `amp_dry_channels`.
+                and not (name == "amp" and dry)
+                and not (name.startswith(CHANNEL_CHILD_PREFIX) and dry_channel(name))]
 
     # -------------------------------------------------------------- watching
 
@@ -1508,7 +1912,7 @@ class Supervisor:
             elif held.ready:
                 self.crashed.append(child.exit)
                 self._say(crash_message(child.exit))
-                if child.name == "amp":
+                if is_amp_child(child.name):
                     self._dry_after(held, child.exit)
                 self.changed()
             else:
@@ -1563,20 +1967,21 @@ class Supervisor:
     def _dry_after(self, held: Held, record: dict[str, Any] | None) -> None:
         """Start linking the guitar dry for the amp's exit `record` (None for
         an amp restart that left no amp), on the loop: `_go_dry`."""
+        name = (record or {}).get("name")
+        if isinstance(name, str) and name.startswith(CHANNEL_CHILD_PREFIX):
+            # A channel's own amp (#128): that channel alone, the rest playing on.
+            held.channel_dry_tasks[name] = asyncio.ensure_future(self._go_dry_channel(held, record))
+            return
         held.dry_task = asyncio.ensure_future(self._go_dry(held, record))
 
-    async def _go_dry(self, held: Held, record: dict[str, Any] | None) -> None:
-        """The amp has gone: link the guitar straight into the Sushi inputs
-        it fed (`World.link_dry`, from the patchbay qpwgraph loaded), so the
-        guitar plays dry instead of not at all (the rig review of 4 Dec, B1:
-        Carla killed, the guitar silent within 0.5 s; a link by hand brought
-        it back and qpwgraph left it alone). Said loudly: on stderr, in
-        /health (`amp_dry`), and in the exit record's `means`, which the page
-        shows as given. The exception to principle 9 the module docstring
-        states: a fallback that keeps the sound, never a quiet one."""
+    async def _dry_links(self, held: Held, client: str = AMP_NODE) -> tuple[list[list[str]], list[str]]:
+        """Link straight into Sushi what the amp whose client is `client`
+        stood in front of (`World.link_dry`), and look again a moment later:
+        `(the links kept, the problems)`. `_go_dry`'s and `_go_dry_channel`'s."""
         patchbay = rig_module._patchbay_in(held.launch.children, held.launch.root)
         try:
-            done = await asyncio.to_thread(self.world.link_dry, patchbay)
+            done = await asyncio.to_thread(
+                *((self.world.link_dry, patchbay) if client == AMP_NODE else (self.world.link_dry, patchbay, client)))
         except Exception as exc:  # noqa: BLE001 -- said, never the watch's end
             done = {"links": [], "problems": [f"linking the guitar dry failed: {type(exc).__name__}: {exc}"]}
         links = [list(link) for link in done.get("links") or []]
@@ -1597,6 +2002,45 @@ class Supervisor:
                 links = [link for link in links if tuple(link) not in gone]
                 problems.append("taken away again within a second, by qpwgraph or another patchbay: "
                                 + ", ".join(f"{a} -> {b}" for a, b in gone))
+        return links, problems
+
+    async def _go_dry_channel(self, held: Held, record: dict[str, Any]) -> None:
+        """A channel's own amp has gone (#128): link that channel straight
+        into Sushi from its socket, as `_go_dry` does for the shared amp, and
+        say it loudly, by channel. The other channels' amps play on: each is
+        a Carla of its own. In /health as `amp_dry_channels`."""
+        child = record["name"]
+        channel = child[len(CHANNEL_CHILD_PREFIX):]
+        planned = next((a for a in held.launch.channel_amps if a.get("child") == child), {})
+        links, problems = await self._dry_links(held, str(planned.get("client") or CLIENT_PREFIX + channel))
+        if self.held is not held or held.stopping:
+            return
+        self.dry_channels[channel] = {"at": _now(), "links": links, "problems": problems,
+                                      "pgid": held.pgid, "started_at": (held.record or {}).get("started_at")}
+        if links and not problems:
+            means = (f"channel {channel} is playing DRY, linked straight into Sushi with no amp, until its amp is "
+                     f"restarted alone (POST /channels/{channel}/amp/restart) or the rig is")
+        elif links:
+            means = (f"channel {channel} is playing DRY on part of its way into Sushi, with no amp: "
+                     + "; ".join(problems))
+        else:
+            means = f"channel {channel} is SILENT: linking it dry failed (" + "; ".join(problems) + ")"
+        record["means"] = means
+        record["dry"] = bool(links)
+        self._say(f"CHANNEL {channel}'S AMP IS GONE: {means}"
+                  + (f" ({', '.join(f'{a} -> {b}' for a, b in links)})" if links else ""))
+        self.changed()
+
+    async def _go_dry(self, held: Held, record: dict[str, Any] | None) -> None:
+        """The amp has gone: link the guitar straight into the Sushi inputs
+        it fed (`World.link_dry`, from the patchbay qpwgraph loaded), so the
+        guitar plays dry instead of not at all (the rig review of 4 Dec, B1:
+        Carla killed, the guitar silent within 0.5 s; a link by hand brought
+        it back and qpwgraph left it alone). Said loudly: on stderr, in
+        /health (`amp_dry`), and in the exit record's `means`, which the page
+        shows as given. The exception to principle 9 the module docstring
+        states: a fallback that keeps the sound, never a quiet one."""
+        links, problems = await self._dry_links(held)
         if self.held is not held or held.stopping:
             return  # the rig is going: its links go with Sushi
         self.dry = {"at": _now(), "links": links, "problems": problems,
@@ -1666,34 +2110,28 @@ class Supervisor:
                 task.cancel()
             self.held = None
 
+    @staticmethod
+    def _reap(held: Held) -> None:
+        """Wait for every child of the agent's own in `held`'s group that has
+        exited, for a stop of the group (`down`, `_tear_down`): a zombie still
+        counts as a member of its group. The children it knows are polled
+        first, so each one's exit status is its Popen's. Then any other: one a
+        start abandoned mid-step had just started (qpwgraph, before
+        `keep_qpwgraph` kept it or after it started it again), or one
+        orphaned in the group, which is the agent's to wait for when the
+        agent is a reaper (pid 1 in a container, or a subreaper): a Carla
+        that crashed leaves its own children so. Run in the stop's thread."""
+        reap_group(held.pgid, [held.holder, *(child.proc for child in list(held.children.values()))])
+
     async def _tear_down(self, held: Held) -> str:
         """Stop a start that failed: everything it started, at once. What to
         say about it: nothing when the group is gone; otherwise which pids are
         left, which is also kept in /health with the group still held."""
         held.stopping = True
         self.doing = f"stopping what the start had started (process group {held.pgid})"
-
-        def reap() -> None:
-            # A zombie still counts as a member of its group. The watch reaps
-            # the children it knows; a start abandoned mid-step may have just
-            # started one it does not (qpwgraph, before `keep_qpwgraph` kept
-            # it or after it started it again), so any child
-            # of ours in the group is reaped too.
-            # Its exit status is lost to its Popen, which is a teardown's
-            # to lose: these exits are the stop's.
-            for proc in [held.holder, *(child.proc for child in list(held.children.values()))]:
-                proc.poll()
-            while True:
-                try:
-                    pid, _ = os.waitpid(-held.pgid, os.WNOHANG)
-                except ChildProcessError:
-                    return
-                if pid == 0:
-                    return
-
         try:
             gone = await asyncio.to_thread(
-                self.world.stop_group, held.pgid, self.world.shutdown_steps, poll=reap)
+                self.world.stop_group, held.pgid, self.world.shutdown_steps, poll=lambda: self._reap(held))
         except PermissionError:
             gone = False
         await self._settle(held)
@@ -1927,6 +2365,11 @@ class Supervisor:
             return
         if self.held is not held or held.stopping:
             return
+        sushi = held.children.get("sushi")
+        if sushi is None or sushi.exit is not None or sushi.proc.poll() is not None:
+            # Sushi exited while it was looked at (begun before the watch saw
+            # it go): its crash's to say, as `_graph_tick` has it, and no miss.
+            return
         known = next((p for p in self.problems if p["kind"] == "graph"), None)
         if said is None:
             held.graph_misses = 0
@@ -2153,7 +2596,8 @@ class Supervisor:
         held = self.held
         described: dict[str, Any] = {
             "holds": None, "crashed": list(self.crashed), "problems": list(self.problems), "note": None,
-            "amp_dry": self.dry, "sleep_lock_lost": self.sleep_lock_lost,
+            "amp_dry": self.dry, "amp_dry_channels": dict(self.dry_channels),
+            "sleep_lock_lost": self.sleep_lock_lost,
             "power_hold_lost": self.power_hold_lost,
         }
         if self.doing:

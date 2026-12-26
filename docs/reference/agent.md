@@ -31,6 +31,8 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "bypass": "boar
 curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}'               # ... and off again
 curl -X POST localhost:8029/rig/mute -d '{"muted": true}'      # Mute all (#224): the master out to the monitors; takes keep recording
 curl -X POST localhost:8029/rig/mute -d '{"muted": false}'     # ... and Unmute
+curl -X POST localhost:8029/live-mode -d '{"live": true}'     # live mode: recording off for the night, the sound untouched
+curl -X POST localhost:8029/live-mode -d '{"live": false}'    # ... and recording back
 curl localhost:8029/setlists         # the setlists of config/setlists/, and which plays (#224)
 curl localhost:8029/setlists/friday  # one's songs, each with missing: true when its rig is not in config/rigs/
 curl -X POST localhost:8029/setlists/new -d '{"name": "friday"}'   # a new setlist, with no songs
@@ -40,7 +42,7 @@ curl -X POST localhost:8029/setlists/friday/delete
 curl -X POST localhost:8029/rig/setlist/play -d '{"setlist": "friday", "song": 0}'   # follow it, switching to the song's rig
 curl -X POST localhost:8029/rig/setlist/next     # what C does while it plays: the next song, round from the last
 curl -X POST localhost:8029/rig/setlist/back     # the song before, stopping at the first
-curl -X POST localhost:8029/rig/setlist/back -d '{"round": true}'   # the stage's Back: round from the first song to the last
+curl -X POST localhost:8029/rig/setlist/back -d '{"round": true}'   # round from the first song to the last (the old stage's Back)
 curl -X POST localhost:8029/rig/setlist/song -d '{"song": 3}'   # go to song 3 (from 0); "base" refuses it if the list changed
 curl -X POST localhost:8029/rig/setlist/leave    # stop following it; the rig stays up
 curl localhost:8029/live             # the running rig's parameters, bypass and chains, with ranges
@@ -82,11 +84,18 @@ curl localhost:8029/takes            # the takes, newest first, each with take c
 curl -O localhost:8029/takes/riff-idea/master.wav   # one file of a take, read-only; ?download=1 to save it (#139)
 curl -X POST localhost:8029/takes/open   # open the takes folder in this machine's file manager; loopback only (#189)
 curl localhost:8029/machine/roles    # the machine file's roles: ports, the widths each can feed, who uses each
+curl localhost:8029/devices          # this machine's devices and ports from one pw-dump, which role names each, what is not plugged in (#408)
+curl localhost:8029/machine          # the machine file as data, and the hash a save sends back (#408)
+curl -X POST localhost:8029/layout/check -d '{"rig": {...}, "machine": {"roles": {"usb-mic": {"ports": ["RØDE NT-USB Mini:capture_MONO"], "mono_to_stereo": true}}}}'   # does it fit Sushi; writes nothing
+curl -X POST localhost:8029/machine -d '{"hash": "<from GET /machine>", "roles": {"guitar-in": {"ports": ["Audient iD14:capture_AUX0"], "mono_to_stereo": true, "label": "iD14 input 1", "kind": "instrument"}}}'   # the Save
+curl localhost:8029/rigs/guitar_vocal/layout                        # a rig file as data, for the set-up screen's draft, and the hashes its save sends back (#408)
+curl -X POST localhost:8029/rigs/guitar_vocal/layout -d '{"hash": "<from GET /rigs/guitar_vocal/layout>", "amps_hash": "<from the same GET>", "layout": {"channels": [{"name": "guitar", "input": "guitar-in", "amp": "none"}, {"name": "vocal", "input": "vocal-in"}], "master_output": "monitor-out"}}'   # the set-up screen's rig Save
 curl localhost:8029/rigs/guitar_vocal/channels                      # a rig file's channels, as the file has them
 curl -X POST localhost:8029/rigs/new -d '{"name": "two-guitars", "channels": [{"name": "clean", "input": "guitar-in", "width": "mono"}, {"name": "dirty", "input": "guitar-in", "width": "stereo", "from": {"rig": "electric_board", "channel": "board"}}]}'
 curl -X POST localhost:8029/rigs/guitar_vocal/channels/add -d '{"name": "keys", "input": "vocal-in", "width": "stereo"}'
 curl -X POST localhost:8029/rigs/guitar_vocal/channels/vocal/input -d '{"input": "guitar-in"}'   # or "width", or both
 curl -X POST localhost:8029/rigs/guitar_vocal/channels/vocal/move -d '{"direction": "up"}'   # one place up (or "down") in the file (#142)
+curl -X POST localhost:8029/rigs/guitar_vocal/amps -d '{"form": "per_channel"}'   # the rig in another amp form ("none", "shared", "per_channel"), or why not; writes nothing
 curl localhost:8029/rig/reload       # whether the running rig's file differs from what plays, and what a reload would do (#142)
 curl -X POST localhost:8029/rig/reload -d '{"restart": false}'   # play the file as it is now: live where it can be, else 409 restarts with why
 curl -X POST localhost:8029/rigs/electric-delay/delete -d '{"dry_run": true}'   # what deleting it would do, moving nothing
@@ -146,10 +155,17 @@ child that exits during a start that fails is part of that failure's answer,
 not a crash, since there is no rig to restart.
 
 **Sushi's place in the audio graph** (the rig review's B2d). While a rig this
-agent holds plays and its Sushi runs, the supervisor runs `pw-dump` every 5 s
-(`supervisor.GRAPH_EVERY`, allowed 2 s) off its watch, and two looks in a row
-that find Sushi missing from the graph, or PipeWire not answering, are a
-problem of `kind: graph`, said on stderr and pushed to the pages: "Sushi is
+agent holds plays and its Sushi runs, the supervisor looks at a `pw-dump` every
+10 s (`supervisor.GRAPH_EVERY`) off its watch, the one its look at
+the patchbay's links and the agent's at the amp's wiring share
+(`patchbay.SHARED`: one dump about every 10 s for the three). Its own read is
+given 2 s (`supervisor.GRAPH_TIMEOUT`), and it is handed a shared dump only if
+that one was read within 2 s, so a PipeWire slow to answer is still a miss. Two
+looks in a row that find Sushi missing from the graph, or PipeWire not
+answering, are a problem of `kind: graph`, so a PipeWire stopped or stalled is
+said within about 20 to 30 s (it was about 10 s while the look came every 5 s
+with a dump of its own). The problem is said on stderr and pushed to the
+pages: "Sushi is
 not in the audio graph, though it is running … restart the rig (Save first if
 you've changed it)" (PipeWire restarted: every child alive, no ports), "the
 audio graph is not answering … PipeWire may be stalled" (it did not answer in
@@ -177,7 +193,10 @@ the graph's cycles.
 agent holds plays, the supervisor looks at every link of the patchbay qpwgraph
 loaded every 10 s (`supervisor.LINKS_EVERY`, as often as the amp's own look),
 off its watch: one `pw-link -l` and one `pw-dump`, no waiting
-(`rig.patchbay_links_now`). The links wanted are the start's: those of a child
+(`rig.patchbay_links_now`), each shared with the agent's look at the amp's
+wiring (`patchbay.SHARED_LINKS` and `patchbay.SHARED`: one of each about
+every 10 s, never one begun before the look's last or within its 2 s settle
+of it, `supervisor.LINKS_SETTLE`). The links wanted are the start's: those of a child
 not running are left out, and so are the amp's own two, which `amp_wiring`
 says. /health has the last look as `supervisor.links`: `linked` (true, false,
 or null when it could not be looked at, with `problem`), `missing` (each link
@@ -461,7 +480,7 @@ interfaces (under `/sys/devices/virtual`, or named `docker`, `virbr`, `veth`,
 `tun`, `wg`, …) are left out (`reach.py`: `socket.if_nameindex` and two
 unprivileged `ioctl`s; IPv4 only). `/health`'s `agent.listen` is `{host,
 port, network, urls}`, the interfaces looked at again every 5 s, and the
-rack's "Agent on …" line draws it.
+desk's Help tab draws it, under Phone.
 
 Before it starts anything, the agent tries the address (`reach.bind_problem`).
 When the port is taken it says, instead of a traceback, who has it: the
@@ -605,7 +624,8 @@ map, a sweep or a volume, or a heel's snap; and after each of a blend's sets,
 which are the agent's, #267) and `supervisor` (a child of the rig that
 exited with no `down`), or `many` past sixteen at once. An event says what
 changed and carries no state: the page polls `/health`, `/live` and the rest
-at once, as it does every second, because its poll is the one place its
+at once (its own poll is every second, and reads `/live` every 5 s while
+the stream is open: A3 of the rig review), because its poll is the one place its
 answers are put together, and a `/live` made for every change would be a full
 read of Sushi whether a page was open or not.
 
@@ -636,8 +656,11 @@ dependency.
   `TCP_USER_TIMEOUT` of 30 s and keepalive from 10 s of quiet (Linux;
   elsewhere what the platform has), so the kernel gives such a peer up in
   about 30 s rather than the 15 minutes of its own retransmission limit. A
-  comment line every 15 s keeps a quiet stream open through a proxy, and a
-  page that has closed is noticed within a second.
+  `heartbeat` event (`data: {}`, no `id`) every 15 s of quiet keeps the
+  stream open through a proxy and tells the page it is still there: a page
+  gives up one with nothing on it for 30 polls, and an EventSource never
+  hands it a comment line, which the heartbeat was until the review of
+  #356. A page that has closed is noticed within a second.
 - **At most 32 streams** (`MAX_STREAMS`), **and 4 from one address**
   (`MAX_PER_PEER`; loopback is held to the total alone, since a reverse
   proxy on the rig brings every phone from 127.0.0.1); past either, `503
@@ -1005,7 +1028,8 @@ against the fake only.
 ### The library and chain edits
 
 Pick a plugin, add it to a chain, take one out (#32). The web UI does all
-three from its Library drawer (#130, [the web UI](web-ui.md)).
+three from the desk: the Plugins tab adds, a unit's × takes out, and its ears
+move it (#130, [the web UI](web-ui.md)).
 
 ```bash
 curl localhost:8029/library          # every plugin in plugin-manifest.txt: uri, name, ports, kind, profile, groups
@@ -1023,7 +1047,7 @@ could not be read is the URI's last segment, marked `name_from: "uri"` with a
 (drive, mod, delay, reverb, dynamics, EQ, or null) is read from the plugin's
 own LV2 classes in its bundle (`classes`, null where the bundle was not read),
 never from its name, and the answer's `kinds` lists them in the order the
-drawer groups by (`library.KINDS`). It is built once,
+Plugins tab groups by (`library.KINDS`). It is built once,
 on first use, and kept until the agent restarts. The amp is listed but
 `addable: false`: it runs in Carla, and on a Sushi chain it would have no model.
 An add needs a manifest URI and a track; with no `name` it is named from the
@@ -1348,8 +1372,8 @@ and the `rig`, when the running config has an amp, and `POST /rig/restart
 {"amp": true}` restarts with the amp, refused for unsaved work as any restart
 is. A switch to another rig drops the request: see below.
 
-**Add amp** (#246's cause 1). A rig whose file has no `amp:` (one made on
-the New rig screen, or one whose amp was never written) gets none from a
+**Add amp** (#246's cause 1). A rig whose file has no `amp:` (one made with
+New rig, or one whose amp was never written) gets none from a
 restart, Amp on or a save. `GET /amp`'s `409 no_amp` says `add_amp: true`
 and the `rig` when the running rig's file has no `amp:` (a rig of channels),
 whether or not the run asked for the amp: a different case
@@ -1418,7 +1442,23 @@ its `up` without `--no-amp`, and a next rig with none switches live and asks
 for the amp from then on. Before, the request was carried into every switch,
 and the owner switched to a rig with an amp and heard none. One `op: "rig"` entry goes in
 `/live/log` either way, and undo stops at it. A rig that would not compile is
-refused (`409 rig_problem`) with the running one left playing, and so is one
+refused (`409 rig_problem`) with the running one left playing, by the page, a
+pedal or a reload alike. So is a switch decided as a restart whose `up` would
+refuse the next rig: it is checked as `up` checks it, compiled and wired
+against the live graph, before anything stops (a stereo channel on a one-port
+role without `mono_to_stereo`, or a device unplugged), and the refusal ends
+"Nothing was stopped: <rig> plays on." (or, when the rig's Sushi or amp is
+not alive, "Nothing was stopped, but <rig> is NOT playing: ..."). A live
+switch wires nothing, so it is not asked first: a machine file edited since
+the rig started does not hold it up. It is asked if the live switch fails:
+a failed live switch restarts into the next rig, and where that `up` would
+refuse it, the rig it was is restarted instead, at the song it was on
+(`ok: false`, `switched_back: true`, `rig_problem`; `half_switched`, with
+how many steps were applied, if it could not be taken down; "nothing is
+running" if its `up` failed), or, when no step had been sent, nothing is
+stopped. A take finished before the switch is named either way. With no rig
+to go back to, the restart into the next rig goes ahead.
+So is one
 that loads a plugin `plugins/` lacks (`409 plugins_missing`, #188), with the
 words `sushi-rig up` refuses it in: each plugin, where it is instead, and the
 command that puts it there ([Plugins](plugins.md)). A revert or a channel
@@ -1521,7 +1561,7 @@ which stops them and starts the rig without:
   panel`, saying to restart. A revert, and an Undo that switches the rig
   back, are refused too, and answered with `"discard": true`, since they
   restart it.
-- A switch, from the picker, the stage or a Program Change, is a restart
+- A switch, from the Rigs tab, a setlist or a Program Change, is a restart
   (`why` says `panel`), never live: switched live, the old SAVE would write
   the next rig's sound into the previous rig's file.
 - /health's rig says `"panel": true`, and the page offers no Save and no amp
@@ -1533,7 +1573,7 @@ been upgraded on the rig.
 
 ## New rigs and channel edits
 
-What the New rig screen and the rack's channel edits call. `POST /rigs/new` writes
+What the Rigs tab's New rig and a channel's panel call. `POST /rigs/new` writes
 a new `config/rigs/<name>.yaml`: the channels asked for, each a name, an input
 role and `mono` or `stereo`, and a master on `monitor-out` (as `convert`
 writes every rig's), with empty chains, unless a channel says `from: {rig,
@@ -1586,7 +1626,15 @@ or restart that would lose the work.) `POST
 /rigs/<rig>/channels/<channel>/move {"direction": "up" | "down"}` swaps a
 channel with its neighbour in the file by the same rules, the channel's
 comments moving with it (`yamlmerge` matches entries by name); `edge` for a
-channel already first or last, `no_channel` for one the file lacks. Counted, not netted out, so a knob turned and turned back still asks
+channel already first or last, `no_channel` for one the file lacks.
+`POST /rigs/<rig>/amps {"form": "none" | "shared" | "per_channel", "rig"?,
+"model"?, "keep"?}` writes nothing: it answers the rig (`rig`, the set-up
+screen's draft, else the file) in that amp form, as
+`rigfile.with_amp_form` converts it (ADR-0003): to an amp per channel each
+channel behind the shared amp gets a copy of it, plugin, model and knobs;
+to one shared amp the first channel amp's (or `keep`'s), refused `409
+amp_form` with `problems` for amps on two inputs or two models and no
+`keep`; `model` for a shared amp where there was none. Counted, not netted out, so a knob turned and turned back still asks
 for a Save, which loses nothing. Another rig's file can
 be edited whatever is playing. A write is refused while a lifecycle command
 runs (`409 busy`, as every route is), and holds the lifecycle lock itself
@@ -1628,9 +1676,93 @@ electric-chorus-2, at Sonny's word; MANIFEST, 2026-11-14). `POST /rigs/new` and
 a channel's input change are not recorded as run against a live Sushi: the
 rigs they write are shown to compile and wire as `up --rig` would.
 
+## Setting up inputs and devices (#408)
+
+The set-up screens' four routes (agent.py's set-up block; decisions in
+iosetup.py; design and the screens still to build in
+`docs/design/io-setup.md`).
+
+- `GET /devices` reads one `pw-dump` and lists this machine's devices and
+  their physical ports, each with the roles and controllers of the machine
+  file that name it, and gives every role and controller with whether its
+  port is plugged in. Unplugged is a warning, never a refusal. Without
+  PipeWire the roles still come back, with `devices` null and
+  `graph_error` saying why. `options` are the set-up screens' dropdown
+  lists: the roles a channel can come from, those the master can go to,
+  and what a port can be named as.
+- `GET /machine` gives the machine file's roles and controllers and a
+  `hash` of the file as read.
+- `POST /layout/check` takes an edit of the machine file and, optionally,
+  a rig file's data, and answers whether they fit Sushi's 8 inputs, 8
+  outputs and 32 tracks, with which input and output each track takes and
+  each track's `kind` (`channel`, `tuner`, `group` with its `group`, or
+  `master`, by the compiler's own tests of a track). The rig is compiled and wired as `up --rig` would compile and wire it, so a
+  refusal is the compiler's own words. Given the rig's `name` as well, it
+  says whether that rig is the one up (`running`) and, if so, what a save
+  would restart (`restart`, the reasons a reload would restart rather than
+  apply live). Writes nothing.
+- `GET /rigs/{name}/layout` gives a rig file as data (`raw`), for the set-up
+  screen to edit as a draft, whether it is the rig up (`running`), and two
+  hashes of the file as read: `hash`, of what a layout save overwrites
+  (each channel's name, input, amp model and group, the shared amp's model
+  and `input`, the master's output and the recording groups), and
+  `amps_hash`, of every amp's plugin and knobs, the shared amp's and each
+  channel's.
+- `POST /rigs/{name}/layout {"layout": {"channels", "amp", "master_output",
+  "groups"}, "hash", "amps_hash"}` writes what the set-up screen edits of a rig: its channels'
+  order, input, amp (`"none"`, an own amp's `{model}`, or null for the
+  shared amp's or none) and recording group, the shared amp's model and
+  `input`, the master's output and the recording groups: `null` for none
+  (a stem per channel, no `recording:`), `[]` for the master alone with no
+  channel stems. An amp that gives `parameters` (not empty) is written
+  whole, plugin and knobs, over the file's: the set-up screen sends them
+  after an Amps conversion. Any other amp keeps the file's plugin and knobs
+  while its model stays. It is a rig file
+  edit like the others: compiled and wired before it writes, comments kept,
+  refused over unsaved work on the running rig, and answered with
+  `takes_effect` and `how_reload`, and with `hash` and `amps_hash` as
+  written, for the next save. It needs the `hash` the read answered (400,
+  nothing written, without one) and refuses (409 `stale`, nothing written)
+  a file whose `hash` has changed since, checked under the rig files' lock:
+  another writer's change to what it overwrites. A change only to what it
+  keeps (knobs, chains, comments) is not refused. It also needs the
+  `amps_hash` the read answered (400 without). That is checked, under the
+  same lock, only when the write would change any amp's plugin or knobs
+  (an Amps conversion either way, with knobs or none, Remove amp, a new
+  model): then it is refused 409 `stale`, nothing written, if any amp's
+  plugin or knobs changed since the read. A save that leaves every amp's
+  plugin and knobs as the file has them is not checked against it, so
+  knobs saved elsewhere since are kept.
+- `POST /machine` is the Save, the only route that writes the machine file.
+  It takes the same edit and the `hash`. A role's edit patches it: what it
+  gives changes, null takes a key away, the rest is kept. It refuses (409,
+  `problems`, nothing written) a file changed since it was read (`stale`),
+  a save while the agent is busy (`busy`), and (`machine`) an edit `machine
+  check` would refuse, a role taken away that a rig of config/rigs/ still
+  uses, a role rewired (its ports, `mono_to_stereo` or `kind`) so that a
+  rig naming it would no longer compile and wire, said with the rig's name
+  in the compiler's words, a role taken away or rewired while a rig file
+  will not read, and, when a graph can be read, a kind its ports'
+  direction contradicts. `POST /layout/check` says the same before Save.
+  Both answer `warnings`, which refuse nothing: a kind not checked (no
+  graph, or its ports not plugged in), and a rig naming a rewired role
+  that does not come up on this machine as it is, for the same reasons
+  after the edit (one the edit gives a new reason is refused, with that
+  reason). The graph is read only for a role with a kind whose kind or
+  ports change, and before the Save takes its lock, so a slow `pw-dump`
+  holds no start, switch or pedal up; a stale `hash` is refused first.
+  It keeps every comment and every key it does not edit. A running rig
+  keeps its wiring until it is next started, reloaded or switched, each of
+  which reads the machine file as saved.
+
+A role may now carry `label` (what the screens show; at most 40
+characters, one line, no tab or other control character) and `kind` (`instrument`, `mic` or `output`), and a
+controller a `label`. `machine check` checks both; the compiler and the
+patchbay never read them.
+
 ## Assigning a pedal
 
-What the rack's pedal badges call (#192). `POST /rig/midi/assign` writes one
+What a unit's pedal key and a channel's Pedal call (#192). `POST /rig/midi/assign` writes one
 control of the device the running rig's map is for into that rig's file's
 `midi:` (the shape is [MIDI](midi.md#the-device-model-191)'s):
 
@@ -1683,7 +1815,7 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   pedal map, so C cannot be assigned here. Give it another job, or none, in
   sonny-dewfall-XPS-9320.yaml to free it". The machine file is where a job is
   changed. `none` on one is never refused: it is how a rig file's line on it,
-  which is not used, is dropped (PEDALS' **Drop**), written, live and undone as
+  which is not used, is dropped (the Pedals tab's **Drop**), written, live and undone as
   taking any control off is.
 - **The compiler decides.** The edited file goes through
   `rig.compile_rig_draft` against the run's machine file, as a channel edit
@@ -1711,7 +1843,10 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   written, then applied with elkpy's `connect_cc_to_parameter` and
   `disconnect_cc` on one connection under the live lock (`Live.connect_cc`,
   `disconnect_cc`, `cc_connections`; `Agent._midi_cc_live`), and Sushi's own
-  list read back: every mapping added there, every one removed gone. Then
+  list read back: every mapping added there, every one removed gone, and
+  exactly what the change leaves where a remove reached (Sushi's disconnect
+  takes the processor's other mappings on that CC and channel too, which
+  the agent connects again: [MIDI](midi.md), #425). Then
   the running config records the new `midi` section beside the bindings, and
   the answer is `how: "live"`. Not tried where `live_cc_plan` says it cannot
   be (a mapping on a MIDI input Sushi did not open at its start, or on a
@@ -1730,7 +1865,7 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   gives them (`midi`, and `host` when the rig had no MIDI input before), and
   until that restart the pedals do what they did. The listener keeps
   planning from the running config, not the edited file
-  ([MIDI](midi.md#assigning-from-the-rack-192)). If the write outlasts the
+  ([MIDI](midi.md#assigning-from-the-page-192)). If the write outlasts the
   answer's deadline (`504`), the listener follows what it left once it is
   over (holding the lifecycle lock as `busy: "MIDI"`); a write that finds the
   run changed by then (a restart or a switch since: the state file's
@@ -1751,8 +1886,8 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   the restart.
 - **Behind the file.** `GET /midi`'s `behind` is `map_behind` of the running
   config and a compile of the rig file as it is now (`midi`, `agent`, and
-  `restart` when Sushi's half differs), which the rack's PEDALS section
-  offers a restart for (#210).
+  `restart` when Sushi's half differs), which the desk's message line says
+  waits for a restart (#210).
 - **Only the running rig**, from `config/rigs/` (`409 no_rig` otherwise).
   Under the lifecycle lock (`busy: "rig file edit"`) and the live lock, as
   the channel edits are; behind [the one guard](#another-sites-page-and-dns-rebinding).
@@ -1788,8 +1923,9 @@ that did not fail with the pedal plugged in, not the port opening: a port
 that opens and fails its first read every time is one line, not two every
 5 s.
 The reopened port subscribes to the pedal again and asks for the same link to
-Sushi, so a link taken down by hand is made again then:
-[MIDI](midi.md).
+Sushi. A link taken down by hand stays down while that Sushi runs, across a
+reopen and a listener restarted by a re-plan, until the next `up`, restart
+or switch (#233): [MIDI](midi.md).
 
 **Heard.** `/health`'s `agent.midi.seen` is the last message from each
 control of each device the listener reads, bound to anything or not:
@@ -1798,7 +1934,7 @@ agent's clock. Which control a message is from is the machine file's word
 (its CC or note and the controller's channel); a message no control sends is
 not counted there (`last` still says it). Kept across re-plans and restarts
 of the listener, while the agent runs. A dictionary lookup on the agent's
-loop per message: nothing near the audio. It is what the rack's lights read,
+loop per message: nothing near the audio. It is what the Pedals tab's lights read,
 and is a check that the board sends, not a learn.
 
 **Not run on the rig**: no board has been plugged in. Tested against the
@@ -1810,7 +1946,7 @@ in a temporary checkout, and the agent's real listener on a fake port
 rig: a job beats a rig's map (#266). Assigning one is refused (`409 job`,
 above). A rig file that already has a line on one still compiles and plays,
 without the line, and `up` warns of it; `GET /midi`'s `ignored` lists such
-lines (`{control, job, line, said, warning}`), which PEDALS shows as "Old line"
+lines (`{control, job, line, said, warning}`), which the Pedals tab shows as "Old line"
 with a Drop. What such a line names is never checked (a plugin or a channel
 gone, the master's volume, a second driver): the map's targets are checked
 where it is compiled against its controller, and these lines are left out
@@ -1833,10 +1969,10 @@ curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its las
   get, and nothing upstream: each channel's stem plays on, and takes keep
   recording every channel (the take's `master.wav` is what reached the
   monitors, so it is silent while muted). A channel's own mute is its send
-  bypassed (#210), another switch: Unmute leaves it as it was. Measured on
-  a running Sushi 1.3.0 with the rig's own compiled guitar_vocal
+  bypassed (#210), another switch: releasing Mute all leaves it as it was.
+  Measured on a running Sushi 1.3.0 with the rig's own compiled guitar_vocal
   (`tool/spikes/master_mute/`): the master to digital silence, both stems at
-  their level, a vocal muted alone still muted after Unmute.
+  their level, a vocal muted alone still muted once Mute all was released.
 - **Kept in the state file** (`muted: true`, only while muted), written under
   the live lock so a live switch cannot write the file between the two, and
   in the agent's own record of the rig it holds (`Supervisor.keep_muted`),
@@ -1859,9 +1995,10 @@ curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its las
   reads it, and the state file's `rig.muted` only where Sushi could not be
   read. A mute the file missed (its write failed, a call that timed out after
   Sushi took it, a `POST /live/parameter` on the master's `mute`) still shows
-  as muted, with Unmute, and the title says what the file says instead.
-- **Not an Undo step**, and not logged: D, or Unmute, is the way back. Not
-  behind the page's lock either, which is the page's. `verify` compares the
+  as muted, Mute lit to release it, and the title says what the file says
+  instead.
+- **Not an Undo step**, and not logged: D, or the desk's **Mute** key, is the
+  way back. Not held in Play either (Play and Edit are the page's own). `verify` compares the
   master's mute with the config, as any parameter, so a config started muted
   whose mute did not apply is found; given the state file's `muted`
   (`diff_state(..., muted=)`), with that instead. (`POST /live/parameter` on
@@ -1881,24 +2018,96 @@ curl localhost:8029/health | jq '.rig.muted, .agent.mute'    # true, and its las
   `{"muted": true|false}`; `502` or `504` as any change Sushi fails. Each
   change is pushed as `mute` (#139).
 
-**The tuner grows big while muted** (#58): Mute all is when to tune, so the
-page shows the guitar's tuner big under the MUTED band, and Unmute, or D
-again, puts it back. That is the page's alone: the agent's mute is this one,
-not a second, and the tuner reads the guitar before the amp whether muted or
-not ([the guitar's tuner](#the-guitars-tuner-58)).
+**Tuning while muted** (#58): Mute all is when to tune. The desk's Tuner
+plate goes on reading the guitar while muted, the same size as unmuted; the
+big tuner under a MUTED band went with the stage and the rack. The agent's
+mute is this one, not a second, and the tuner reads the guitar before the
+amp whether muted or not ([the guitar's tuner](#the-guitars-tuner-58)).
 
 **Not run on the rig**: no monitor has been heard muted. The agent's side is
 tested against the fake Sushi (`tool/tests/test_mute_all.py`), and the page's
 in Chromium (`tool/tests/test_ui_mute_all.py`, `tool/tests/test_ui_tuner.py`).
+
+## Live mode
+
+Recording off for the night: a switch the desk will show (Sonny, 24 Dec),
+the agent's side of it here. The agent's own state, not a rig's, so it holds
+through every switch, restart and `down`, and can be set with no rig up.
+
+```bash
+curl -X POST localhost:8029/live-mode -d '{"live": true}'    # {"ok": true, "live": true, "was": false, "since", "by": "page", "kept": true, "problem": null}
+curl -X POST localhost:8029/live-mode -d '{"live": false}'
+curl localhost:8029/live-mode                                # {live, since, by, kept, problem}
+curl localhost:8029/health | jq '.agent.live'                # true
+```
+
+- **While it is on**, `POST /record/start` and `POST /record/keep` (a pedal's
+  Keep that too) are refused `409 live`, and `GET /record` answers
+  `unavailable` with code `live`. The recorder keeps no buffer: the agent's
+  arm carries `live`, which lets go a buffer armed before, its JACK client,
+  ports and memory, whatever the machine file's `recorder: keep` says, and
+  arms it again when live mode is turned off.
+- **A take running when it is turned on is stopped and finished first**,
+  as a switch or a restart finishes one, and the answer carries the stop's
+  answer as `stopped` (its log entry says `by: "live mode"`). Chosen over
+  refusing, because the switch is flipped on purpose at the end of a set,
+  and a refusal on the desk that went unseen would leave the night
+  recording. A take that cannot be confirmed stopped (the recorder not
+  answering the stop) leaves live mode off: `502 take_running`, with why.
+- **Nothing of the sound changes**: the agent makes no call to Sushi for it,
+  writes no config and no state file of the rig's, and the recorder, a child
+  of the rig, still runs, idle on its socket. `tool/tests/test_live_mode_null.py`
+  reads Sushi 1.3.0 (dummy frontend) off, on and off again, straight and
+  through `GET /live`, and finds it the same each time and as compiled.
+- **Kept in the state directory**, `$XDG_STATE_HOME/sushi-rig/live-mode.json`
+  (`~/.local/state/sushi-rig/` without it), not the runtime directory, which
+  is cleared at logout: an agent that crashes, or a laptop that reboots,
+  mid-gig comes back in live mode, never recording. A file that does not say
+  on or off is taken as on, and said (`problem`); one that cannot be written
+  is said too (`kept: false`), and live mode holds in the agent either way.
+  An off that cannot be written takes the file away instead, since no file
+  is off too. Where that fails as well (a read-only folder refuses even to
+  remove a file that is not there), the agent reads the file: none, or one
+  that says off, and the off holds, with nothing said. Only a file that says
+  on, or cannot be read, or says neither, means the agent says the next
+  agent starts in live mode again; the next agent, finding
+  the file says on and its folder cannot be written, says so in `problem`
+  and in the `409 live` refusals.
+  Where live mode is on because its file could not be read or written, the
+  `409 live` refusals and `GET /record`'s reason say that problem too.
+- **One agent per rig.** Live mode is the agent's, held in its memory and
+  read from the file only when it starts: a second agent on the same rig
+  would not see the first's live mode, and would record.
+- **A recorder older than the agent** answers an arm carrying `live` with
+  `bad_request`, and its buffer, armed before, stays held. `/health`'s
+  `agent.keep.buffer` then says `error` with the recorder's refusal, and
+  live mode's `problem` says so and to restart the rig. A refusal with any
+  other code is given in the recorder's own words, with no guess at its age.
+- **With no take to start from here** (no rig, a v1 run), a recorder the
+  state file still names is asked for its status when live mode is turned
+  on, and a take it still holds (Sushi crashed mid-take, say) is stopped.
+  One that does not answer at all is holding none, and live mode goes on;
+  one that answers too late leaves it off, `502 take_running`.
+- **Refused beside the retired panel**: a run an older `up` started with
+  the Open Stage Control panel (`rig.started_with_panel`) has a record bar
+  of its own, outside the agent, so turning live mode on is `409 panel`
+  until the rig is restarted. Turning it off is never refused.
+- **Not an Undo step**, and not refused while a lifecycle command runs: it
+  changes nothing of the rig. `400` for a body other than
+  `{"live": true|false}`. Each change is pushed as `live_mode` (#139).
+
+**Not run on the rig**, and nothing here saves CPU yet: the recorder process
+still runs (a Python waiting on its socket) and the keep buffer is the one
+thing let go. Not starting the recorder at all in live mode would be a change
+to what a rig's run starts, and is not made.
 
 ## Setlists (#224)
 
 A setlist is `config/setlists/<name>.yaml`, the songs of a set in order, each a
 rig of `config/rigs/` ([the setlist file](setlist-file.md)). The agent follows
 one at a time, and while it does, C's Next steps through its songs instead of
-the rigs. The rack's setlist panel and the Library's Rigs tab (#224's part 3,
-[the web UI](web-ui.md)) call these routes, and so does the stage's song band
-(part 4), which shows what `/health` says.
+the rigs. The desk's Setlists tab and its Song plate ([the web UI](web-ui.md))
+call these routes, and the Song plate shows what `/health` says.
 
 ```bash
 curl localhost:8029/setlists
@@ -1918,7 +2127,7 @@ how many of its songs are `missing` (a rig not in `config/rigs/`), and
 `problem` for a file that will not read (its `count` null); `playing` is the
 setlist the agent follows and its song, or null. `GET /setlists/<name>` is one
 setlist's songs, each `{index, rig, name, title, missing}` (`name` null where
-the file gives none, `title` what the stage shows), with `playing` and `song`
+the file gives none, `title` what the Song plate shows), with `playing` and `song`
 while it is the one followed; `409 invalid` with every problem (`problems`) for
 a file that will not read, 404 for none of that name, `409 name` for a name
 that is not plain.
@@ -1933,9 +2142,9 @@ is up, as `rig.muted` is only while muted: the setlist's `name`, the current
 current song's `title`, `rig` and `missing`, `on_song` (whether the rig up is
 the song's; a switch from the picker or a Program Change leaves the setlist
 where it was, and an edit of the song's rig switches nothing), `next`, where C
-goes (`{song, title, rig}`), or null with `next_why`; `back`, where the
-stage's Back goes (`POST /rig/setlist/back` with `round`: round from the first
-song to the last), or null with `back_why`; and what the rig up is
+goes (`{song, title, rig}`), or null with `next_why`; `back`, where
+`POST /rig/setlist/back` with `round` goes (round from the first song to the
+last), or null with `back_why`; and what the rig up is
 as it plays: `kept_live_edits` (it holds live changes no save has written) and
 `file_changed` (its file differs from what plays, `GET /rig/reload`'s
 `changed`; null when not known). A playing setlist whose file went or will
@@ -1977,7 +2186,7 @@ edit"`), as a rig file edit is:
   delete. Answers `{name, file, how: "deleted", binned: {file}, note}`.
 
 **Editing the playing setlist** is allowed. The agent holds no lock of the
-page's: the page's Lock decides what it lets a player change, as it does for a
+page's: the page's Play decides what it lets a player change, as it does for a
 rig file. When a save of its songs moves or removes the current song, the
 current song follows its entry (`setlist.follow`): songs are matched first
 by order, along a longest common subsequence of the two lists (so of [A, B,
@@ -2023,7 +2232,8 @@ the song it was on (null for a Play of another setlist):
   round from the last song to the first; missing songs are skipped.
 - `POST /rig/setlist/back {"round"?}`: the nearest earlier song whose rig is
   there, stopping at the first (`409 first`). With `"round": true` (#224's
-  part 4, the stage's Back) it goes round from the first song to the last, as
+  part 4, the old stage's Back; the desk's Back sends no body, and stops at
+  the first) it goes round from the first song to the last, as
   C goes round the other way, missing songs skipped, and is `409 only` when no
   other song's rig is there. The page's: no pedal has it as a job (an older
   machine file's `previous-rig` does the same as no body while a setlist
@@ -2035,7 +2245,8 @@ the song it was on (null for a Play of another setlist):
   switched, when no setlist plays now, another does, its current song is
   another, or its songs are not `base.songs` (`setlist.jump_changed`): a
   Leave, a Play, a press of C, an edit or a hand edit came between. The
-  stage's list sends it with every tap. Without `base`, as before (`409
+  old stage's list sent it with every tap; the desk's Go sends `POST
+  /rig/setlist/play` with a `base` of its own instead. Without `base`, as before (`409
   none` with none playing).
 - `POST /rig/setlist/leave`: stop following the setlist, the rig left up: no
   switch. With no rig up, it drops the setlist kept through a stop (below),
@@ -2137,14 +2348,13 @@ switched, and the answer's `current` (`{song, was}`) says where it is left:
 - a rename undone renames the playing setlist back, and a new setlist undone
   is no longer followed.
 
-The page's Lock holds a setlist edit's Undo (`rig.js`'s `UNDO_LOCKED_ACTS`),
-as it holds the edits themselves (`setlistEditBlocked`, whose words are
-`SETLIST_LOCKED`); Play and Leave are not held, as the rack's picker is not.
+The desk's Play holds a setlist edit's Undo (`rig.js`'s `UNDO_LOCKED_ACTS`),
+as it holds the edits themselves; Go and Leave are not held.
 
 **A rig deleted** (`POST /rigs/<name>/delete`, below) names the setlists with a
 song on it, `setlists` in its answer and a sentence in its `note`, and is not
-refused for it: each keeps its song, missing from then on. The rack says which
-in the activity zone ("Deleted clean · In friday", the rest on hover).
+refused for it: each keeps its song, missing from then on. The page says which
+("Deleted clean · In friday", the rest in its title).
 
 **Not run on the rig**: no song has been switched on the laptop or heard. The
 agent's side is tested against the fake Sushi, the fake ports and a runner
@@ -2153,7 +2363,7 @@ the format and the stepping on their own (`tool/tests/test_setlist.py`).
 
 ## Deleting a rig file
 
-What the rack picker's **Delete** calls (#129); the one Undo puts it back
+What the Rigs tab's **Delete** calls (#129); the one Undo puts it back
 ([One Undo](#one-undo), #209). `POST
 /rigs/<name>/delete` moves `config/rigs/<name>.yaml` to
 `config/rigs/.deleted/<name>-<stamp>.yaml` (`rigbin.py`; the stamp is the UTC
@@ -2529,9 +2739,10 @@ rig, the compiler's.
   "restart"?}`**: **the rig file is written** in place, comments kept
   (`write_rig`), compiled first, and the file as it was kept as a revert
   point unless a save keeps it already (`kept_before`). Then **the running
-  rig is switched to its file**, which is **a restart**: the agent's own
-  Sushi link takes no track out live (below). With `"restart": false` the
-  removal is **409 `restarts`** with `why` (`track_removed`, and any other
+  rig is switched to its file**: **live** where the channel is the rig's
+  last (below, *Adding and removing a channel live*), a restart where it is
+  not (`track`: the tracks after it would move). With `"restart": false` the
+  removal is **409 `restarts`** with `why` (`track`, and any other
   reason), nothing written, until `"restart": true` (the page's
   "Restart?"); with no `restart` it restarts, as a load does where it must.
   The listener, and its links to Sushi (#210), follow the rig after
@@ -2558,29 +2769,111 @@ rig, the compiler's.
   the file (`dropped`). `busy` while a lifecycle command runs; `403
   cross_site` from another site's page.
 - **One Undo** (#209): one step, `act: "remove_channel"`, the file's bytes
-  put back and the rig switched into it, which is a restart, asked about
-  first with `"restart": false`.
+  put back and the rig switched into it: the channel added back live, where
+  it can be (below), or a restart, asked about first with `"restart":
+  false`.
 
-**Taking a track out live** is built and off. `rigfile.diff(...,
-remove_tracks=...)` plans a track the caller names as one `remove_track`
-step instead of the `track_removed` restart (never the master; a rig switch
-names none), and `live.remove_live_track` takes each processor off, back to
-front, then calls elkpy's `delete_track`; the agent's switch takes it where
-its `Live` has a `remove_track`. `Live.at`, the agent's own link, has none
-(PR #238's review). Against Sushi 1.3.0's release AppImage (dummy frontend,
-some nine hundred runs of [a probe](../../tool/spikes/live_remove_track/README.md),
-2026-11-24, whose README has the counts) the track, its processors and its send went, and the
-master went on with the other channel alone, nothing of the removed one in
-it; but not every time. About one command in twenty was applied and never
-confirmed (elkpy's notice of an async command, nearly always the first on a
-fresh connection), which failed the step and restarted the rig unasked
-until #241 (a change whose notice does not come is now read back, see
-*Live operations*); and a
-few times Sushi stopped applying graph changes at `delete_track` on the
-emptied track, neither applying nor confirming it, and then ignored SIGTERM.
-`delete_track` sent alone, which takes the processors off inside Sushi, was
-clean 300 times in 300: the lead for making it live. The tests drive the live path against a stand-in (`test_agent.RigLive`,
-`tests/test_agent_channel_remove.py`).
+## Adding and removing a channel live
+
+A channel put into the running rig, or taken out, with no restart (#400,
+ADR-0002, in review in #406): the channels
+playing go on untouched, and the master is not dipped.
+
+- **`POST /rig/channels/add {"channel", "rig"?, "discard"?, "restart"?}`**:
+  `channel` is a rig file's channel entry, as the file would hold it
+  (`name`, `input`, `width`, `chain`, `level`, `pan`, `group`, a synth's
+  `device` and `midi_channels`, ...). **The rig file is written** with it
+  last (`rigedit.with_channel`, `write_rig`, comments kept), compiled
+  first, then **the running rig is switched to its file**: one
+  `add_track` step, live. 200 with `channel`, `how` (`live`, or `restart`
+  where a step failed and the switch restarted), `plan`, `why`,
+  `written`, `kept_before`, `load`, `library`.
+- **Refused**, each before anything is written: whatever the compiler
+  refuses (`rig_problem`, in the compiler's words: a name the rig has, a
+  fourth channel of a rig without recording groups, which has three stems'
+  room, past Sushi's 8 inputs or its 32 tracks); **`channel_amp`** for a channel with an `amp:` of its own,
+  until an amp per channel is built (#128 part 4); `no_rig`, `v1`,
+  `changed`, `plugins_missing`, `unsaved` (unless `"discard": true`),
+  `busy`, `403 cross_site`; **`over_budget`**, with `load`, when the rig's
+  load is over what a live add may start from (#137's check, as for
+  `POST /live/add`); and **`restarts`** with `why`, unless
+  `"restart": true`, for an add that cannot be live:
+  - a synth channel on an instrument no MIDI input is open for (`host`):
+    Sushi opens its MIDI inputs as it starts, so the first synth channel
+    on a new instrument is a restart; a second on the same one is live;
+  - a guitar channel that brings the tuner with it (`track_added`): the
+    tuner is the compiler's, never added live;
+  - a channel on the amp's input while the amp runs (`channel_amp`): the
+    amp's patchbay is not rewired live;
+  - a channel on an input a running channel already plays from
+    (`shared_input`): added live it would reach the mix one chunk behind
+    the other, and the blend would sum as a comb filter (first notch near
+    375 Hz at 48 kHz) until the next start;
+  - a channel whose port is not in the graph (`not_in_graph`, its device
+    unplugged), checked before anything is written; and a run whose state
+    file names no machine file (`track_added`), whose links cannot be
+    planned;
+  - a plugin Sushi cannot load live, a program, or a property other than a
+    send's destination on a plugin of it (`plugin_type`, `program`,
+    `properties`).
+- **One Undo**, `act: "add_channel"`: the file's bytes put back and the
+  channel taken out live. Undo of a removal adds it back live; if the graph
+  will not link its input, the Undo is refused as an add is (409
+  `not_wired`): the file goes back to what plays, and the step stays.
+
+**What Sushi is sent**, in order (`live.add_live_track`, ADR-0002's
+order, which the probe found):
+
+1. the track; its plugins, at the back; their values; each send pointed at
+   its return (a grouped rig's group return, or the master's);
+2. the sends bypassed, and `ramp.settle` of the block pw-top measured
+   (the master dip's wait) for their ramp to run out on silence: a send's
+   bypass ramp moves only while it has a destination, and only as Sushi
+   processes audio, a block at a time;
+3. its outputs (a stem, in a rig without groups; none in a grouped rig),
+   then its inputs, then a synth's keyboard connections;
+4. the sends un-bypassed, Sushi's 10 ms ramp: the channel comes in.
+
+The graph's link into Sushi's inputs is made before that
+(`livechannel.link_track`, `pw-link`, as the patchbay would link it at a
+start). A link the graph refuses, before Sushi is asked for the track, is
+**refused, not restarted into** (409 `not_wired`, `written: false`): the
+file is put back (atomically), no Undo and no revert point are kept, any
+link made is taken away, and the rig plays on untouched. A take that was
+recording has been finished by then, as before any switch, and the refusal
+says so (`take`). A restart then would stop the sound mid-song to
+wire one channel. A step that fails later restarts into the file, as any
+live switch does. An agent with no way to link the graph plans the add as
+a restart (`track_added`), asked.
+
+**A channel taken out live** (`live.remove_live_track`): its sends
+bypassed, the same wait for the ramp, its keyboard connections, inputs and
+outputs let go, then elkpy's `delete_track` alone, which takes the
+processors off inside Sushi, read back as gone. Then its links into Sushi
+(`livechannel.unlink_track`): every link into the track's own Sushi
+inputs, read from its compiled `inputs`, so a device unplugged since does
+not leave its links behind. `delete_track` after taking the processors
+off one by one stuck Sushi 3 times in 300 in #190's probe
+([README](../../tool/spikes/live_remove_track/README.md)); sent alone it
+was clean 300 times in 300, and 600 more on JACK beside a playing channel
+(below).
+
+Sushi appends a track made live after the master, so a channel added live
+reaches the master one 64-frame chunk (1.3 ms at 48 kHz) after the channels
+that were there at the start. The rig file has it in its place, so the next
+start builds the rig in the file's order and the chunk goes.
+
+**Shown** on JACK against Sushi 1.3.0 (`tests/test_live_channels_sushi.py`,
+in CI's image): the channel playing never leaves its input by a sample,
+the added one comes in and goes out on the send's ramp with no step, one
+chunk late, and nothing of it before or after; in a grouped rig, nothing
+reaches the master but through its group. The agent's route is tested
+against a stand-in Sushi and a stand-in graph
+(`tests/test_agent_channel_add.py`). **Not shown**: any of it on the rig.
+Whether `pw-link` makes and takes away the links there as it does here,
+and whether qpwgraph, which `up` starts with the patchbay file and
+`-a`, puts back a link taken away from a channel removed live, have not
+been tried.
 
 ## Reloading the running rig's file
 
@@ -2637,11 +2930,11 @@ rig switched into its own file (`_revert_switch`, the live switch, #112).
 - **One Undo** (#209): one step, label "reload guitar_vocal", `act:
   "reload"`, `apply: "switch"`: the file put back as it played before the
   reload, and the rig switched into it (a restart, asked, where the reload
-  was one). The rack's edits of the file this run that waited for the
+  was one). The page's edits of the file this run that waited for the
   reload are inside it, not steps of their own, so one press takes back an
   Add channel and the reload that played it. The bytes put back are the
   ones the running config records, so an agent started after a hand edit
-  undoes it all the same. Folded are only the rack edits made since the file
+  undoes it all the same. Folded are only the page's edits made since the file
   was last what plays: the walk back stops at the edit made over the
   recorded bytes, or at a step that left the file what plays. A save or a
   pedal assignment over an edit the rig did not play, met on the way, means
@@ -2700,11 +2993,11 @@ when it starts: a fader or model change asked for during a start waits for it.
 `GET /takes` lists the takes folder: each take's length, stems, whether it is
 complete, audio lost, and `take check`'s problems, a take checked again only
 when a file in its folder changes. The page no longer asks for it (#189: the
-rack names the folder instead, and a stop's answer has the take's `folder`
-and verdict); it stays for curl and scripts, and for the record bar's
-**Takes**, which reads it when opened.
+page names the folder instead, and a stop's answer has the take's `folder`
+and verdict); it stays for curl and scripts, and for the desk's
+**Takes** tab, which reads it when opened.
 
-**The record bar's room left and meters (#139).** `GET /record`'s idle and
+**The room left and the meters (#139).** `GET /record`'s idle and
 recording answers carry the recorder's `rate` and `bytes_per_second` (every
 channel of every stem the take records, at its rate, in float32: four bytes a
 sample), and `space`: `free_bytes` of the takes folder's filesystem (the
@@ -2733,9 +3026,9 @@ running. Nothing is added to the audio graph: no node, no link, no client.
 Measured in a container (four Xeon cores at 2.1 GHz, no GPU), an eight-column
 take of noise pushed at a 256 quantum's pace, 20 s each: the process serving
 the agent and the recorder used 4.5% of a core with no page, 5.0% with a page
-on the rack and 5.1% on the stage before this; after, 4.5 to 4.8% with no
+on the old rack and 5.1% on the old stage before this; after, 4.5 to 4.8% with no
 page, 5.3 to 5.5% on the rack and 6.6 to 6.8% on the stage with the meters
-reading ten times a second. Chromium used 2.3 to 2.7% without the meters and
+reading ten times a second (measured before the desk; not measured on it). Chromium used 2.3 to 2.7% without the meters and
 9.1 to 9.8% with them, of which about 4.5 points are the ten requests a second
 themselves. In the writer, 21 us per 4096-frame chunk of eight columns
 measuring, 0.2 us not (`column_peaks`), beside a write of about 130 us.
@@ -2744,7 +3037,7 @@ for `/health` (a page asks ten times a second): `409 no_recorder`, `504
 recorder_timeout`.
 
 **A take's files (#139).** `GET /takes/{take}/{file}` serves one file of one
-take, read-only, for the record bar's **Takes** to play a stem in the
+take, read-only, for the Takes tab to play a stem in the
 browser's own audio element (in ranges, as `FileResponse` serves them) or save
 it (`?download=1`). The take must be a plain name directly in the takes
 folder and the file a plain name directly in it (no slash, no `..`, nothing
@@ -2787,7 +3080,7 @@ with the `nosniff` and sandboxing CSP of every take file. No page open, or
 the visualiser off: no cover, and nothing fails.
 
 `POST /takes/open {}` (#189) opens the takes folder in this machine's file
-manager: the rack's **Open folder** on the laptop. **Only for a loopback
+manager: the Takes tab's **Open folder** on the laptop. **Only for a loopback
 peer**, since the folder opens on this machine's desktop: anyone else is
 `403 not_local`, with the path in the reason. `/health`'s `agent.takes` is
 `{dir, can_open}`, the folder and whether this request's peer may ask, which
@@ -2941,7 +3234,7 @@ It is `playlog.py`; its docstring has the detail.
 
 | Line | When | What |
 |---|---|---|
-| `sample` | every 10 s while a rig is up | the rig, its run and the setlist's song; from pw-top, when the sample has a run (below): quantum and rate as granted, DSP load, the rig's xruns since the last run (`xruns`, the nodes the page's XRUNS tile counts) and the audio device's apart (`device_xruns`); CPU% and RSS from `/proc` for Sushi, Carla, the recorder, PipeWire and the agent; from `/sys` only cheap files: the CPU governor and clock, and the CPU's own temperature (coretemp, k10temp or zenpower hwmon) if there is one; pages connected, a count and total handler time per route (by its path pattern; anything else is `other`), MIDI messages heard, whether a take records; and `cost`, the sample's own CPU time and which pw-top run it had |
+| `sample` | every 10 s while a rig is up | the rig, its run and the setlist's song; from pw-top, when the sample has a run (below): quantum and rate as granted, DSP load, the rig's xruns since the last run (`xruns`, the nodes the Load plate's xruns count) and the audio device's apart (`device_xruns`); CPU% and RSS from `/proc` for Sushi, Carla, the recorder, PipeWire and the agent; from `/sys` only cheap files: the CPU governor and clock, and the CPU's own temperature (coretemp, k10temp or zenpower hwmon) if there is one; pages connected, a count and total handler time per route (by its path pattern; anything else is `other`), MIDI messages heard, whether a take records; and `cost`, the sample's own CPU time and which pw-top run it had |
 | `sys` | at a run's start and end, at an xrun burst (at most once a minute), and every 5 min | what is read through ACPI or the embedded controller, which can stall a CPU: mains, the battery's percent and status, the ACPI thermal zones. At a run's start also each rig process's thread scheduling, read once: thread count, policies and the highest realtime priority (are Sushi's audio threads SCHED_FIFO?) |
 | `latency` | at each start, switch, amp restart and graph change (a node or the quantum changed between samples), once a pw-top run has shown the granted quantum; with the requested one, saying why, if pw-top does not list the rig's nodes or has not run a minute after the run began | the chain from the guitar's capture port to the monitors' playback port, read from one `pw-dump` (read-only): each device's ALSA period, period count and headroom, the latency PipeWire states on each port, the quantum, each plugin's declared latency (an LV2 latency port, which Sushi shows as a parameter named `latency`), and the predicted round trip in frames and ms. `quantum_from` says whether the quantum and rate are pw-top's (the graph's grant) or, with no pw-top run of that rig to go on, the requested ones and why. **Labelled "reported, not measured"**: the interface's converters and USB are in no report, and only a loopback cable measures them |
 | `event` | as it happens | starts, stops and restarts with their phases (prepare, qpwgraph, each child's spawn, Sushi's gRPC up, `qpwgraph_kept` for what is left of qpwgraph's watch, the links checked, the amp's knobs) and their time, and for a start or restart the quantum its run asked for (`quantum`) and how many qpwgraph starts it took (`qpwgraph_attempts`, #349: more than 1 when it died and was started again; none for a step refused before it starts anything; a failed restart that brought the rig back counts the bringing back's); switches with how they went; amp model restarts; a child's exit, at the next sample; a problem the page's Broken band would show, raised and cleared; an xrun burst (more than 3 of the rig's in a sample); a take started and stopped; the agent's start and stop |

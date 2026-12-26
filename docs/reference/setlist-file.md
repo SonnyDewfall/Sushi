@@ -4,7 +4,7 @@ A setlist is one file, `config/setlists/<name>.yaml`: the songs of a set in the
 order they are played, each naming the rig it is played on (#224). The agent
 follows one at a time, and C on the pedals steps on through its songs
 ([the agent](agent.md#setlists-224), [MIDI](midi.md#c-is-next-and-d-is-mute-all-224)).
-The rack's setlist panel (the rig column's Setlists side, [the web UI](web-ui.md))
+The desk's Setlists tab ([the web UI](web-ui.md), [the guide](../guide/setlists.md))
 writes these files through the agent's routes, and they can be written by hand.
 
 ```yaml
@@ -13,7 +13,7 @@ kind: setlist
 schema_version: 1
 songs:
 - rig: electric_board          # a rig of config/rigs/, by its file name
-  name: Opener                 # optional: what the stage shows, the rig's name otherwise
+  name: Opener                 # optional: what the Song plate shows, the rig's name otherwise
 - rig: guitar_vocal
 - rig: electric_board          # the same rig may come more than once
   name: Encore
@@ -39,7 +39,7 @@ rig file's words ([the rig file](rig-file.md)):
   (`rigbin.plain`), so a rig whose name a new rig could not take
   (`Guitar.Vocal.yaml`) can still be a song.
 - `name` is text on one line, at most 200 characters; spaces at either end are
-  dropped. Left out, the stage shows the rig's name.
+  dropped. Left out, the Song plate shows the rig's name.
 
 **A song whose rig is not there is not refused.** A setlist outlives the rigs it
 names: a rig deleted, or renamed by hand, leaves its songs in place, `missing`.
@@ -78,7 +78,7 @@ the rig it holds. `down` ends the run, and the setlist with it. `sushi-rig
 status` says `setlist    <name>, at song <n>` (from 1) while one plays.
 
 **Numbering**: the routes, `/health`, the state file and `up --song` count
-songs from 0; what a person reads (`status`, the stage's "3 / 12", a pedal's
+songs from 0; what a person reads (`status`, the Song plate's "3 / 12", a pedal's
 line in `/health`'s `agent.midi.last`) counts from 1. A state file whose
 `setlist` is not one (a hand edit, a name that is not plain) is no setlist: the
 next switch drops it and says so (`setlist_dropped`), rather than failing.
