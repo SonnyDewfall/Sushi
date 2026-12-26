@@ -8240,12 +8240,16 @@ class Agent:
         # A channel moved between recording groups live cuts both groups'
         # stems (`live.move_live_sends`), and finishing the take for it, or
         # restarting, would end the take: refused while one records (#400),
-        # with nothing changed. Asked here, before the take is touched.
+        # with nothing changed. Asked here, before the take is touched. A
+        # channel added in the same switch (#428) waits with the move, and
+        # the refusal names it, so the add is not taken for done.
         keep_cut = False
         if isinstance(decided, rigfile.SwitchPlan) and any(s.op == "move_group" for s in decided.steps):
             recording, keep_cut = await self._take_now()
             if recording is not None:
-                reason = ("a take is recording; move the channel after it stops, or stop the take "
+                added = [s.args["track"] for s in decided.steps if s.op == "add_track"]
+                what = "move the channel" + (f" and add {', '.join(added)}" if added else "")
+                reason = (f"a take is recording; {what} after it stops, or stop the take "
                           f"({recording})")
                 self._remember(["switch", name], reason, kind="lifecycle")
                 raise SwitchRefused(reason, "take_running")

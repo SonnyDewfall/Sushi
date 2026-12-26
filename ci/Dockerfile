@@ -19,22 +19,27 @@
 #   the amp    Carla and a jackd from Ubuntu, and the neural amp
 #              (neural-amp-modeler-lv2) built by scripts/build-nam.sh into
 #              /opt/nam, with NAM Core's small example model (#212). Only
-#              tests/test_amp_e2e.py uses them: it plays a sine through Carla
-#              hosting NAM on a dummy JACK server and measures that what comes
-#              out is amped. NAM is deliberately not in plugins/ (see there).
+#              tests/test_amp_e2e.py and tests/test_amp_channels_e2e.py use
+#              them: the first plays a sine through Carla hosting NAM on a
+#              dummy JACK server and measures that what comes out is amped;
+#              the second runs a Carla for each channel's own amp (#128 part
+#              3) on the same server. NAM is deliberately not in plugins/
+#              (see there).
 #   Sushi on JACK  the same jackd, and a stand-in for ALSA's sequencer built
 #              into /opt/alsa-seq-standin (#400): Sushi's JACK frontend will
 #              not start without /dev/snd/seq, which a container has not.
-#              Only tests/test_live_add_sushi.py and
-#              tests/test_live_channels_sushi.py use it, preloaded into
-#              Sushi alone, to add channels to a running Sushi on JACK.
+#              Only tests/test_live_add_sushi.py,
+#              tests/test_live_channels_sushi.py and
+#              tests/test_live_group_move_sushi.py use it, preloaded into
+#              Sushi alone, to add channels to a running Sushi on JACK and
+#              move them between recording groups.
 #
 # What it deliberately does NOT contain, and what that costs:
 #   - PipeWire, `pw-jack` and qpwgraph. The rig runs Carla and Sushi under
-#     PipeWire; here the amp's test and the live-add test run them under a
+#     PipeWire; here the amp's tests and the live Sushi tests run them under a
 #     jackd and make the links themselves. Sushi and the amp are never run
-#     together here: the amp's output in that test goes to a stand-in, not to
-#     Sushi.
+#     together on JACK here: the amp's output in those tests goes to a
+#     stand-in, or is rendered through Sushi's offline frontend after.
 #   - ALSA's sequencer. Sushi on JACK gets the stand-in, which never delivers
 #     a MIDI event, so nothing here plays MIDI into Sushi.
 #
@@ -340,7 +345,8 @@ RUN test -x /rig/sushi \
 
 # The amp's (#212): the pinned build, linked, seen by lilv on its own path,
 # with its model; and the host and server on PATH. A missing one would make
-# tests/test_amp_e2e.py skip, which fails the job; this says which, earlier.
+# tests/test_amp_e2e.py and tests/test_amp_channels_e2e.py skip, which fails
+# the job; this says which, earlier.
 RUN grep -q 'neural-amp-modeler-lv2 v0.2.5, commit e9a4e4ad12f3464fe6f3bf8583ea2a03854cb460' \
         /opt/nam/BUILT-FROM \
     && ! ldd /opt/nam/lv2/neural_amp_modeler.lv2/neural_amp_modeler.so | grep 'not found' \
