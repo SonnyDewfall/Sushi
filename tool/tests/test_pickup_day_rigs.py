@@ -26,7 +26,9 @@ string-machine source to read them from again, so the day checks probe's
 from __future__ import annotations
 
 import copy
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -185,3 +187,72 @@ def test_the_live_clean_is_still_the_copy_the_day_rigs_are_built_from():
     """Pickup day copies the live config/rigs/clean.yaml. If it has changed,
     freeze it again and check the rigs above against it."""
     assert (COMMITTED / "clean.yaml").read_bytes() == FROZEN_PICKUP_DAY_CLEAN.read_bytes()
+
+
+DUPLICATES = "grep -c -E 'string-machine-mk2|spike:ksvoice' ~/Sushi/plugin-ports.txt"
+
+
+def test_the_duplicate_check_counts_0_before_the_append_and_3_after():
+    """The step's grep, as its regex reads the table: 0 means go on, and 3
+    (with the writeup's record) means an earlier session appended them."""
+    assert f"`{DUPLICATES}`" in PICKUP_DAY.read_text()
+    pattern = re.compile(DUPLICATES.split("'")[1])
+
+    def count(text):
+        return sum(1 for line in text.splitlines() if pattern.search(line))
+
+    assert count((ROOT / stereo.PORTS_FILE).read_text()) == 0
+    assert count(appended()) == 3
+
+
+def put_back_command() -> str:
+    found = re.findall(r"`(python3 -c '[^']*')`", PICKUP_DAY.read_text())
+    assert len(found) == 1, found
+    return found[0]
+
+
+def a_laptop(home: Path, table: str) -> Path:
+    sushi = home / "Sushi"
+    (sushi / "tool" / "spikes" / "synth_pick").mkdir(parents=True)
+    (sushi / "tool" / "spikes" / "synth_pick" / "day-ports.txt").write_text(DAY_PORTS.read_text())
+    (sushi / stereo.PORTS_FILE).write_text(table)
+    return sushi / stereo.PORTS_FILE
+
+
+def put_back(home: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "-c", put_back_command()], env={**os.environ, "HOME": str(home)},
+                          capture_output=True, text=True, timeout=30)
+
+
+def test_the_put_back_takes_out_only_what_the_day_appended(tmp_path):
+    """A table that already held an edit of Sonny's keeps it (#483's review, L2)."""
+    own = (ROOT / stereo.PORTS_FILE).read_text() + "2 2 urn:example:an-edit-already-there\n"
+    table = a_laptop(tmp_path, own + DAY_PORTS.read_text())
+    done = put_back(tmp_path)
+    assert done.returncode == 0, done.stderr
+    assert table.read_text() == own
+
+
+def test_the_put_back_stops_when_the_table_does_not_end_with_the_days_lines(tmp_path):
+    moved = (ROOT / stereo.PORTS_FILE).read_text() + DAY_PORTS.read_text() + "2 2 urn:example:added-after\n"
+    table = a_laptop(tmp_path, moved)
+    done = put_back(tmp_path)
+    assert done.returncode != 0
+    assert "does not end with day-ports.txt" in done.stderr
+    assert table.read_text() == moved
+
+
+def test_step_1_checks_for_the_days_own_files():
+    """A laptop on a master from before them stops at step 1 (#483's review, L1)."""
+    text = PICKUP_DAY.read_text()
+    assert ("`ls ~/Sushi/tool/spikes/synth_pick/day-ports.txt ~/Sushi/tool/spikes/synth_pick/ksvoice-midi.ttl`"
+            in text)
+    assert DAY_PORTS.is_file() and (SPIKE / "ksvoice-midi.ttl").is_file()
+
+
+def test_step_15s_example_is_the_split_compiled_here():
+    step = next(line for line in PICKUP_DAY.read_text().splitlines() if line.startswith("15. **A split by string.**"))
+    example = re.search(r"`midi_channels: (\[[0-9, ]*\])` for string-machine and `(\[[0-9, ]*\])` for JX10", step)
+    assert example, step
+    split = {c["name"]: c["midi_channels"] for c in RIGS["15-split"]["channels"] if c.get("input") == "midi"}
+    assert [yaml.safe_load(example.group(1)), yaml.safe_load(example.group(2))] == [split["strings"], split["poly"]]

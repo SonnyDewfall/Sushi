@@ -15,16 +15,21 @@ The session writes `~/pickup-day-writeup.md` as it goes, for Sonny to upload
 to the session that builds the MIDI rig. It is in the same shape as #207's
 prompt: what to read, the rules, the steps, and what to send back.
 
-**What it needs in `~/Sushi` first:** synth channels (#286) and the #289 spike
-(`tool/spikes/synth_pick/`). Its first step checks for both and stops if
-either is missing; Sonny updates `~/Sushi` himself.
+**What it needs in `~/Sushi` first:** synth channels (#286), the #289 spike
+(`tool/spikes/synth_pick/`), and in that folder the day's own two files,
+`day-ports.txt` (the ports lines) and `ksvoice-midi.ttl` (the plucked string
+a synth channel can lead with). Its first step checks for all of them and
+stops if any is missing, so a laptop on an older master stops there and not in
+Part 5. Sonny updates `~/Sushi` himself.
 
 **It uses no render figure from #289.** Those results are held back. Where the
 day needs a bend range or a CPU figure, the session measures it on the rig.
 
 **What it asks of Sonny:** to play, and to say what he hears. Before anything
 gets built or copied into the rig's plugins folder, the session asks. The same
-goes for the one file it would add to `~/Sushi`, for taking his rig down, and
+goes for each rig file it would add to `~/Sushi/config/rigs/`, for the three
+lines it would append to `~/Sushi/plugin-ports.txt` (which it offers to take
+out again at the end), for taking his rig down, and
 for turning live mode off (no take can start while it is on), which it offers
 to put back at the end.
 It also leaves two things for him to do himself: adding the `pickup:` lines to
@@ -53,7 +58,10 @@ If ~/pickup-day-writeup.md already exists, an earlier session got part of the wa
 - Don't change, commit, push, stash or reset anything in ~/Sushi. Spike files go in ~/midi-spike/: rig files, configs, scripts, logs, recordings. Record `git -C ~/Sushi status -sb` at the start and at the end.
   - One exception, already agreed: `sushi-rig up` and the agent start rigs only from ~/Sushi/config/rigs/, so the spike's rigs go there, named pickup-day-*.yaml. Show me each file before you write it. They are test rigs I'm happy to keep in the repo, so at the end list them and ask which to keep in config/rigs/ and which to move to ~/midi-spike/. Committing the ones I keep is mine to do, unless I ask you to.
   - My machine file is mine. You show me the pickup: lines to add, and I add them.
-  - A second exception, once I say yes in Part 5: append the spike's ports lines to ~/Sushi/plugin-ports.txt, with `cat ~/Sushi/tool/spikes/synth_pick/day-ports.txt >> ~/Sushi/plugin-ports.txt`, and change nothing else in that file. At the end, show me `git -C ~/Sushi diff plugin-ports.txt` and ask whether to put it back with `git -C ~/Sushi checkout -- plugin-ports.txt`. A pickup-day rig naming string-machine or ksvoice doesn't compile once the file is back as it was.
+  - A second exception, once I say yes in Part 5: append the spike's ports lines to ~/Sushi/plugin-ports.txt, with `cat ~/Sushi/tool/spikes/synth_pick/day-ports.txt >> ~/Sushi/plugin-ports.txt`, and change nothing else in that file. In step 2, record `git -C ~/Sushi status --porcelain plugin-ports.txt`: empty means the file had no changes of mine. At the end, show me `git -C ~/Sushi diff plugin-ports.txt` and ask whether to put it back. To put it back:
+    - If it was empty in step 2, run `git -C ~/Sushi checkout -- plugin-ports.txt`.
+    - If it wasn't, the file already held edits of mine, and checkout would wipe them. Take out only what the day appended, with `python3 -c 'from pathlib import Path; s = Path.home() / "Sushi"; p = s / "plugin-ports.txt"; d = (s / "tool/spikes/synth_pick/day-ports.txt").read_text(); t = p.read_text(); assert t.endswith(d), "plugin-ports.txt does not end with day-ports.txt: stop"; p.write_text(t[:-len(d)])'`. It removes the appended block only if the file ends with it, and stops otherwise. Then show me `git -C ~/Sushi diff plugin-ports.txt` again: it should be my edits alone.
+    - A pickup-day rig naming string-machine or ksvoice doesn't compile once the lines are gone.
 - Start by checking the rig. Run `sushi-rig status`. If a rig is up, tell me which one, and ask before you run `sushi-rig down`. Only one Sushi runs at a time. At the end, ask whether to bring my rig back up.
 - One agent. Before you start `sushi-rig agent`, check whether one already answers: `curl -s localhost:8029/health`. If it does (my systemd service, say), use that one and don't start a second: a second agent would not see the first's live mode, and could not take its port. Start it at most once, and keep it running across Part 5's rigs.
 - Live mode. Read it at the start, with the agent up: `curl -s localhost:8029/live-mode` (`live` true or false). While it is on, a take is refused (`409 live`), and steps 12 and 13 need takes. It holds through `down`, `up`, switches and reboots, so it may still be on from a gig. If it is on, tell me and ask before you turn it off with `curl -X POST localhost:8029/live-mode -d '{"live": false}'`. At the end, tell me what it was at the start and ask before putting it back. Record it in the writeup both times. Until the desk has its switch, `curl` is the only way to set it.
@@ -70,8 +78,8 @@ If ~/pickup-day-writeup.md already exists, an earlier session got part of the wa
 - Save as you go. Update ~/pickup-day-writeup.md at the end of every part, so I can stop at any point.
 
 ## Part 1: before anything is set up
-1. Check that ~/Sushi has what this needs: `grep -n "type: instrument" ~/Sushi/docs/reference/machine-file.md`, `ls ~/Sushi/tool/spikes/synth_pick/`, and `grep -n "Which synth: the #289 findings" ~/Sushi/docs/design/midi-rig.md`. If any is missing, stop and tell me; I update ~/Sushi myself.
-2. Record the git status, `sushi-rig status`, and `sushi-rig doctor` as they stand, and live mode: `curl -s localhost:8029/live-mode` if an agent answers, else `cat ~/.local/state/sushi-rig/live-mode.json` (no file means off; a file that doesn't say true or false means on). If it is on, ask me now before turning it off (Rules), since Part 5's takes need it off.
+1. Check that ~/Sushi has what this needs: `grep -n "type: instrument" ~/Sushi/docs/reference/machine-file.md`, `ls ~/Sushi/tool/spikes/synth_pick/day-ports.txt ~/Sushi/tool/spikes/synth_pick/ksvoice-midi.ttl` (both must be there; master had the folder before it had these), and `grep -n "Which synth: the #289 findings" ~/Sushi/docs/design/midi-rig.md`. If any is missing, stop and tell me; I update ~/Sushi myself.
+2. Record the git status, `git -C ~/Sushi status --porcelain plugin-ports.txt` (the Rules' put-back depends on it), `sushi-rig status`, and `sushi-rig doctor` as they stand, and live mode: `curl -s localhost:8029/live-mode` if an agent answers, else `cat ~/.local/state/sushi-rig/live-mode.json` (no file means off; a file that doesn't say true or false means on). If it is on, ask me now before turning it off (Rules), since Part 5's takes need it off.
 3. Plug-in check, with the pickup as it came from the box (the factory default should be Poly mode, MIDI channel 1, bend range ±2, Trigger):
    - Run `lsusb` before and after I plug it in, and record its line.
    - Run `aseqdump -l` and record its client and port names exactly.
@@ -115,8 +123,12 @@ Start the agent first, once (see Rules), if one isn't already answering: it runs
 Check the plugins first. string-machine's synth (`tool/spikes/synth_research/build_extras.sh`: string-machine.lv2, not its chorus) and ksvoice-midi (`tool/spikes/synth_pick/build.sh`: spike-ksvoice-midi.lv2) have to be built and copied into ~/Sushi/plugins/, and ksvoice (spike-ksvoice.lv2) too if Part 6 is to be tried; ask me (Rules). mda JX10 is already in the manifest. Run `LV2_PATH=~/Sushi/plugins sushi-rig probe <uri>` on each, so probe reads the bundles the rig will load and not whatever else is installed, and record what it says. A "not drivable" from probe isn't a reason to stop: start the rig, and record whether it plays.
 
 Then their ports lines. The compiler refuses a plugin that plugin-ports.txt doesn't list ("is not in plugin-ports.txt"), and that table lists none of these three, so without them every rig below except JX10's stops at the layout check. `tool/spikes/synth_pick/day-ports.txt` has the three lines: `0 2 http://jpcima.sdf1.org/lv2/string-machine-mk2`, `0 1 urn:sushi-rig:spike:ksvoice-midi` and `1 1 urn:sushi-rig:spike:ksvoice`. Before appending them:
-- Check that `grep -c -E 'string-machine-mk2|spike:ksvoice' ~/Sushi/plugin-ports.txt` prints 0. A URI listed twice makes every compile refuse, so if it prints anything else, stop and tell me.
-- Check that probe's `audio` line for each bundle matches its line: 0 in / 2 out, 0 in / 1 out and 1 in / 1 out. If one differs, stop and tell me: the line would be wrong.
+- Check what `grep -c -E 'string-machine-mk2|spike:ksvoice' ~/Sushi/plugin-ports.txt` prints. A URI listed twice makes every compile refuse.
+  - 0: they aren't there yet. Go on.
+  - 3, with the writeup recording that an earlier session appended them: that append is done. Don't append again; carry on from where the writeup stops.
+  - Anything else, or 3 with no such record: stop and tell me.
+- Check that probe's `audio` line for each built bundle matches its line: 0 in / 2 out, 0 in / 1 out and 1 in / 1 out. If one differs, stop and tell me: the line would be wrong.
+- ksvoice's `1 1` line goes in with the other two even if its bundle isn't built, since Part 6 is optional. Append the file whole and record that line as unchecked against a bundle. A ports line loads nothing: only a rig naming ksvoice reads it. Its counts come from ksvoice.ttl in ~/Sushi, which the repo's tests hold the line to. Appending the file whole keeps the append, the count of 3 above and the put-back to one block.
 
 Then ask me, and append them as the Rules say. A rig naming ksvoice-midi or string-machine should then pass `/layout/check`.
 
