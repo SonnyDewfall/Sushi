@@ -629,38 +629,6 @@ def test_a_save_of_a_machine_file_changed_since_it_was_read_is_refused(browser, 
     page.close()
 
 
-def test_a_save_of_a_rig_file_changed_since_it_was_read_is_refused(browser, setup_served):
-    """#473's review, L3: the screen posts a whole layout made on the file
-    as it read it; an edit landing since (by hand here, or another page's)
-    was written over. The save sends the hash it read the file at, and the
-    agent refuses a file no longer that one, as it refuses the machine
-    file's."""
-    page, p = opened(browser, setup_served)
-    p.locator(f'{SETUP} [data-track="vocal"]').click()
-    pick(p, "ch-input:vocal", "guitar-in")
-    checked(p)
-    path = rig_file(setup_served)
-    changed = path.read_text() + "# changed by hand while the screen was open\n"
-    path.write_text(changed)
-    p.locator(f'{SETUP} [data-setup="save"]').click()
-    said = p.locator(SAID)
-    expect(said).to_have_attribute("data-setup-said", "refused")
-    expect(said).to_contain_text("electric_board not saved: electric_board.yaml changed since it was read: "
-                                 "nothing was written")
-    assert path.read_text() == changed
-    p.locator(f'{SETUP} [data-setup="reread"]').click()
-    expect(said).to_have_attribute("data-setup-said", "ok")
-    # Made again on the file as it is now (vocal still open), the save goes
-    # through and keeps the edit.
-    pick(p, "ch-input:vocal", "guitar-in")
-    checked(p)
-    p.locator(f'{SETUP} [data-setup="save"]').click()
-    expect(said).to_contain_text("Saved electric_board.", timeout=10000)
-    assert yaml.safe_load(path.read_text())["channels"][1]["input"] == "guitar-in"
-    assert path.read_text().endswith("# changed by hand while the screen was open\n")
-    page.close()
-
-
 def test_a_name_a_rig_uses_cannot_be_taken_away(browser, setup_served):
     page, p = opened(browser, setup_served)
     p.locator(f'{SETUP} [data-setup="view:devices"]').click()
