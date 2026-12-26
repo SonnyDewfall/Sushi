@@ -6933,8 +6933,9 @@ export function deskChannelAmpKey(name, opts = {}) {
   if (!rig || !raw || typeof raw !== "object") return null;
   const form = setupAmpForm(raw);
   // An empty or blank `amp:` is the shared amp's form but no amp (#478,
-  // `rigedit.has_amp`): it holds nothing, so the old card's Add amp, which
-  // writes a real shared amp in its place, is the offer, not Remove amp.
+  // `rigedit.has_amp`): it holds nothing, so where no channel has an amp of
+  // its own the old card's Add amp, which writes a real shared amp in its
+  // place, is the offer.
   if (form === "none" || !setupHasAmp(raw)) return null;
   const c = (Array.isArray(raw.channels) ? raw.channels : []).find((x) => x && x.name === name) || null;
   const words = (text, title) => ({ text, title });
@@ -6945,6 +6946,18 @@ export function deskChannelAmpKey(name, opts = {}) {
     return { label, held, off: stop, busy: going, armed: false, armKey: deskArmKey("chanamp", name), aria: base, tell: null,
       title: held ? `${base}.\n${held.title}` : stop ? `${base}.\n${stop.title}` : going ? "Waiting for the file to be written…" : title };
   };
+  // Beside a channel's own amp, an empty or blank rig-level `amp:` (#473's
+  // fourth review, L1): a file the compiler refuses, of neither form, so
+  // neither form's key is offered (Remove amp read it as the shared amp's,
+  // and wrote over the channel's own amp). Set up's Amps, or the shared
+  // amp's model there, mends it; the desk writes nothing.
+  if (setupEmptyAmp(raw)) {
+    const why = `${rig}'s file has an empty rig-level amp: (${raw.amp === null ? "blank" : "{}"}), which the compiler refuses: `
+      + "name a model for the shared amp, or leave amp: out. Set up's Amps, or the shared amp's model there, mends it.";
+    const off = { text: "Not offered", title: why };
+    return { which: "chanamp", rig, now: null, value: null, model: null, picker: false, options: [],
+      words: words("Empty amp: in file", why), key: key("Amp", `Change ${name}'s amp`, { off }) };
+  }
   if (!c) {
     return { which: "chanamp", rig, now: null, value: null, model: null, picker: false, options: [],
       words: words("Not in file", `${name} is not in ${rig}'s file: it plays from an earlier one.`),
@@ -9193,10 +9206,17 @@ export function setupAmpForm(raw, wanted = null) {
 export function setupHasAmp(raw) {
   const mapping = (x) => !!x && typeof x === "object" && !Array.isArray(x);
   if (!mapping(raw)) return false;
-  const empty = "amp" in raw && (raw.amp === null || (mapping(raw.amp) && !Object.keys(raw.amp).length));
-  if (raw.amp !== undefined && raw.amp !== null && !empty) return true;
+  if (raw.amp !== undefined && raw.amp !== null && !setupEmptyAmp(raw)) return true;
   const channels = Array.isArray(raw.channels) ? raw.channels : [];
   return channels.some((c) => mapping(c) && c.amp !== undefined && c.amp !== null && c.amp !== "none");
+}
+
+// Whether a rig file has an empty or blank rig-level `amp:` (`amp: {}`, or
+// `amp:` with nothing after it), as `rigfile.has_empty_amp` reads it: the
+// compiler refuses it (#478, Sonny, 26 Dec).
+export function setupEmptyAmp(raw) {
+  const mapping = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  return mapping(raw) && "amp" in raw && (raw.amp === null || (mapping(raw.amp) && !Object.keys(raw.amp).length));
 }
 
 // The role the shared amp sits on: its `input:`, else the guitar's.

@@ -45,6 +45,7 @@ from ui_fake import RIG_FILE, Served, nam  # noqa: E402
 from rig_fixtures import FROZEN_LAPTOP, FROZEN_SYNTH_MACHINE  # noqa: E402
 from sushi_rig.amp import DEFAULTS, PARAMETER_INDEX  # noqa: E402
 from sushi_rig.rigedit import has_amp  # noqa: E402
+from sushi_rig.rigfile import empty_amp_problem, has_empty_amp  # noqa: E402
 
 # --------------------------------------------------------------------------- #
 # rig.js: the decisions
@@ -260,7 +261,40 @@ def test_an_empty_or_blank_shared_amp_keeps_the_old_cards_add_amp_as_has_amp_rea
                 HAS_AMP_RAWS)
     assert got["has"] == [has_amp(raw) for raw in HAS_AMP_RAWS]
     assert got["has"] == [False, False, True, True, False, False, True]
-    assert got["keys"] == [None, None, "Remove amp", "Remove amp", None, None, None]
+    # The fourth: beside board's own amp, the empty `amp:` gives no form's
+    # key (#473's fourth review, L1; the next test).
+    assert got["keys"] == [None, None, "Remove amp", "Amp", None, None, None]
+
+
+def test_beside_a_channels_own_amp_an_empty_or_blank_amp_offers_no_key_and_says_why(blank):
+    """#473's fourth review, L1: with an empty or blank rig-level `amp:`
+    (`rigfile.has_empty_amp`) and board's own amp, the file reads as the
+    shared amp's form and as having an amp, so board's panel offered Remove
+    amp from behind the shared amp: pressed, it wrote `amp: none` over
+    board's own amp (blank), or met a 400 (empty). Neither form's key is
+    offered now, but the compiler's reason; with no channel amp, the old
+    card's Add amp stays the offer (null), as `has_amp` has it."""
+    got = rigjs(blank, """const own = {model: 'amp/models/x.nam'};
+      const raws = [{amp: {}, own: true}, {amp: null, own: true}, {amp: {}, own: false}, {amp: null, own: false}]
+        .map(({amp, own: has}) => ({amp, channels: [{name: 'board', input: 'guitar-in', ...(has ? {amp: own} : {})},
+                                                    {name: 'vocal', input: 'vocal-in'}]}));
+      return {empty: raws.map((raw) => R.setupEmptyAmp(raw)),
+              keys: raws.map((raw) => ['board', 'vocal'].map((n) => R.deskChannelAmpKey(n, {raw, rig: 'r'})))};""")
+    assert got["empty"] == [True, True, True, True]
+    assert got["empty"] == [has_empty_amp({"amp": amp}) for amp in ({}, None, {}, None)]
+    for keys, shape in zip(got["keys"][:2], ("{}", "blank")):
+        for k in keys:
+            assert (k["which"], k["value"], k["model"], k["picker"]) == ("chanamp", None, None, False)
+            assert k["words"]["text"] == "Empty amp: in file"
+            assert (k["key"]["label"], k["key"]["off"]["text"]) == ("Amp", "Not offered")
+            assert k["key"]["off"]["title"] == (
+                f"r's file has an empty rig-level amp: ({shape}), which the compiler refuses: name a model for the "
+                "shared amp, or leave amp: out. Set up's Amps, or the shared amp's model there, mends it.")
+            assert "name a model for the shared amp, or leave amp: out" in empty_amp_problem({})
+    assert got["keys"][2:] == [[None, None], [None, None]]
+    others = [{"amp": {"model": "amp/models/x.nam"}}, {}, {"amp": []}, {"amp": [1]}, {"amp": "x"}]
+    assert rigjs(blank, "return arg.map((raw) => R.setupEmptyAmp(raw));", others) == [
+        has_empty_amp(raw) for raw in others] == [False] * 5
 
 
 def test_a_synth_channel_is_offered_no_amp_in_either_form_as_the_compiler_refuses_one(blank):
@@ -462,6 +496,44 @@ def test_with_one_shared_amp_remove_amp_sets_a_channel_to_no_amp_and_add_amp_put
         key = section.locator(".desk-amp-offer")
         expect(key).to_have_attribute("aria-disabled", "true")
         expect(key).to_have_attribute("title", re.compile(r"the shared amp serves one input"))
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("empty", ["amp: {}\n", "amp:\n"], ids=["empty", "blank"])
+def test_beside_board_own_amp_an_empty_or_blank_amp_offers_no_key_and_a_press_writes_nothing(browser, empty):
+    """#473's fourth review, L1, the reviewer's case: board's own amp, and an
+    empty or blank rig-level `amp:` written by hand. The panel said "Shared
+    amp" and offered Remove amp, which wrote `amp: none` over board's own
+    amp (blank) or met a 400 (empty). Now no key: the compiler's reason, and
+    a press writes nothing."""
+    rig = RIG_FILE.replace("  width: mono\n  chain:\n  - name: overdrive", "  width: mono\n" + OWN_AMP
+                           + "  chain:\n  - name: overdrive", 1)
+    assert OWN_AMP in rig
+    s = file_served(rig)
+    try:
+        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
+        text = path.read_text()
+        assert text.count("\nchannels:\n") == 1 and "\namp:" not in text
+        path.write_text(text.replace("\nchannels:\n", "\n" + empty + "channels:\n"))  # after the rig is up
+        before = path.read_bytes()
+        page = amp_desk(browser, s)
+        p = page.page
+        section = amp_section(p, "board")
+        says = section.locator(".desk-amp-offer-says")
+        expect(says).to_have_text("Empty amp: in file")
+        expect(says).to_have_attribute("title", re.compile(r"empty rig-level amp: .*which the compiler refuses: "
+                                                           r"name a model for the shared amp, or leave amp: out"))
+        key = section.locator(".desk-amp-offer")
+        expect(key).to_have_text("Amp")
+        expect(key).to_have_attribute("aria-disabled", "true")
+        expect(key).to_have_attribute("title", re.compile(r"Set up's Amps, or the shared amp's model there, mends it"))
+        key.click(force=True)  # aria-disabled: Playwright's click would wait for it
+        expect(line(p)).to_contain_text("Not offered")
+        settled(p)
+        assert path.read_bytes() == before
+        assert saved(s)["board"]["amp"] == {"model": "amp/models/Clean Room.nam"}
         page.close()
     finally:
         s.__exit__(None, None, None)
