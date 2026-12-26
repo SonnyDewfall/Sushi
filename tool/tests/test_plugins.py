@@ -1382,3 +1382,39 @@ def test_config_uris_requires_each_channel_amps_plugin():
     with pytest.raises(PluginsError, match=r"two-amps.json: channel 'a'.*'some-future-amp'"):
         config_uris({"_amps": [{"channel": "a", "plugin": "some-future-amp", "model": "a.nam"}]},
                     "two-amps.json")
+
+
+def test_plugins_add_names_a_rig_it_cannot_read_and_adds_for_the_rest(tmp_path, monkeypatch, capsys):
+    """`add` only adds, so it carries on past a rig it cannot read, as
+    `check` does, and unlike `assemble`, which changes nothing: the good
+    rig's plugins are added, the bad rig is named, and the command exits 1.
+    Nothing held this, so `add` made to stop as `assemble` does passed."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins
+    from sushi_rig.verify import config_to_check
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+    (rigs / "broken.yaml").write_text("kind: rig\nschema_version: 1\nname: broken\nchannels: 3\n")
+    seen = {}
+
+    def fake_add(manifest, used, from_dirs, plugins_dir, waived):
+        seen.update(manifest=list(manifest), used=set(used), plugins_dir=plugins_dir)
+        return Plan(resolved=len(set(manifest) | set(used)))
+
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(plugins, "add", fake_add)
+
+    assert cli.main(["plugins", "add", "--from", str(tmp_path / "system")]) == 1
+    out, err = capsys.readouterr()
+    assert seen["used"] == config_uris(config_to_check(rigs / "electric-clean.yaml")), "the good rig's"
+    assert seen["manifest"] == [A] and seen["plugins_dir"] == root / "plugins"
+    assert out.startswith(f"added to {root / 'plugins'}: ")
+    assert "broken.yaml does not compile, so what it needs cannot be said:\n  " in err
+    assert err.splitlines()[-1] == "not counted, so the above is for the rest: broken.yaml (why is said above)"
