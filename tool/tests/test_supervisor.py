@@ -3796,7 +3796,14 @@ def test_the_graph_is_not_looked_at_for_a_sushi_that_exited_or_by_a_failing_look
 
     async def crash():
         assert (await supervisor.up("t")).ok
-        supervisor.held.children["sushi"].proc.kill()
+        # Exited, before the watch looks again: a kill takes effect when the
+        # process is next run, and on a loaded machine the watch looked twice
+        # first, at a Sushi still running, and found it gone each time
+        # (the stand-in's answer), which is a graph problem. A look Sushi
+        # exits during is the next test's.
+        sushi = supervisor.held.children["sushi"].proc
+        sushi.kill()
+        sushi.wait(timeout=5)
         await _until(lambda: supervisor.crashed)
         before = len(looks)
         await asyncio.sleep(0.3)
@@ -3806,6 +3813,41 @@ def test_the_graph_is_not_looked_at_for_a_sushi_that_exited_or_by_a_failing_look
 
     more, problems = run(crash())
     assert more <= 1 and not any(p["kind"] == "graph" for p in problems), (more, problems)
+
+
+def test_a_look_that_sushi_exits_during_is_no_finding(world):
+    """A look begun while Sushi ran, which it exited during, lands after the
+    watch has seen the exit: its crash's to say, so it is no miss. Counted,
+    it made GRAPH_MISSES with the misses before it, and a graph problem
+    beside the crash (seen under 40 busy loops, 9 runs in 40 of the test
+    above). Here the look itself kills Sushi and waits for it to go."""
+    from sushi_rig.supervisor import GRAPH_MISSES
+
+    supervisor = None
+    looks: list[int] = []
+
+    def look():
+        looks.append(1)
+        if len(looks) == GRAPH_MISSES:
+            sushi = supervisor.held.children["sushi"].proc
+            sushi.kill()
+            sushi.wait(timeout=5)
+        return "gone (test)"
+
+    world.world = dataclasses.replace(world.world, graph_look=look, graph_every=0.0)
+    supervisor = Supervisor(world.world, say=lambda m: None)
+
+    async def go():
+        assert (await supervisor.up("t")).ok
+        await _until(lambda: supervisor.crashed)
+        await asyncio.sleep(0.3)
+        out = (len(looks), list(supervisor.problems), [c["name"] for c in supervisor.crashed])
+        await supervisor.down()
+        return out
+
+    made, problems, crashed = run(go())
+    assert made == GRAPH_MISSES and crashed == ["sushi"], (made, crashed)
+    assert not any(p["kind"] == "graph" for p in problems), problems
 
 
 def test_pipewire_stalling_then_dying_keeps_its_problem_and_a_failed_look_counts_neither_way(world, monkeypatch):

@@ -2257,6 +2257,11 @@ class Supervisor:
             return
         if self.held is not held or held.stopping:
             return
+        sushi = held.children.get("sushi")
+        if sushi is None or sushi.exit is not None or sushi.proc.poll() is not None:
+            # Sushi exited while it was looked at (begun before the watch saw
+            # it go): its crash's to say, as `_graph_tick` has it, and no miss.
+            return
         known = next((p for p in self.problems if p["kind"] == "graph"), None)
         if said is None:
             held.graph_misses = 0
