@@ -629,6 +629,63 @@ def test_a_save_of_a_machine_file_changed_since_it_was_read_is_refused(browser, 
     page.close()
 
 
+def other_writer(path, change):
+    """Another writer's edit of the rig file (another page, by hand), as the
+    rig files' writers write it: `change` of its data. Its bytes after."""
+    from sushi_rig.rigfile import write_rig
+
+    raw = yaml.safe_load(path.read_text())
+    change(raw)
+    write_rig(path, raw)
+    return path.read_bytes()
+
+
+ANOTHER_WRITERS = {
+    "a-channel-added": lambda raw: raw["channels"].append({"name": "keys", "input": "vocal-in", "width": "mono",
+                                                           "chain": []}),
+    "an-input-changed": lambda raw: raw["channels"][0].update(input="vocal-in"),
+}
+
+
+@pytest.mark.parametrize("change", list(ANOTHER_WRITERS))
+def test_a_save_over_another_writers_layout_change_is_refused_and_their_file_kept(browser, setup_served, change):
+    """#473's review, L3: the screen posts a whole layout made on the file
+    as it read it; another writer's change since to what the save
+    overwrites (a channel added, which the save would take away; an input
+    changed, which it would put back) was written over. The save sends the
+    layout hash it read, and the agent refuses it, as it refuses a machine
+    file changed since; the file is left as the other writer made it. Read
+    again, the save is made on it. (A change to what the save keeps, amp
+    knobs, refuses nothing: the M2 test above.)"""
+    page, p = opened(browser, setup_served)
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    pick(p, "ch-input:vocal", "guitar-in")
+    checked(p)
+    path = rig_file(setup_served)
+    theirs = other_writer(path, ANOTHER_WRITERS[change])
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    said = p.locator(SAID)
+    expect(said).to_have_attribute("data-setup-said", "refused")
+    expect(said).to_contain_text("electric_board not saved: electric_board.yaml's channels, inputs, amps or groups "
+                                 "changed since it was read: nothing was written")
+    assert path.read_bytes() == theirs
+    p.locator(f'{SETUP} [data-setup="reread"]').click()
+    expect(said).to_have_attribute("data-setup-said", "ok")
+    # Made again on the file as it is now (vocal still open), the save goes
+    # through and keeps the other writer's change.
+    pick(p, "ch-input:vocal", "guitar-in")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(said).to_contain_text("Saved electric_board.", timeout=10000)
+    saved = {c["name"]: c for c in yaml.safe_load(path.read_text())["channels"]}
+    assert saved["vocal"]["input"] == "guitar-in"
+    if change == "a-channel-added":
+        assert saved["keys"]["input"] == "vocal-in"
+    else:
+        assert saved["board"]["input"] == "vocal-in"
+    page.close()
+
+
 def test_a_name_a_rig_uses_cannot_be_taken_away(browser, setup_served):
     page, p = opened(browser, setup_served)
     p.locator(f'{SETUP} [data-setup="view:devices"]').click()

@@ -771,6 +771,77 @@ def check_layout(rig_raw: Any, machine_text: str, root: Path, scratch: Path) -> 
 LAYOUT_KEYS = ("channels", "amp", "master_output", "groups")
 _LAYOUT_CHANNEL_KEYS = ("name", "input", "amp", "group")
 
+_ABSENT = "<absent>"  # a key the file does not have, told from one it has as null
+
+
+def _amp_part(amp: Any, *, shared: bool) -> Any:
+    """What `with_layout` overwrites of an amp, a channel's or the rig's: its
+    model, and the shared amp's input. Not its plugin, which is kept, nor
+    its knobs (`parameters`), which a save keeps from the file unless the
+    screen gives its own (#445's review, M2): a change to either refuses no
+    save. Not a mapping: the value itself ("none", or whatever the file
+    says), which the save replaces whole."""
+    if not isinstance(amp, dict):
+        return amp
+    part = {"model": amp.get("model")}
+    if shared:
+        part["input"] = amp.get("input")
+    return part
+
+
+def _channel_part(entry: Any) -> Any:
+    """A channel's layout part, one reader per key of `_LAYOUT_CHANNEL_KEYS`
+    (`_CHANNEL_PARTS`). An entry that is not a mapping is replaced whole by
+    a save, so it is its own part."""
+    if not isinstance(entry, dict):
+        return ["not a channel", entry]
+    return {key: read(entry) for key, read in _CHANNEL_PARTS.items()}
+
+
+# How each key a layout sets (`layout_request`'s lists, `with_layout`'s
+# writes) is read off a rig file, for `layout_hash`: one reader per key,
+# checked against the lists below so the two cannot drift apart.
+_CHANNEL_PARTS = {
+    "name": lambda c: c.get("name", _ABSENT),
+    "input": lambda c: c.get("input", _ABSENT),
+    "amp": lambda c: _amp_part(c["amp"], shared=False) if "amp" in c else _ABSENT,
+    "group": lambda c: c.get("group", _ABSENT),
+}
+_LAYOUT_PARTS = {
+    # The list itself: which channels, in what order, each its own part.
+    "channels": lambda raw: ([_channel_part(c) for c in raw["channels"]] if isinstance(raw.get("channels"), list)
+                             else raw.get("channels", _ABSENT)),
+    "amp": lambda raw: _amp_part(raw["amp"], shared=True) if "amp" in raw else _ABSENT,
+    "master_output": lambda raw: (raw["master"].get("output", _ABSENT) if isinstance(raw.get("master"), dict)
+                                  else raw.get("master", _ABSENT)),
+    # `groups: null` takes `recording:` away whole, so a file's `recording`
+    # that is not a mapping is its part; else its groups.
+    "groups": lambda raw: (raw["recording"].get("groups", _ABSENT) if isinstance(raw.get("recording"), dict)
+                           else raw.get("recording", _ABSENT)),
+}
+if tuple(_LAYOUT_PARTS) != LAYOUT_KEYS or tuple(_CHANNEL_PARTS) != _LAYOUT_CHANNEL_KEYS:
+    raise AssertionError("each key a layout sets needs its reader in _LAYOUT_PARTS or _CHANNEL_PARTS")
+
+
+def layout_parts(raw: dict[str, Any]) -> dict[str, Any]:
+    """What a layout save (`with_layout`) overwrites of rig file `raw`, read
+    by `LAYOUT_KEYS` and `_LAYOUT_CHANNEL_KEYS`: the channels, their names
+    and order, each one's input, amp (its model, or "none", or none) and
+    group, the shared amp's model and input, the master's output and the
+    recording groups. Nothing the save keeps from the file: amp knobs and
+    plugins, chains, levels, comments (#473's review, L3)."""
+    return {key: read(raw) for key, read in _LAYOUT_PARTS.items()}
+
+
+def layout_hash(raw: dict[str, Any]) -> str:
+    """`layout_parts`'s hash: what `GET /rigs/{name}/layout` answers and a
+    save sends back, so the save is refused (409 `stale`) when another
+    writer changed what it would overwrite since the file was read, and
+    never for what it keeps."""
+    import json
+
+    return text_hash(json.dumps(layout_parts(raw), sort_keys=True, default=repr))
+
 
 def layout_request(body: Any) -> dict[str, Any]:
     """A `POST /rigs/{name}/layout` body, `{"layout": {...}}`, checked for

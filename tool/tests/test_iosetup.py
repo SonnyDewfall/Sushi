@@ -703,6 +703,106 @@ def test_the_shared_amp_is_offered_on_its_own_role_and_greyed_with_why_elsewhere
 # A rig's layout, as the set-up screen saves it
 # --------------------------------------------------------------------------- #
 
+LAID = {"name": "r", "description": "a rig", "amp": {"plugin": "nam", "model": "amp/models/a.nam", "input": "vocal-in",
+                                                     "parameters": {"Input Lvl": 1.5}},
+        "channels": [{"name": "one", "input": "vocal-in", "width": "mono", "chain": [{"name": "fx", "uri": "urn:fx"}],
+                      "group": "g"},
+                     {"name": "two", "input": "guitar-in", "width": "mono", "chain": [], "amp": "none", "level": -3.0},
+                     {"name": "own", "input": "keys-in", "width": "mono", "chain": [],
+                      "amp": {"plugin": "nam", "model": "amp/models/b.nam", "parameters": {"Output Lvl": -2.0}}}],
+        "master": {"output": "monitor-out", "chain": []}, "recording": {"groups": ["g"], "takes": "here"}}
+
+
+def _changed(change):
+    raw = copy.deepcopy(LAID)
+    change(raw)
+    return raw
+
+
+# What a layout save overwrites (`with_layout`): each refuses a save over it.
+LAYOUT_CHANGES = {
+    "a channel added": lambda r: r["channels"].append({"name": "new", "input": "vocal-in", "chain": []}),
+    "a channel removed": lambda r: r["channels"].pop(1),
+    "channels reordered": lambda r: r["channels"].reverse(),
+    "a channel renamed": lambda r: r["channels"][0].update(name="uno"),
+    "an input changed": lambda r: r["channels"][0].update(input="guitar-in"),
+    "a channel's group set": lambda r: r["channels"][1].update(group="g"),
+    "a channel's group taken off": lambda r: r["channels"][0].pop("group"),
+    "a channel set to no amp": lambda r: r["channels"][0].update(amp="none"),
+    "a channel's no amp taken off": lambda r: r["channels"][1].pop("amp"),
+    "a channel's own amp model": lambda r: r["channels"][2]["amp"].update(model="amp/models/c.nam"),
+    "a channel's own amp taken out": lambda r: r["channels"][2].pop("amp"),
+    "a blank amp on a channel": lambda r: r["channels"][0].update(amp=None),
+    "the shared amp's model": lambda r: r["amp"].update(model="amp/models/c.nam"),
+    "the shared amp's input": lambda r: r["amp"].update(input="guitar-in"),
+    "the shared amp taken out": lambda r: r.pop("amp"),
+    "the master's output": lambda r: r["master"].update(output="phones-out"),
+    "a recording group added": lambda r: r["recording"]["groups"].append("h"),
+    "recording taken out": lambda r: r.pop("recording"),
+}
+# What a save keeps from the file: none refuses it (#445's review, M2).
+KEPT_CHANGES = {
+    "the shared amp's knobs": lambda r: r["amp"]["parameters"].update({"Input Lvl": 5.0}),
+    "the shared amp's plugin": lambda r: r["amp"].update(plugin="other"),
+    "a channel's own amp's knobs": lambda r: r["channels"][2]["amp"]["parameters"].update({"Output Lvl": 4.0}),
+    "a channel's own amp's plugin": lambda r: r["channels"][2]["amp"].update(plugin="other"),
+    "a chain": lambda r: r["channels"][0]["chain"].append({"name": "fx2", "uri": "urn:fx2"}),
+    "a level": lambda r: r["channels"][1].update(level=-6.0),
+    "a width": lambda r: r["channels"][0].update(width="stereo"),
+    "the description": lambda r: r.update(description="edited"),
+    "the master's chain": lambda r: r["master"]["chain"].append({"name": "lim", "uri": "urn:lim"}),
+    "the recording's other keys": lambda r: r["recording"].update(takes="there"),
+}
+
+
+@pytest.mark.parametrize("what", list(LAYOUT_CHANGES))
+def test_the_layout_hash_catches_each_part_a_layout_save_overwrites(what):
+    assert iosetup.layout_hash(_changed(LAYOUT_CHANGES[what])) != iosetup.layout_hash(LAID)
+
+
+@pytest.mark.parametrize("what", list(KEPT_CHANGES))
+def test_the_layout_hash_ignores_what_a_layout_save_keeps(what):
+    changed = _changed(KEPT_CHANGES[what])
+    assert changed != LAID
+    assert iosetup.layout_hash(changed) == iosetup.layout_hash(LAID)
+
+
+@pytest.mark.parametrize("what", list(KEPT_CHANGES))
+def test_what_the_hash_ignores_a_layout_save_does_not_overwrite(what):
+    """The hash and `with_layout` read the same keys: a change the hash
+    ignores is still in the file after a save of every layout key, the
+    screen's whole body, so ignoring it overwrites nothing."""
+    body = {"channels": [{"name": "one", "input": "vocal-in", "amp": None, "group": "g"},
+                         {"name": "two", "input": "guitar-in", "amp": "none", "group": None},
+                         {"name": "own", "input": "keys-in", "amp": {"model": "amp/models/b.nam"}, "group": None}],
+            "amp": {"model": "amp/models/a.nam", "input": "vocal-in"}, "master_output": "monitor-out", "groups": ["g"]}
+    layout = iosetup.layout_request({"layout": body})
+    changed = _changed(KEPT_CHANGES[what])
+    assert iosetup.with_layout(changed, layout) == _changed_after(iosetup.with_layout(LAID, layout), what)
+
+
+def _changed_after(raw, what):
+    out = copy.deepcopy(raw)
+    KEPT_CHANGES[what](out)
+    return out
+
+
+def test_each_key_a_layout_sets_has_its_reader_in_the_hash():
+    """The hash's readers are checked against `layout_request`'s key lists
+    (`LAYOUT_KEYS`, the channel's): a key added to what a layout sets fails
+    at import until the hash reads it too."""
+    assert tuple(iosetup.layout_parts(LAID)) == iosetup.LAYOUT_KEYS
+    assert tuple(iosetup.layout_parts(LAID)["channels"][0]) == iosetup._LAYOUT_CHANNEL_KEYS
+    for key in iosetup.LAYOUT_KEYS:
+        before = iosetup.layout_parts(LAID)[key]
+        for change in LAYOUT_CHANGES.values():
+            after = iosetup.layout_parts(_changed(change))
+            if after[key] != before:
+                break
+        else:
+            raise AssertionError(f"no change in LAYOUT_CHANGES moves {key}")
+
+
 def test_a_layout_sets_only_what_the_screen_edits_of_each_channel():
     raw = rig("guitar_vocal")
     out = iosetup.with_layout(raw, {"channels": [

@@ -99,6 +99,9 @@ its listener are retired (#139, #218); the page is the control surface.
     POST /rigs/{name}/amps  {"form": "none"|"shared"|"per_channel", "rig"?, "model"?, "keep"?} -- the rig file, or
                         the draft `rig`, in that amp form, as `rigfile.with_amp_form` converts it, or why not;
                         writes nothing
+    GET  /rigs/{name}/layout    a rig file as data (`raw`), and the layout hash its save sends back (#408)
+    POST /rigs/{name}/layout    {"layout", "hash"} -- the set-up screen's (and the desk's) save of a rig's
+                        channels, amps and groups; refused (409 `stale`) if what it overwrites changed since read
     GET  /rig/reload    whether the running rig's file differs from what plays, and what a reload would do (#142)
     POST /rig/reload    {"rig"?, "discard"?, "restart"?} -- play the running rig's file as it is now: live where
                         the switch can, by restart (asked first with `"restart": false`) where it cannot
@@ -11145,14 +11148,21 @@ class Agent:
                 "channels": [{"name": c["name"], "input": c["input"], "width": c["width"], "from": source}
                              for c, source in zip(channels, done["sources"])]}
 
-    async def _write_edit(self, request, run: dict[str, Any], path: Path, edit) -> dict[str, Any]:
+    async def _write_edit(self, request, run: dict[str, Any], path: Path, edit, *,
+                          seen: str | None = None) -> dict[str, Any]:
         """An edit of rig file `path` (`edit(raw, run)` gives the file's
         contents after it and what changed), compiled before it is written,
         written in place with `write_rig`, and for the running rig's file,
         refused while the rig holds work the edit would strand
-        (`rigfile_refusal`), under the live lock so none lands meanwhile."""
+        (`rigfile_refusal`), under the live lock so none lands meanwhile.
+        `seen`: the layout hash of the file as the caller read it (`GET
+        /rigs/{name}/layout`'s, `iosetup.layout_hash`), refused `stale` when
+        what a layout save overwrites has changed since, as `POST /machine`
+        refuses its file; checked here, under the rig files' lock. A change
+        to what the save keeps (amp knobs, chains, comments) refuses nothing."""
         import yaml
 
+        from . import iosetup
         from .rigfile import RigFileError, write_rig
 
         running = run["running"] is not None and run["running"].resolve() == path.resolve()
@@ -11162,13 +11172,17 @@ class Agent:
             raw = yaml.safe_load(before.decode("utf-8"))
             if not isinstance(raw, dict):
                 raise RigFileRefused(f"{path.name} is not a rig file", "rig_problem")
+            if seen is not None and iosetup.layout_hash(raw) != seen:
+                raise RigFileRefused(f"{path.name}'s channels, inputs, amps or groups changed since it was read: "
+                                     "nothing was written. Read it again and make the change on that", "stale")
             edited, change = edit(raw, run)
             compiled = self._rigfile_compile(edited, run)
             try:
                 write_rig(path, edited)
             except RigFileError as exc:
                 raise RigFileRefused("nothing was written: " + "; ".join(exc.problems), "rig_problem") from exc
-            return {"change": change, "compiled": compiled, "before": before, "after": path.read_bytes()}
+            return {"change": change, "compiled": compiled, "before": before, "after": path.read_bytes(),
+                    "hash": iosetup.layout_hash(edited)}
 
         if running:
             async with self._live_lock:
@@ -11188,6 +11202,9 @@ class Agent:
                            act={"add_channel": "channel", "move_channel": "move_channel"}.get(op, "input"))
         answer = {"ok": True, "rig": path.stem, "file": self._save_shown(path), "how": "updated",
                   "committed": False, "change": done["change"], "running": running, "path": path}
+        if seen is not None:
+            # The layout hash as written, for the caller's next save.
+            answer["hash"] = done["hash"]
         shown = answer["file"]
         if not running:
             answer.update(takes_effect="next start", offer=None,
@@ -11362,6 +11379,8 @@ class Agent:
         read."""
         import yaml
 
+        from . import iosetup
+
         path = self._rigfile_path(request.match_info["name"])
         try:
             raw = await asyncio.to_thread(lambda: yaml.safe_load(path.read_text()))
@@ -11374,6 +11393,10 @@ class Agent:
         return web.json_response({
             "ok": True, "rig": path.stem, "file": self._save_shown(path), "raw": raw,
             "running": run["running"] is not None and run["running"].resolve() == path.resolve(),
+            # What a save sends back (`POST /rigs/{name}/layout`): the hash of
+            # what the save would overwrite (`iosetup.layout_hash`), so a
+            # change there since is refused, not written over.
+            "hash": iosetup.layout_hash(raw),
         })
 
     async def rig_layout_save_route(self, request):
@@ -11384,13 +11407,27 @@ class Agent:
         recording groups (`iosetup.with_layout`), compiled before it is
         written and written in place with the file's comments. Refused and
         answered as every rig file edit is; for the running rig, what a
-        reload would do (live, or a restart and why)."""
+        reload would do (live, or a restart and why).
+
+        `hash` is the layout hash `GET /rigs/{name}/layout` answered
+        (`iosetup.layout_hash`: the channels, their inputs, amps and groups,
+        the shared amp's model and input, the master's output, the recording
+        groups), as `POST /machine` takes the machine file's: where another
+        writer (by hand, another page, the desk) changed any of those since,
+        it is refused 409 `stale` and nothing is written. What the save keeps
+        from the file, amp knobs among them (#445's review, M2), refuses
+        nothing. The answer has the hash as written."""
         from . import iosetup
 
+        body = await self._json_body(request)
+        seen = body.pop("hash", None) if isinstance(body, dict) else None
         try:
-            layout = iosetup.layout_request(await self._json_body(request))
+            layout = iosetup.layout_request(body)
         except iosetup.EditRequestError as exc:
             raise web.HTTPBadRequest(reason=str(exc))
+        if not isinstance(seen, str) or not seen:
+            raise web.HTTPBadRequest(reason="give the hash GET /rigs/{name}/layout answered, so a file changed "
+                                            "since is not overwritten")
         path = self._rigfile_path(request.match_info["name"])
 
         def edit(raw: dict[str, Any], run: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -11398,7 +11435,7 @@ class Agent:
             return edited, {"op": "layout",
                             "channels": [c.get("name") for c in edited.get("channels") or [] if isinstance(c, dict)]}
 
-        answer = await self._rigfile_locked(request, lambda run: self._write_edit(request, run, path, edit))
+        answer = await self._rigfile_locked(request, lambda run: self._write_edit(request, run, path, edit, seen=seen))
         return web.json_response(await self._rigfile_answer(answer))
 
     async def layout_check_route(self, request):

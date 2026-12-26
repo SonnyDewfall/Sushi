@@ -144,6 +144,11 @@ def files_of(root):
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
+def layout_hash(root, name="guitar_vocal"):
+    """The layout hash GET /rigs/{name}/layout answers for the file as it is now."""
+    return iosetup.layout_hash(yaml.safe_load((root / "config" / "rigs" / f"{name}.yaml").read_text()))
+
+
 def guitar_in(**more):
     return {"ports": ["Audient iD14:capture_AUX0"], "mono_to_stereo": True, **more}
 
@@ -400,6 +405,7 @@ def test_the_layout_route_gives_the_rig_file_as_data(root):
     status, body = call(setup_agent(root), "GET", "/rigs/guitar_vocal/layout")
     assert status == 200, body
     assert body["raw"] == rig("guitar_vocal") and body["running"] is False
+    assert body["hash"] == layout_hash(root)
     assert call(setup_agent(root), "GET", "/rigs/nowhere/layout")[0] == 404
 
 
@@ -407,8 +413,10 @@ def test_a_layout_saved_writes_the_rig_in_place_keeping_its_comments(root):
     path = root / "config" / "rigs" / "guitar_vocal.yaml"
     before = path.read_text()
     status, body = call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={"layout": {
-        "channels": [{"name": "guitar", "input": "guitar-in"}, {"name": "vocal", "input": "guitar-in"}]}})
+        "channels": [{"name": "guitar", "input": "guitar-in"}, {"name": "vocal", "input": "guitar-in"}]},
+        "hash": layout_hash(root)})
     assert status == 200, body
+    assert body["hash"] == layout_hash(root), "the hash as written, for the next save"
     after = path.read_text()
     assert yaml.safe_load(after)["channels"][1]["input"] == "guitar-in"
     assert after.splitlines()[:14] == before.splitlines()[:14]  # the file's own comments
@@ -418,7 +426,7 @@ def test_a_layout_saved_writes_the_rig_in_place_keeping_its_comments(root):
 def test_a_layout_the_compiler_refuses_is_409_and_writes_nothing(root):
     before = files_of(root)
     status, body = call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={"layout": {
-        "channels": [{"name": "guitar", "input": "nowhere-in"}, {"name": "vocal"}]}})
+        "channels": [{"name": "guitar", "input": "nowhere-in"}, {"name": "vocal"}]}, "hash": layout_hash(root)})
     assert status == 409 and body["code"] == "rig_problem", body
     assert "nowhere-in" in body["reason"]
     assert files_of(root) == before
@@ -430,8 +438,94 @@ def test_a_layout_the_compiler_refuses_is_409_and_writes_nothing(root):
                                   {"layout": {"amp": {"plugin": "nam"}}}])
 def test_a_layout_of_the_wrong_shape_is_400_and_writes_nothing(root, body):
     before = files_of(root)
-    assert call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json=body)[0] == 400
+    # With the file's hash, so what is refused is the layout's shape.
+    assert call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={**body, "hash": layout_hash(root)})[0] == 400
     assert files_of(root) == before
+
+
+@pytest.mark.parametrize("seen", [None, "", 7])
+def test_a_layout_save_without_the_files_hash_is_400_and_writes_nothing(root, seen):
+    """As POST /machine (#473's review, L3): a save names the file it was
+    made on, by the hash GET /rigs/{name}/layout answered."""
+    before = files_of(root)
+    body = {"layout": {"channels": [{"name": "guitar"}, {"name": "vocal", "input": "guitar-in"}]}}
+    if seen is not None:
+        body["hash"] = seen
+    status, answer = call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json=body)
+    assert status == 400 and "hash" in answer["reason"], answer
+    assert files_of(root) == before
+
+
+def _other_writer(root, name, change):
+    """Another writer's edit of rig `name` (by hand, another page): `change`
+    of the file's data, written as the rig files' writers write it
+    (`rigfile.write_rig`, comments kept). The file's bytes after it."""
+    from sushi_rig.rigfile import write_rig
+
+    path = root / "config" / "rigs" / f"{name}.yaml"
+    raw = yaml.safe_load(path.read_text())
+    change(raw)
+    write_rig(path, raw)
+    return path.read_bytes()
+
+
+def _add_keys(raw):
+    raw["channels"].append({"name": "keys", "input": "vocal-in", "width": "mono", "chain": []})
+
+
+def _vocal_on_guitar(raw):
+    raw["channels"][1]["input"] = "guitar-in"
+
+
+SAVE = {"layout": {"channels": [{"name": "guitar"}, {"name": "vocal", "group": None}]}}
+
+
+@pytest.mark.parametrize("change", [_add_keys, _vocal_on_guitar], ids=["a-channel-added", "an-input-changed"])
+def test_a_layout_save_over_another_writers_layout_change_is_refused_stale_and_writes_nothing(root, change):
+    """#473's review, L3: the desk and the set-up screen each read the file,
+    then post a whole layout; another writer's change in between to what
+    the save overwrites (a channel added, which the save would take away;
+    an input changed, which it would put back) was written over. Now
+    refused 409 `stale`, the file left as the other writer made it."""
+    agent = setup_agent(root)
+    status, read = call(agent, "GET", "/rigs/guitar_vocal/layout")
+    assert status == 200, read
+    theirs = _other_writer(root, "guitar_vocal", change)
+    before = files_of(root)
+    status, body = call(agent, "POST", "/rigs/guitar_vocal/layout", json={**SAVE, "hash": read["hash"]})
+    assert status == 409 and body["code"] == "stale", body
+    assert body["reason"] == ("guitar_vocal.yaml's channels, inputs, amps or groups changed since it was read: "
+                              "nothing was written. Read it again and make the change on that")
+    assert files_of(root) == before
+    assert (root / "config" / "rigs" / "guitar_vocal.yaml").read_bytes() == theirs
+    # Read again, a save is made on the file as it is now.
+    status, read = call(agent, "GET", "/rigs/guitar_vocal/layout")
+    status, body = call(agent, "POST", "/rigs/guitar_vocal/layout", json={**SAVE, "hash": read["hash"]})
+    assert status == 200, body
+
+
+def test_a_change_to_what_a_layout_save_keeps_refuses_no_save(root):
+    """#445's review, M2, kept through L3: the save keeps the shared amp's
+    knobs, a chain, comments; another writer's change to those since the
+    read refuses nothing, and is kept."""
+    agent = setup_agent(root)
+    status, read = call(agent, "GET", "/rigs/accustomed/layout")
+    assert status == 200, read
+
+    def knobs_and_comment(raw):
+        raw["amp"]["parameters"]["Input Lvl"] = 5.0
+        raw["description"] = "edited elsewhere"
+
+    _other_writer(root, "accustomed", knobs_and_comment)
+    path = root / "config" / "rigs" / "accustomed.yaml"
+    path.write_text(path.read_text() + "# a comment by hand\n")
+    status, body = call(agent, "POST", "/rigs/accustomed/layout", json={
+        "layout": {"channels": [{"name": "board", "group": None}]}, "hash": read["hash"]})
+    assert status == 200, body
+    saved = yaml.safe_load(path.read_text())
+    assert saved["amp"]["parameters"]["Input Lvl"] == 5.0 and saved["description"] == "edited elsewhere"
+    assert path.read_text().endswith("# a comment by hand\n")
+    assert body["hash"] == layout_hash(root, "accustomed")
 
 
 def test_a_check_of_the_running_rig_says_whether_its_save_restarts_it(root):

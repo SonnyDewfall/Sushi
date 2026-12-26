@@ -514,3 +514,58 @@ def test_undo_after_add_amp_and_after_remove_amp_puts_the_file_back(browser):
         page.close()
     finally:
         s.__exit__(None, None, None)
+
+
+ANOTHER_WRITERS = {
+    "a-channel-added": lambda raw: raw["channels"].append({"name": "keys", "input": "vocal-in", "width": "mono",
+                                                           "chain": []}),
+    "an-input-changed": lambda raw: raw["channels"][1].update(input="guitar-in"),
+}
+
+
+@pytest.mark.parametrize("change", list(ANOTHER_WRITERS))
+def test_another_writers_layout_change_landing_mid_save_is_refused_and_their_file_kept(browser, change):
+    """#473's review, L3: the press reads the file again and checks the
+    channel's amp, but another writer can still land between that read and
+    the save. The save sends the layout hash of the file as just read; the
+    agent refuses (409 `stale`) where what the save overwrites has changed
+    (a channel added, which the save would take away; an input changed,
+    which it would put back), nothing is written, and the line says so.
+    The other writer's change is made as the save leaves the page, before
+    it reaches the agent."""
+    from sushi_rig.rigfile import write_rig
+
+    rig = RIG_FILE.replace("  width: mono\n  chain:\n  - name: overdrive", "  width: mono\n" + OWN_AMP
+                           + "  chain:\n  - name: overdrive", 1)
+    s = file_served(rig)
+    try:
+        page = amp_desk(browser, s)
+        p = page.page
+        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
+        sent, theirs = [], []
+
+        def meanwhile(route):
+            sent.append(route.request.post_data_json)
+            raw = yaml.safe_load(path.read_text())
+            ANOTHER_WRITERS[change](raw)
+            write_rig(path, raw)
+            theirs.append(path.read_bytes())
+            route.continue_()
+
+        p.route("**/rigs/electric_board/layout", lambda route: meanwhile(route) if route.request.method == "POST"
+                else route.continue_())
+        section = amp_section(p, "board")
+        key = section.locator(".desk-amp-offer")
+        expect(key).to_have_text("Remove amp")
+        key.click()
+        # The route's handler runs while Playwright is waited on: on the line first.
+        expect(line(p)).to_have_text("Not changed: board's amp")
+        assert len(sent) == 1 and isinstance(sent[0]["hash"], str) and sent[0]["hash"]
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape(
+            "electric_board.yaml's channels, inputs, amps or groups changed since it was read: nothing was written")))
+        assert path.read_bytes() == theirs[0], "the other writer's file is not written over"
+        p.unroute_all(behavior="wait")
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
