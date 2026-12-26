@@ -254,6 +254,10 @@ the whole rig restarts with it. Undo takes it out again. If you have changes
 you have not saved, the page says so: save first, or click **Add anyway** to
 drop them.
 
+A rig file edited by hand to an empty `amp:` (nothing after it, or `amp: {}`)
+is refused, saying its amp is empty. **Add amp** puts a real amp in
+its place. For a rig with no amp, leave `amp:` out of the file.
+
 When you load a channel from a rig that has an amp onto a rig that has none,
 the **Load…** panel also offers **Load with amp**. It brings that rig's amp,
 with its model and levels, along with the channel, and asks **Restart?**

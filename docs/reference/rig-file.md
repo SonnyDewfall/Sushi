@@ -12,7 +12,7 @@ kind: rig
 schema_version: 1
 name: guitar_vocal
 description: ...                # optional, as are meta: and host:
-amp:                            # optional: the neural amp, in front of the board
+amp:                            # optional: the neural amp, in front of the board; with none, leave amp: out
   plugin: nam
   model: amp/models/Neve 2.nam
   parameters: {Input Lvl: 0.0, Output Lvl: 6.0, Quality: 1.0}   # in the amp's own units
