@@ -2517,21 +2517,24 @@ class Agent:
         pw_top: Callable[[float], str] | None = None,
         carla: "amp_live.Carla | None" = None,
         channel_carla: "Callable[[int], amp_live.Carla] | None" = None,
+        channel_links: "Callable[[str], dict[str, Any] | None] | None" = None,
         recorder: Any = None,
         takes_dir: Path | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         allow_hosts: Sequence[str] = (),
         bound: str | None = None,
         playlog: "playlog_module.PlayLog | None" = None,
-        channel_links: "livechannel.Links | None" = None,
+        channel_input_links: "livechannel.Links | None" = None,
         live_mode_path: Path | None = None,
     ) -> None:
         self.root = root
         # The graph's side of a channel added or removed live (#400,
-        # livechannel.py): `serve` gives the real one, `pw-link`; an Agent
+        # livechannel.py): the links into its track's input, not a channel
+        # amp's (`channel_links`, #128 part 5). `serve` gives the real one,
+        # `pw-link`; an Agent
         # made without one links nothing, and a live add of a channel with
         # an input fails its step and restarts.
-        self.channel_links = channel_links
+        self.channel_input_links = channel_input_links
         # Pushed changes (#139): the open /events streams. First, since
         # setting `busy` below already publishes.
         self.events = events_module.Hub()
@@ -2630,7 +2633,7 @@ class Agent:
         self._midi_init(midi)  # the MIDI listener's state: see the MIDI section
         self.switching = switching or Switching()  # the live switch (#93): see its section
         self._amp_init(carla)  # the amp: see its block
-        self._channel_amp_init(channel_carla)  # each channel's own amp: see its block
+        self._channel_amp_init(channel_carla, channel_links)  # each channel's own amp: see its block
         self._record_init(recorder, takes_dir)  # recording (S7): see its block
         self._live_mode_init(live_mode_path)  # live mode: recording off for the night, see its block
         self._tuner: tuner_module.TunerReader | None = None  # the guitar's tuner (#58): GET /tuner
@@ -2842,11 +2845,14 @@ class Agent:
                 # missing or unwired looks healthy by every other measure.
                 # And the power profile, when a rig is up, its power hold
                 # runs, and the profile is not performance (`power_status`).
-                "warnings": self._run_warnings(rig, wiring := await self._amp_wiring(rig, wait=False))
+                "warnings": self._run_warnings(rig, wiring := await self._amp_wiring(rig, wait=False),
+                                               channel_wiring := await self._channel_amps_wiring(rig))
                 + ([power["warning"]] if (power := self.power_status(rig)).get("warning") else [])
                 + ([id14["warning"]] if (id14 := self.id14_status()).get("warning") else []),
                 # The last look, without waiting on a new one (`wait`).
                 "amp_wiring": wiring,
+                # Each channel's own amp's (#128 part 5), the same way.
+                "channel_amp_wiring": channel_wiring,
                 # The rig this agent holds, and its children that exited with
                 # no `down` asking them to: what a phone reads after a crash.
                 "supervisor": self.supervisor.describe(rig),
@@ -8563,12 +8569,12 @@ class Agent:
         """The tracks of `tracks` a live switch may put in (#400), as
         `_removable` decides it: all of them where the Sushi link can add a
         track (`Live.add_track`) and the agent can link the graph
-        (`channel_links`, which `serve` always gives), none where either is
-        missing, so the add is planned as the restart it would end in, and
+        (`channel_input_links`, which `serve` always gives), none where
+        either is missing, so the add is planned as the restart it would end in, and
         asked, not tried and failed into one unasked. So too for a run
         whose state file names no machine file (`state`): its links cannot
         be planned (#428's review, L4)."""
-        if not tracks or self.channel_links is None:
+        if not tracks or self.channel_input_links is None:
             return ()
         if state is not None and not state.get("machine"):
             return ()
@@ -8602,15 +8608,15 @@ class Agent:
         if track is None or not source or not track.get("inputs"):
             return []  # a synth channel, or nothing the patchbay wires
         machine = (context.get("state") or {}).get("machine")
-        if self.channel_links is None or not machine:
-            why = ("this agent has no way to link the graph" if self.channel_links is None
+        if self.channel_input_links is None or not machine:
+            why = ("this agent has no way to link the graph" if self.channel_input_links is None
                    else "the run's state file names no machine file")
             return [f"{track_name}'s input ({source}) could not be wired: {why}"]
         try:
             if adding:
-                said = await asyncio.to_thread(self.channel_links.link, track, source, machine)
+                said = await asyncio.to_thread(self.channel_input_links.link, track, source, machine)
                 return list(said.get("problems") or [])
-            return list(await asyncio.to_thread(self.channel_links.unlink, track, source, machine))
+            return list(await asyncio.to_thread(self.channel_input_links.unlink, track, source, machine))
         except Exception as exc:  # noqa: BLE001 -- said as the step's failure, or beside the removal
             return [f"{track_name}'s input ({source}): {type(exc).__name__}: {exc}"]
 
@@ -9097,7 +9103,8 @@ class Agent:
         self._start_warnings = (run, [w for w in warnings if not amp_warning(w)] + problems)
         self._start_warnings_at = self.clock()
 
-    def _run_warnings(self, described: dict[str, Any], wiring: dict[str, Any] | None = None) -> list[str]:
+    def _run_warnings(self, described: dict[str, Any], wiring: dict[str, Any] | None = None,
+                      channel_wiring: dict[str, Any] | None = None) -> list[str]:
         """What `up` warned of as the rig that is up now came up, or [] when
         the warnings kept are another run's (#246). Less the amp's links not
         made (`amp_unwired_warning`) once `wiring`, a look at them taken
@@ -9114,7 +9121,15 @@ class Agent:
         seen = self._amp_wiring_seen
         if (wiring is not None and wiring.get("wired") is True and seen is not None and seen[2] is wiring
                 and seen[1] >= self._start_warnings_at):
-            return [w for w in warnings if not amp_unwired_warning(w)]
+            warnings = [w for w in warnings if not amp_unwired_warning(w)]
+        # A channel amp's "THE AMP OF CHANNEL <name> IS NOT WIRED" (#128
+        # part 5), by the same rule: a look at its links taken after the
+        # warnings were kept found them made.
+        for channel, said in (channel_wiring or {}).items():
+            kept = self._channel_wiring_seen.get(channel)
+            if (said is not None and said.get("wired") is True and kept is not None and kept[2] is said
+                    and kept[1] >= self._start_warnings_at):
+                warnings = [w for w in warnings if not w.startswith(f"THE AMP OF CHANNEL {channel} IS NOT WIRED")]
         return list(warnings)
 
     def _amp_held(self) -> bool:
@@ -9540,6 +9555,8 @@ class Agent:
         channel amp's parameter is `_undo_channel_amp`'s."""
         if op == amp_live.CHANNEL_OP:
             return await self._undo_channel_amp(request, skip, expect)
+        if op == amp_live.CHANNEL_MODEL_OP:
+            return await self._undo_channel_model(request, skip, expect)
         if op == "amp_model":
             index, undone = self._pick_undo()
             self._expect_pick((index, undone), expect)
@@ -9619,9 +9636,18 @@ class Agent:
     # channel's Carla again alone, on the model it plays
     # (`Supervisor.restart_channel_amp`); a model change is the rig file's.
 
-    def _channel_amp_init(self, carla: "Callable[[int], amp_live.Carla] | None") -> None:
+    def _channel_amp_init(self, carla: "Callable[[int], amp_live.Carla] | None",
+                          links: "Callable[[str], dict[str, Any] | None] | None" = None) -> None:
         # The agent's sender for a Carla on an OSC port.
         self._channel_carla = carla or (lambda port: amp_live.Carla.at(port=port))
+        # One look at a channel amp's links by its client (#128 part 5),
+        # `amp_live.read_links` of the run's amp patchbay, as the shared
+        # amp's `Carla.links` is; blocking. None is "cannot tell".
+        self._channel_links_look = links or _channel_links
+        # {channel: (Carla run key, when the look began, what it said)} and
+        # {channel: (key, the look in flight)}: `_amp_wiring`'s, per channel.
+        self._channel_wiring_seen: dict[str, tuple[tuple, float, dict[str, Any]]] = {}
+        self._channel_wiring_looks: dict[str, tuple[tuple, "asyncio.Future"]] = {}
         # Each channel's link: {channel: [port, its Carla, the run (pid) its
         # UDP client was used with, (run, clock) of the last probe that
         # answered]}.
@@ -9633,6 +9659,7 @@ class Agent:
         app.router.add_get("/channels/{name}/amp", self.channel_amp_route)
         app.router.add_post("/channels/{name}/amp/parameter", self.channel_amp_parameter_route)
         app.router.add_post("/channels/{name}/amp/restart", self.channel_amp_restart_route)
+        app.router.add_post("/channels/{name}/amp/model", self.channel_amp_model_route)
 
     def _channel_amp_for(self, state: dict[str, Any], config: Any, channel: str) -> "amp_live.AmpState | None":
         """`channel`'s amp state for the run `state` describes: the one held,
@@ -9683,7 +9710,8 @@ class Agent:
             amp = self._channel_amp_for(state, config, channel)
             values[channel] = dict(amp.values)
             said[channel] = {"saved": True, "parameters": dict(amp.values), "known": amp_live.KNOWN_SENT,
-                             "note": amp_live.KNOWN_NOTE[amp_live.KNOWN_SENT]}
+                             "note": amp_live.KNOWN_NOTE[amp_live.KNOWN_SENT],
+                             **({"model": amp.model} if amp.model else {})}
         return values, said
 
     def _channel_amps_carry(self, before: dict[str, Any], after: dict[str, Any]) -> None:
@@ -9788,7 +9816,59 @@ class Agent:
         view = amp_live.channel_amp_view(channel, amp, entry, model, role)
         view["carla"] = (described.get("children") or {}).get(amp_child(channel))
         view["held"] = self._amp_held()
+        # Whether its links are made (#128 part 5), as GET /amp's `wiring`.
+        view["wiring"] = await self._channel_amp_wiring(described, channel)
         return web.json_response(view)
+
+    async def _channel_amp_wiring(self, described: dict[str, Any], channel: str, *, fresh: bool = False,
+                                  wait: bool = True) -> dict[str, Any] | None:
+        """`_amp_wiring` for `channel`'s own amp (#128 part 5): `{"wired",
+        "problems"}` for its client's links (`NAM-<channel>`), or None when
+        its Carla is not alive or there is no way to tell. One look per
+        Carla run and `amp_live.WIRING_EVERY`, shared by the callers, as the
+        shared amp's is; `wait` False answers the last look, if there is one."""
+        from .amp import amp_child, client_name
+
+        child = (described.get("children") or {}).get(amp_child(channel)) if described.get("running") else None
+        if not child or child.get("alive") is not True:
+            return None
+        key = (described.get("pgid"), described.get("started_at"), described.get("config"), child.get("pid"))
+        seen = self._channel_wiring_seen.get(channel)
+        kept = seen if seen is not None and seen[0] == key else None
+        if kept is not None and not fresh and self.clock() - kept[1] < amp_live.WIRING_EVERY:
+            return kept[2]
+        look = self._channel_wiring_looks.get(channel)
+        if look is None or look[0] != key or look[1].done():
+            look = (key, asyncio.ensure_future(self._channel_amp_wiring_once(channel, client_name(channel), key)))
+            self._channel_wiring_looks[channel] = look
+        if not wait and kept is not None:
+            return kept[2]
+        return await asyncio.shield(look[1])
+
+    async def _channel_amp_wiring_once(self, channel: str, client: str, key: tuple) -> dict[str, Any] | None:
+        began = self.clock()
+        try:
+            said = await asyncio.to_thread(self._channel_links_look, client)
+        except Exception as exc:  # noqa: BLE001 -- a look that fails is "cannot tell", said
+            said = amp_live.wiring_said(None, checked=False, why=(
+                f"channel {channel}'s amp's links could not be looked at: {type(exc).__name__}: {exc}"))
+        if said is not None:
+            self._channel_wiring_seen[channel] = (key, began, said)
+        return said
+
+    async def _channel_amps_wiring(self, described: dict[str, Any]) -> dict[str, Any]:
+        """/health's `channel_amp_wiring` (#128 part 5): for each channel amp
+        child of the running rig, the last look at its links, without waiting
+        on a new one once there is one (None while its Carla is not alive,
+        or when its links cannot be told). Empty for a rig with none."""
+        from .amp import is_amp_child
+
+        out: dict[str, Any] = {}
+        for name in (described.get("children") or {}) if described.get("running") else ():
+            if is_amp_child(name) and name != "amp":
+                channel = name[len("amp-"):]
+                out[channel] = await self._channel_amp_wiring(described, channel, wait=False)
+        return out
 
     async def channel_amp_parameter_route(self, request):
         """`POST /channels/<name>/amp/parameter {"name", "value"}`: send one
@@ -9871,6 +9951,160 @@ class Agent:
                                    f"{seconds:g} s while its Carla started; the rest of the rig played on"})
             finally:
                 self.busy = None
+
+    async def channel_amp_model_route(self, request):
+        """`POST /channels/<name>/amp/model {"model"}` (#128 part 5): that
+        channel's own amp plays another model, by restarting its Carla alone
+        (`Supervisor.restart_channel_amp` with the new project). **That
+        channel's sound stops** while its Carla restarts; the rest of the rig
+        plays on, the other channels' amps included. The model as POST
+        /amp/model takes one (`amp_live.model_request`), refused before
+        anything stops in the same ways: 400 for a model that is not one,
+        cannot be read, or is of another rate; 409 `busy`, `no_rig`,
+        `no_amp`, `not_held`; 404 `no_channel_amp`. A restart that fails is
+        502 with `restored`. The state file records the model as the one
+        that channel runs, and as one `restart` keeps unless it is the rig
+        file's own. Logged as op `channel_amp_model`, which Undo takes back."""
+        channel = request.match_info["name"]
+        root = self._amp_root()
+        try:
+            override, path = amp_live.model_request(
+                await self._json_body(request), local=is_local(request.remote), root=root,
+                name_pattern=MODEL_NAME)
+        except amp_live.AmpRefused as exc:
+            raise self._amp_http(exc)
+        described_model = await asyncio.to_thread(self._amp_shelf.read, path)
+        if "error" in described_model:
+            raise self._amp_http(amp_live.AmpRefused(described_model["error"], 400, "unreadable"))
+        wrong = amp_live.rate_problem(described_model)
+        if wrong:
+            raise self._amp_http(amp_live.AmpRefused(wrong, 400, "wrong_rate"))
+        answer = await self._change_channel_model(request, channel, override, path)
+        return web.json_response(answer, status=200 if answer["ok"] else 502)
+
+    async def _change_channel_model(self, origin, channel: str, override: str, path: Path, *,
+                                    undoing: tuple | None = None, skip: bool = False) -> dict[str, Any]:
+        """`_change_model` for `channel`'s own amp: under the lifecycle lock
+        and the amp's, logged, and an undo's (`undoing`) checked stale first."""
+        from .amp import carla_project
+
+        self._refuse_while_busy()
+        async with self._lock:
+            self.busy = "amp_model"
+            try:
+                async with self._amp_lock:
+                    try:
+                        amp, entry, _, _, _ = await self._channel_amp_now(channel, writing=True)
+                    except amp_live.AmpRefused as exc:
+                        if undoing is not None and skip and exc.code in ("no_amp", "no_channel_amp"):
+                            return self._amp_skip(*undoing, exc)
+                        raise self._amp_http(exc)
+                    root = self._amp_root()
+                    if undoing is not None:
+                        picked = self._pick_undo()
+                        if picked is None or picked[0] != undoing[0]:
+                            raise _conflict("the newest change changed while this undo waited: undo again",
+                                            "changed")
+                        refused = None
+                        try:
+                            amp_live.undo_check(undoing[1], amp, root)
+                        except amp_live.AmpRefused as exc:
+                            refused = exc
+                        if skip:
+                            if refused is None:
+                                raise _conflict("the newest change can be undone as it stands: undo it, "
+                                                "a skip is only for one that cannot be", "not_stale")
+                            return self._amp_skip(*undoing, refused)
+                        if refused is not None:
+                            raise self._amp_http(refused, '; to give up on this entry and go on to the one '
+                                                          'before it, send {"skip": true}')
+                    stored = amp_live.stored_model(override)
+                    if amp_live.same_model(amp.model, stored, root):
+                        return {"ok": True, "changed": False, "channel": channel, "model": stored,
+                                "message": f"channel {channel}'s amp already plays {Path(stored).name}: "
+                                           "nothing was restarted"}
+                    if self.supervisor is None or not self._amp_held():
+                        raise self._amp_http(amp_live.AmpRefused(
+                            "this agent did not start the running rig (it was started with 'up --direct', or "
+                            "by an agent before this one), so it cannot restart a channel's Carla alone: "
+                            "restart the rig through the agent first", 409, "not_held"))
+                    # The rig file's own model chosen again is no override.
+                    recorded = None if amp_live.same_model(entry.get("model"), stored, root) else override
+                    take = await self._finish_take(origin, "amp_model")
+                    started = self.clock()
+                    print(f"sushi-rig agent: changing channel {channel}'s amp's model to {path.name}: ITS SOUND "
+                          "STOPS while its Carla restarts", file=sys.stderr, flush=True)
+                    with self._silent_while(self._restarting_rig()):
+                        result = await self.supervisor.restart_channel_amp(
+                            channel, dict(amp.values), project=carla_project(path, str(entry["client"])),
+                            model=stored, override=recorded)
+                    seconds = round(self.clock() - started, 3)
+                    taken = {"take": take} if take is not None else {}
+                    unlinked = not result.ok and result.code == "not_linked"
+                    if not result.ok and not unlinked:
+                        if result.refused:
+                            raise self._amp_http(amp_live.AmpRefused(result.reason, 409, result.code))
+                        said = f"channel {channel}'s amp's model was not changed to {path.name}: {result.reason}"
+                        print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
+                        self._remember([origin.method, origin.path], said, kind="lifecycle")
+                        return {"ok": False, "status": 502, "code": result.code, "reason": said,
+                                "restored": result.restored, "problems": list(result.problems),
+                                "seconds": seconds, **taken}
+                    previous = amp.model
+                    amp.model = stored
+                    args = {"channel": channel, "model": stored}
+                    if undoing is None:
+                        logged = self._record(amp_live.CHANNEL_MODEL_OP, args, previous)
+                    else:
+                        logged = self._record("undo", {"of": amp_live.CHANNEL_MODEL_OP, **args}, previous,
+                                              undoes=undoing[0])
+                    self._playlog_call("event", "amp_restart", seconds=seconds, ok=result.ok,
+                                       problems=len(result.problems))
+                    self._playlog_call("graph_changed", "amp_restart")
+                    if unlinked:
+                        # Recorded as the channel's, as the shared amp's is:
+                        # its Carla came up unlinked and was stopped, and the
+                        # channel plays dry.
+                        said = f"channel {channel}'s amp's model was changed to {path.name}: {result.reason}"
+                        print(f"sushi-rig agent: {said}", file=sys.stderr, flush=True)
+                        self._remember([origin.method, origin.path], said, kind="lifecycle")
+                        return {"ok": False, "status": 502, "code": result.code, "reason": said,
+                                "changed": True, **logged, "restored": None, "pid": result.pid,
+                                "problems": list(result.problems), "seconds": seconds, **taken}
+                    return {"ok": True, "changed": True, **logged, "seconds": seconds, "pid": result.pid,
+                            "problems": list(result.problems), **taken,
+                            "message": f"channel {channel}'s amp now plays {path.name}. Its sound stopped for "
+                                       f"{seconds:g} s while its Carla restarted; the rest of the rig played on"}
+            finally:
+                self.busy = None
+
+    async def _undo_channel_model(self, request, skip: bool, expect: int | None = None):
+        """Undo the newest change, a channel amp's model: back to the one
+        before, by restarting its Carla on it (`_change_channel_model`)."""
+        from .amp import AmpError, resolve_model
+
+        picked = self._pick_undo()
+        if picked is None:
+            raise _conflict("nothing to undo", "nothing_to_undo")
+        self._expect_pick(picked, expect)
+        index, undone = picked
+        previous = undone.get("previous")
+        root = self._amp_root()
+        try:
+            if not previous:
+                raise AmpError("the model before it is not known")
+            path = resolve_model(previous, root)
+        except AmpError as exc:
+            refused = amp_live.AmpRefused(f"cannot undo the model change: {str(exc).splitlines()[0]}", 409, "stale")
+            if skip:
+                return web.json_response(self._amp_skip(index, undone, refused))
+            raise self._amp_http(refused)
+        channel = undone["args"]["channel"]
+        answer = await self._change_channel_model(request, channel, amp_live.override_of(previous, root), path,
+                                                  undoing=(index, undone), skip=skip)
+        if answer.get("ok") and answer.get("op") == "undo":
+            answer.update(undone=undone, state={"channel": channel, "model": answer["args"]["model"]})
+        return web.json_response(answer, status=200 if answer["ok"] else 502)
 
     async def _undo_channel_amp(self, request, skip: bool, expect: int | None = None):
         """Undo the newest change, a channel amp's parameter: back to what
@@ -10045,7 +10279,9 @@ class Agent:
                     kept: dict[str, Any] = {}
                     out, library, written = await self._save_write(
                         request, target, source, captured, model, parameters, edits, kept, state=state,
-                        channel_amps=channel_amps)
+                        channel_amps=channel_amps,
+                        channel_amp_models={c: said["model"] for c, said in channel_amps_said.items()
+                                            if said.get("saved") and said.get("model")})
                     created = out != source
                     shown, was = self._save_shown(out), self._save_shown(source)
                     note = (f"{shown} is a new file, written from nothing: the comments stay in {was}"
@@ -10177,6 +10413,7 @@ class Agent:
         model: str | None, parameters: dict[str, float] | None, edits: dict[str, Any] | None = None,
         kept: dict[str, Any] | None = None, state: dict[str, Any] | None = None,
         channel_amps: dict[str, dict[str, float]] | None = None,
+        channel_amp_models: dict[str, str] | None = None,
     ) -> tuple[Path, dict[str, Any] | None, bytes]:
         """`save_rig`, then `take.library_state` and the file's own git state
         (`save.file_git_state`), off the loop, within `SAVE_TIMEOUT`; refusals as `save_route` says. The thread cannot be
@@ -10201,7 +10438,8 @@ class Agent:
             notes: list[str] = []
             out = save_rig(target.stem, source, amp_model=model, amp_parameters=parameters, state=captured,
                            edits=edits, machine_file=Path(machine) if machine else None,
-                           unsure_mute=frozenset(self._mute_unsure), notes=notes, channel_amps=channel_amps)
+                           unsure_mute=frozenset(self._mute_unsure), notes=notes, channel_amps=channel_amps,
+                           channel_amp_models=channel_amp_models)
             if kept is not None and notes:
                 kept["notes"] = notes  # what the file kept that the capture could not say (#141)
             written = out.read_bytes()
@@ -13285,11 +13523,11 @@ class Agent:
     def _unwired_adds(self, plan: rigfile.SwitchPlan, compiled: dict[str, Any],
                       state: dict[str, Any]) -> list[rigfile.RestartReason]:
         """`not_in_graph`, for each `add_track` step of `plan` whose input's
-        links `channel_links.check` finds a port missing for (the graph as
+        links `channel_input_links.check` finds a port missing for (the graph as
         it is now), or cannot check. [] where there is no check to ask (a
         stand-in's `Links`) or nothing to wire (a synth channel). Blocking:
         off the loop."""
-        check = getattr(self.channel_links, "check", None)
+        check = getattr(self.channel_input_links, "check", None)
         machine = state.get("machine")
         if check is None or not machine:
             return []
@@ -15085,11 +15323,10 @@ class Agent:
                 config = (await asyncio.to_thread(self._read_running_config, state)
                           if state.get("amp_requested") is not False else None)
                 if (config or {}).get(amp_module.AMPS_KEY):
-                    # Its channels' own amps run (#128), which the agent
-                    # keeps no record of yet: the take keeps them as
-                    # compiled, not `{"model": None}`, which says no amp ran.
-                    return None, {"saved": False, "why": "the rig's channels have amps of their own, so the take "
-                                                         "carries them as the rig was compiled with them"}
+                    # Its channels' own amps run (#128): each as the agent
+                    # last sent it (part 5), not `{"model": None}`, which
+                    # says no amp ran.
+                    return self._take_channel_amps(state, config)
                 return {"model": None, "parameters": {}}, {
                     "saved": False, "why": f"{exc}, so the take carries no amp"}
             raise self._amp_http(exc)
@@ -15099,6 +15336,36 @@ class Agent:
         return {"model": amp.model, "parameters": dict(amp.values)}, {
             "saved": True, "model": amp.model, "parameters": dict(amp.values),
             "known": amp_live.KNOWN_SENT, "note": amp_live.KNOWN_NOTE[amp_live.KNOWN_SENT]}
+
+    def _take_channel_amps(
+        self, state: dict[str, Any], config: dict[str, Any],
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """`_take_amp` for a rig whose channels have amps of their own (#128
+        part 5): `{"channels": {channel: {"model", "parameters"}}}`, each
+        running channel amp as the agent last sent it (the model it plays,
+        the values sent), as a save writes them. One that is not running (its
+        model missing at the start, its Carla gone) is said, and the take
+        keeps it as compiled; with none running, None, and the take keeps
+        every one as compiled."""
+        described = self.describe()
+        channels: dict[str, dict[str, Any]] = {}
+        said: dict[str, dict[str, Any]] = {}
+        for channel in amp_live.channel_amps_of(config):
+            problem = amp_live.channel_amp_problem(state, described, config, channel, writing=False)
+            amp = self._channel_amp_for(state, config, channel) if problem is None else None
+            if amp is None or not amp.model:
+                why = str(problem) if problem is not None else "the model it plays is not known"
+                said[channel] = {"saved": False, "why": f"{why}, so the take carries it as the rig was compiled "
+                                                        "with it"}
+                continue
+            channels[channel] = {"model": amp.model, "parameters": dict(amp.values)}
+            said[channel] = {"saved": True, "model": amp.model, "parameters": dict(amp.values),
+                             "known": amp_live.KNOWN_SENT, "note": amp_live.KNOWN_NOTE[amp_live.KNOWN_SENT]}
+        if not channels:
+            return None, {"saved": False, "channels": said,
+                          "why": "the rig's channels have amps of their own, and none is running for the agent "
+                                 "to say how it plays, so the take carries them as the rig was compiled with them"}
+        return {"channels": channels}, {"saved": True, "channels": said}
 
     async def takes_route(self, request):
         """`GET /takes`: the takes in the takes folder, newest first, each
@@ -15446,6 +15713,24 @@ def switch_request(body: Any) -> str:
     return lifecycle_arguments("up", {"config_name": body["config_name"]})[1]
 
 
+def _channel_links(client: str) -> dict[str, Any] | None:
+    """One look at a channel amp's links (#128 part 5): `amp_live.read_links`
+    of the run's amp patchbay for its client, on the dump the looks share
+    (`patchbay.SHARED`, as the shared amp's look since #419) and the `pw-link
+    -l` they share (`patchbay.SHARED_LINKS`, as the shared amp's since
+    #443), each client a looker of its own, so the look at one channel does
+    not make the next read the graph afresh. Blocking."""
+    from .patchbay import shared_pw_dump, shared_pw_links
+    from .paths import runtime_dir
+    from .qpwgraph import PATCHBAY_TIMEOUT
+
+    looker = f"amp:{client}"
+    return amp_live.read_links(
+        runtime_dir() / amp_live.AMP_PATCHBAY, client,
+        dump=lambda: shared_pw_dump(looker, amp_live.AMP_SHARED_AGE),
+        listing=lambda: shared_pw_links(looker, amp_live.AMP_SHARED_AGE, PATCHBAY_TIMEOUT))
+
+
 def state_blockers(state: dict[str, Any]) -> list[rigfile.RestartReason]:
     """What, in how the running rig is being run, rules a live switch out
     (`SWITCH_RESTART_REASONS`). Pure."""
@@ -15457,6 +15742,12 @@ def state_blockers(state: dict[str, Any]) -> list[rigfile.RestartReason]:
     if state.get("amp_model_requested") and state.get("amp_requested", True):
         found.append(rigfile.RestartReason(
             "amp_override", f"the amp runs {state['amp_model_requested']!r}, given with --amp-model"))
+    # A channel amp's model chosen over its rig file's (#128 part 5): as the
+    # shared amp's override, the next rig's own model comes back by restart.
+    chosen = state.get("channel_amp_models_requested")
+    if isinstance(chosen, dict) and chosen and state.get("amp_requested", True):
+        found.append(rigfile.RestartReason("amp_override", "; ".join(
+            f"channel {c}'s amp runs {m!r}, chosen over its rig file's" for c, m in sorted(chosen.items()))))
     return found
 
 
@@ -17158,7 +17449,7 @@ def _serve_on(host: str, port: int, sockets: list, root: Path | None, allow_host
     from .paths import live_mode_path
 
     agent = Agent(root=root, allow_hosts=allow_hosts, bound=host, playlog=playlog,
-                  channel_links=livechannel.Links.at(), live_mode_path=live_mode_path())
+                  channel_input_links=livechannel.Links.at(), live_mode_path=live_mode_path())
     app = agent.app()
 
     # Where this agent listens, beside the state file, so the CLI finds it on

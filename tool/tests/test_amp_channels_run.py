@@ -11,6 +11,7 @@ on a real JACK graph in test_amp_channels_e2e.py, which CI's image runs.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -138,6 +139,61 @@ def test_amp_model_on_the_command_line_is_refused_for_channel_amps(tmp_path):
     checkout(tmp_path)
     with pytest.raises(amp.AmpError, match="--amp-model sets the one shared amp.*in1-amp, in2-amp"):
         amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run", "amp/models/Neve 1.nam")
+
+
+def test_a_model_chosen_for_one_channels_amp_is_what_its_project_loads_and_the_other_keeps_its_own(tmp_path):
+    """#128 part 5: what `restart` brings back after a model change of one
+    channel's amp (`channel_amp_models`): that channel's project loads it,
+    and its entry says it runs it, as `prepare` stores a model; the other's
+    is its rig file's. One for a channel with no amp of its own is said."""
+    checkout(tmp_path)
+    out = amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run", base=tmp_path / "rig.qpwgraph",
+                      channel_models={"in1-amp": "Neve 1.nam", "in1-dry": "Neve 2.nam"})
+    first, second = out["amps"]
+    assert first["model"] == "amp/models/Neve 1.nam"
+    assert str(tmp_path / "amp" / "models" / "Neve 1.nam") in first["project"].read_text()
+    assert str(tmp_path / "amp" / "models" / "Neve 1.nam") in second["project"].read_text(), "its rig file's"
+    assert out["warnings"] == ["the model 'Neve 2.nam' chosen for channel in1-dry's own amp is not used: channel "
+                               "in1-dry has no amp of its own in this rig any longer"]
+
+
+def test_a_chosen_channel_model_that_is_gone_plays_that_channel_dry_and_said(tmp_path):
+    checkout(tmp_path)
+    out = amp.prepare(tmp_path / "config.json", tmp_path, tmp_path / "run", base=tmp_path / "rig.qpwgraph",
+                      channel_models={"in2-amp": "Gone.nam"})
+    assert [a["channel"] for a in out["amps"]] == ["in1-amp"]
+    assert out["warnings"][0].startswith("NO AMP on channel in2-amp: it plays DRY")
+
+
+def test_the_state_file_records_each_channel_amps_model_and_restart_keeps_only_the_chosen_ones():
+    launch = rig.Launch(root=Path("/r"), config_name="t", config=Path("/r/t.json"), children=[], amp_model=None,
+                        amp_values={}, amp_requested=True, amp_model_requested=None, rig_source="t",
+                        machine_file=Path("/m.yaml"),
+                        channel_amps=({"channel": "a", "model": "amp/models/A.nam"},
+                                      {"channel": "b", "model": "amp/models/New.nam"}),
+                        channel_amp_models_requested={"b": "New.nam"})
+    state = rig.state_record(launch, supervisor_pid=1, pgid=1, children={}, log_dir=Path("/l"), started_at="t")
+    assert state["channel_amp_models"] == {"a": "amp/models/A.nam", "b": "amp/models/New.nam"}
+    assert state["channel_amp_models_requested"] == {"b": "New.nam"}
+    assert rig.restart_arguments(state)[1]["channel_amp_models"] == {"b": "New.nam"}
+    plain = rig.state_record(dataclasses.replace(launch, channel_amps=(), channel_amp_models_requested={}),
+                          supervisor_pid=1, pgid=1, children={}, log_dir=Path("/l"), started_at="t")
+    assert "channel_amp_models" not in plain and "channel_amp_models_requested" not in plain
+    assert "channel_amp_models" not in rig.restart_arguments(plain)[1]
+
+
+def test_a_channel_model_change_rewrites_only_that_channels_record():
+    state = {"children": {"amp-a": 1, "amp-b": 2}, "channel_amp_models": {"a": "amp/models/A.nam",
+                                                                        "b": "amp/models/B.nam"},
+             "channel_amp_models_requested": {"b": "B.nam"}}
+    after = rig.channel_amp_restarted_state(state, channel="a", child="amp-a", model="amp/models/C.nam",
+                                            override="C.nam", pid=9)
+    assert after["children"] == {"amp-a": 9, "amp-b": 2}
+    assert after["channel_amp_models"] == {"a": "amp/models/C.nam", "b": "amp/models/B.nam"}
+    assert after["channel_amp_models_requested"] == {"a": "C.nam", "b": "B.nam"}
+    back = rig.channel_amp_restarted_state(after, channel="b", child="amp-b", model="amp/models/B0.nam",
+                                           override=None, pid=10)
+    assert back["channel_amp_models_requested"] == {"a": "C.nam"}, "the rig file's own: no override kept"
 
 
 def test_dry_ports_and_unwired_amp_read_one_amp_of_several(tmp_path):
@@ -392,3 +448,45 @@ def test_only_the_roles_port_goes_through_a_channel_amp():
         amp.channel_amps_patchbay(base, [("NAM-x", ["sushi:audio_input_0"], "iface:a")]))}
     assert links == {("NAM-x:Output", "sushi:audio_input_0"), ("iface:a", "NAM-x:Input"),
                      ("iface:b", "sushi:audio_input_0")}
+
+
+def test_a_restart_onto_a_rig_without_that_channels_amp_drops_its_chosen_model_for_good(
+        runtime, monkeypatch, tmp_path, frozen_root):
+    """#128 part 5's review, L1: `prepare_launch` keeps a model chosen for a
+    channel's amp only while a channel amp of the run plays it. A restart
+    onto a rig where in2-amp has no amp of its own warns once that the
+    choice is dropped, and the run's state file no longer holds it: so a
+    live switch is not refused for it, and the next restart does not ask
+    for it, or warn again."""
+    import yaml
+    from rig_fixtures import stand_in_plugins
+
+    from sushi_rig import agent, patchbay
+
+    dump = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: dump)
+    monkeypatch.setattr(rig, "checkout_root", lambda: frozen_root)
+    monkeypatch.setattr(rig, "port_is_open", lambda *a, **k: False)
+    folder = stand_in_plugins(tmp_path / "plugins")
+    monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
+    rigs = frozen_root / "config" / "rigs"
+    document = yaml.safe_load(FROZEN_TWO_AMPS.read_text())
+    (rigs / "two-amps.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+    del document["channels"][2]["amp"]
+    document["name"] = "one-amp"
+    (rigs / "one-amp.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+    chosen = {"in2-amp": "Neve 2.nam"}
+
+    kept = rig.prepare_launch("two-amps", amp=True, warn=lambda w: None, machine=str(FROZEN_MACHINE),
+                              channel_amp_models=chosen)
+    assert kept.channel_amp_models_requested == chosen, "a channel amp of this run plays it"
+    heard: list[str] = []
+    launch = rig.prepare_launch("one-amp", amp=True, warn=heard.append, machine=str(FROZEN_MACHINE),
+                                channel_amp_models=chosen)
+    assert [a["channel"] for a in launch.channel_amps] == ["in1-amp"]
+    assert launch.channel_amp_models_requested == {}
+    assert [w for w in heard if "in2-amp" in w and "not used" in w], heard
+    state = rig.state_record(launch, supervisor_pid=1, pgid=1, children={}, log_dir=tmp_path, started_at="t")
+    assert "channel_amp_models_requested" not in state
+    assert agent.state_blockers(state) == [], "nothing chosen is left to rule a live switch out"
+    assert "channel_amp_models" not in rig.restart_arguments(state)[1], "the next restart asks for nothing"

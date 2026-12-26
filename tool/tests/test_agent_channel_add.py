@@ -84,7 +84,7 @@ class FakeLinks:
 
 def agent_with_links(root, rig="guitar_vocal", problems=()):
     agent, world, fake, runner = make_agent(root, rig)
-    agent.channel_links = FakeLinks(fake, problems).links()
+    agent.channel_input_links = FakeLinks(fake, problems).links()
     return agent, world, fake, runner
 
 
@@ -335,7 +335,7 @@ def test_a_port_not_in_the_graph_is_asked_as_a_restart_before_anything_is_writte
         asked.append((track["name"], source))
         return ["not linked: USB mic:capture_MONO -> sushi:audio_input_4: USB mic:capture_MONO is not in the graph"]
 
-    agent.channel_links = livechannel.Links(link=links.link, unlink=links.unlink, check=check)
+    agent.channel_input_links = livechannel.Links(link=links.link, unlink=links.unlink, check=check)
     before = rig_file(root, "guitar_vocal").read_bytes()
     status, body = add(agent, VOX2)
     assert status == 409 and body["code"] == "restarts", body
@@ -418,9 +418,36 @@ def test_a_run_whose_state_file_names_no_machine_plans_the_add_as_a_restart(root
     assert fake.calls == [] and runner.calls == []
 
 
+def test_a_channels_input_links_and_a_channel_amps_links_are_two_arguments():
+    """The patchbay links into a live-added track's input (#400,
+    `channel_input_links`, a `livechannel.Links`) and the look at a channel
+    amp's links (#128 part 5, `channel_links`, a callable) are each their
+    own argument: once both were named `channel_links`, and the merge of
+    the two did not compile. Each goes where it is read, and neither
+    reaches the other's place."""
+    from sushi_rig import agent as agent_module
+
+    links = livechannel.Links(link=lambda *a: {}, unlink=lambda *a: [], check=None)
+
+    def look(client):
+        return None
+
+    made = []
+    try:
+        made.append(agent_module.Agent(channel_input_links=links))
+        assert made[-1].channel_input_links is links
+        assert made[-1]._channel_links_look is agent_module._channel_links
+        made.append(agent_module.Agent(channel_links=look))
+        assert made[-1]._channel_links_look is look
+        assert made[-1].channel_input_links is None
+    finally:
+        for agent in made:
+            agent._executor.shutdown(wait=True, cancel_futures=True)
+
+
 def test_an_agent_with_no_way_to_link_plans_the_add_as_a_restart_and_asks(root):
     agent, world, fake, runner = make_agent(root)
-    assert agent.channel_links is None
+    assert agent.channel_input_links is None
     before = rig_file(root, "guitar_vocal").read_bytes()
     status, body = add(agent, VOX2)
     assert status == 409 and body["code"] == "restarts", body
@@ -470,7 +497,7 @@ def test_an_undo_whose_channel_cannot_be_relinked_puts_the_file_back_and_keeps_t
     status, body = call(agent, "POST", "/rig/channels/vocal/remove", json={"restart": False})
     assert status == 200 and body["how"] == "live", body
     removed = path.read_bytes()
-    agent.channel_links = FakeLinks(fake, ["not linked: a -> b: refused"]).links()
+    agent.channel_input_links = FakeLinks(fake, ["not linked: a -> b: refused"]).links()
     fake.calls.clear()
     status, body = call(agent, "POST", "/undo", json={"restart": False})
     assert status == 409 and body["code"] == "not_wired", body
@@ -480,7 +507,7 @@ def test_an_undo_whose_channel_cannot_be_relinked_puts_the_file_back_and_keeps_t
     assert runner.calls == [] and "add_track" not in ops(fake) and "vocal" not in fake.chains
     status, undo = call(agent, "GET", "/undo")
     assert undo["next"]["label"] == "remove channel vocal", "the step stays, to be tried again"
-    agent.channel_links = FakeLinks(fake).links()
+    agent.channel_input_links = FakeLinks(fake).links()
     status, body = call(agent, "POST", "/undo", json={"restart": False})
     assert status == 200 and fake.chains.get("vocal"), body
 
@@ -542,7 +569,7 @@ def test_an_undo_refused_for_its_link_names_the_take_it_finished_and_carries_it(
     agent, world, fake, runner = agent_with_links(root)
     status, body = call(agent, "POST", "/rig/channels/vocal/remove", json={"restart": False})
     assert status == 200 and body["how"] == "live", body
-    agent.channel_links = FakeLinks(fake, ["not linked: a -> b: refused"]).links()
+    agent.channel_input_links = FakeLinks(fake, ["not linked: a -> b: refused"]).links()
     finishing_a_take(agent, monkeypatch)
     status, body = call(agent, "POST", "/undo", json={"restart": False})
     assert status == 409 and body["code"] == "not_wired", body
@@ -582,7 +609,7 @@ def test_a_refused_add_keeps_no_revert_point_and_a_made_one_keeps_it(root):
     status, body = add(agent, VOX2)
     assert status == 409 and "kept_before" not in body, body
     assert saves.snapshots(root, "guitar_vocal")[0] == before
-    agent.channel_links = FakeLinks(fake).links()
+    agent.channel_input_links = FakeLinks(fake).links()
     status, body = add(agent, VOX2)
     assert status == 200 and body["kept_before"]["how"] == "before adding vox2", body
     after = saves.snapshots(root, "guitar_vocal")[0]
@@ -615,7 +642,7 @@ def test_a_graph_check_that_cannot_be_made_is_a_restart_asked(root):
     def check(track, source, machine):
         raise RuntimeError("pw-dump would not answer (test)")
 
-    agent.channel_links = livechannel.Links(link=links.link, unlink=links.unlink, check=check)
+    agent.channel_input_links = livechannel.Links(link=links.link, unlink=links.unlink, check=check)
     status, body = add(agent, VOX2)
     assert status == 409 and body["code"] == "restarts", body
     assert [r["code"] for r in body["why"]] == ["not_in_graph"]

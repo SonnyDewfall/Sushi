@@ -384,6 +384,62 @@ async def until(check, timeout=3.0):
         await asyncio.sleep(0.01)
 
 
+def test_the_lease_is_two_seconds_from_the_last_ask_on_the_readers_own_clock():
+    """The rig's lease, by a clock the test steps (#467's review): the
+    reader made as the agent makes it, with the module's lease, reads on to
+    just under 2 s after an ask and stops just over; an ask mid-lease moves
+    the deadline to 2 s after it. Every other test here gives the reader its
+    own short lease, so none held its length, or that an ask renews it."""
+    now = [100.0]
+    fake = FakeSushi()
+
+    async def step(_seconds):  # the period passes on the test's clock, not here
+        await asyncio.sleep(0.002)
+
+    async def body():
+        r = TunerReader(connect=fake.connect, disconnect=fake.disconnect, find=fake.find, read=fake.read,
+                        rig_up=lambda: True, busy=lambda: False, clock=lambda: now[0], sleep=step)
+        assert r.lease_s == tuner.TUNER_LEASE_S == 2.0, "the page asks once a second on a two-second lease"
+
+        async def reads_on(at):
+            now[0] = at
+            reads = fake.reads
+            await until(lambda: fake.reads >= reads + 3, timeout=2)
+            assert r.reading, f"stopped {at - asked:.2f}s after the ask"
+
+        async def stops(at):
+            now[0] = at
+            await until(lambda: not r.reading, timeout=2)
+            assert fake.closed == [1], "the connection let go with the lease"
+
+        asked = now[0]
+        r.ask()
+        await reads_on(asked + 1.99)
+        await stops(asked + 2.01)
+        # Asked again: a new lease. Half way through it, an ask moves the
+        # deadline to 2 s after that ask, past where the first would end.
+        asked = now[0]
+        r.ask()
+        await reads_on(asked + 1.0)
+        asked = now[0]
+        r.ask()
+        await reads_on(asked + 1.5)  # 2.5 s after the first ask of this lease
+        await reads_on(asked + 1.99)
+        now[0] = asked + 2.01
+        await until(lambda: not r.reading, timeout=2)
+        assert fake.opened == [1, 2] and fake.closed == [1, 2], "one connection a lease"
+        await r.close()
+
+    run(body)
+    # And the reader the agent makes has that lease: it passes its own
+    # (#468's review), which the reader above, made here, never sees.
+    agent = served(LiveWithTuner())
+    made = agent._tuner_reader()
+    assert made.lease_s == tuner.TUNER_LEASE_S == 2.0, made.lease_s
+    made._executor.shutdown(wait=True)
+    agent._executor.shutdown(wait=True)
+
+
 def test_a_reading_is_the_note_on_one_held_connection_off_the_loop():
     fake = FakeSushi(110 * 2 ** (5 / 1200))
 
@@ -769,11 +825,19 @@ def test_a_live_add_onto_the_tuners_track_or_under_its_names_is_refused():
                                       "name": name}, library)
 
 
-def test_a_save_or_any_command_but_a_start_stop_or_switch_leaves_the_reader_reading(fast):
+def test_a_save_or_any_command_but_a_start_stop_or_switch_leaves_the_reader_reading(fast, monkeypatch):
     """The lifecycle lock is held by saves, rig file and setlist edits, an
     amp change, an undo and the MIDI follow-up too: none of them changes
     Sushi, so none greys the tuner or drops its connection. Only a start,
     a stop, a restart or a switch does (`_changes_sushi`). Review of PR #277."""
+    # A lease no stall of the test's process runs out. `fast`'s 0.4 s, asked
+    # every 0.1 s, left 0.3 s: a runner that paused the process that long,
+    # anywhere from the first read to the save's last, had the reader let go
+    # for want of an ask and open a second connection (CI, #461: [1, 2] after
+    # 9 reads; a 0.45 s pause in the save gives exactly that). The lease is
+    # not what this test holds; this one is:
+    # test_get_tuner_reads_on_a_lease_and_live_never_shows_it.
+    monkeypatch.setattr(tuner, "TUNER_LEASE_S", 30.0)
     fake = LiveWithTuner()
     agent = served(fake)
     held = asyncio.Event()

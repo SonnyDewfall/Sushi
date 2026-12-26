@@ -85,7 +85,9 @@ KNOWN_NOTE = {
 # `args` naming the channel. Its own op, so what reads `amp` entries as the
 # shared amp's (the page's unsaved list, a save) does not take it for one.
 CHANNEL_OP = "channel_amp"
-OPS = ("amp", "amp_model", CHANNEL_OP)
+# A channel amp's model change (#128 part 5), args `{channel, model}`.
+CHANNEL_MODEL_OP = "channel_amp_model"
+OPS = ("amp", "amp_model", CHANNEL_OP, CHANNEL_MODEL_OP)
 
 # How long a TCP probe of Carla's OSC port is taken to hold for the sends
 # after it: long enough that a fader's stream of sends costs one probe, short
@@ -514,6 +516,11 @@ def seed_channel(state: dict[str, Any] | None, entry: dict[str, Any]) -> AmpStat
             continue
         values[name] = payload[1]
     model = entry.get("model") if isinstance(entry.get("model"), str) else None
+    # What the state file says it runs (#128 part 5): a model changed on that
+    # channel's amp alone, or chosen over the rig file's and kept by `restart`.
+    ran = (state or {}).get("channel_amp_models")
+    if isinstance(ran, dict) and isinstance(ran.get(entry.get("channel")), str) and ran[entry.get("channel")]:
+        model = ran[entry["channel"]]
     return AmpState(run_of(state), model, values, {name: REPLAYED for name in values})
 
 
@@ -611,9 +618,10 @@ def undo_check(entry: dict[str, Any], amp: AmpState, root: Path) -> None:
                 f"cannot undo {whose} {args['name']}: it is no longer as the change left it (it was "
                 f"last sent {now!r}, the change sent {args['value']!r})", 409, "stale")
         return
+    whose = f"channel {args['channel']}'s amp" if entry["op"] == CHANNEL_MODEL_OP else "the amp"
     if not same_model(amp.model, args["model"], root):
         raise AmpRefused(
-            f"cannot undo the model change: the amp plays {amp.model!r} now, not {args['model']!r}",
+            f"cannot undo the model change: {whose} plays {amp.model!r} now, not {args['model']!r}",
             409, "stale")
     if not entry.get("previous"):
         raise AmpRefused("cannot undo the model change: the model before it is not known", 409, "stale")
@@ -685,11 +693,11 @@ def read_links(patchbay: Path, client: str | None = None, dump: Any = None,
     or None when the run has no amp patchbay to read (a run with no amp, or
     a checkout where there was none to wire it into, which `up` warned of).
     One look, no waiting: qpwgraph has made what it will by the time a rig
-    is up (`up` waits for it). `dump` reads the graph (`read_pw_dump` when
-    None; the agent's look passes the shared one, `patchbay.SHARED`), and
-    `listing` runs `pw-link -l` (`patchbay.SHARED_LINKS` for the agent's).
-    `client` narrows the look to one channel amp's links, as
-    `unmade_amp_links` takes it. Blocking."""
+    is up (`up` waits for it). `client` is a channel's own amp's
+    (`NAM-<channel>`, #128), None the shared amp's. `dump` reads the graph
+    (`read_pw_dump` when None; the agent's looks pass the shared one,
+    `patchbay.SHARED`), and `listing` runs `pw-link -l`
+    (`patchbay.SHARED_LINKS` for the agent's). Blocking."""
     import subprocess
 
     from .patchbay import PatchbayError, live_port_names, read_pw_dump

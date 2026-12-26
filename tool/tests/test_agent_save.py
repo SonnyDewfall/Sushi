@@ -877,6 +877,41 @@ def test_each_channel_amp_saved_is_what_the_agent_last_sent_its_carla(root):
     assert saved["entry"]["args"]["channel_amps"] == ["board"]
 
 
+def test_a_channel_amps_model_kept_by_a_restart_is_what_a_new_agent_reads_and_a_save_writes(root):
+    """#128 part 5's review, M1: a model changed on one channel's amp alone,
+    then kept by `POST /rig/restart`, is in the new run's state file
+    (`channel_amp_models`), while the compiled config still names the rig
+    file's. An agent seeding that run reads the state file's: GET says the
+    model it plays, and a save writes that one, not the rig file's back over
+    the change."""
+    from test_agent_amp import nam
+
+    own = {"plugin": "nam", "model": "amp/models/First.nam", "parameters": {"Output Lvl": 6.0}}
+    document = yaml.safe_load(RIG_FILE)
+    document["channels"][0]["amp"] = copy.deepcopy(own)
+    (root / "config" / "rigs" / "electric_board.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+    (root / "amp" / "models").mkdir(parents=True)
+    for name in ("First", "Second"):
+        nam(root / "amp" / "models" / f"{name}.nam", name)
+    config = {"tracks": [{"name": "board"}, {"name": "vocal"}], "_amps": [
+        {"channel": "board", **own, "engine": "Carla-board", "client": "NAM-board", "osc_port": 22760}]}
+    world = World(root, amp=False)
+    world.state["amp_requested"] = True
+    world.state["children"] = {"sushi": 11, "amp-board": 13}
+    # The restarted run's state file, as `restart` leaves it.
+    world.state["channel_amp_models"] = {"board": "amp/models/Second.nam"}
+    world.state["channel_amp_models_requested"] = {"board": "Second.nam"}
+    world.switching = lambda: Switching(read_state=world.read_state, read_config=lambda path: copy.deepcopy(config),
+                                        write_state=world.write_state, compile=world.compile,
+                                        write_config=world.write_config)
+    agent, _, _ = save_agent(root, world)
+    (status, amp), (status_save, saved) = calls(agent, ("GET", "/channels/board/amp", {}), ("POST", "/rig/save", {}))
+    assert status == 200 and amp["model"]["path"].endswith("amp/models/Second.nam"), amp["model"]
+    assert status_save == 200, saved
+    channels = {c["name"]: c for c in yaml.safe_load(read(root))["channels"]}
+    assert channels["board"]["amp"]["model"] == "amp/models/Second.nam", channels["board"]["amp"]
+
+
 def test_a_rig_with_a_shared_amp_whose_carla_did_not_start_is_not_said_to_have_none(root):
     """#128 part 4's review, L4: a rig with a shared amp and a channel amp of
     its own, the shared amp's Carla not running. Its amp is not saved, and

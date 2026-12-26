@@ -321,6 +321,23 @@ def write_amp(
     return config
 
 
+def write_channel_amps(config: dict[str, Any], channels: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Put each channel's own amp as it played into a config's `_amps`
+    (#128 part 5): `channels` is `{channel: {"model", "parameters"}}`, the
+    model and the values last sent, one never sent written as the plugin's
+    default, as `write_amp` does for the shared amp. An entry whose channel
+    is not named is left as compiled; a channel with no entry gains none."""
+    for entry in config.get(AMPS_KEY) or []:
+        given = channels.get(entry.get("channel")) if isinstance(entry, dict) else None
+        if not isinstance(given, dict):
+            continue
+        if given.get("model"):
+            entry["model"] = given["model"]
+        values = given.get("parameters") or {}
+        entry["parameters"] = {name: round(float(values.get(name, DEFAULTS[name])), 4) for name in DEFAULTS}
+    return config
+
+
 def relative_model(model_path: Path, root: Path) -> str:
     """A model path stored relative to the checkout where it can be.
 
@@ -717,8 +734,18 @@ def channel_amps_patchbay(base_xml: str, amps: list[tuple]) -> str:
     return rewired.replace("</items>", feed + "</items>", 1)
 
 
+def _dropped_channel_models(channel_models: dict[str, str] | None, channels: set[str]) -> list[str]:
+    """What `prepare` says of the models chosen for channel amps
+    (`channel_models`) whose channel has no amp of its own among
+    `channels`: each dropped, the rig file's own form playing. Pure."""
+    return [f"the model {model!r} chosen for channel {channel}'s own amp is not used: channel {channel} "
+            "has no amp of its own in this rig any longer"
+            for channel, model in sorted((channel_models or {}).items()) if channel not in channels]
+
+
 def _prepare_channel_amps(
     config: dict[str, Any], root: Path, runtime: Path, base: Path, machine_file: Path | None = None,
+    *, channel_models: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """`prepare` for a rig whose channels have amps of their own (#128): a
     Carla project for each (`amp-<channel>.carxp`, its plugin named
@@ -734,10 +761,16 @@ def _prepare_channel_amps(
     machine file to read, the amp is wired from whatever feeds its channel's
     inputs, as the base patchbay has them. With none left,
     `{"warnings"}` alone, and the base patchbay plays every channel dry."""
-    warnings: list[str] = []
+    entries = read_amps(config)
+    warnings: list[str] = _dropped_channel_models(channel_models, {str(e.get("channel")) for e in entries})
     amps: list[dict[str, Any]] = []
-    for entry in read_amps(config):
+    for entry in entries:
         channel = entry.get("channel")
+        chosen = (channel_models or {}).get(channel)
+        if chosen:
+            # The override as `--amp-model` takes one; what runs is stored
+            # as `prepare` stores the shared amp's (`amp_live.stored_model`).
+            entry = {**entry, "model": chosen if "/" in chosen else f"amp/models/{chosen}"}
         try:
             resolved = resolve_model(entry["model"], root)
         except AmpError as exc:
@@ -987,8 +1020,15 @@ def guitar_port(root: Path, machine_file: Path | None = None, role: str | None =
 def prepare(
     config: Path, root: Path, runtime: Path, override_model: str | None = None,
     base: Path | None = None, machine_file: Path | None = None,
+    channel_models: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Everything a run needs for the amp, written out and ready.
+
+    `channel_models` is `{channel: override}`, a model chosen for a
+    channel's own amp over its rig file's (#128 part 5), as `override_model`
+    is for the shared amp: what `restart` brings back after a model change
+    of one channel's amp. One for a channel with no amp of its own is
+    dropped and said.
 
     Lives here rather than in the supervisor because all of it is knowledge about
     Carla and about how the amp is wired — the supervisor's job is starting
@@ -1018,7 +1058,12 @@ def prepare(
                 "own (" + ", ".join(str(a.get("channel")) for a in read_amps(compiled)) + "): change "
                 "a channel's model in its rig file instead")
         base = Path(base) if base is not None else Path(root) / "Patchbay" / "rig.qpwgraph"
-        return _prepare_channel_amps(compiled, Path(root), Path(runtime), base, machine_file)
+        return _prepare_channel_amps(compiled, Path(root), Path(runtime), base, machine_file,
+                                     channel_models=channel_models)
+    dropped = _dropped_channel_models(channel_models, set())
+    if dropped:
+        out = prepare(config, root, runtime, override_model, base=base, machine_file=machine_file)
+        return {**out, "warnings": [*dropped, *(out.get("warnings") or [])]}
     described = amp_from_config_file(config)
     if override_model and not described:
         # --amp-model against a config with no amp section still gets an amp:

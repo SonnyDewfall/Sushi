@@ -362,11 +362,21 @@ first's name and port came up as `Carla-in1-amp.01/NAM-in1-amp` on port
 - `_amp_plan` diffs each amp on its own: a parameter is a live step to that
   channel's Carla; a model change, or a channel gaining or losing its own
   amp, is a restart of the rig, each said by channel.
-- Save writes each channel's values into its own `amp:`.
-- Not built: a model change of one channel's amp alone. The state file
-  records only the shared amp's model, so `restart` would bring the old one
-  back; a channel's model is changed in its rig file. A take carries the
-  channel amps as compiled, not as last sent: the recorder takes one amp.
+- Save writes each channel's values into its own `amp:`, and the model it
+  plays (part 5).
+- A model change of one channel's amp alone (part 5): `POST
+  /channels/<name>/amp/model` restarts that channel's Carla on a project of
+  the new model, the others playing on. The state file records the model
+  each channel amp runs (`channel_amp_models`) and those chosen over the
+  rig file's (`channel_amp_models_requested`), which `restart` passes back
+  to `up`, as `amp_model_requested` is for the shared amp; a chosen model
+  rules a live switch out, as the shared amp's override does. Undo takes it
+  back.
+- A take carries each running channel amp as last sent, its model and its
+  values, in that channel's `_amps` entry (part 5).
+- GET `/channels/<name>/amp` says whether that amp's links are made
+  (`wiring`), and `/health` says it of each (`channel_amp_wiring`), as
+  they do for the shared amp (part 5).
 
 ## Consequences
 
@@ -394,8 +404,7 @@ first's name and port came up as `Carla-in1-amp.01/NAM-in1-amp` on port
      committed rig;
   2. the patchbay, `amp.prepare` and the process group (done; "Starting
      them" above);
-  3. the agent, the live switch and save (part 4, but for a channel's
-     model change alone);
+  3. the agent, the live switch and save (parts 4 and 5);
   4. the desk, after #318.
 - **For Sonny, on the rig:**
   - measure the CPU of two NAMs at the rig's quantum with `sushi-rig top`;
