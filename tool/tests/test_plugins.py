@@ -1618,3 +1618,31 @@ def test_a_check_that_fails_with_every_rig_read_exits_with_its_own_words_alone(t
     with pytest.raises(SystemExit) as exited:
         cli.main(["plugins", "check", str(root / "plugins")])
     assert exited.value.code == "1 required plugin URI(s) missing:\n  urn:t:gone"
+
+
+def test_a_valueerror_from_the_compiler_is_a_bug_to_see_not_a_rig_that_cannot_be_read(tmp_path, monkeypatch,
+                                                                                       capsys):
+    """The rig loop's catch of a rig file that is not UTF-8 (a ValueError)
+    took in a ValueError from inside the compiler too, and called a bug "cannot
+    be read". Only the read and parse are caught now: the compiler's raises."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins, verify
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+
+    def compiler_bug(path):
+        raise ValueError("a bug in the compiler")
+
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(verify, "config_to_check", compiler_bug)
+    monkeypatch.setattr(plugins, "check", _fake_check({}))
+    with pytest.raises(ValueError, match="a bug in the compiler"):
+        cli.main(["plugins", "check", str(root / "plugins")])
+    assert "cannot be read" not in capsys.readouterr().err
