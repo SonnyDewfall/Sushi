@@ -8597,7 +8597,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   // With no rig up, the name the plate shows is the one Start starts.
   const start = R.deskStartRig(health, null, state.rigs);
   const rig = R.deskRig(health, live, { last: (start.kept ? start.name : null) || deskLastName || lastRig,
-    pending: state.pending, record });
+    pending: state.pending, record, held: heldValue(state.muteUi) });
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);
@@ -9498,7 +9498,7 @@ function renderOnce() {
     const rig = state.health && state.health.ok ? state.health.body.rig : null;
     const amp = state.amp && state.amp.ok ? state.amp.body : null;
     const unsaved = live ? R.unsavedChanges(state.log, live, rig, amp, state.plugins) : { items: [], partial: false };
-    const status = R.rigStatus(state.health, state.live);
+    const status = R.rigStatus(state.health, state.live, heldValue(state.muteUi));
     document.title = `${status.title} · sushi-rig`;
     renderDesk(state.regions, model, unsaved);
     setupDraw(state.regions.setup);

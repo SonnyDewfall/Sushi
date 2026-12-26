@@ -7,7 +7,7 @@ and lamp in live mode), imported into a bare page and called. Then the page
 in Chromium against a real agent over the fake (`ui_fake.Served`, with its
 recorder): the agent's real GET /health, POST /live-mode and GET /record,
 its live mode held in memory (the fake gives it no state file). A wait on
-the page is an `expect`, or, in `hold_health`, Playwright's own
+the page is an `expect`, or, in `hold_health` (test_ui_desk_ported_mute_all's), Playwright's own
 `wait_for_timeout` pumping until a /health is held; never a Python sleep,
 since a route handler runs only while Playwright is waited on (#473).
 
@@ -35,6 +35,7 @@ pytest.importorskip("aiohttp")
 
 from test_ui import blank, browser, expect, rigjs  # noqa: E402,F401
 from test_ui_desk import desk_page  # noqa: E402
+from test_ui_desk_ported_mute_all import hold_health  # noqa: E402
 from ui_fake import Served  # noqa: E402
 
 from sushi_rig.recorder_process import STOP_TIMEOUT  # noqa: E402
@@ -173,6 +174,45 @@ def test_a_press_answered_shows_on_its_key_until_the_agent_is_read_again(blank):
     assert got["play"] == [{"play": "live"}, None, None]
 
 
+def test_the_rig_plate_follows_a_mute_press_answered_as_the_key_does(blank):
+    """#482's re-review, N2: `rigStatus` and the Rig plate (`deskRig`) read
+    Sushi's mute alone, so the plate said unmuted beside a key showing the
+    press's Muted until the next poll."""
+    got = rigjs(blank, """
+      const up = {ok: true, body: {rig: {running: true, config_name: 'board', uptime_seconds: 60}, agent: {}}};
+      const live = (v) => ({ok: true, body: {parameter_info: {master: {mute: {automatable: true, value: v}}}}});
+      const s = (v) => [v.tone, v.detail];
+      const d = (v) => [v.tone, v.title];
+      return {status: [s(R.rigStatus(up, live(0), true)), s(R.rigStatus(up, live(1), false)), s(R.rigStatus(up, live(1)))],
+              plate: [d(R.deskRig(up, live(0), {held: true})), d(R.deskRig(up, live(1), {held: false})),
+                      d(R.deskRig(up, live(1)))]};""")
+    assert [t for t, _ in got["status"]] == ["muted", "up", "muted"]
+    assert got["status"][0][1].startswith("Muted · Up") and got["status"][1][1].startswith("Up")
+    assert [t for t, _ in got["plate"]] == ["muted", "ok", "muted"]
+    assert got["plate"][0][1].startswith("board: Muted · Up") and not got["plate"][1][1].startswith("board: Muted")
+
+
+def test_a_press_answered_while_the_agent_is_not_answering_says_both(blank):
+    """#482's re-review, N3: the key showing a press's answer dropped the
+    note that the agent is not answering; it keeps both."""
+    got = rigjs(blank, f"""const health = {HEALTH};
+      const unheard = {{ok: false, status: 0, body: null, reason: 'x'}};
+      const live = (v) => ({{ok: true, body: {{parameter_info: {{master: {{mute: {{automatable: true, value: v}}}}}}}}}});
+      const up = {{ok: true, body: {{rig: {{running: true}}, agent: {{}}}}}};
+      return {{live: R.liveModeView(unheard, {{health: health(false)}}, true),
+               liveHeard: R.liveModeView(health(false), null, true).title,
+               mute: R.muteView(unheard, null, {{health: up, live: live(0)}}, true),
+               muteHeard: R.muteView(up, live(0), null, true).title}};""")
+    unheard = "The agent is not answering: this is as it last said, and a press is still sent."
+    held = "As the agent answered this page: the next poll reads it again."
+    assert got["live"]["live"] is True and got["live"]["can"] is True
+    assert got["live"]["title"].endswith(f"\n{held} {unheard}")
+    assert got["mute"]["muted"] is True and got["mute"]["can"] is True
+    assert got["mute"]["title"].endswith(f"{held} {unheard}")
+    # Heard, the note is not said.
+    assert got["liveHeard"].endswith(f"\n{held}") and got["muteHeard"].endswith(held)
+
+
 def test_a_press_waits_longer_than_the_recorder_takes_to_stop_a_take(blank):
     """Turning live mode on stops a take recording and waits for it (the
     recorder's STOP_TIMEOUT): a slow stop is said in the agent's words, and
@@ -251,30 +291,6 @@ def set_up(browser, s, unlocked=False):
 
 def line(p):
     return p.locator(".desk-msg-text")
-
-
-def hold_health(p):
-    """Every /health from now on held unanswered, once one is waiting, as
-    test_ui_desk_ported_mute_all's `hold_health` does, until what it returns
-    lets them go. Unlike that one, its route stays while it lets them go:
-    with no other route left, an unroute turns interception off and the
-    browser answers a held request itself, so continuing it then fails
-    ("Route is already handled"). Pumped by Playwright's own waiting, so the
-    route's handler runs."""
-    held = []
-    holding = [True]
-    p.route("**/health", lambda route: held.append(route) if holding[0] else route.continue_())
-    for _ in range(50):
-        if held:
-            break
-        p.wait_for_timeout(100)
-    assert held
-
-    def release():
-        holding[0] = False
-        for route in held:
-            route.continue_()
-    return release
 
 
 def test_the_switch_turns_live_mode_on_and_off_in_play_and_is_no_undo_step(browser, recorded):
@@ -524,16 +540,23 @@ def test_a_second_mute_press_before_the_next_poll_unmutes(browser, recorded):
     page = desk_page(browser, s)
     p = page.page
     key = p.locator(".desk-mute")
+    well = p.locator(".desk-rig-well")
     expect(key).to_have_attribute("aria-pressed", "false")
+    expect(well).to_have_attribute("data-tone", "ok")
     sent = sent_bodies(p, "/rig/mute")
     release = hold_health(p)
     key.click()
     expect(key).to_have_attribute("aria-pressed", "true")
     expect(key).to_have_accessible_name("Unmute")
     expect(key).to_be_enabled()
+    # The Rig plate follows the answer as the key does (#482's re-review, N2).
+    expect(well).to_have_attribute("data-tone", "muted")
+    expect(well).to_have_attribute("title", re.compile(r"^electric_board: Muted · Up"))
     key.click()
     expect(key).to_have_attribute("aria-pressed", "false")
     expect(key).to_have_accessible_name("Mute all")
+    expect(well).to_have_attribute("data-tone", "ok")
+    expect(well).not_to_have_attribute("title", re.compile("Muted"))
     assert sent == [{"muted": True}, {"muted": False}]
     assert s.rig.info["master"]["mute"]["value"] == 0.0
     release()
