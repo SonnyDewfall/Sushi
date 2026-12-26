@@ -4,7 +4,9 @@ fuzz was the synth lead's alone, and that rig is no longer in Sonny's rigs
 (docs/design/synth-lead-exit.md). Its manifest and port lines go, along with
 its profile, its probe fixture and its place in test_pedals.py's list of the
 old presets' plugins. The guide's synth-lead section, the dependency table
-and the environment page no longer name it.
+and the environment page no longer name it. The guide's Level now gives the
+fuzzless figure, about 5 dB under the guitar at 100 %, and says to raise the
+fader, not the fuzz, for more.
 
 test_synth_lead.py keeps testing the rest of the lead (the compressor, Calf's
 Envelope Filter and GxEchoCat), with these changes:

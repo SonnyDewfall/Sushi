@@ -6,8 +6,8 @@ research of #166:
 - **string-machine**: play chords, picked, and each one comes out as a
   string ensemble, the swirling sound of a 1970s string machine, with an
   octave up underneath and a long hall around it.
-- **synth-lead**: single notes through a fuzz and an envelope filter into a
-  tape echo, for a synth lead.
+- **synth-lead**: single notes through an envelope filter into a tape echo,
+  for a synth lead.
 
 These are places to start, not finished sounds. Nothing here has been heard on
 the rig yet. Every figure below comes from renders on a computer, through the
@@ -112,16 +112,16 @@ compressor and the filter; that plugin is no longer on the rig (#437).
     synth filter. A band-pass (#166's choice, and the plugin's own) is more
     vocal, but much quieter on the low strings: in the renders a low E came
     out 29 dB under a high E, against 6 dB with the low-pass.
-  - **Level**: its output, at 70 % in the rig. At 100 % the lead is about as
-    loud as the guitar across the neck (4 dB over it on the renders' guitar).
-    For more than that, after switching to a band-pass say, raise the fuzz's
-    **Volume** or the channel's fader instead: the filter's own gain knobs
+  - **Level**: its output, at 70 % in the rig. At 100 % the lead is about
+    5 dB under the guitar across the neck in the renders (about as loud as
+    it, with the fuzz the lead had before #437). For more than that, after
+    switching to a band-pass say, raise the channel's fader instead: the filter's own gain knobs
     reach 64 times, and are not on the card. A filter added from the
     Library starts past Level's top, at the plugin's own setting, about
     10 dB louder: turn Level down to bring it onto the knob.
   - Under **More**: **Attack** and **Release**, how fast it opens and closes;
     **Response**, the sweep's curve; and **Mix**, the filter against the
-    plain fuzz.
+    plain signal.
 - **Echo**: **Tempo** and the heads set the echo's timing, **Mix** how loud
   the echoes are and **Repeats** how many come back (see
   [the tape echo](effects.md)).
