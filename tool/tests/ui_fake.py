@@ -601,11 +601,20 @@ class UiAmp:
     a compiled config in memory, invented models in a temporary amp/models,
     a `FakeCarla`, and the supervisor's part of a model change (`held`,
     `restart_amp`, `describe`). `restart_result`, when set, is what the next
-    restart answers instead of success. `delay` holds a restart that long."""
+    restart answers instead of success. `delay` holds a restart that long.
+
+    `channels` (#128, ADR-0003): a rig with an amp per channel instead, one
+    for each channel named, and no shared amp: the compiled config's `_amps`
+    as `rig._prepare_channel_amps` writes them (engine `Carla-<channel>`,
+    client `NAM-<channel>`, OSC port 22760 + 10 per place), the state file's
+    and `describe`'s children `amp-<channel>`, a `FakeCarla` per port, a
+    stand-in for the supervisor's `restart_channel_amp` (it records the call
+    and says the new model plays) and for the look at each one's links
+    (`channel_links`: made, unless `unwired` names its client)."""
 
     MODEL = "amp/models/Clean Room.nam"
 
-    def __init__(self, lifecycle: "UiLifecycle"):
+    def __init__(self, lifecycle: "UiLifecycle", channels=()):
         import tempfile
 
         from carla_fake import FakeCarla
@@ -627,6 +636,19 @@ class UiAmp:
         self.override = None
         self.config = {"tracks": [], "_amp": {"plugin": "nam", "model": self.MODEL,
                                               "parameters": {"Input Lvl": 0.0, "Output Lvl": -3.0, "Quality": 1.0}}}
+        self.channels = list(channels)
+        self.channel_carlas: dict[int, FakeCarla] = {}
+        self.channel_restarts: list = []
+        self.unwired: set = set()
+        if self.channels:
+            self.config = {
+                "tracks": [{"name": n} for n in ("board", "vocal", "master")],
+                "_amps": [{"channel": c, "plugin": "nam", "model": self.MODEL,
+                           "parameters": {"Input Lvl": 0.0, "Output Lvl": -3.0, "Quality": 1.0},
+                           "engine": f"Carla-{c}", "client": f"NAM-{c}", "osc_port": 22760 + 10 * i}
+                          for i, c in enumerate(self.channels)],
+                "_wiring": {"board": {"source": "guitar-in"}, "vocal": {"source": "vocal-in"}},
+            }
         self.alive = True
         # False: the rig was started with --no-amp, so no Carla runs (#246).
         self.requested = True
@@ -643,9 +665,10 @@ class UiAmp:
         return {
             "supervisor_pid": 4242, "pgid": 4242, "config_name": rig,
             "config": f"/fake/{rig}.json", "started_at": self.lifecycle.started.isoformat(),
-            "amp_model": self.model if self.requested else None, "amp_requested": self.requested,
-            "amp_model_requested": self.override,
-            "children": {"sushi": 4243, **({"amp": 4244} if self.requested else {})},
+            "amp_model": self.model if self.requested and not self.channels else None,
+            "amp_requested": self.requested, "amp_model_requested": self.override,
+            "children": {"sushi": 4243, **({"amp": 4244} if self.requested and not self.channels else {}),
+                         **({f"amp-{c}": 4250 + i for i, c in enumerate(self.channels)} if self.requested else {})},
         }
 
     def switching(self) -> Switching:
@@ -663,8 +686,35 @@ class UiAmp:
     def describe(self):
         if self.lifecycle.rig is None:
             return self.lifecycle.describe()
-        return describe_up(self.lifecycle.started, self.lifecycle.rig, self.model if self.requested else None,
-                           self.alive)()
+        if not self.channels:
+            return describe_up(self.lifecycle.started, self.lifecycle.rig, self.model if self.requested else None,
+                               self.alive)()
+        described = describe_up(self.lifecycle.started, self.lifecycle.rig)()
+        if self.requested:
+            described["children"] = {f"amp-{c}": {"pid": 4250 + i, "alive": self.alive}
+                                     for i, c in enumerate(self.channels)}
+        return described
+
+    def channel_carla(self, port):
+        """The agent's sender for the Carla on OSC port `port`: one `FakeCarla` each."""
+        from carla_fake import FakeCarla
+
+        return self.channel_carlas.setdefault(port, FakeCarla()).carla()
+
+    def channel_links(self, client):
+        """One look at a channel amp's links, by its client: made, unless `unwired` names it."""
+        if client in self.unwired:
+            return {"wired": False, "problems": [f"rig-amp.qpwgraph: no link to {client}:Input"]}
+        return {"wired": True, "problems": []}
+
+    async def restart_channel_amp(self, channel, values, *, project=None, model=None, override=None):
+        self.channel_restarts.append({"channel": channel, "model": model, "override": override,
+                                      "values": dict(values)})
+        await asyncio.sleep(self.delay)
+        if self.restart_result is not None:
+            result, self.restart_result = self.restart_result, None
+            return result
+        return AmpRestart(True, pid=6000 + len(self.channel_restarts))
 
     async def restart_amp(self, project, values, *, model, override):
         self.restarts.append({"model": model, "override": override, "values": dict(values)})
@@ -1378,18 +1428,19 @@ class Served:
     def __init__(self, rig: UiRig | None = None, port: int = 0, describe=None, root: Path | None = None,
                  lifecycle: UiLifecycle | None = None, amp: bool = False, save: bool = False,
                  record: bool = False, library=None, rig_file: str | None = None, peer: str | None = None,
-                 pedals: bool = False):
+                 pedals: bool = False, channel_amps=()):
         self.peer = peer
         if pedals and not save:
             raise ValueError("the fake's pedals assign into a rig file: Served(save=True, pedals=True)")
-        if amp and (save or record):
+        if (amp or channel_amps) and (save or record):
             raise ValueError("the fake has an amp or a rig file to save (and record), not both yet")
         self.rig = rig or UiRig()
         self.lifecycle = lifecycle or UiLifecycle()
         # What GET /rig/load's pw-top prints; a test may change it.
         self.pw_top_output = (FIXTURES / "pw-top-b-n2.txt").read_text(encoding="utf-8")
         # The amp (`UiAmp`), when asked for: the rig then has a Carla.
-        self.amp = UiAmp(self.lifecycle) if amp else None
+        # `channel_amps`: an amp per channel instead, one for each named (#128).
+        self.amp = UiAmp(self.lifecycle, channels=channel_amps) if amp or channel_amps else None
         # A rig file to save into (`UiSave`), when asked for.
         # `rig_file`: the rig file a save writes into, when the test's rig is
         # not `UiRig`'s own (`RIG_FILE`).
@@ -1432,7 +1483,9 @@ class Served:
                            # lifecycle command, and this rig has no compiled config.
                            midi=self.pedals.world() if self.pedals else
                            midi_listener.World(plan=lambda described, root: midi_listener.Off("the fake rig has no pedals")),
-                           pw_top=lambda timeout: self.pw_top_output, **extra)
+                           pw_top=lambda timeout: self.pw_top_output, **extra,
+                           **({"channel_carla": self.amp.channel_carla, "channel_links": self.amp.channel_links}
+                              if self.amp else {}))
         if self.amp:
             # The amp's models are the invented ones; the profiles stay the checkout's.
             self.agent._amp_root = lambda: self.amp.root
@@ -1440,6 +1493,7 @@ class Served:
             # account of what it holds stays the real (empty) one.
             self.agent._amp_held = lambda: self.amp.held.ready
             self.agent.supervisor.restart_amp = self.amp.restart_amp
+            self.agent.supervisor.restart_channel_amp = self.amp.restart_channel_amp
         self.lifecycle.agent = self.agent
         self.agent._switch_held = self.lifecycle.switch_held
         self._loop = asyncio.new_event_loop()

@@ -1112,6 +1112,14 @@ button.desk-well.open { border-color: var(--accent); }
   white-space: nowrap; pointer-events: none; visibility: hidden; }
 .desk-cuff:hover .desk-cuff-pct, .desk-cuff:focus .desk-cuff-pct, .desk-cuff.dragging .desk-cuff-pct,
 .desk-cuff.keyed .desk-cuff-pct { visibility: visible; }
+/* A channel's amp tag (ADR-0003, app.js `drawDeskMixKeys`): in the fader
+   row's room right of the fader, at the top of its travel, so it comes and
+   goes without moving anything. Lit in the accent where an amp plays. */
+.desk-strip-amp {
+  grid-column: 3; grid-row: 1; justify-self: start; align-self: start; margin: 12px 0 0 var(--space-1);
+  font-size: var(--size-small); line-height: 1; color: var(--muted); white-space: nowrap; pointer-events: none;
+}
+.desk-strip-amp[data-amp="own"], .desk-strip-amp[data-amp="shared"] { color: var(--accent); }
 .desk-fader { grid-column: 2; position: relative; border-radius: var(--radius-box); cursor: ns-resize; touch-action: none; }
 .desk-fader:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .desk-fader-track {

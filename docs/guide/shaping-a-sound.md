@@ -243,6 +243,42 @@ the channel's panel also offers **With amp** beside **Load** (see
 Amp on, Add amp, With amp and the **not wired** check have not yet been tried
 on the rig itself, only against a stand-in.
 
+### An amp per channel
+
+A rig can give each channel an amp of its own instead of one shared amp
+(you choose which in **Set up**, under **Amps**). Then each channel with an
+amp has its own amp unit at the top of its own tab, read **board's amp:
+Clean Room** and so on when you hover over it, with its own **Input** and
+**Output** dials and its own **More**. Its panel is the shared amp's: pick a
+model, press **Load**, and press it again at **Restart?**. Only that
+channel's amp restarts: that channel goes quiet for a moment, and the other
+channels keep playing. The line says which channel's amp it was.
+
+Each strip in the **MIX** plate says whether its channel plays through an
+amp: **Amp** at the top right of its fader, or **Dry** for a channel with
+none. A rig with no amp at all shows neither.
+
+In a channel's panel (its **More**), **Amp** says what the rig's file gives
+that channel, with **Add amp** or **Remove amp**:
+
+- **With one shared amp**, **Remove amp** takes the channel out from behind
+  it, so it plays dry while the others on that input stay behind it; **Add
+  amp** puts it back. A channel on another input cannot be put behind the
+  shared amp: the key says so, and **Set up** can give the rig an amp per
+  channel instead.
+- **With an amp per channel**, **Add amp** gives the channel an amp of its
+  own: choose its model first. **Remove amp** takes it out, and the channel
+  plays dry. Each amp is another copy of NAM running; what that costs the
+  laptop has not been measured yet.
+
+Each changes the rig's file at once, as **Apply** does for an input, and
+**Undo** takes it back. The rig keeps playing as it was until you press
+**Reload**, which plays the file: an amp added or removed restarts the rig,
+and the sound stops for a few seconds.
+Until then the panel says **Reload** beside what the file has.
+
+None of this has been tried on the rig itself yet, only against a stand-in.
+
 ## Take a change back
 
 **Undo** is at the right end of the message line. Hover over it (or

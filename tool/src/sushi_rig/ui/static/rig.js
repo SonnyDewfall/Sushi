@@ -2538,6 +2538,12 @@ export function parseVolume(text, max = VOLUME_MAX_DB) {
 // and a value never sent is said as not sent rather than as a default.
 
 export const MODEL_WARNING = "Changing the model restarts the amp: the sound cuts out for a moment while it does. The rest of the rig keeps playing.";
+// A channel's own amp's (ADR-0003, "A model change says which channel's amp
+// restarts"): its Carla alone restarts, so that channel alone goes quiet.
+export function channelModelWarning(channel) {
+  return `Changing the model restarts ${channel}'s amp alone: ${channel}'s sound cuts out for a moment while it does. `
+    + "The other channels keep playing.";
+}
 const QUALITY_NOTE = "not on a fader: it trades CPU for accuracy (a lite or a full path), not tone";
 
 export function modelName(stored) {
@@ -2566,10 +2572,20 @@ export function ampText(param, v) {
 // "failed" (the read failed, said why), "up". Faders for the panel
 // parameters, Quality shown and not on one; and the model picker, with why
 // it cannot be used when it cannot.
-export function ampCard(answer, models, { pending = null } = {}) {
+// `channel` (ADR-0003): `answer` is that channel's own amp's, GET
+// /channels/<channel>/amp, the same shape with the channel; the card says
+// `channel`, the model playing is the one that answer names (amp/models'
+// `playing` is the shared amp's), and nothing is offered where it has none
+// (adding one is the channel panel's, `deskChannelAmpKey`). One it no
+// longer finds (`no_channel_amp`, a restart onto a file without it) is
+// hidden, the unit keeping what it showed until /health says it is gone.
+export function ampCard(answer, models, { pending = null, channel = null } = {}) {
   if (!answer) return { state: "hidden" };
   if (!answer.ok) {
     if (answer.code === "no_rig" || answer.code === "busy") return { state: "hidden" };
+    if (channel && answer.code === "no_channel_amp") return { state: "hidden" };
+    if (channel && answer.code === "no_amp") return { state: "none", why: answer.reason, ampOn: null, addAmp: null, channel };
+    if (channel) return { state: "failed", why: answer.reason, channel };
     if (answer.code === "no_amp") {
       // Started with --no-amp, on a rig whose file has an amp (#246): the
       // card offers Amp on, a restart with the amp, asked first. A rig whose
@@ -2609,18 +2625,22 @@ export function ampCard(answer, models, { pending = null } = {}) {
     problem: b.model.problem || null, warning: b.model.warning || null,
   } : null;
   const listed = models && models.ok ? models.body.models : [];
+  // A channel's amp plays the model its own answer names, by file name.
+  const isPlaying = (m) => (channel ? !!model && modelName(m.model) === model.name : !!m.playing);
   const options = listed.map((m) => ({
-    model: m.model, playing: !!m.playing, usable: !!m.usable && !m.playing,
-    label: modelName(m.model) + (m.playing ? " (playing)" : !m.usable ? " (cannot be played here)" : ""),
+    model: m.model, playing: isPlaying(m), usable: !!m.usable && !isPlaying(m),
+    label: modelName(m.model) + (isPlaying(m) ? " (playing)" : !m.usable ? " (cannot be played here)" : ""),
     why: m.why || null, declared: m.declared || null,
   }));
+  const whose = channel ? `${channel}'s amp` : "the amp";
   let why = null;
   if (panel) why = "The rig was started with the retired panel, which still writes to the amp: restart the rig to change it here.";
-  else if (down) why = "Carla is not running, so the amp cannot be changed: restart the rig.";
-  else if (!b.held) why = "This agent did not start the running rig, so it cannot restart the amp alone: start the rig from here to change its model.";
+  else if (down) why = `${channel ? `${channel}'s Carla` : "Carla"} is not running, so ${whose} cannot be changed: restart the rig.`;
+  else if (!b.held) why = `This agent did not start the running rig, so it cannot restart ${whose} alone: start the rig from here to change its model.`;
   else if (pending) why = `Loading ${modelName(pending)}…`;
   else if (models && !models.ok) why = `amp/models could not be listed: ${models.reason}`;
   return {
+    ...(channel ? { channel } : {}),
     state: "up", known: b.known, note: b.known_note, panel, down, model, faders, shown,
     override: b.override || null,
     // Carla runs and its links are not made (#246): the guitar goes in dry.
@@ -2628,7 +2648,7 @@ export function ampCard(answer, models, { pending = null } = {}) {
     // Said on the picker too, as `why` when nothing more pressing is; kept
     // apart so the amp's tab can mark it (`ampFaults`).
     listProblem: models && !models.ok ? models.reason : null,
-    picker: { options, canChange: !why, why, warning: MODEL_WARNING },
+    picker: { options, canChange: !why, why, warning: channel ? channelModelWarning(channel) : MODEL_WARNING },
   };
 }
 
@@ -2685,17 +2705,32 @@ export function ampModelCall(model) {
   return { path: "/amp/model", json: { model } };
 }
 
+// A channel's own amp's calls (#128 part 4): its routes, by its name.
+function channelAmpPath(channel, what) {
+  return `/channels/${encodeURIComponent(channel)}/amp/${what}`;
+}
+export function channelAmpParameterCall(channel, name, value) {
+  return { path: channelAmpPath(channel, "parameter"), json: { name, value } };
+}
+export function channelAmpModelCall(channel, model) {
+  return { path: channelAmpPath(channel, "model"), json: { model } };
+}
+
 // What a model change answered, for the page: {ok, text} or {ok: false,
 // title, reason}, the agent's words, and whether the previous model is back.
-export function ampModelOutcome(model, answer) {
+// `channel`: a channel's own amp's, said as that channel's, its Carla alone
+// restarted and the other channels playing on.
+export function ampModelOutcome(model, answer, channel = null) {
   const body = answer.body || {};
+  const who = channel ? `${channel}'s amp` : "Amp";
   if (answer.ok) {
-    if (body.changed === false) return { ok: true, title: `Amp: ${modelName(model)}`, text: body.message || `${modelName(model)} is already playing.` };
-    return { ok: true, title: `Amp: ${modelName(model)}`, text: body.message || `The amp now plays ${modelName(model)}.` };
+    if (body.changed === false) return { ok: true, title: `${who}: ${modelName(model)}`, text: body.message || `${modelName(model)} is already playing.` };
+    return { ok: true, title: `${who}: ${modelName(model)}`, text: body.message
+      || (channel ? `${channel}'s amp now plays ${modelName(model)}; the other channels played on.` : `The amp now plays ${modelName(model)}.`) };
   }
   const back = body.restored === true ? " The previous model was brought back."
-    : body.restored === false ? " The amp did not come back: restart the rig." : "";
-  return { ok: false, title: `Amp model not changed: ${modelName(model)}`, reason: answer.reason + (answer.reason.includes("brought back") ? "" : back) };
+    : body.restored === false ? ` ${channel ? `${channel}'s amp` : "The amp"} did not come back: restart the rig.` : "";
+  return { ok: false, title: `${who} model not changed: ${modelName(model)}`, reason: answer.reason + (answer.reason.includes("brought back") ? "" : back) };
 }
 
 // ---------------------------------------------------------------- sending
@@ -3497,6 +3532,7 @@ export function rigFileOutcome(op, what, answer) {
     add: [`Added ${what}`, `Not added: ${what}`],
     input: [`Changed ${what}`, `${writeFailedWord(answer)}: ${what}`],
     move: [`Moved ${what}`, `Not moved: ${what}`],
+    amp: [`Changed ${what}`, `${writeFailedWord(answer)}: ${what}`],
   }[op];
   if (!answer.ok) return { ok: false, title: titles[1], reason: answer.reason, hint: body.machine_hint || null, code: answer.code || null };
   let text, offer = null;
@@ -6115,6 +6151,9 @@ export const PLAY_RULE = {
   blend: { play: "held", why: "a pedal's blend is set in Edit" },
   channel: { play: "held", why: "adding a channel changes the rig's shape" },
   input: { play: "held", why: "changing a channel's input changes the rig's shape" },
+  // A channel's amp added or removed in its panel (ADR-0003): its file's
+  // `amp:`, which Reload then plays.
+  channel_amp: { play: "held", why: "adding or removing a channel's amp changes the rig's shape" },
   // The set-up screens (#408): opening them is looking, and every change
   // there is a draft until Save; Save itself is held, as every write of a
   // rig file or the machine file is.
@@ -6570,6 +6609,23 @@ export function deskHasAmp(health) {
   return !!rig.running && !!(rig.amp_model || (rig.children || {}).amp);
 }
 
+// The channels of the running rig with an amp of their own (#128,
+// ADR-0003): /health's children `amp-<channel>`, the supervisor's name for
+// each one's Carla (`amp.amp_child`), in its order. A channel gains or
+// loses one by a restart, as the shared amp's Carla comes and goes.
+export function deskChannelAmps(health) {
+  const rig = health && health.ok ? health.body.rig || {} : {};
+  if (!rig.running) return [];
+  return Object.keys(rig.children || {}).filter((k) => k.startsWith("amp-") && k.length > 4).map((k) => k.slice(4));
+}
+
+// Whose amp the pinned unit on `tab` is: the channel's own (`own`,
+// `deskChannelAmps`) for a channel that has one, else null, the shared
+// amp's (`deskRackPins` pins it on its own tab only).
+export function deskAmpWhose(tab, own = []) {
+  return !!tab && !tab.master && Array.isArray(own) && own.includes(tab.id) ? tab.id : null;
+}
+
 // The amp's unit on its own (AMPALONE; the old rack's card on its own,
 // #135): while no chain of this run has been read there are no tabs, and
 // with none the amp would be nowhere, so Carla's levels could not be
@@ -6602,9 +6658,11 @@ export function deskAmpAlone({ known = true, has = false, kept = false, failed =
 // places in sight beside them, each pinned unit taking one of the eight.
 // `alone`: the amp on its own (`deskAmpAlone`), before any tab: the amp
 // and seven blank places.
-export function deskRackPins(tab, { ampOn = null, amp = false, alone = false } = {}) {
+export function deskRackPins(tab, { ampOn = null, amp = false, alone = false, own = [] } = {}) {
   if (alone) return { amp: true, limiter: false, places: DESK_UNITS - 1 };
-  const pinAmp = !!tab && !tab.master && !!amp && tab.id === ampOn;
+  // A channel's own amp (ADR-0003) pinned at the head of its own chain, as
+  // the shared amp is at the head of the chain it plays in front of.
+  const pinAmp = !!deskAmpWhose(tab, own) || (!!tab && !tab.master && !!amp && tab.id === ampOn);
   const limiter = !!tab && !!tab.master;
   return { amp: pinAmp, limiter, places: DESK_UNITS - (pinAmp ? 1 : 0) - (limiter ? 1 : 0) };
 }
@@ -6638,28 +6696,35 @@ export function deskAmpLevelName(label) {
 // read), dark otherwise, the why in its title; the amp has no switch of its
 // own here, and nothing is invented for one. Null while the card is hidden
 // (no rig, the agent busy): the unit keeps what it last showed.
+// A channel's own amp (`card.channel`, ADR-0003) is said as that
+// channel's ("board's amp: Clean Room"), on the unit, its light and `aria`.
 export function deskAmpUnit(card) {
   if (!card || card.state === "hidden") return null;
+  const ch = card.channel || null;
+  const who = ch ? `${ch}'s amp` : "Amp";
+  const the = ch ? `${ch}'s amp` : "the amp";
   const dark = (label, title) => ({ on: false, label, title });
   if (card.state === "failed") {
-    const why = `The amp could not be read: ${card.why}`;
-    return { state: "failed", kind: "Amp", name: "Not read", title: why, dials: [], light: dark("Amp: not known", why) };
+    const why = `${ch ? `${ch}'s amp` : "The amp"} could not be read: ${card.why}`;
+    return { state: "failed", kind: "Amp", name: "Not read", title: why, dials: [], light: dark(`${who}: not known`, why),
+      aria: `${who}: not read`, channel: ch };
   }
   if (card.state !== "up") {
     const why = card.why || "This rig has no amp.";
-    return { state: card.state, kind: "Amp", name: "No amp", title: why, dials: [], light: dark("Amp: none", why) };
+    return { state: card.state, kind: "Amp", name: "No amp", title: why, dials: [], light: dark(`${who}: none`, why),
+      aria: `${who}: none`, channel: ch };
   }
   const m = card.model;
   const name = m ? m.name : "No model";
-  const title = m ? [`Amp: ${m.name}`, m.stored, m.declared ? `It calls itself ${m.declared}` : null].filter(Boolean).join("\n")
-    : "Amp: no model named.";
-  const fault = card.down ? "Carla is not running: restart the rig to bring the amp back."
-    : card.unwired ? card.unwired.title : m && m.problem ? m.problem : !m ? "The amp names no model." : null;
+  const title = m ? [`${who}: ${m.name}`, m.stored, m.declared ? `It calls itself ${m.declared}` : null].filter(Boolean).join("\n")
+    : `${who}: no model named.`;
+  const fault = card.down ? `${ch ? `${ch}'s Carla` : "Carla"} is not running: restart the rig to bring ${the} back.`
+    : card.unwired ? card.unwired.title : m && m.problem ? m.problem : !m ? `${ch ? `${ch}'s amp` : "The amp"} names no model.` : null;
   return {
-    state: "up", kind: "Amp", name, title,
+    state: "up", kind: "Amp", name, title, aria: `${who}: ${name}`, channel: ch,
     dials: card.faders.slice(0, DESK_DIALS).map((f) => ({ ...f, short: deskAmpLevelName(f.label) })),
-    light: fault ? dark("Amp: not playing", `Amp: ${fault}`)
-      : { on: true, label: "Amp: playing", title: `Amp: playing ${name}.\nIts light only shows: the amp is not switched off from here.` },
+    light: fault ? dark(`${who}: not playing`, `${who}: ${fault}`)
+      : { on: true, label: `${who}: playing`, title: `${who}: playing ${name}.\nIts light only shows: ${the} is not switched off from here.` },
   };
 }
 
@@ -6669,18 +6734,21 @@ export function deskAmpUnit(card) {
 // and no chain of this run is read, so it would close as it opened; Play's
 // reason comes first, as on every key. Its word stays More; a press says
 // "Not yet" on the line, why in its title.
-export function deskAmpMore({ locked = false, open = false, alone = false } = {}) {
+// `channel`: a channel's own amp's More, in that channel's words.
+export function deskAmpMore({ locked = false, open = false, alone = false, channel = null } = {}) {
+  const the = channel ? `${channel}'s amp` : "the amp";
+  const The = channel ? `${channel}'s amp` : "The amp";
   const held = playHeld(locked, "panel") ? { text: PLAY_HELD_WORDS,
-    title: "Held in Play: the amp's model is changed in Edit; its levels are on its unit. Edit to change it." } : null;
+    title: `Held in Play: ${the}'s model is changed in Edit; its levels are on its unit. Edit to change it.` } : null;
   const off = !held && alone ? { text: "Not yet",
-    title: "Sushi is not answering: the amp's panel opens once its chain is read. Its levels are on its unit." } : null;
+    title: `Sushi is not answering: ${the}'s panel opens once its chain is read. Its levels are on its unit.` } : null;
   const shown = !held && !off && !!open;
   const stop = held || off;
   return {
-    label: DESK_MORE_WORDS, held, off, open: shown, aria: "The amp's model and levels",
-    title: stop ? `The amp's model and levels.\n${stop.title}`
-      : shown ? "The amp's model and levels are open. Press to close them."
-        : "The amp's model, its levels and the model picker.",
+    label: DESK_MORE_WORDS, held, off, open: shown, aria: `${The}'s model and levels`,
+    title: stop ? `${The}'s model and levels.\n${stop.title}`
+      : shown ? `${The}'s model and levels are open. Press to close them.`
+        : `${The}'s model, its levels and the model picker.`,
   };
 }
 
@@ -6699,13 +6767,20 @@ export function deskAmpMore({ locked = false, open = false, alone = false } = {}
 // so it asks on its own key, as the old card asked "Restart amp?": a first
 // press arms it ("Restart?", `arm`, the desk's armed key), a second loads.
 // `opts`: `locked`, `choice` (the model chosen), `pending`, `arm`.
+//
+// A channel's own amp (`card.channel`, ADR-0003): the same panel, on its
+// own Load (its arm key is the channel's), and saying that its Carla alone
+// restarts, that channel going quiet meanwhile and the others playing on.
 export function deskAmpPanel(card, opts = {}) {
   const { locked = false, choice = null, pending = null, arm = null } = opts;
   if (!card || card.state !== "up") return null;
+  const ch = card.channel || null;
+  const who = ch ? `${ch}'s amp` : "Amp";
+  const restarts = ch ? `${ch}'s amp restarts, and the other channels keep playing` : "the amp restarts";
   const m = card.model;
   const model = m
-    ? { text: m.name, title: [`Amp: ${m.name}`, m.stored, m.declared ? `It calls itself ${m.declared}` : null].filter(Boolean).join("\n") }
-    : { text: "No model", title: "The amp names no model." };
+    ? { text: m.name, title: [`${who}: ${m.name}`, m.stored, m.declared ? `It calls itself ${m.declared}` : null].filter(Boolean).join("\n") }
+    : { text: "No model", title: `${ch ? `${ch}'s amp` : "The amp"} names no model.` };
   const notes = [];
   const note = (title, bad, text = shortSaid(title)) => notes.push({ text, title, bad });
   if (card.panel) note(card.note || "The rig was started with the retired panel.", false, "Started with the panel");
@@ -6715,7 +6790,7 @@ export function deskAmpPanel(card, opts = {}) {
   if (m && m.warning) note(m.warning, false);
   const options = card.picker.options;
   const chosen = choice ? options.find((o) => o.model === choice && o.usable) || null : null;
-  const armKey = deskArmKey("model", DESK_AMP);
+  const armKey = deskArmKey("model", ch ? `${DESK_AMP}:${ch}` : DESK_AMP);
   const held = playHeld(locked, "amp_model");
   const busy = !held && !!pending;
   const why = card.picker.why;
@@ -6728,14 +6803,15 @@ export function deskAmpPanel(card, opts = {}) {
   const playing = m ? m.stored : null;
   const armed = !held && !busy && !off && !!arm && arm.key === armKey && (arm.over === undefined || arm.over === playing);
   const base = chosen ? `Load ${chosen.label}` : "Load a model";
-  const tell = armed ? `Press Load again to load ${chosen.label}: the amp restarts` : null;
+  const tell = armed ? `Press Load again to load ${chosen.label}: ${restarts}` : null;
   const load = {
     label: armed ? DESK_ARM_WORDS.restart : "Load", held, off, busy, armed, armKey, aria: base, tell, playing,
     title: held ? `${base}.\n${held.title}`
       : busy ? `Loading ${modelName(pending)}…`
         : off ? `${base}.\n${off.title}`
           : armed ? `${tell}.\nLeft alone, it is not done.`
-            : `${base}: the amp restarts on it, and its sound cuts out meanwhile. Press twice: a first press asks. Undo puts the model back.`,
+            : ch ? `${base}: ${ch}'s amp restarts on it, and ${ch}'s sound cuts out meanwhile; the other channels keep playing. Press twice: a first press asks. Undo puts the model back.`
+              : `${base}: the amp restarts on it, and its sound cuts out meanwhile. Press twice: a first press asks. Undo puts the model back.`,
   };
   return {
     model, notes, faders: card.faders, shown: card.shown,
@@ -6803,6 +6879,117 @@ export function deskAmpOffer(card, opts = {}) {
                 : `${base}: the sound cuts out while it restarts. Press twice: a first press asks.`,
     },
   };
+}
+
+// ---------------------------------------------------------------- a channel's amp on its strip (ADR-0003)
+// ADR-0003's "What the desk needs": on a channel's strip, whether it plays
+// through an amp; in its panel, Add amp or Remove amp. What plays is the
+// run's (/health's children for a channel's own amp, GET /amp's place for
+// the shared one); what Add and Remove change is the rig's file, through
+// the set-up screen's own save of it (POST /rigs/{rig}/layout,
+// `setupWithChannelAmp`, `setupLayoutBody`), which Reload then plays.
+
+// A strip's amp tag: `{kind, text, title}`, kind "own", "shared" or
+// "none", or null on a rig with no amp at all (every strip would say it).
+// `own`, the channels with their own amps (`deskChannelAmps`); `shared`,
+// whether the rig runs the shared amp (`deskHasAmp`), which plays in front
+// of each channel on its role but those set to no amp (`place`,
+// `ampPlace`); `filed`, the running rig's file's channels, for each one's
+// input (null while not read: no tag for the shared amp's channels then).
+export function deskStripAmp(name, { own = [], shared = false, place = ampPlace(null), filed = null } = {}) {
+  if (Array.isArray(own) && own.includes(name)) {
+    return { kind: "own", text: "Amp", title: `${name} plays through an amp of its own. Its model and levels are on its chain's amp unit.` };
+  }
+  if (shared) {
+    const c = Array.isArray(filed) ? filed.find((x) => x && x.name === name) || null : undefined;
+    if (c === undefined) return null;
+    if (c && c.input === place.role && !place.dry.includes(name)) {
+      return { kind: "shared", text: "Amp", title: `${name} plays through the shared amp, on ${place.role}.` };
+    }
+  } else if (!(Array.isArray(own) && own.length)) return null;
+  return { kind: "none", text: "Dry", title: `${name} has no amp: it plays dry.` };
+}
+
+// The channel panel's amp: what `name` has in the rig's file and the key
+// that adds or removes it there (`raw`, GET /rigs/{rig}/layout's, read as
+// the panel opens and after each write). Null on a rig of no amp form
+// (`setupAmpForm` "none"), where the panel's offer is the old card's
+// (`deskAmpOffer`: Add amp writes the shared amp, Amp on restarts with it),
+// and while the file is not read. In the rig's own form, as the set-up
+// screen gives it (Sonny, 24 Dec): with one shared amp, a channel on its
+// input is behind it (Remove amp writes `amp: none`, and it plays dry) or
+// set to no amp (Add amp takes that away); one on another input cannot be
+// put behind it (an amp per channel, in Set up, amps a second input). With
+// an amp per channel, a channel has its own amp (Remove amp takes it out)
+// or none (Add amp gives it one of the models chosen, `choice`, from
+// amp/models, `models`). Each acts at once on the file, as Apply does
+// (Undo takes it back), held in Play ("channel_amp"); nothing plays it
+// until Reload. `plays`: what the run has for the channel ("own",
+// "shared", "none" or null), said beside the file's where they differ.
+// `{which, rig, now, value, model, picker, options, words, key}`; `key` as
+// a channel's keys, `value` and `model` what `setupWithChannelAmp` takes.
+export function deskChannelAmpKey(name, opts = {}) {
+  const { raw = null, rig = null, locked = false, writing = false, choice = null, models = null, plays = null } = opts;
+  if (!rig || !raw || typeof raw !== "object") return null;
+  const form = setupAmpForm(raw);
+  if (form === "none") return null;
+  const c = (Array.isArray(raw.channels) ? raw.channels : []).find((x) => x && x.name === name) || null;
+  const words = (text, title) => ({ text, title });
+  const key = (label, base, { off = null, busy = false, title = base } = {}) => {
+    const held = playHeld(locked, "channel_amp");
+    const stop = held ? null : off;
+    const going = !held && !stop && busy;
+    return { label, held, off: stop, busy: going, armed: false, armKey: deskArmKey("chanamp", name), aria: base, tell: null,
+      title: held ? `${base}.\n${held.title}` : stop ? `${base}.\n${stop.title}` : going ? "Waiting for the file to be written…" : title };
+  };
+  if (!c) {
+    return { which: "chanamp", rig, now: null, value: null, model: null, picker: false, options: [],
+      words: words("Not in file", `${name} is not in ${rig}'s file: it plays from an earlier one.`),
+      key: key("Add amp", `Give ${name} an amp`, { off: { text: "Not in file", title: `${name} is not in ${rig}'s file.` } }) };
+  }
+  const now = setupChannelAmp(raw, c);
+  const add = now === "none";
+  const role = setupSharedInput(raw);
+  const value = form === "shared" ? (add ? "shared" : "none") : (add ? "own" : "none");
+  const listed = models && models.ok ? models.body.models || [] : [];
+  const options = form === "channel" && add ? listed.map((m) => ({
+    model: `${SETUP_MODELS_DIR}${m.model}`, usable: !!m.usable, why: m.why || null, declared: m.declared || null,
+    label: modelName(m.model) + (!m.usable ? " (cannot be played here)" : ""),
+  })) : [];
+  const chosen = choice ? options.find((o) => o.model === choice && o.usable) || null : null;
+  const fileWords = now === "own" ? `Own amp · ${modelName(c.amp.model)}` : now === "shared" ? "Shared amp" : "No amp";
+  const fileTitle = now === "own" ? `${name} has an amp of its own in ${rig}'s file: ${modelName(c.amp.model)}.`
+    : now === "shared" ? `${name} is behind the shared amp in ${rig}'s file, on ${role}.`
+      : `${name} has no amp in ${rig}'s file: it plays dry.`;
+  const differs = plays !== null && plays !== undefined && plays !== now;
+  const said = words(differs ? `${fileWords} · Reload` : fileWords,
+    differs ? `${fileTitle}\nIt plays ${plays === "own" ? "an amp of its own" : plays === "shared" ? "behind the shared amp" : "dry"} until Reload plays the file.` : fileTitle);
+  let label, base, title, off = null;
+  if (form === "shared" && add) {
+    label = "Add amp";
+    base = `Put ${name} behind the shared amp`;
+    if (c.input !== role) {
+      off = { text: "Not offered", title: `The shared amp is on ${role}, and ${name} is on ${c.input}: the shared amp serves one input. An amp per channel, in Set up, amps a second input.` };
+    }
+    title = `${base} again, in ${rig}'s file. Reload plays it.`;
+  } else if (form === "shared") {
+    label = "Remove amp";
+    base = `Take ${name} out from behind the shared amp`;
+    title = `${base}, in ${rig}'s file (amp: none): it plays dry, the other channels on ${role} still behind it. Reload plays it.`;
+  } else if (add) {
+    label = "Add amp";
+    base = chosen ? `Give ${name} its own amp, ${chosen.label}` : `Give ${name} an amp of its own`;
+    if (!models) off = { text: "Reading", title: "Reading amp/models…" };
+    else if (!models.ok) off = { text: "Can't now", title: `amp/models could not be listed: ${models.reason}` };
+    else if (!chosen) off = { text: "Choose first", title: `Choose a model for ${name}'s amp first.` };
+    title = `${base}, in ${rig}'s file: a NAM in a Carla of its own, whose CPU on the rig is not measured yet. Reload plays it.`;
+  } else {
+    label = "Remove amp";
+    base = `Take ${name}'s own amp out`;
+    title = `${base} of ${rig}'s file: ${name} plays dry. Reload plays it.`;
+  }
+  return { which: "chanamp", rig, now, value, model: chosen ? chosen.model : null, picker: form === "channel" && add,
+    options, choice: chosen ? chosen.model : "", words: said, key: key(label, base, { off, busy: writing, title }) };
 }
 
 // The limiter's unit on the Master tab (#137): the old Master tab's

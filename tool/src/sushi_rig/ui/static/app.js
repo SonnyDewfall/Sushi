@@ -148,6 +148,11 @@ const state = {
   // the add in flight.
   ampAdd: { open: false, model: null, pending: false },
   ampPending: null,          // the model change in flight
+  // Each channel's own amp (#128, ADR-0003): GET /channels/<name>/amp, with
+  // /live, for every channel /health names one for (`R.deskChannelAmps`);
+  // and its model change in flight, `{channel, model}`.
+  channelAmps: {},
+  channelAmpPending: null,
   ampUpdaters: [],           // the amp region's own, emptied whenever it is rebuilt
   masterUpdaters: [],        // the master fader's, made once with each screen's header
   chosen: null,              // the rig picked in the picker; null follows the running rig
@@ -226,7 +231,11 @@ const state = {
   // The amp in the panel (the plan's pull request 12): the model chosen in
   // its picker (`choice`), and, for a rig with no amp, the model chosen to
   // add in its channel's panel (`add`). Reset as the panels open.
-  deskAmp: { choice: null, add: null },
+  // And `own`, the model chosen for a channel's own Add amp (ADR-0003),
+  // with `file`, the running rig's file as GET /rigs/{rig}/layout read it
+  // (`{rig, answer}`), whose channels' amps the channel panel's Add amp
+  // and Remove amp change.
+  deskAmp: { choice: null, add: null, own: null, file: null },
   // The library in the panel (the plan's pull request 10): what is typed in
   // Save as's name, the Rigs tab's part open under its row of keys ("new",
   // "saveas", "revert" or null: `R.deskRigOpen`), the rig chosen to add
@@ -758,7 +767,8 @@ async function poll() {
     const readLive = R.pollReadsLive(health, { streaming: stream.streaming,
       asked, had, lastAt: state.liveAt, now, pollMs: POLL_MS });
     if (readLive) state.liveAt = Date.now();
-    const [fresh, log, amp, record, undoNext] = await Promise.all([
+    const own = R.readsLive(health) ? R.deskChannelAmps(health) : [];
+    const [fresh, log, amp, record, undoNext, ownAmps] = await Promise.all([
       readLive ? request("GET", "/live") : null,
       health.ok ? request("GET", "/live/log") : null,
       // The amp is read when /live is, for the same reason: with no rig up
@@ -768,6 +778,8 @@ async function poll() {
       R.readsLive(health) ? request("GET", "/record") : null,
       // What the one Undo would step back (#209): whatever the rig.
       readsUndo ? request("GET", R.UNDO_CALL.path) : null,
+      // Each channel's own amp (ADR-0003), as the shared amp is read.
+      Promise.all(own.map((c) => request("GET", `/channels/${encodeURIComponent(c)}/amp`))),
     ]);
     const live = readLive ? fresh : R.readsLive(health) && had ? state.live : null;
     const logBody = log && log.ok ? log.body : null;
@@ -792,6 +804,7 @@ async function poll() {
     // The run this /live answer is of, for what a dismissal may forget (#261).
     state.liveRun = live ? R.runKeyOf(health) : null;
     state.amp = amp;
+    state.channelAmps = Object.fromEntries(own.map((c, i) => [c, ownAmps[i]]));
     noteRecord(record);
     state.log = logBody;
     noteElsewhere(logBody, health.ok ? (health.body.agent || {}).started_at ?? null : null);
@@ -821,7 +834,7 @@ async function poll() {
     inBackground("names", refreshNames);
     inBackground("rigs", refreshRigs);
     // And for Add amp's picker (#246), on a rig whose file has no amp.
-    if (amp && (amp.ok || (amp.body || {}).add_amp === true)) inBackground("amp models", refreshAmpModels);
+    if ((amp && (amp.ok || (amp.body || {}).add_amp === true)) || own.length) inBackground("amp models", refreshAmpModels);
     // The pedals on the desk: what each unit's pedal key shows and offers.
     if (state.screen === "desk" && health.ok && (health.body.rig || {}).running && (health.body.rig || {}).rig) {
       inBackground("midi", refreshMidi);
@@ -2012,20 +2025,26 @@ async function addAmp(rig, model, opts = {}) {
 
 // A model change restarts the amp, so it takes a confirm that says the
 // sound will cut out (R.MODEL_WARNING), and is refused while locked.
-async function changeAmpModel(model) {
+// `channel`: a channel's own amp (ADR-0003), its Carla alone restarted
+// (POST /channels/<name>/amp/model), the other channels playing on.
+async function changeAmpModel(model, channel = null) {
   const refusal = playRefusal("amp_model");
-  if (refusal) { fail(`Amp model not changed: ${R.modelName(model)}`, { reason: refusal }); render(); return; }
-  if (state.ampPending) return;
-  state.ampPending = model;
+  const who = channel ? `${channel}'s amp` : "Amp";
+  if (refusal) { fail(`${who} model not changed: ${R.modelName(model)}`, { reason: refusal }); render(); return; }
+  if (state.ampPending || state.channelAmpPending) return;
+  if (channel) state.channelAmpPending = { channel, model };
+  else state.ampPending = model;
   state.ampChoice = null;
   render();
+  const call = channel ? R.channelAmpModelCall(channel, model) : R.ampModelCall(model);
   let answer;
   try {
-    answer = await request("POST", R.ampModelCall(model).path, R.ampModelCall(model).json);
+    answer = await request("POST", call.path, call.json);
   } finally {
     state.ampPending = null;
+    state.channelAmpPending = null;
   }
-  const said = R.ampModelOutcome(model, answer);
+  const said = R.ampModelOutcome(model, answer, channel);
   if (said.ok) state.notice = { text: said.title, title: said.text };
   else fail(said.title, { reason: said.reason, code: answer.code });
   render();
@@ -3768,6 +3787,37 @@ async function rigFileWrite(call, op, what, rig, channel = null) {
   return answer;
 }
 
+// A channel's amp added or removed in the rig's file (ADR-0003): the file
+// read again now, the channel's amp set as the set-up screen sets it
+// (`R.setupWithChannelAmp`), and the file saved through the set-up
+// screen's save (POST /rigs/{rig}/layout, `R.setupLayoutBody`), as one
+// rig file write (`rigFileWrite`): the line says it, Undo takes it back,
+// Reload plays it. Where the file's amp for the channel is no longer what
+// the key was drawn from (another page, an edit by hand), nothing is
+// written and the line says so, the panel drawn again from the file as it is.
+async function changeChannelAmp(channel, offer) {
+  const refusal = playRefusal("channel_amp");
+  const what = `${channel}'s amp`;
+  if (refusal) { fail(`Not changed: ${what}`, { reason: refusal, lock: true }); render(); return; }
+  const rig = offer.rig;
+  const read = await request("GET", `/rigs/${encodeURIComponent(rig)}/layout`);
+  state.deskAmp.file = { rig, answer: read };
+  if (!read.ok) { fail(`Not changed: ${what}`, { reason: read.reason }); render(); return; }
+  const raw = read.body.raw;
+  const again = R.deskChannelAmpKey(channel, { raw, rig, choice: offer.model });
+  if (!again || again.value !== offer.value) {
+    fail(`Not changed: ${what}`, { reason: `${rig}'s file changed since it was read: look again, and press once more.` });
+    render();
+    return;
+  }
+  const draft = R.setupWithChannelAmp(raw, channel, offer.value, offer.model);
+  const call = { path: `/rigs/${encodeURIComponent(rig)}/layout`, json: { layout: R.setupLayoutBody(draft, raw) } };
+  const answer = await rigFileWrite(call, "amp", what, rig, channel);
+  if (answer && answer.ok) state.deskAmp.own = null;
+  await refreshAmpFile();
+  render();
+}
+
 async function changeInput(rig, channel, change) {
   const answer = await rigFileWrite(R.inputCall(rig, channel, change), "input", `${channel}'s input`, rig, channel);
   if (answer && answer.ok) { state.wiring.editing = null; render(); }
@@ -4758,8 +4808,9 @@ function deskPanelDraw(regions, all, track) {
   if (amp) {
     const view = regions.amp.last;
     const name = view ? view.name : "Amp";
-    panel.setAttribute("aria-label", "Amp: model and levels");
-    deskText(regions.panelName, `Amp · ${name}`);
+    const who = regions.ampWhose ? `${regions.ampWhose}'s amp` : "Amp";
+    panel.setAttribute("aria-label", `${who}: model and levels`);
+    deskText(regions.panelName, `${who} · ${name}`);
     regions.panelName.title = view ? view.title : "Amp";
     regions.panelTape.style.background = AMP_SWATCH;
     deskChannelDraw(regions, null);
@@ -4997,7 +5048,7 @@ function renderDeskRack(regions) {
   // The amp going from the frame with the focus in it (alone until now,
   // its tab not the one open): the focus to its tab, not the page's foot.
   const ampFocus = !pins.amp && !regions.amp.el.hidden && regions.amp.el.contains(document.activeElement);
-  drawDeskAmp(regions, pins.amp);
+  drawDeskAmp(regions, pins.amp, pins.whose);
   if (ampFocus) {
     const to = place && place.on ? regions.rackTabs.querySelector(`.desk-tab[data-tab="${CSS.escape(place.on)}"]`) : null;
     if (to) to.focus({ preventScroll: true });
@@ -6001,8 +6052,9 @@ function deskAmpPlace(regions, tabs, run) {
   const kept = regions.ampKept;
   const was = kept.get(run) || null;
   const known = !!(state.health && state.health.ok);
-  if (!known || run !== runKey()) return was || { run, on: null, waiting: false, has: false };
+  if (!known || run !== runKey()) return was || { run, on: null, waiting: false, has: false, own: [] };
   const has = R.deskHasAmp(state.health);
+  const own = R.deskChannelAmps(state.health);
   const decided = state.ampPlace && state.ampPlace.run === run ? state.ampPlace.on : null;
   let on = decided !== null && tabs.some((t) => t.id === decided) ? decided : null;
   let waiting = false;
@@ -6012,26 +6064,32 @@ function deskAmpPlace(regions, tabs, run) {
     on = parts.ampOn;
     waiting = parts.ampWaiting;
   }
-  const place = { run, on, waiting, has };
+  const place = { run, on, waiting, has, own };
   kept.delete(run);
   kept.set(run, place);
   while (kept.size > DESK_AMP_RUNS) kept.delete(kept.keys().next().value);
   return place;
 }
 
-// What the rack's open `tab` pins (`R.deskRackPins`), for the chain drawn.
+// What the rack's open `tab` pins (`R.deskRackPins`), for the chain drawn,
+// and `whose` amp the pinned unit is: a channel's own (ADR-0003,
+// `R.deskAmpWhose`), else null, the shared amp.
 function deskPins(regions, tab) {
-  if (regions.ampAlone) return R.deskRackPins(null, { alone: true });
+  if (regions.ampAlone) return { ...R.deskRackPins(null, { alone: true }), whose: null };
   const kept = regions.rackKept;
-  if (!kept.model || !tab) return R.deskRackPins(null);
+  if (!kept.model || !tab) return { ...R.deskRackPins(null), whose: null };
   const place = deskAmpPlace(regions, R.rackTabs(kept.model), kept.run);
-  return R.deskRackPins(tab, { ampOn: place.on, amp: place.has });
+  return { ...R.deskRackPins(tab, { ampOn: place.on, amp: place.has, own: place.own }), whose: R.deskAmpWhose(tab, place.own) };
 }
 
 // The amp's card as the desk reads it: the old card's view, with no lock
-// in it (Play is the rule's: `R.playHeld`).
-function deskAmpCard() {
-  return R.ampCard(state.amp, state.ampModels, { pending: state.ampPending });
+// in it (Play is the rule's: `R.playHeld`). `whose`: a channel's own amp
+// (GET /channels/<whose>/amp), else the shared amp's (GET /amp).
+function deskAmpCard(whose = null) {
+  if (!whose) return R.ampCard(state.amp, state.ampModels, { pending: state.ampPending });
+  const p = state.channelAmpPending;
+  return R.ampCard(state.channelAmps[whose] || null, state.ampModels,
+    { pending: p && p.channel === whose ? p.model : null, channel: whose });
 }
 
 // The keys the amp's dials' updaters are kept under: its unit's and its panel's.
@@ -6041,24 +6099,31 @@ const DESK_AMP_UPDATERS = ["desk amp", "desk amp panel"];
 // it can show (the agent busy), what it last showed stays. Its dials are
 // rebuilt only when the levels on them change (another model's, Carla
 // down), never under a drag.
-function drawDeskAmp(regions, show) {
+// `whose`: a channel's own amp (ADR-0003), else null, the shared amp; what
+// the unit last showed is another amp's once that changes, so it is not
+// kept over.
+function drawDeskAmp(regions, show, whose = null) {
   const a = regions.amp;
   if (a.el.hidden !== !show) a.el.hidden = !show;
   if (!show) return;
-  const view = R.deskAmpUnit(deskAmpCard()) || a.last || DESK_AMP_READING;
+  if (a.whose !== whose) { a.whose = whose; a.last = null; }
+  regions.ampWhose = whose;
+  const view = R.deskAmpUnit(deskAmpCard(whose)) || a.last || DESK_AMP_READING;
   a.last = view;
   deskText(a.name, view.name);
   if (a.label.title !== view.title) a.label.title = view.title;
-  a.el.setAttribute("aria-label", `Amp: ${view.name}`);
+  a.el.setAttribute("aria-label", view.aria || `Amp: ${view.name}`);
   a.el.dataset.state = view.state;
   a.el.dataset.on = String(view.light.on);
-  const key = JSON.stringify(view.dials);
+  if (whose) a.el.dataset.channel = whose;
+  else delete a.el.dataset.channel;
+  const key = JSON.stringify([whose, view.dials]);
   if (!(state.keys.has(a.dials) && state.keys.get(a.dials) !== key && dragging(a.dials))) {
-    patch(a.dials, key, () => deskUpdaters("desk amp", () => view.dials.map((f) => deskAmpDial(f))));
+    patch(a.dials, key, () => deskUpdaters("desk amp", () => view.dials.map((f) => deskAmpDial(f, false, whose))));
   }
   drawShownLight(a.light, view.light);
   const more = R.deskAmpMore({ locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP),
-    alone: !!regions.ampAlone });
+    alone: !!regions.ampAlone, channel: whose });
   deskHold(a.more, more.held);
   if (more.off) a.more.setAttribute("aria-disabled", "true");
   a.more.classList.toggle("open", more.open);
@@ -6087,26 +6152,29 @@ function drawDeskLimiter(regions, track) {
 // level's range (`R.makeControl`, its real values sent as they are), its
 // words the old fader's (`R.ampText`: "−3.0 dB", "not sent"). `typed` in
 // the panel, its value a field to type into.
-function deskAmpDial(f, typed = false) {
+function deskAmpDial(f, typed = false, whose = null) {
   const ctrl = R.makeControl(f.name, { automatable: !f.disabled, value: null, min_domain_value: f.min, max_domain_value: f.max },
     { label: f.label, unit: f.unit, scale: "linear" });
-  return deskDial({ name: R.DESK_AMP }, ctrl, { typed, io: ampIo(f, ctrl), shown: typed ? null : f.short || null,
+  return deskDial({ name: whose ? `${whose}'s amp` : R.DESK_AMP }, ctrl, { typed, io: ampIo(f, ctrl, whose), shown: typed ? null : f.short || null,
     format: (v) => R.ampText(f, v === null ? null : R.realOf(ctrl, v)) });
 }
 
 // An amp level's calls, as a dial's (`parameterIo`): sent as the old fader
 // sends it (POST /amp/parameter, its real value to a nanounit), shown as
 // GET /amp says it was last sent, or what a send in flight will leave.
-function ampIo(f, ctrl) {
-  const key = `a\u0000${f.name}`;
+// `whose`: a channel's own amp's, through its routes (POST and GET
+// /channels/<whose>/amp...), under a key of its own.
+function ampIo(f, ctrl, whose = null) {
+  const key = whose ? `a\u0000${whose}\u0000${f.name}` : `a\u0000${f.name}`;
   return {
     key,
     send: (v) => {
       const x = Number(Math.min(f.max, Math.max(f.min, R.realOf(ctrl, v))).toFixed(9));
-      sender.change(key, x, (y) => R.ampParameterCall(f.name, y));
+      sender.change(key, x, (y) => (whose ? R.channelAmpParameterCall(whose, f.name, y) : R.ampParameterCall(f.name, y)));
     },
     read: (ctx) => {
-      const body = state.amp && state.amp.ok ? state.amp.body : null;
+      const answer = whose ? state.channelAmps[whose] : state.amp;
+      const body = answer && answer.ok ? answer.body : null;
       const x = sender.displayed(key, R.ampValueOf(body, f.name), ctx.ampSeq);
       const notes = [];
       if (x === null) notes.push("never sent: at the plugin's own default, which is not known here");
@@ -6157,8 +6225,11 @@ function deskAmpArmed() {
 // does, the focus given back by its name.
 function deskAmpDraw(regions, show) {
   const a = regions.ampPanel;
-  const view = show ? R.deskAmpPanel(deskAmpCard(), { locked: state.locked, choice: state.deskAmp.choice,
-    pending: state.ampPending, arm: state.deskArm }) : null;
+  const whose = regions.ampWhose || null;
+  const card = deskAmpCard(whose);
+  const view = show ? R.deskAmpPanel(card, { locked: state.locked, choice: state.deskAmp.choice,
+    pending: whose ? (state.channelAmpPending && state.channelAmpPending.channel === whose ? state.channelAmpPending.model : null)
+      : state.ampPending, arm: state.deskArm }) : null;
   regions.ampView = view;
   if (!view) {
     patch(a.levels, "null", () => null);
@@ -6185,14 +6256,13 @@ function deskAmpDraw(regions, show) {
   if (unit) drawShownLight(a.light, unit.light);
   patch(a.notes, JSON.stringify(view.notes), () => view.notes.map((n) =>
     h("p", { class: `desk-amp-note${n.bad ? " bad" : ""}`, title: n.title }, n.text)));
-  const card = deskAmpCard();
   const about = card.model && card.model.description ? card.model.description : "";
   a.about.hidden = !about;
   if (a.aboutText.textContent !== about) a.aboutText.textContent = about;
   const key = JSON.stringify(view.faders);
   if (!(state.keys.has(a.levels) && state.keys.get(a.levels) !== key && dragging(a.levels))) {
     const typing = typedIn(a.levels);
-    if (patch(a.levels, key, () => deskUpdaters("desk amp panel", () => view.faders.map((f) => deskAmpDial(f, true))))) {
+    if (patch(a.levels, JSON.stringify([whose, key]), () => deskUpdaters("desk amp panel", () => view.faders.map((f) => deskAmpDial(f, true, whose))))) {
       giveBack(a.levels, typing);
     }
   }
@@ -6203,8 +6273,8 @@ function deskAmpDraw(regions, show) {
   // chosen (`R.deskAmpBar`); choosing the one playing chooses none.
   const bar = R.deskAmpBar(view, card);
   const focus = focusedName(a.pickSlot);
-  if (patch(a.pickSlot, JSON.stringify(["bar", bar.options, bar.value, bar.playing, bar.disabled]), () => {
-    const select = h("select", { name: "desk-amp-model", class: "desk-amp-bar", "aria-label": "Amp model",
+  if (patch(a.pickSlot, JSON.stringify(["bar", whose, bar.options, bar.value, bar.playing, bar.disabled]), () => {
+    const select = h("select", { name: "desk-amp-model", class: "desk-amp-bar", "aria-label": whose ? `${whose}'s amp model` : "Amp model",
       disabled: bar.disabled },
     bar.options.map((o) => h("option", { value: o.model, disabled: !o.usable,
       title: o.why || (o.declared ? `It calls itself ${o.declared}` : null) }, o.label)));
@@ -6249,7 +6319,7 @@ async function deskAmpLoadPress() {
   deskArmClear();
   const model = state.deskAmp.choice;
   state.deskAmp.choice = null;
-  await changeAmpModel(model);
+  await changeAmpModel(model, state.regions.ampWhose || null);
 }
 
 // A rig with no amp, in the panel of the channel the amp would play in
@@ -6276,15 +6346,68 @@ function deskAmpOfferArmed() {
   return !!v && !!v.amp && !!state.deskArm && state.deskArm.key === v.amp.key.armKey;
 }
 
+// The running rig's file as data (GET /rigs/{rig}/layout, the set-up
+// screen's read), for the channel panel's Add amp and Remove amp: read as a
+// channel's panel opens and after each of their writes.
+async function refreshAmpFile() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  const name = rig.running ? rig.config_name : null;
+  if (!name) { state.deskAmp.file = null; return true; }
+  const answer = await request("GET", `/rigs/${encodeURIComponent(name)}/layout`);
+  state.deskAmp.file = { rig: name, answer };
+  return true;
+}
+
+// The channel's amp in its panel (ADR-0003): what it has in the rig's
+// file, and Add amp or Remove amp (`R.deskChannelAmpKey`), where the rig
+// has an amp form; else null, and the offer stands in its place.
+function deskChannelAmpView(name, rig) {
+  const f = state.deskAmp.file;
+  const raw = f && f.rig === rig && f.answer && f.answer.ok ? f.answer.body.raw : null;
+  const plays = R.deskStripAmp(name, deskStripAmps());
+  return R.deskChannelAmpKey(name, { raw, rig, locked: state.locked, writing: !!state.wiring.pending,
+    choice: state.deskAmp.own, models: state.ampModels, plays: plays ? plays.kind : "none" });
+}
+
 // The offer for channel `name` (`filed`, the running rig's file's
-// channels), drawn; null where there is none.
-function deskAmpOfferDraw(regions, name, filed) {
+// channels), drawn; null where there is none. Where the rig has an amp
+// form, its place is the channel's own Add amp or Remove amp's.
+function deskAmpOfferDraw(regions, name, filed, rig = null) {
   const o = regions.chan.ampOffer;
-  const offer = filed && name === R.deskAmpChannel(filed, R.ampPlace(state.amp)) ? R.deskAmpOffer(R.ampCard(state.amp, state.ampModels), {
+  const own = name && rig ? deskChannelAmpView(name, rig) : null;
+  const offer = own || (filed && name === R.deskAmpChannel(filed, R.ampPlace(state.amp)) ? R.deskAmpOffer(R.ampCard(state.amp, state.ampModels), {
     locked: state.locked, choice: state.deskAmp.add, arm: state.deskArm, channel: name,
-    busy: !!state.ampAdd.pending || !!state.pending }) : null;
+    busy: !!state.ampAdd.pending || !!state.pending }) : null);
   o.el.hidden = !offer;
   if (!offer) { patch(o.pickSlot, "null", () => null); return null; }
+  if (own) {
+    deskText(o.says, own.words.text);
+    o.says.title = own.words.title;
+    o.pickSlot.hidden = !own.picker;
+    const focus = focusedName(o.pickSlot);
+    if (patch(o.pickSlot, JSON.stringify(["chanamp", name, own.picker, own.options, own.choice]), () => (!own.picker ? null : (() => {
+      const select = h("select", { name: "desk-amp-own", "aria-label": `${name}'s amp to add`,
+        title: own.choice ? own.options.find((x) => x.model === own.choice).label : null },
+      h("option", { value: "" }, "Choose…"),
+      own.options.map((x) => h("option", { value: x.model, disabled: !x.usable,
+        title: x.why || (x.declared ? `It calls itself ${x.declared}` : null) }, x.label)));
+      select.value = own.choice;
+      select.addEventListener("change", () => { state.deskAmp.own = select.value || null; render(); });
+      return h("label", { class: "selector" }, h("span", { class: "label" }, "Model"), select);
+    })()))) {
+      refocus(o.pickSlot, focus);
+    }
+  }
+  if (own) {
+    const k = own.key;
+    deskText(o.key, k.label);
+    deskHold(o.key, k.held);
+    if (!k.held && (k.off || k.busy)) o.key.setAttribute("aria-disabled", "true");
+    o.key.classList.toggle("armed", false);
+    o.key.setAttribute("aria-label", k.aria);
+    o.key.title = k.title;
+    return own;
+  }
   deskText(o.says, offer.words.text);
   o.says.title = offer.words.title;
   // A picker only for Add amp: for Amp on, the well takes its room.
@@ -6330,6 +6453,7 @@ async function deskAmpOfferPress() {
   if (k.held) { deskRefuse(k.held); return; }
   if (k.off) { deskRefuse(k.off); return; }
   if (k.busy) return;
+  if (offer.which === "chanamp") { await changeChannelAmp(v.name, offer); return; }
   const armed = state.deskArm && state.deskArm.key === k.armKey ? state.deskArm : null;
   if (!armed) { deskArmSet({ key: k.armKey, what: "restart" }); return; }
   deskArmClear();
@@ -6434,8 +6558,11 @@ function deskStrip(ch) {
   s.db.dataset.focus = "db";
   s.more = deskKey("desk-strip-more", R.DESK_MORE_WORDS, { "data-focus": "more", "aria-controls": "desk-panel",
     onclick: () => deskMorePress(ch.name, "channel") });
+  // Whether it plays through an amp (ADR-0003): a tag in the room beside
+  // the fader, so nothing moves when it comes or goes (`drawDeskMixKeys`).
+  s.amp = h("span", { class: "desk-strip-amp", hidden: true });
   s.el = h("section", { class: "desk-strip", "data-channel": ch.name, "aria-label": `${ch.name} channel` },
-    s.label, h("div", { class: "desk-strip-fader" }, s.cuffs, s.fader), s.db, s.more);
+    s.label, h("div", { class: "desk-strip-fader" }, s.cuffs, s.fader, s.amp), s.db, s.more);
   // A press on the strip off its own controls opens its chain's tab
   // (STRIPTAB, `R.deskStripTab`): pressed and let go there, so a fader drag
   // let go over the strip, or a press on the level, its cuffs or More, does
@@ -6906,7 +7033,16 @@ function deskStripInSight(regions, el) {
 // the panel shows its channel (`R.deskChannelMore`).
 function drawDeskMixKeys(regions) {
   const tabs = R.rackTabs(regions.rackKept.model);
+  const amps = deskStripAmps();
   for (const s of regions.mixStrips.values()) {
+    const tag = R.deskStripAmp(s.name, amps);
+    if (s.amp.hidden !== !tag) s.amp.hidden = !tag;
+    deskText(s.amp, tag ? tag.text : "");
+    s.amp.title = tag ? tag.title : "";
+    if (tag) s.amp.dataset.amp = tag.kind;
+    else delete s.amp.dataset.amp;
+    const aria = tag ? `${s.name} channel, ${tag.kind === "none" ? "no amp" : tag.kind === "own" ? "its own amp" : "the shared amp"}` : `${s.name} channel`;
+    if (s.el.getAttribute("aria-label") !== aria) s.el.setAttribute("aria-label", aria);
     // The open tab's strip marked (STRIPTAB), its title saying a press opens it.
     const at = R.deskStripTab(s.name, tabs, regions.rackOpen);
     s.el.classList.toggle("chain-open", at.current);
@@ -6921,6 +7057,16 @@ function drawDeskMixKeys(regions) {
     s.more.setAttribute("aria-label", more.aria);
     s.more.title = more.title;
   }
+}
+
+// What the strips' amp tags are read from (`R.deskStripAmp`): the run's
+// own amps and shared amp (/health), the shared amp's place (GET /amp),
+// and the running rig's file's channels (their inputs).
+function deskStripAmps() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  const view = R.wiringView(state.health, rig.running ? state.rigChannels[rig.config_name] || null : null, null);
+  return { own: R.deskChannelAmps(state.health), shared: R.deskHasAmp(state.health), place: R.ampPlace(state.amp),
+    filed: !view.blocked && state.rigChannels[view.rig] ? view.channels : null };
 }
 
 // ---------------------------------------------------------------- a channel's panel
@@ -6982,6 +7128,10 @@ function deskChannelBody() {
 function deskChannelOpened(name) {
   deskArmClear();
   state.deskChannel = { name, draft: null, base: null, choice: null };
+  state.deskAmp.own = null;
+  inBackground("amp file", refreshAmpFile);
+  // And amp/models, for an own Add amp's picker (ADR-0003).
+  inBackground("amp models", refreshAmpModels);
   inBackground("roles", refreshRoles);
   inBackground("rig channels", async () => [await refreshRigs(), await refreshAllRigChannels(true)].some(Boolean));
 }
@@ -7024,7 +7174,7 @@ function deskChannelDraw(regions, name) {
   keys.reload = R.deskReloadKey(name, { locked: state.locked, rig: view.rig || null, look: state.reloadUi.look,
     pending: !!state.reloadUi.pending, arm: state.deskArm,
     busy: agentBusy ? R.busyWord(agentBusy) : state.pending || state.wiring.pending ? "Another change" : null });
-  const amp = deskAmpOfferDraw(regions, name, filed);
+  const amp = deskAmpOfferDraw(regions, name, filed, view.rig || null);
   regions.chanView = { name, rig: view.rig || null, keys, amp };
   // An armed key that can no longer act (held, off, busy) lets go, and the
   // line stops asking for its second press: the amp's offer among them, and
