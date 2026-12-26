@@ -8976,9 +8976,10 @@ function setupOptionWords(key, role) {
 
 // The rig's amp form, from its file: "shared" for a rig-level `amp:`,
 // "channel" for a channel's own, else what the user picked and has not yet
-// given an amp (`wanted`), else "none".
+// given an amp (`wanted`), else "none". As the agent's conversion reads it
+// (`rigfile.amp_form_of`): an empty `amp: {}` is no shared amp.
 export function setupAmpForm(raw, wanted = null) {
-  if (raw && raw.amp && typeof raw.amp === "object") return "shared";
+  if (raw && raw.amp && typeof raw.amp === "object" && Object.keys(raw.amp).length) return "shared";
   if (((raw && raw.channels) || []).some((c) => c && c.amp && typeof c.amp === "object")) return "channel";
   return wanted === "channel" ? "channel" : "none";
 }

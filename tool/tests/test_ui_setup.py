@@ -74,6 +74,15 @@ def test_the_amp_form_is_read_from_the_file_and_its_switch_is_the_agents(blank):
     assert got["untouched"] == RAW
 
 
+def test_an_empty_rig_level_amp_is_no_shared_amp_as_the_agent_reads_it(blank):
+    """`amp: {}` names no model: the compiler starts no amp for it, and the
+    agent's conversion (`rigfile.amp_form_of`) reads the rig as of no amp
+    form, so the screen does too, and puts no channel behind it."""
+    got = rigjs(blank, """const raw = {amp: {}, channels: [{name: 'a', input: 'guitar-in', chain: []}]};
+      return [R.setupAmpForm(raw), R.setupChannelAmp(raw, raw.channels[0]), R.setupAmpForm({...raw, amp: {plugin: 'nam'}})];""")
+    assert got == ["none", "none", "shared"]
+
+
 def test_a_channels_amp_shared_amp_and_layout_body(blank):
     got = rigjs(blank, """
       const raw = arg;
