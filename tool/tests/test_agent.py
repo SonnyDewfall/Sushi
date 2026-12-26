@@ -2408,6 +2408,7 @@ def test_a_connection_abandoned_after_a_504_is_closed_when_the_stuck_call_does_r
     status, _ = _timed_out(agent, fake, "POST", "/live/bypass", {"processor": "drive", "bypassed": False},
                            settled=lambda: fake.closed == fake.opened != [])
     assert status == 504
+    assert fake.reached.is_set(), "the 504 is the hung call's"
     assert _until(lambda: len(fake.opened) == 1 and fake.closed == fake.opened), \
         f"opened {fake.opened}, closed {fake.closed}"
     said = []
