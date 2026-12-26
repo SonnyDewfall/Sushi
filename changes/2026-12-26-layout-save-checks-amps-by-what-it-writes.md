@@ -1,8 +1,8 @@
 **A rig save is checked for amp knobs by what it would write, not by what
 it sends.** *Before:* a layout save was checked against `amps_hash` only
 when its body gave an amp's `parameters`. An amp can have no knobs until a
-rig Save writes them: the Amps conversion from no amp writes the model
-alone. (Add amp writes the default knobs.) So a conversion from such an amp
+rig Save writes them: the Amps conversion from no amp writes its plugin
+and model, no knobs. (Add amp writes the default knobs.) So a conversion from such an amp
 sent none and was not checked. Shared to per channel, it removed the shared amp along with
 knobs saved meanwhile, and said "Saved". Back to one shared amp, keeping a
 channel's, it dropped that channel's new knobs. *Now:* every
