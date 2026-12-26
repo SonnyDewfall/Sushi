@@ -1336,9 +1336,30 @@ def test_a_rig_of_channel_amps_alone_with_no_nam_warns_of_it_and_is_not_refused(
         _declaring(plugins, f"p{n}", uri)
     pre = preflight(config, plugins)
     assert pre.amp == [NAM_URI] and pre.missing == [] and pre.broken == {}
+    assert pre.amp_channels == ["in1-amp", "in2-amp"]
     refusal, warnings = rig.plugins_refusal(config, tmp_path, "two-amps", amp=True, folder=plugins)
     assert refusal is None
-    assert len(warnings) == 1 and NAM_URI in warnings[0] and "NO AMP" in warnings[0]
+    tail = ("No distribution packages it: it is built from mikeoliphant/neural-amp-modeler-lv2 and put in "
+            "plugins/ by hand (docs/reference/plugins.md). ")
+    # The channels named, not the guitar: in2-amp is on the second input.
+    assert warnings == [
+        f"the amp's plugin ({NAM_URI}) is not in {plugins}, so Carla cannot load it and channels in1-amp "
+        f"and in2-amp will have NO AMP: they run dry. {tail}--no-amp starts the rig without amps"]
+
+    # One channel amp: the same words, in the singular.
+    one = {**config, "_amps": config["_amps"][:1]}
+    assert rig.plugins_refusal(one, tmp_path, "two-amps", amp=True, folder=plugins)[1] == [
+        f"the amp's plugin ({NAM_URI}) is not in {plugins}, so Carla cannot load it and channel in1-amp "
+        f"will have NO AMP: it runs dry. {tail}--no-amp starts the rig without amps"]
+
+    # The shared amp keeps its words.
+    shared = {k: v for k, v in config.items() if k != "_amps"}
+    shared["_amp"] = {"plugin": "nam", "model": "amp/models/Neve 2.nam"}
+    pre = preflight(shared, plugins)
+    assert pre.amp == [NAM_URI] and pre.amp_channels == []
+    assert rig.plugins_refusal(shared, tmp_path, "two-amps", amp=True, folder=plugins)[1] == [
+        f"the amp's plugin ({NAM_URI}) is not in {plugins}, so Carla cannot load it and the rig will "
+        f"have NO AMP: the guitar runs dry. {tail}--no-amp starts the rig without one"]
 
 
 def test_a_rig_of_channel_amps_alone_with_nam_there_has_no_amp_warning(tmp_path):

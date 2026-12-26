@@ -752,28 +752,39 @@ def amp_starts(config: dict[str, Any], amp: bool = True, amp_model: str | None =
 
 
 def amp_plugins(config: dict[str, Any], amp: bool = True, amp_model: str | None = None) -> set[str]:
-    """The URI of each amp plugin a start of `config` gives a Carla:
-    `amp.prepare`'s rule, the amp not turned off. Channel amps (`_amps`),
-    where there are any, each with a model, as `prepare` starts them in
-    place of the shared amp; else an `_amp` with a model, or `--amp-model`
-    with no `_amp`. A section without a model starts none, whatever else it
-    holds (no `plugin` key, say), and a plugin this tool has no URI for is
-    the compile's to refuse: never a reason to refuse a rig here."""
+    """The URI of each amp plugin a start of `config` gives a Carla
+    (`starting_amps`)."""
+    return set(starting_amps(config, amp, amp_model).values())
+
+
+def starting_amps(
+    config: dict[str, Any], amp: bool = True, amp_model: str | None = None,
+) -> dict[str | None, str]:
+    """`{channel: its amp plugin's URI}` for each amp a start of `config`
+    gives a Carla, the channel None for the shared amp: `amp.prepare`'s
+    rule, the amp not turned off. Channel amps (`_amps`), where there are
+    any, each with a model, as `prepare` starts them in place of the shared
+    amp; else an `_amp` with a model, or `--amp-model` with no `_amp`. A
+    section without a model starts none, whatever else it holds (no
+    `plugin` key, say), and a plugin this tool has no URI for is the
+    compile's to refuse: never a reason to refuse a rig here. What
+    `amp_plugins` asks for and the warning names are both read from this."""
     if not amp:
-        return set()
+        return {}
     from .amp import DEFAULT_PLUGIN
 
     channel_amps = config.get(AMPS_KEY)
     if isinstance(channel_amps, list) and channel_amps:
-        sections = [a for a in channel_amps if isinstance(a, dict) and a.get("model")]
+        sections = [(str(a.get("channel")), a) for a in channel_amps if isinstance(a, dict) and a.get("model")]
     else:
         described = config.get(AMP_KEY)
         described = described if isinstance(described, dict) else None
         if amp_model and not described:
-            sections = [{"plugin": DEFAULT_PLUGIN}]
+            sections = [(None, {"plugin": DEFAULT_PLUGIN})]
         else:
-            sections = [described] if described and described.get("model") else []
-    return {AMP_PLUGIN_URIS[amp_plugin_of(s)] for s in sections if amp_plugin_of(s) in AMP_PLUGIN_URIS}
+            sections = [(None, described)] if described and described.get("model") else []
+    return {channel: AMP_PLUGIN_URIS[amp_plugin_of(s)] for channel, s in sections
+            if amp_plugin_of(s) in AMP_PLUGIN_URIS}
 
 
 def _lilv_plugins(folder: Path) -> dict[str, tuple[Path, Path | None]] | None:
@@ -805,6 +816,9 @@ class Preflight:
     broken: dict[str, tuple[Path, str]] = field(default_factory=dict)
     # The amp's URI, when the amp will start and it is missing: a warning.
     amp: list[str] = field(default_factory=list)
+    # The channels whose own amps (`_amps`) those are, in the config's
+    # order; empty for the shared amp.
+    amp_channels: list[str] = field(default_factory=list)
     # URIs not seen while a bundle could not be read and lilv could not be
     # asked: they may be in that bundle, so a warning, not a refusal.
     unsure: list[str] = field(default_factory=list)
@@ -839,7 +853,8 @@ def preflight(
 
     # The amps apart: Carla's, not Sushi's, and asked for only when started.
     chain = config_uris({key: value for key, value in config.items() if key not in (AMP_KEY, AMPS_KEY)})
-    amp_uris = amp_plugins(config, amp, amp_model)
+    starting = starting_amps(config, amp, amp_model)
+    amp_uris = set(starting.values())
     found, unread = manifest_plugins(plugins_dir)
     where = {uri: entry for uri, entry in found.items() if uri in chain | amp_uris}
     absent = (chain | amp_uris) - where.keys()
@@ -865,8 +880,10 @@ def preflight(
         else:
             what = f"its binary {binary} is not there"
         broken[uri] = (bundle, what)
+    amp_missing = amp_uris & (absent | unsure)
     return Preflight(
-        missing=sorted(chain & absent), broken=broken, amp=sorted(amp_uris & (absent | unsure)),
+        missing=sorted(chain & absent), broken=broken, amp=sorted(amp_missing),
+        amp_channels=[c for c, uri in starting.items() if c is not None and uri in amp_missing],
         unsure=sorted(chain & unsure), unread=unread,
     )
 
@@ -1010,7 +1027,17 @@ def preflight_warnings(pre: Preflight, plugins_dir: Path) -> list[str]:
     URIs not seen while a bundle could not be read and lilv could not be
     asked, which may be in it."""
     said = []
-    if pre.amp:
+    if pre.amp and pre.amp_channels:
+        # Channel amps (#128): those channels, not the guitar, go dry.
+        names = pre.amp_channels
+        which = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        said.append(
+            f"the amp's plugin ({', '.join(pre.amp)}) is not in {plugins_dir}, so Carla cannot load it "
+            f"and {'channel' if len(names) == 1 else 'channels'} {which} will have NO AMP: "
+            f"{'it runs' if len(names) == 1 else 'they run'} dry. No distribution packages it: it is "
+            "built from mikeoliphant/neural-amp-modeler-lv2 and put in plugins/ by hand "
+            "(docs/reference/plugins.md). --no-amp starts the rig without amps")
+    elif pre.amp:
         said.append(
             f"the amp's plugin ({', '.join(pre.amp)}) is not in {plugins_dir}, so Carla cannot load it "
             "and the rig will have NO AMP: the guitar runs dry. No distribution packages it: it is built "

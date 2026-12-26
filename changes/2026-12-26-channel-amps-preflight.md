@@ -35,6 +35,14 @@ test, the `config_uris` test, and the two `amp_starts` cases where an amp
 starts. The NAM-present test and the cases where no amp starts passed on
 master too.
 
+The warning names what goes dry. For the shared amp it keeps its words:
+"the rig will have NO AMP: the guitar runs dry". For channel amps it names
+them, for example "channels in1-amp and in2-amp will have NO AMP: they run
+dry", or "channel in1-amp ... it runs dry" for one. The channels and the
+URIs both come from `plugins.starting_amps`, which `amp_plugins` reads too,
+so the warning cannot name an amp that is not asked for. The warning test
+pins the exact words for two channel amps, one channel amp, and the shared
+amp.
+
 Untested on the rig: a start of a rig of channel amps with NAM missing.
-The warning's words are the shared amp's, "the guitar runs dry", which for
-channel amps means each amped channel runs dry. *(2026-12-26)*
+*(2026-12-26)*
