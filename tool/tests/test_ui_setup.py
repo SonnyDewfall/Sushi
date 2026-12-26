@@ -31,7 +31,8 @@ import yaml
 pytest.importorskip("aiohttp")
 
 from test_ui import blank, browser, expect, rigjs  # noqa: E402,F401
-from test_ui_desk import desk_page  # noqa: E402
+from test_ui_desk import desk_page, until  # noqa: E402
+from test_ui_desk_left import settled  # noqa: E402
 from ui_fake import RIG_FILE, Served, nam  # noqa: E402
 
 from rig_fixtures import FROZEN_LAPTOP  # noqa: E402
@@ -715,6 +716,39 @@ def test_a_save_over_another_writers_layout_change_is_refused_and_their_file_kep
         assert saved["keys"]["input"] == "vocal-in"
     else:
         assert saved["board"]["input"] == "vocal-in"
+    page.close()
+
+
+def test_a_stale_rig_refused_after_the_machine_file_saved_stays_said_with_read_again(browser, setup_served):
+    """#473's re-review, M2: a channel's input and a device's kind changed,
+    another writer adds a channel, Save. The machine file is written and the
+    rig refused `stale`, rightly; then the read for the machine file's new
+    hash cleared what was said, and the screen said "Nothing changed…" with
+    no Read again. The refusal, and its Read again, now stay."""
+    page, p = opened(browser, setup_served)
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    pick(p, "ch-input:vocal", "guitar-in")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="view:devices"]').click()
+    pick(p, "kind:Audient iD14:capture_AUX2", "mic")
+    checked(p)
+    path = rig_file(setup_served)
+    theirs = other_writer(path, ANOTHER_WRITERS["a-channel-added"])
+    machine = setup_served.save.machine
+    was = machine.read_text()
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    said = p.locator(SAID)
+    until(lambda: machine.read_text() != was)  # the machine file written
+    expect(said).to_contain_text("Saved ")
+    settled(p)
+    expect(said).to_have_attribute("data-setup-said", "refused")
+    expect(said).to_contain_text("electric_board not saved: electric_board.yaml's channels, inputs, amps or groups "
+                                 "changed since it was read: nothing was written")
+    expect(said).not_to_contain_text("Nothing changed")
+    expect(p.locator(f'{SETUP} [data-setup="reread"]')).to_be_visible()
+    assert path.read_bytes() == theirs
+    p.locator(f'{SETUP} [data-setup="reread"]').click()
+    expect(said).to_have_attribute("data-setup-said", "ok")
     page.close()
 
 
