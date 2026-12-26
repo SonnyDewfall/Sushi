@@ -56,7 +56,7 @@ from typing import Any, Callable
 from . import devices as devices_module
 from .machine import ROLE_KINDS, MachineError, MachineSpec
 # Sushi's engine holds `MAX_TRACKS` (32), the compiler's own (`check_layout`).
-from .rigfile import GROUP_PREFIX, MASTER, MAX_FRONTEND_CHANNELS, MAX_TRACKS, is_group_track, is_tuner_track
+from .rigfile import GROUP_PREFIX, MASTER, MAX_FRONTEND_CHANNELS, MAX_TRACKS, amp_form_of, is_group_track, is_tuner_track
 
 # A role the screen adds: what a rig file can name and a person can type.
 # Lowercase words and digits joined by "-", as every role written so far.
@@ -222,7 +222,10 @@ def rig_options(rig_raw: Any) -> dict[str, Any]:
     groups = groups if isinstance(groups, list) else []
     channels = raw.get("channels")
     channels = [c for c in channels if isinstance(c, dict)] if isinstance(channels, list) else []
-    form = "shared" if raw.get("amp") is not None else "channel" if any(c.get("amp") for c in channels) else None
+    # The form as the agent's own conversion reads it (`rigfile.amp_form_of`):
+    # an empty `amp: {}` is no shared amp, and a channel's `amp: none` no amp
+    # of its own, so neither makes the rig one form or the other.
+    form = {"shared": "shared", "per_channel": "channel"}.get(amp_form_of(raw))
     amp = raw.get("amp")
     on = amp.get("input") if isinstance(amp, dict) and isinstance(amp.get("input"), str) else SHARED_AMP_INPUT
 
