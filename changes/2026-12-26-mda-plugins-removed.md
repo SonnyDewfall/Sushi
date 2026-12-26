@@ -18,4 +18,10 @@ test_rigfile.py and test_midi_listener.py. The desk's Library search in
 test_ui_desk_library.py looks for ThruZero, not DubDelay. test_probe.py
 still probes Combo's Model port: it reads the installed bundle, which still
 holds Combo, not the manifest.
+
+One test relied on what the Library holds. test_ui_library.py's focus test
+expected Shift+Tab from Close to land on the Library's last entry. That
+entry used to be one of these MDA plugins. Now it is the tuner, which cannot
+be added and is disabled, so the focus rightly goes past it. The test now
+expects the last entry that can take the focus.
 *(2026-12-26)*

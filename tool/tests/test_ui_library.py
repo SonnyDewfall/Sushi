@@ -820,7 +820,9 @@ def test_the_drawer_keeps_the_focus_and_escape_closes_it_from_anywhere(browser, 
     close = p.get_by_role("button", name="Close the library")
     close.focus()
     p.keyboard.press("Shift+Tab")
-    expect(p.locator(".lib-entry").last).to_be_focused()
+    # The last entry that can take the focus: one that cannot be added (the
+    # tuner, say) is disabled, and the focus goes past it.
+    expect(p.locator(".lib-entry:not([disabled])").last).to_be_focused()
     p.keyboard.press("Tab")
     expect(close).to_be_focused()
     # Focus lost to the page however it happened: Escape still closes it.
