@@ -427,9 +427,9 @@ def test_a_connection_the_stand_in_takes_as_it_closes_is_closed_with_it(monkeypa
 # --------------------------------------------------------------------------- #
 
 try:
-    from playwright.sync_api import expect, sync_playwright
+    from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 except ImportError:  # the [ui-test] extra; the tests above need none of it
-    expect = sync_playwright = None
+    PlaywrightError = expect = sync_playwright = None
 
 
 @pytest.fixture(scope="module")
@@ -1362,6 +1362,25 @@ COUNT_FETCHES = """(() => {
     }, (error) => { done(); throw error; });
   };
 })()"""
+
+
+def pause_ahead(page, ms):
+    """Pause the page's fake clock `ms` past its time as read now: what
+    `clock.pause_at` does, which takes seconds and moves the clock on to the
+    pause, firing what falls due. The time is read in one call and the pause
+    asked in the next; under load the page's clock can run on past the
+    target between the two, and `pause_at` refuses a time already past
+    ("Cannot fast-forward to the past"). Then it is read and asked again,
+    so the pause is never more than `ms` on from a moment the page saw."""
+    for _ in range(50):
+        now = page.evaluate("() => Date.now()")
+        try:
+            page.clock.pause_at((now + ms) / 1000)
+            return
+        except PlaywrightError as exc:
+            if "fast-forward to the past" not in str(exc):
+                raise
+    raise AssertionError(f"the page's clock ran past {ms} ms ahead 50 times over")
 
 
 def count_fetches(target):

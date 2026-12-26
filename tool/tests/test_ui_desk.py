@@ -30,7 +30,7 @@ from pathlib import Path
 import pytest
 
 from layout_hold import assert_holds
-from test_ui import Page, blank, browser, count_fetches, expect, rigjs, run_clock, served  # noqa: F401
+from test_ui import Page, blank, browser, count_fetches, expect, pause_ahead, rigjs, run_clock, served  # noqa: F401
 from ui_fake import Served, harder_rig
 
 from sushi_rig import agent_client
@@ -695,7 +695,7 @@ def desk_page(browser, s, width=1280, height=800, unlocked=False, unlock_ms=None
     expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
     expect(p.locator(".desk-load-value")).to_have_text(re.compile(r"^\d+%$"))
     if clock:
-        p.clock.pause_at(p.evaluate("() => Date.now()") / 1000 + 1)  # seconds, in Python
+        pause_ahead(p, 1000)
     return page
 
 
