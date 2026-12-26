@@ -940,6 +940,14 @@ def test_a_rig_with_the_same_names_and_another_plugin_gets_that_plugins_profile_
     page = desk_page(browser, served)
     p = page.page
     delay = p.locator('.desk-unit[data-unit="delay"]')
+    overdrive = p.locator('.desk-unit[data-unit="overdrive"] .desk-dial-name')
+    # The profile's three primary dials, its choice first, on the overdrive
+    # before anything changes. Named, not read off the page once: a read
+    # taken while the desk holds a new run's chain back (blank plates until
+    # its plugins are read, `deskKeep`) is [], which a blank delay matches
+    # too, and CI caught one landing there.
+    profiled = ["Drive", "Level", "Tone"]
+    expect(overdrive).to_have_text(profiled)
     expect(delay.locator(".desk-dial-name")).not_to_contain_text(["Drive"])
     with served.rig.lock:  # the agent reads the rig from its worker threads
         served.rig.classes["delay"] = {"uri": GXTS9, "uid": None, "type": "lv2"}
@@ -951,9 +959,9 @@ def test_a_rig_with_the_same_names_and_another_plugin_gets_that_plugins_profile_
         served.state["describe"] = lambda: {**before(), "started_at": datetime.now(timezone.utc).isoformat()}
     else:  # a live swap (#93) writes a rig entry and need not restart
         served._loop.call_soon_threadsafe(served.agent._record, "rig", {"rig": "electric_board", "program": 3}, "electric_board")
-    # The profile's three primary dials, its choice first, as on the overdrive.
-    expect(delay.locator(".desk-dial-name")).to_have_text(
-        p.locator('.desk-unit[data-unit="overdrive"] .desk-dial-name').all_inner_texts())
+    # The same three on the delay, as on the overdrive, which keeps them.
+    expect(delay.locator(".desk-dial-name")).to_have_text(profiled)
+    expect(overdrive).to_have_text(profiled)
     expect(delay.get_by_role("slider")).to_have_count(3)
     expect(delay.get_by_role("slider", name="delay Drive", exact=True)).to_have_attribute("aria-valuetext", "0.50")
     page.close()
