@@ -181,7 +181,7 @@ def test_ksvoice_with_its_audio_input_is_still_refused_at_the_head_of_a_synth_ch
 
 
 @pytest.mark.rig_setup
-def test_the_frozen_clean_is_still_the_live_one():
+def test_the_live_clean_is_still_the_copy_the_day_rigs_are_built_from():
     """Pickup day copies the live config/rigs/clean.yaml. If it has changed,
     freeze it again and check the rigs above against it."""
     assert (COMMITTED / "clean.yaml").read_bytes() == FROZEN_PICKUP_DAY_CLEAN.read_bytes()
