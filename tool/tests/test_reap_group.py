@@ -205,7 +205,24 @@ def test_a_child_the_caller_does_not_know_is_reaped_and_one_still_running_is_lef
 
 # --- L2: a stop with no poll, under a reaper ---------------------------------------
 
-def test_stop_group_with_no_poll_leaves_a_reapers_own_child_its_status(subreaper, monkeypatch):
+@pytest.fixture(params=["heard", "ignored"])
+def stop_signals(request):
+    """This process with SIGINT and SIGTERM heard, or ignored, as pytest is
+    when a script starts it in the background (a non-interactive shell's
+    `&` ignores SIGINT for the job): put back after the test. "Ignored"
+    survives exec, so a child started without `stop_signals_preexec`, as
+    the rig never starts one (#236), ignores SIGINT too."""
+    heard = {signal.SIGINT: signal.default_int_handler, signal.SIGTERM: signal.SIG_DFL}
+    before = {sig: signal.signal(sig, heard[sig] if request.param == "heard" else signal.SIG_IGN)
+              for sig in procs.STOP_SIGNALS}
+    try:
+        yield request.param
+    finally:
+        for sig, handler in before.items():
+            signal.signal(sig, handler)
+
+
+def test_stop_group_with_no_poll_leaves_a_reapers_own_child_its_status(subreaper, monkeypatch, stop_signals):
     """#452's review, High: as a reaper, `stop_group` with no `poll` reaped
     the group itself, the caller's own Popen children with it, whose
     `wait` then read 0 where SIGINT had stopped them. It waits for nothing
@@ -224,13 +241,21 @@ def test_stop_group_with_no_poll_leaves_a_reapers_own_child_its_status(subreaper
     out (#484's review): with the real look at the group, which a zombie
     keeps a group, every tick of it and its end leave the zombie as it is,
     and it ends with the group still there. A second SIGINT to a zombie
-    does nothing to it."""
+    does nothing to it.
+
+    The child is started as the rig starts its own, with SIGINT put back to
+    its default where this process ignores it (`stop_signals_preexec`,
+    #236). The flake of 26 Dec's evening was a gate run as a script's
+    background job, which ignores SIGINT: the child did too, and the stop
+    rightly went no further than a step it ignored. Run both ways here."""
     child = subprocess.Popen([sys.executable, "-c", "import sys, time; print('started', flush=True); time.sleep(60)"],
-                             start_new_session=True, stdout=subprocess.PIPE, text=True)
+                             start_new_session=True, stdout=subprocess.PIPE, text=True,
+                             preexec_fn=procs.stop_signals_preexec())
     real = procs.pgid_alive
     monkeypatch.setattr(procs, "pgid_alive", lambda pgid: _state(child.pid) != "Z" and real(pgid))
     try:
         assert select.select([child.stdout], [], [], 30)[0] and child.stdout.readline() == "started\n"
+        assert not procs.ignores(child.pid, signal.SIGINT), "the child hears SIGINT, as the rig's do"
         assert stop_group(child.pid, ((signal.SIGINT, 30.0),)), "its tick saw the child a zombie"
         assert _state(child.pid) == "Z", "not waited for behind its Popen"
         monkeypatch.setattr(procs, "pgid_alive", real)
