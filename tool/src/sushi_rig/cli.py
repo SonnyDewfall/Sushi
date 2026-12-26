@@ -127,6 +127,9 @@ def _plugins(args: argparse.Namespace) -> int:
               "read (why is said above)", file=sys.stderr)
         return 1
 
+    def not_counted() -> str:
+        return f"not counted, so the above is for the rest: {', '.join(unread)} (why is said above)"
+
     waived = set(args.waive)
     try:
         if args.plugins_command == "assemble":
@@ -149,7 +152,13 @@ def _plugins(args: argparse.Namespace) -> int:
                 "with LV2_PATH set to it alone"
             )
     except PluginsError as exc:
-        sys.exit(str(exc))
+        if not unread:
+            sys.exit(str(exc))
+        # What was missing is of the rigs read: said last, so the list is
+        # not taken for the whole of it.
+        print(exc, file=sys.stderr)
+        print(not_counted(), file=sys.stderr)
+        return 1
 
     # Neither is a failure of this command, but both mean the next person to
     # trust the output is trusting something untrue, so they are not buried.
@@ -164,8 +173,7 @@ def _plugins(args: argparse.Namespace) -> int:
         for uri in plan.undeclared:
             print(f"  {uri}", file=sys.stderr)
     if unread:
-        print(f"not counted, so the above is for the rest: {', '.join(unread)} "
-              "(why is said above)", file=sys.stderr)
+        print(not_counted(), file=sys.stderr)
         return 1
     return 0
 

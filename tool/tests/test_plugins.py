@@ -1507,3 +1507,61 @@ def test_a_rig_file_that_is_not_yaml_leaves_the_refusal_plain_not_a_traceback(tm
     plugins.mkdir()
     said = preflight_refusal("synth-lead", Preflight(missing=[A]), plugins, root)
     assert said.splitlines()[-1] == "  sushi-rig plugins add"
+
+
+@pytest.mark.parametrize("command", ["check", "add"])
+def test_a_check_or_add_that_fails_past_an_unread_rig_still_says_last_what_was_not_counted(
+        tmp_path, monkeypatch, capsys, command):
+    """A `check` or `add` that itself failed exited with its missing URIs,
+    and the closing "not counted" line never came, so that list read as
+    the whole of what is missing. It comes last now, and the exit is 1."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+    (rigs / "broken.yaml").write_text("kind: rig\nschema_version: 1\nname: broken\nchannels: 3\n")
+
+    def failing(*args, **kwargs):
+        raise PluginsError("1 required plugin URI(s) missing:\n  urn:t:gone")
+
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(plugins, command, failing)
+    argv = ["plugins", command] + (["--from", str(tmp_path / "system")] if command == "add"
+                                   else [str(root / "plugins")])
+    assert cli.main(argv) == 1
+    _, err = capsys.readouterr()
+    lines = err.splitlines()
+    assert lines[-3:] == ["1 required plugin URI(s) missing:", "  urn:t:gone",
+                          "not counted, so the above is for the rest: broken.yaml (why is said above)"]
+    assert "broken.yaml does not compile" in err
+
+
+def test_a_check_that_fails_with_every_rig_read_exits_with_its_own_words_alone(tmp_path, monkeypatch):
+    """With nothing unread, a failed check exits as it always has."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+
+    def failing(*args, **kwargs):
+        raise PluginsError("1 required plugin URI(s) missing:\n  urn:t:gone")
+
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(plugins, "check", failing)
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["plugins", "check", str(root / "plugins")])
+    assert exited.value.code == "1 required plugin URI(s) missing:\n  urn:t:gone"
