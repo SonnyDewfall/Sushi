@@ -9171,10 +9171,14 @@ function setupOptionWords(key, role) {
 // The rig's amp form, from its file: "shared" for a rig-level `amp:`,
 // "channel" for a channel's own, else what the user picked and has not yet
 // given an amp (`wanted`), else "none". As the agent's conversion reads it
-// (`rigfile.amp_form_of`): an empty `amp: {}` is no shared amp.
+// (`rigfile.amp_form_of`): only a mapping with something in it is the shared
+// amp (not `amp: {}`, nor a list), and a channel with any `amp:` but
+// "none" is the other form, a blank `amp:` too (#474's review).
 export function setupAmpForm(raw, wanted = null) {
-  if (raw && raw.amp && typeof raw.amp === "object" && Object.keys(raw.amp).length) return "shared";
-  if (((raw && raw.channels) || []).some((c) => c && c.amp && typeof c.amp === "object")) return "channel";
+  const mapping = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  if (mapping(raw) && mapping(raw.amp) && Object.keys(raw.amp).length) return "shared";
+  const channels = mapping(raw) && Array.isArray(raw.channels) ? raw.channels : [];
+  if (channels.some((c) => mapping(c) && "amp" in c && c.amp !== undefined && c.amp !== "none")) return "channel";
   return wanted === "channel" ? "channel" : "none";
 }
 

@@ -83,6 +83,24 @@ def test_an_empty_rig_level_amp_is_no_shared_amp_as_the_agent_reads_it(blank):
     assert got == ["none", "none", "shared"]
 
 
+def test_a_blank_channel_amp_is_the_per_channel_form_as_the_agent_reads_it(blank):
+    """#474's review: `amp_form_of` counts a channel with any `amp:` but
+    "none" as the per-channel form, a blank one (YAML null) too, so the
+    API offers "own"; the screen read only a mapping, and said no amp form."""
+    got = rigjs(blank, """const c = (amp) => ({channels: [{name: 'a', input: 'guitar-in', chain: [], amp}]});
+      return [R.setupAmpForm(c(null)), R.setupAmpForm(c('none')), R.setupAmpForm(c({model: 'amp/models/x.nam'})),
+              R.setupAmpForm({channels: [{name: 'a', input: 'guitar-in'}]})];""")
+    assert got == ["channel", "none", "channel", "none"]
+
+
+def test_a_rig_level_amp_list_is_no_shared_amp_as_the_agent_reads_it(blank):
+    """#474's review, a nit: `amp_form_of` takes only a mapping as the shared
+    amp; `amp: [1]` is no amp form there, and here."""
+    got = rigjs(blank, """const ch = [{name: 'a', input: 'guitar-in', chain: []}];
+      return [R.setupAmpForm({amp: [1], channels: ch}), R.setupAmpForm({amp: {plugin: 'nam'}, channels: ch})];""")
+    assert got == ["none", "shared"]
+
+
 def test_a_channels_amp_shared_amp_and_layout_body(blank):
     got = rigjs(blank, """
       const raw = arg;
