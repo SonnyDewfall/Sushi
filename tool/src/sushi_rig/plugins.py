@@ -764,7 +764,9 @@ def starting_amps(
     gives a Carla, the channel None for the shared amp: `amp.prepare`'s
     rule, the amp not turned off. Channel amps (`_amps`), where there are
     any, each with a model, as `prepare` starts them in place of the shared
-    amp; else an `_amp` with a model, or `--amp-model` with no `_amp`. A
+    amp, and none with `--amp-model`, which `prepare` refuses for channel
+    amps (`AmpError`): no amp warning for a start that is refused. Else an
+    `_amp` with a model, or `--amp-model` with no `_amp`. A
     section without a model starts none, whatever else it holds (no
     `plugin` key, say), and a plugin this tool has no URI for is the
     compile's to refuse: never a reason to refuse a rig here. What
@@ -775,6 +777,8 @@ def starting_amps(
 
     channel_amps = config.get(AMPS_KEY)
     if isinstance(channel_amps, list) and channel_amps:
+        if amp_model:
+            return {}
         sections = [(str(a.get("channel")), a) for a in channel_amps if isinstance(a, dict) and a.get("model")]
     else:
         described = config.get(AMP_KEY)

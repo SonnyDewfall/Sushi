@@ -1380,6 +1380,8 @@ def test_a_rig_of_channel_amps_alone_with_nam_there_has_no_amp_warning(tmp_path)
     ([{"channel": "a", "plugin": "nam"}], True, None, False),  # no model: none starts
     ([{"channel": "a", "plugin": "some-future-amp", "model": "a.nam"}], True, None, False),  # the compile's
     ([], True, None, False),
+    # --amp-model with channel amps: `prepare` refuses the start, so none start.
+    ([{"channel": "a", "plugin": "nam", "model": "a.nam"}], True, "Other.nam", False),
 ])
 def test_channel_amps_are_asked_for_exactly_when_amp_prepare_starts_them(tmp_path, amps, amp, amp_model,
                                                                          asked):
@@ -1392,6 +1394,35 @@ def test_channel_amps_are_asked_for_exactly_when_amp_prepare_starts_them(tmp_pat
     assert amp_starts(config, amp, amp_model) is asked
     pre = preflight(config, tmp_path / "plugins", amp=amp, amp_model=amp_model)
     assert pre.amp == ([NAM_URI] if asked else []) and not pre.missing
+
+
+def test_amp_model_with_channel_amps_gives_no_amp_warning_for_the_start_prepare_refuses(tmp_path):
+    """`--amp-model` sets the one shared amp, and `amp.prepare` refuses it
+    for a rig of channel amps. With NAM missing, the check before the start
+    warned that the channels would have no amp, and the refusal came next:
+    a warning for a start that does not happen. No amp is asked for now,
+    and the refusal is `prepare`'s alone."""
+    import json
+
+    from sushi_rig import amp as amp_mod
+    from sushi_rig import rig
+    from sushi_rig.plugins import starting_amps
+
+    config = _two_amps_compiled()
+    plugins = tmp_path / "plugins"
+    for n, uri in enumerate(sorted(config_uris({k: v for k, v in config.items() if k not in ("_amp", "_amps")}))):
+        _declaring(plugins, f"p{n}", uri)
+    assert starting_amps(config, True, "amp/models/Neve 1.nam") == {}
+    pre = preflight(config, plugins, amp_model="amp/models/Neve 1.nam")
+    assert pre == Preflight()
+    assert rig.plugins_refusal(config, tmp_path, "two-amps", amp=True, amp_model="amp/models/Neve 1.nam",
+                               folder=plugins) == (None, [])
+    compiled = tmp_path / "two-amps.json"
+    compiled.write_text(json.dumps(config))
+    with pytest.raises(amp_mod.AmpError, match="--amp-model sets the one shared amp.*in1-amp, in2-amp"):
+        amp_mod.prepare(compiled, tmp_path, tmp_path / "run", "amp/models/Neve 1.nam")
+    # Without --amp-model the same rig is warned of, as before.
+    assert rig.plugins_refusal(config, tmp_path, "two-amps", amp=True, folder=plugins)[1]
 
 
 def test_config_uris_requires_each_channel_amps_plugin():
