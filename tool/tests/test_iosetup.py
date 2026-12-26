@@ -972,6 +972,24 @@ def test_a_plain_save_writing_a_shared_amps_plugin_in_is_no_change_to_its_amps()
     assert iosetup.amps_parts(out) == iosetup.amps_parts(raw)
 
 
+def test_an_empty_and_a_blank_shared_amp_are_alike_to_the_amps_check():
+    """#478 (Sonny, 26 Dec) has `amp: {}` and a blank `amp:` alike: refused,
+    and no amp to `rigedit.has_amp`. `amps_parts` read `{}` as an amp of the
+    default plugin, so mending it with a model was no change, and taking it
+    away one, while a blank `amp:` was the reverse. Both read as no amp."""
+    channels = [{"name": "one", "input": "guitar-in", "width": "mono", "chain": []}]
+    empty, blank = {"amp": {}, "channels": channels}, {"amp": None, "channels": channels}
+    assert iosetup.amps_parts(empty) == iosetup.amps_parts(blank) == {"amp": None, "channels": {}}
+    mended = iosetup.layout_request({"layout": {"channels": [{"name": "one"}], "amp": {"model": "amp/models/a.nam"}}})
+    gone = iosetup.layout_request({"layout": {"channels": [{"name": "one"}], "amp": None}})
+    for raw in (empty, blank):
+        assert iosetup.amps_parts(iosetup.with_layout(raw, mended)) != iosetup.amps_parts(raw)
+        assert iosetup.amps_parts(iosetup.with_layout(raw, gone)) == iosetup.amps_parts(raw)
+    # The layout hash still tells the three apart: what a save overwrites.
+    hashes = {iosetup.layout_hash(empty), iosetup.layout_hash(blank), iosetup.layout_hash({"channels": channels})}
+    assert len(hashes) == 3
+
+
 def test_each_key_a_layout_sets_has_its_reader_in_the_hash():
     """The hash's readers are checked against `layout_request`'s key lists
     (`LAYOUT_KEYS`, the channel's): a key added to what a layout sets fails

@@ -57,7 +57,8 @@ from . import devices as devices_module
 from .amp import DEFAULT_PLUGIN, plugin_of
 from .machine import ROLE_KINDS, MachineError, MachineSpec
 # Sushi's engine holds `MAX_TRACKS` (32), the compiler's own (`check_layout`).
-from .rigfile import GROUP_PREFIX, MASTER, MAX_FRONTEND_CHANNELS, MAX_TRACKS, amp_form_of, is_group_track, is_tuner_track
+from .rigfile import (GROUP_PREFIX, MASTER, MAX_FRONTEND_CHANNELS, MAX_TRACKS, amp_form_of, has_empty_amp, is_group_track,
+                      is_tuner_track)
 
 # A role the screen adds: what a rig file can name and a person can type.
 # Lowercase words and digits joined by "-", as every role written so far.
@@ -886,14 +887,16 @@ def amps_parts(raw: dict[str, Any]) -> dict[str, Any]:
     since it writes over or drops what may have been saved since the read
     (#473's re-reviews, M1 and M1b). An amp naming no plugin is read as
     the default's, as the compiler reads it, so a save writing that plugin
-    in (`with_layout`'s shared amp, L2) changes nothing here."""
+    in (`with_layout`'s shared amp, L2) changes nothing here. An empty
+    rig-level `amp: {}` is read as a blank one, as #478 has them alike:
+    no amp to lose (`rigedit.has_amp`), not one of the default plugin."""
     amp = raw.get("amp")
     channels = raw.get("channels") if isinstance(raw.get("channels"), list) else []
 
     def rest(amp: dict[str, Any], *, shared: bool) -> dict[str, Any]:
         return {**_amp_rest(amp, shared=shared), "plugin": plugin_of(amp)}
 
-    return {"amp": rest(amp, shared=True) if isinstance(amp, dict) else None,
+    return {"amp": rest(amp, shared=True) if isinstance(amp, dict) and not has_empty_amp(raw) else None,
             "channels": {str(c.get("name")): rest(c["amp"], shared=False) for c in channels
                          if isinstance(c, dict) and isinstance(c.get("amp"), dict)}}
 
