@@ -80,7 +80,6 @@ def test_the_desks_cuffs_are_the_old_cuffs_upright_and_held_in_play(blank):
         edit: R.deskCuffs(board), toe: R.deskCuffs(vocal), play: R.deskCuffs(board, {locked: true}),
         dragged: R.deskCuffs(board, {fade: [10, 45]}), none: R.deskCuffs(null), dark: R.deskCuffs(board, {live: false}),
         said: [R.cuffSaid(board, 0), R.cuffSaid(board, 1)], rule: [R.playRule('blend'), R.playRule('visualiser'), R.playRule('reload')],
-        lock: R.lockRefusal(true, 'pedal'),
       };""", CUFFED)
     e = out["edit"]
     assert e["held"] is None and e["heel"] is True and e["span"] == [0, 60]
@@ -96,9 +95,9 @@ def test_the_desks_cuffs_are_the_old_cuffs_upright_and_held_in_play(blank):
                                         "Held in Play: a pedal's blend is set in Edit. Edit to change it.")
     assert p["title"].endswith("\nHeld in Play: a pedal's blend is set in Edit. Edit to change it.")
     assert out["none"] is None and out["dark"] is None
-    # The rule's rows: as the old lock (it refuses a pedal's assignment, cuffs among them).
+    # The rule's rows: as the old lock (it refused a pedal's assignment, cuffs
+    # among them; test_ui_desk.py holds Play to every op it refused).
     assert out["rule"] == ["held", "live", "held"]
-    assert out["lock"].startswith("Locked: assigning a pedal")
 
 
 def test_an_upright_lane_reads_from_its_foot_and_picks_as_the_old_one_does(blank):
@@ -218,7 +217,7 @@ def test_the_visualisers_settings_are_a_word_or_two_each_with_the_detail_in_the_
         openers: R.DESK_OPENERS.load, tabs: R.DESK_LIBRARY_TABS.length,
       };""")
     n = out["none"]
-    assert n["ready"] is False and n["on"]["checked"] is True and n["idle"]["value"] == "10"
+    assert n["ready"] is False and n["on"]["checked"] is True and n["idle"]["value"] == "30"
     assert n["input"]["options"] == [["", "Automatic"]] and n["channel"]["disabled"] is True
     assert n["channel"]["options"] == [["", "Both"], ["0", "Left"], ["1", "Right"]]
     assert [n[k]["label"] for k in ("on", "idle", "input", "channel", "look", "show")] == [
@@ -583,14 +582,83 @@ def test_a_stale_press_whose_read_fails_says_so_sends_nothing_and_the_key_comes_
     at = fades(s, "board")[1]
     undo.click()
     expect(undo).to_have_attribute("title", "Undoing…")
+    # Every read fails until the line has said so: the poll reads GET /undo
+    # each second, and one let through before the held reads are answered
+    # is a fresh answer the press rightly goes on with (seen under load as
+    # "Undone: pedal"). Registered last, this route is asked first.
+    failed = {"ok": False, "status": 503, "reason": "sushi did not answer (test)"}
+
+    def failing(route):
+        if route.request.method == "GET":
+            route.fulfill(status=503, json=failed)
+        else:
+            route.fallback()
+
+    p.route("**/undo", failing)
     holding.clear()
     for route in held:
-        route.fulfill(status=503, json={"ok": False, "status": 503, "reason": "sushi did not answer (test)"})
+        route.fulfill(status=503, json=failed)
     expect(p.locator(".desk-msg-text")).to_have_text("Sushi not answering")
+    p.unroute("**/undo", failing)
     expect(undo).to_be_enabled()
     expect(undo).to_have_attribute("title", "Undo pedal")
     settled(p)
     assert sent == [] and fades(s, "board") == [0, at]
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
+def test_a_press_whose_own_read_fails_says_so_at_once_with_the_poll_stalled(browser, three_blended):
+    """The review of PR #460: a press held for a fresh GET /undo, answered
+    503, says so at once ("Sushi not answering"), not "Busy" three seconds
+    later. /health is held, so the poll, whose failing read settles the
+    answer too, stalls: only a read through `readUndo` can, the press's own
+    or `undoReadLater`'s, 150 ms after the write."""
+    s = three_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    undo = p.locator(".desk-undo")
+    expect(undo).to_have_attribute("title", "Undo pedal")
+    polls = []
+    p.route("**/health", lambda route: polls.append(route))
+    # Not `pumped_until`: its round trip is a GET /health, held here too.
+    for _ in range(200):
+        if polls:
+            break
+        p.wait_for_timeout(50)
+    assert polls, "the poll asked /health within 10 s"  # and waits on it from here
+    held, holding = held_undo_reads(p)
+    sent = undo_posts(p)
+    cuff_drag(p, cuff(p, "board", "end"), "board", 40)
+    until(lambda: fades(s, "board") != [0, 60])
+    at = fades(s, "board")[1]
+    # The drag's answer has reached the page, not only the agent: pressed
+    # while it is on its way, the press waits for it, and an answer later
+    # than UNDO_WAIT_MS rightly says "Busy: press again".
+    expect(p.locator(".desk-msg-text")).to_have_text(re.compile(r"^Assigned pedal: board fades out 0–"))
+    undo.click()
+    expect(undo).to_have_attribute("title", "Undoing…")
+    failed = {"ok": False, "status": 503, "reason": "sushi did not answer (test)"}
+
+    def failing(route):
+        if route.request.method == "GET":
+            route.fulfill(status=503, json=failed)
+        else:
+            route.fallback()
+
+    p.route("**/undo", failing)
+    holding.clear()
+    for route in held:
+        route.fulfill(status=503, json=failed)
+    # At once: under UNDO_WAIT_MS (3 s), after which a press not settled
+    # says "Busy: press again" instead.
+    expect(p.locator(".desk-msg-text")).to_have_text("Sushi not answering", timeout=2500)
+    assert len(polls) == 1, "the poll stayed stalled: the press's own read said it"
+    assert sent == [] and fades(s, "board") == [0, at]
+    p.unroute("**/undo", failing)
+    p.unroute("**/health")
+    for route in polls:
+        route.fallback()
     p.unroute_all(behavior="wait")
     page.close()
 
@@ -1148,7 +1216,7 @@ def test_the_load_plate_opens_help_where_the_visualisers_settings_are_each_a_wor
                    v.locator("[name=desk-vis-channel]"), v.locator("[name=desk-vis-look]")]:
             assert el.bounding_box()["height"] >= 44
         expect(v.locator("[name=desk-vis-channel]")).to_be_disabled()
-        expect(v.locator("[name=desk-vis-idle]")).to_have_value("10")
+        expect(v.locator("[name=desk-vis-idle]")).to_have_value("30")
         # The plate's well keeps its words; its key's title says what it opens.
         expect(p.locator(".desk-load-value")).to_have_text(re.compile(r"^\d+%$"))
         expect(p.locator(".desk-hit[data-opener='load']")).to_have_attribute(
@@ -1322,7 +1390,7 @@ def test_nothing_moves_in_help_as_each_setting_changes_and_play_comes(browser):
         hold = assert_holds(p, {**OUTSIDE, **VIS}, {
             "on": (on, off), "a look by name": (look(v.locator("[name=desk-vis-look] option").nth(5).get_attribute("value")),
                                                 look("random")),
-            "idle of 600": (idle(600), idle(10)), "Show now": shown_now, "Play": (play, edit)})
+            "idle of 600": (idle(600), idle(30)), "Show now": shown_now, "Play": (play, edit)})
         assert hold.never_seen == []
         page.close()
 

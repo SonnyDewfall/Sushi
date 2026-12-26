@@ -11,7 +11,7 @@ so the rack shows a name twice; the old test was dropped
 nothing to the next: the desk does that since #314, in its own tests
 (RUNGUARD).
 
-Each keeps the old test's name. tool/tests/REPLACED-TESTS.md lists each
+Each keeps the old test's name. REPLACED-TESTS.md listed each
 beside the one it came from, with what did not come across.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`), with the
@@ -36,7 +36,7 @@ from test_ui_tabs import settled  # noqa: E402
 from ui_fake import GXTS9, MDA_DELAY, Served, fixture_library  # noqa: E402
 
 MVERB = "http://distrho.sf.net/plugins/MVerb"
-DARC_MONO = "http://gareus.org/oss/lv2/darc#mono"
+COMPRESSOR = "http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor"
 NAM = "http://github.com/mikeoliphant/neural-amp-modeler-lv2"
 
 
@@ -138,7 +138,7 @@ def test_the_collapse_warning_is_shown_before_a_mono_plugin_follows_a_stereo_one
     expect(word(GXTS9)).to_have_text("Narrows")
     expect(word(GXTS9)).to_have_attribute("title", "after delay: this collapses its stereo width")
     expect(word(GXTS9)).to_have_class(re.compile(r"\bwarn\b"))
-    expect(word(DARC_MONO)).to_have_attribute("title", "after delay: this collapses its stereo width")
+    expect(word(COMPRESSOR)).to_have_attribute("title", "after delay: this collapses its stereo width")
     expect(word(MDA_DELAY)).to_have_text("")
     expect(word(MVERB)).to_have_text("")
     # At the start nothing comes before it: no warning, only its width.
@@ -246,8 +246,8 @@ def test_undo_takes_an_add_out_with_its_copy_and_puts_a_remove_back_with_its_set
     # An add, undone: the plugin and its copy go.
     plugins(p)
     place(p).select_option(label="After overdrive")
-    add(p, DARC_MONO).click()
-    name = "x42_comp_dynamic_compressor_mono"
+    add(p, GXTS9).click()
+    name = "gxtubescreamer"
     until(lambda: lib.rig.chains["board"][1:3] == [name, name + "_to_stereo"])
     expect(undo).to_have_attribute("title", f"Undo add {name}")
     undo.click()

@@ -75,7 +75,9 @@ when it turns off): the buffer is planned from the run's files as a take is
 the setting stay the same, and made afresh, empty, when any of them changes (a
 switch to another rig is one). With `keep: off` nothing is armed: no client, no
 ports, no memory. Every status says where the buffer is (`keep`: `off`,
-`filling`, `ready` or `error`).
+`filling`, `ready` or `error`). While the agent's live mode is on, its `arm`
+carries `live`, and nothing is armed whatever the machine file says: a
+buffer armed before is let go, client, ports and memory.
 
 A keep is a take of its own: it is refused while one of the same name runs,
 and does not stop a running take. A take started while a buffer is armed for
@@ -217,9 +219,25 @@ def parse_amp(raw: Any) -> dict[str, Any] | None:
     """The amp a take's config carries: `{"model", "parameters"}`, `model`
     None for a run with no amp (the take carries none), or None for an amp
     whose model is not known (the config keeps the `_amp` it was compiled
-    with, rather than a guess, and the agent's answer says so)."""
+    with, rather than a guess, and the agent's answer says so).
+
+    Or, for a rig whose channels have amps of their own (#128 part 5),
+    `{"channels": {channel: {"model", "parameters"}}}`: each named channel's
+    amp as the agent last sent it, the others kept as compiled."""
     if raw is None:
         return None
+    if isinstance(raw, dict) and set(raw) == {"channels"}:
+        channels = raw["channels"]
+        if not isinstance(channels, dict) or not all(isinstance(c, str) and c for c in channels):
+            raise RequestError(f"amp.channels must map channel names to amps, not {channels!r}")
+        out = {}
+        for channel, amp in channels.items():
+            parsed = parse_amp(amp) if isinstance(amp, dict) and "channels" not in amp else None
+            if parsed is None or parsed["model"] is None:
+                raise RequestError(f'amp.channels.{channel} must be {{"model", "parameters"}} with a model, '
+                                   f"not {amp!r}")
+            out[channel] = parsed
+        return {"channels": out}
     if not isinstance(raw, dict) or not set(raw) <= {"model", "parameters"}:
         raise RequestError(f'amp must be null or {{"model", "parameters"}}, not {raw!r}')
     model, parameters = raw.get("model"), raw.get("parameters") or {}
@@ -241,7 +259,7 @@ def parse_request(line: bytes) -> dict[str, Any]:
     if not isinstance(request, dict) or request.get("op") not in OPS:
         raise RequestError(f"a request is {{\"op\": one of {', '.join(OPS)}, ...}}, not {request!r}")
     allowed = {"status": {"op", "run"}, "start": {"op", "name", "run", "amp"}, "stop": {"op", "by"},
-               "levels": {"op"}, "arm": {"op", "run"}, "keep": {"op", "name", "run", "amp"}}[request["op"]]
+               "levels": {"op"}, "arm": {"op", "run", "live"}, "keep": {"op", "name", "run", "amp"}}[request["op"]]
     extra = set(request) - allowed
     if extra:
         raise RequestError(f"{request['op']} does not take {', '.join(sorted(extra))}")
@@ -255,6 +273,10 @@ def parse_request(line: bytes) -> dict[str, Any]:
             raise RequestError(f"{request['op']} needs a take name, not {request.get('name')!r}")
         parsed["name"] = request["name"]
         parsed["amp"] = parse_amp(request.get("amp"))
+    if request["op"] == "arm" and "live" in request:
+        if request["live"] is not True:
+            raise RequestError(f"live is sent only as true, for the agent's live mode, not {request['live']!r}")
+        parsed["live"] = True
     if request["op"] == "stop":
         by = request.get("by", "request")
         if not isinstance(by, str) or not by:
@@ -368,7 +390,7 @@ class RecorderCore:
             if request["op"] == "levels":
                 return self.levels()
             if request["op"] == "arm":
-                return self.arm(request["run"])
+                return self.arm(request["run"], live=request.get("live", False))
             if request["op"] == "keep":
                 return self.keep(request["name"], request["run"], request.get("amp"))
             return self.stop(request.get("by", "request"))
@@ -470,6 +492,7 @@ class RecorderCore:
             takes_dir=Path(run.takes_dir) if run.takes_dir else None,
             root=Path(run.root) if run.root else None,
             amp_model=(amp or {}).get("model"), amp_parameters=dict((amp or {}).get("parameters") or {}),
+            **({"channel_amps": amp["channels"]} if amp is not None and "channels" in amp else {}),
             engine=self._engine,
             **({"quantum": quantum} if quantum is not None else {}),
         )
@@ -706,14 +729,16 @@ class RecorderCore:
         take = self._take
         return take is not None and isinstance(getattr(take.session, "engine", None), SharedEngine)
 
-    def arm(self, run: Run) -> dict[str, Any]:
+    def arm(self, run: Run, live: bool = False) -> dict[str, Any]:
         """Arm, keep or disarm the buffer for `run`, as its machine file says
-        now (`_arm`), and answer as a status does."""
+        now (`_arm`), and answer as a status does. `live`: the agent's live
+        mode, recording off for the night, so nothing is kept whatever the
+        machine file says, and a buffer armed before is let go."""
         with self._lock:
-            self._arm(run)
+            self._arm(run, live)
         return {"ok": True, "keep": self.keep_shown()}
 
-    def _arm(self, run: Run) -> None:
+    def _arm(self, run: Run, live: bool = False) -> None:
         """Under `_lock`. Off: nothing armed. On: the buffer planned from the
         run's files (`plan_for_run`, at this process's quantum), once per
         change of them, or after `REPLAN_S` when it could not be armed; kept
@@ -727,6 +752,8 @@ class RecorderCore:
         from .transport import NoEngine, PlanError, plan_for_run
 
         mode, seconds, problem, machine = self._keep_setting(run)
+        if live:
+            problem = LIVE_MODE_OFF
         if self._keep is not None and not self._sharing():
             stalled = self._keep.stalled()
             if stalled:
@@ -929,6 +956,10 @@ class RecorderCore:
                 "problems": summary["problems"], "stems": stems_shown(buffer.stems),
                 "mode": buffer.mode, "said": said, "replaced": replacing,
                 "recording": running.name if running is not None else None}
+
+
+# A status's `keep` reason while the agent's live mode is on.
+LIVE_MODE_OFF = "off: live mode is on, so nothing is kept until it is turned off"
 
 
 def keep_off(seconds: int | None = None, problem: str | None = None) -> dict[str, Any]:

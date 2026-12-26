@@ -16,6 +16,7 @@ the exact rig that made it, months later, because the rig is in the folder.
         guitar-dry.wav    what went in
         vocal.wav
         vocal-dry.wav
+        cover.png         a frame of the visualiser, when a page had one to give (#228)
     <takes>/_archive/<name>/<recorded at>/    an earlier take of that name
 
 Naming and archiving follow `save`, as the issue asks, rather than inventing a
@@ -39,6 +40,12 @@ the archive, and count towards nobody's number.
 A stem is named after its channel, which is the track's name in the config, and
 its tap: the processed stem gets the plain name because it is what you heard,
 and the dry tap carries the suffix.
+
+A rig with recording groups (#400) has no stem per channel. Its take holds
+one stem per group a channel is in, `group_<name>.wav`, the group track's
+output, with `groups:` in take.yaml saying which channels are summed in each;
+a group with no channel is silent and is not written. `take check` holds a
+take of such a rig to that (`check_groups`).
 
 ## The offset is carried, not compensated
 
@@ -97,6 +104,16 @@ contradiction in a take written before then (`Take.failed`).
 What is not here: capturing audio (#53, `recorder.py`, streams into the paths
 `start_take` returns), measuring the offset (the caller passes it in, with what
 measured it), and the record button, which is `transport.py` (#57).
+
+## The cover
+
+`cover.png` (#228) is a frame of the visualiser, sent by a page that had it
+drawing when the take stopped, and written by `write_cover` after the take is
+finished: never by the recorder, never during a take. It is not part of what a
+take is. `take.yaml` does not list it, `check_take` and `repair_take` read only
+the files `take.yaml` names, so a take with a cover checks as it did without
+one, and a take with none (no page open, the visualiser off) is as whole as
+any. One cover a take: the first written stays (`write_cover` refuses another).
 """
 
 from __future__ import annotations
@@ -105,8 +122,11 @@ import json
 import os
 import re
 import shutil
+import stat
+import struct
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -124,6 +144,7 @@ TAKE_FILE = "take.yaml"
 CONFIG_FILE = "config.json"
 RIG_FILE = "rig.yaml"  # the v2 rig the config was compiled from, when there was one
 ARCHIVE_DIR = "_archive"
+COVER_FILE = "cover.png"  # a frame of the visualiser (#228): `write_cover`
 
 DRY = "dry"
 PROCESSED = "processed"
@@ -482,6 +503,74 @@ def rig_input_roles(rig_text: str | None) -> set[str]:
     }
 
 
+def recorded_groups(rig_text: str | None) -> dict[str, list[str]] | None:
+    """For a rig with recording groups (#400), each group a take records, by
+    its stem's track (`group_<name>`), and the channels in it, in the rig's
+    order. A group no channel is in is left out: its track is silent, so a
+    take has no stem of it. None for a rig without `recording:`, for no rig,
+    or one that cannot be read (its own check reports that)."""
+    import yaml
+
+    from .rigfile import group_track
+
+    if rig_text is None:
+        return None
+    try:
+        parsed = yaml.safe_load(rig_text)
+    except yaml.YAMLError:
+        return None
+    recording = parsed.get("recording") if isinstance(parsed, dict) else None
+    groups = recording.get("groups") if isinstance(recording, dict) else None
+    if not isinstance(groups, list):
+        return None
+    channels = parsed.get("channels")
+    channels = [c for c in (channels if isinstance(channels, list) else []) if isinstance(c, dict)]
+    recorded = {}
+    for group in groups:
+        members = [c["name"] for c in channels if c.get("group") == group and isinstance(c.get("name"), str)]
+        if isinstance(group, str) and members:
+            recorded[group_track(group)] = members
+    return recorded
+
+
+def check_groups(stems: Sequence[Stem], groups: dict[str, list[str]] | None) -> list[str]:
+    """A take of a rig with recording groups (#400) records the master and
+    each group with a channel in it, and no channel's own output, which such a
+    rig does not have: a stem of one is the compiler's assumption from before
+    groups, and a stem of an empty group is silence under a name. Each group
+    with a channel in it must have its stem: without it, what those channels
+    played is in the master alone. `groups` is `recorded_groups`'s answer;
+    None checks nothing."""
+    from .rigfile import GROUP_PREFIX, MASTER
+
+    if groups is None:
+        return []
+    problems = []
+    recorded = {stem.channel for stem in stems if stem.tap == PROCESSED}
+    for group, channels in groups.items():
+        if group not in recorded:
+            problems.append(
+                f"{stem_filename(group, PROCESSED)} is not in the take, and {_listed(list(channels))} "
+                f"{'is' if len(channels) == 1 else 'are'} in that group: what {'it' if len(channels) == 1 else 'they'} "
+                f"played is in no stem but the master"
+            )
+    for stem in stems:
+        if stem.tap != PROCESSED or stem.channel == MASTER or stem.channel in groups:
+            continue
+        if stem.channel.startswith(GROUP_PREFIX):
+            problems.append(
+                f"stem {stem.filename} is a recording group no channel is in, so its track is "
+                f"silent and a take does not record it"
+            )
+        else:
+            problems.append(
+                f"stem {stem.filename} is the own output of channel {stem.channel!r}, and in a rig with "
+                f"recording groups a channel has none: it is recorded in its group's stem, or in the "
+                f"master alone"
+            )
+    return problems
+
+
 def describe_alignment(take: "Take") -> str | None:
     """The sentence to show a person: recomputed for a finished take, so a
     corrected number is never undercut by a stale sentence; the stored one for a
@@ -515,6 +604,7 @@ def take_metadata(
     rig: str | None = None,
     library: dict[str, Any] | None = None,
     kept: dict[str, Any] | None = None,
+    groups: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """take.yaml as written: what a person needs first, first.
 
@@ -535,6 +625,10 @@ def take_metadata(
     (its `recorded_at` being when that began) and which of the buffer's
     modes held it, `mix` or `stems`. Left out of any other take, whose
     take.yaml is as it always was.
+
+    `groups` is for a take of a rig with recording groups (#400,
+    `recorded_groups`): each group recorded, by its stem's track, and the
+    channels summed in it. Left out of any other take.
     """
     failure = capture_failure(capture)
     if complete:
@@ -567,6 +661,7 @@ def take_metadata(
         "config_source": config_source,
         "rig": rig,
         "library": library,
+        **({"groups": {k: list(v) for k, v in groups.items()}} if groups is not None else {}),
         "stems": [
             {
                 "file": stem.filename,
@@ -940,6 +1035,18 @@ def check_take(take: Take) -> list[str]:
                 except OSError:
                     pass  # reported by _check_rig_file below
             problems += check_channels(take.stems, parsed, rig_input_roles(rig_text))
+            expected = recorded_groups(rig_text)
+            problems += check_groups(take.stems, expected)
+            written = meta.get("groups")
+            if expected is not None and written != expected:
+                problems.append(
+                    f"take.yaml's groups are {written!r}, but {RIG_FILE} records {expected!r}: "
+                    "a group's stem no longer says which channels are summed in it"
+                )
+            elif expected is None and written is not None:
+                problems.append(
+                    f"take.yaml lists groups {written!r}, but {RIG_FILE} has no recording groups"
+                )
 
     rig = meta.get("rig")
     if rig is not None:
@@ -1004,7 +1111,7 @@ def check_take(take: Take) -> list[str]:
 # Effects
 # --------------------------------------------------------------------------- #
 
-def _write_atomic(path: Path, text: str) -> None:
+def _write_atomic(path: Path, text: str | bytes) -> None:
     """Replace `path` in one step, so a kill or a power cut mid-write leaves the
     old file or the new one and never half of either.
 
@@ -1015,7 +1122,7 @@ def _write_atomic(path: Path, text: str) -> None:
     not a hypothetical worth skipping two syscalls for.
     """
     tmp = path.with_name(f".{path.name}.tmp")
-    with tmp.open("w") as handle:
+    with tmp.open("wb" if isinstance(text, bytes) else "w") as handle:
         handle.write(text)
         handle.flush()
         os.fsync(handle.fileno())
@@ -1097,6 +1204,7 @@ def start_take(
         problems.append("the config has no tracks, so it is not a Sushi config")
     else:
         problems += check_channels(stems, config, rig_input_roles(rig_text))
+        problems += check_groups(stems, recorded_groups(rig_text))
     if rig_text is not None:
         problems += _check_rig_text(rig_text)
     problems += check_library(library)
@@ -1130,6 +1238,7 @@ def start_take(
             name, stems, sample_rate=sample_rate, subtype=subtype, quantum=quantum,
             recorded_at=now, config_source=config_source, complete=False,
             rig=RIG_FILE if rig_text is not None else None, library=library, kept=kept,
+            groups=recorded_groups(rig_text),
         ))
     except OSError:
         # A full disk here would leave a folder that is not a take and does not
@@ -1222,8 +1331,83 @@ def finish_take(
         rig=meta.get("rig"),
         library=meta.get("library"),
         kept=meta.get("kept") if isinstance(meta.get("kept"), dict) else None,
+        groups=meta.get("groups") if isinstance(meta.get("groups"), dict) else None,
     ))
     return load_take(folder)
+
+
+# --------------------------------------------------------------------------- #
+# The cover (#228)
+# --------------------------------------------------------------------------- #
+
+# A page sends a frame about 512 px square (screensaver.js): these leave it
+# room and refuse anything that is not a small picture. 512 by 512, RGBA,
+# stored without compression, is just over 1 MiB.
+COVER_MAX_BYTES = 2 * 1024 * 1024
+COVER_MAX_SIDE = 1024
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_IEND = b"\x00\x00\x00\x00IEND\xaeB`\x82"
+# Held around "is there a cover yet" and the write, so of two pages' covers
+# the first written is the one kept. The agent is the only writer.
+_COVER_LOCK = threading.Lock()
+
+
+def check_cover(data: Any) -> list[str]:
+    """Why `data` will not do as a take's cover, or nothing: a PNG (its
+    signature, an IHDR first, an IEND last), at most `COVER_MAX_BYTES`, each
+    side at most `COVER_MAX_SIDE`. The structure only: the browser that
+    shows it decodes it, served as image/png with nosniff. Pure."""
+    if not isinstance(data, (bytes, bytearray)) or not data:
+        return ["no picture was sent"]
+    if len(data) > COVER_MAX_BYTES:
+        return [f"the picture is {len(data)} bytes, more than a cover's {COVER_MAX_BYTES}"]
+    if not data.startswith(_PNG_SIGNATURE):
+        return ["the picture is not a PNG: it does not start with PNG's signature"]
+    if len(data) < 8 + 25 + 12 or data[8:16] != b"\x00\x00\x00\x0dIHDR":
+        return ["the PNG is cut short or does not start with its header (IHDR)"]
+    width, height = struct.unpack(">II", data[16:24])
+    if not (0 < width <= COVER_MAX_SIDE and 0 < height <= COVER_MAX_SIDE):
+        return [f"the PNG is {width} by {height}: a cover is at most {COVER_MAX_SIDE} a side"]
+    if not data.endswith(_PNG_IEND):
+        return ["the PNG does not end with its end chunk (IEND), so it was cut short"]
+    return []
+
+
+def write_cover(folder: Path, data: bytes) -> Path:
+    """Write `data` as `folder`'s cover.png, once: `TakeError` for a picture
+    `check_cover` refuses, `FileExistsError` when the take has a cover
+    already (the first written stays), and `TakeError` for a folder that is
+    not a take, which is not given one. Atomic, as take.yaml is
+    (`_write_atomic`). The caller chooses `folder`; the agent's is the take
+    it has just stopped (`Agent.record_cover_route`)."""
+    problems = check_cover(data)
+    if problems:
+        raise TakeError(problems)
+    folder = Path(folder)
+    if not (folder / TAKE_FILE).is_file():
+        raise TakeError([f"{folder} is not a take: it has no {TAKE_FILE}"])
+    path = folder / COVER_FILE
+    with _COVER_LOCK:
+        if os.path.lexists(path):
+            raise FileExistsError(f"{folder.name} has a cover already, and the first one stays")
+        try:
+            _write_atomic(path, bytes(data))
+        except OSError:
+            path.with_name(f".{COVER_FILE}.tmp").unlink(missing_ok=True)
+            raise
+    return path
+
+
+def cover_version(folder: Path) -> str | None:
+    """Which cover.png `folder` has, for its address (`?v=`), or None for
+    none: its inode and its modification time, so a cover written later
+    under the same take name, the earlier take archived, is another address
+    and a page shows the new picture, not the one it had (#228)."""
+    try:
+        st = os.stat(Path(folder) / COVER_FILE)
+    except OSError:
+        return None
+    return f"{st.st_ino:x}-{st.st_mtime_ns:x}" if stat.S_ISREG(st.st_mode) else None
 
 
 # --------------------------------------------------------------------------- #
@@ -1238,7 +1422,8 @@ TAKES_LISTED = 50
 
 def take_summary(folder: Path) -> dict[str, Any]:
     """One take as a list shows it: its name, when, how long, its stems,
-    whether it was finished, any audio lost, and `take check`'s verdict
+    whether it was finished, any audio lost, whether it has a cover
+    (`cover`, #228, and which: `cover_v`, `cover_version`), and `take check`'s verdict
     (`problems`, the same list `sushi-rig take check` prints; empty when the
     take is whole). A folder that is not a take is said as one (`take:
     false`), with why, rather than left out.
@@ -1254,7 +1439,8 @@ def take_summary(folder: Path) -> dict[str, Any]:
         take = load_take(folder)
     except TakeError as exc:
         return {**shown, "take": False, "complete": False, "recorded_at": None, "seconds": None,
-                "stems": [], "lost_ms": None, "problems": list(exc.problems)}
+                "stems": [], "lost_ms": None, "cover": False, "cover_v": None,
+                "problems": list(exc.problems)}
     meta = take.metadata
     rate = meta.get("sample_rate") if type(meta.get("sample_rate")) is int and meta["sample_rate"] > 0 else None
     frames = None
@@ -1266,12 +1452,14 @@ def take_summary(folder: Path) -> dict[str, Any]:
             continue  # unreadable, which `check_take` says; the next may be readable
     capture = meta.get("capture") if isinstance(meta.get("capture"), dict) else {}
     lost = _count(capture.get("lost_frames"))
+    cover = cover_version(folder)
     return {
         **shown, "take": True, "complete": take.complete and take.failed is None,
         "recorded_at": meta.get("recorded_at") if isinstance(meta.get("recorded_at"), str) else None,
         "seconds": round(frames / rate, 3) if frames is not None and rate else None,
         "stems": [stem.filename for stem in take.stems],
         "lost_ms": round(1000.0 * lost / rate, 1) if rate else None,
+        "cover": cover is not None, "cover_v": cover,
         "problems": check_take(take),
         # A take Keep that saved (#225) says so; any other has no such key.
         **({"kept": dict(meta["kept"])} if isinstance(meta.get("kept"), dict) else {}),

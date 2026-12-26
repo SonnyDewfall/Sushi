@@ -314,6 +314,30 @@ export async function create(canvas, onLost = () => {}, options = {}) {
         raf = requestAnimationFrame(frame);
       }
     },
+    // One frame of the look showing, as a `side` by `side` canvas: the
+    // middle square of the drawing, scaled (#228, a take's cover). Drawn
+    // afresh and copied in the same task: butterchurn's WebGL canvas is
+    // made without preserveDrawingBuffer, so once the browser has shown a
+    // frame its buffer reads as blank, and only a copy taken straight after
+    // a render holds it. The equaliser looks' 2D canvas keeps its frame,
+    // and is copied as it is. Null when there is nothing to copy. For a
+    // session that is drawing: the caller asks only then (screensaver.js).
+    snapshot(side) {
+      if (disposed || lost || !look) return null;
+      const from = look.kind === "milkdrop" ? canvas : flat;
+      if (look.kind === "milkdrop") viz.render();
+      const out = document.createElement("canvas");
+      out.width = side;
+      out.height = side;
+      const s = Math.min(from.width, from.height);
+      out.getContext("2d", { alpha: false }).drawImage(from, (from.width - s) / 2, (from.height - s) / 2, s, s, 0, 0, side, side);
+      return out;
+    },
+    // The input let go, the drawing kept: it draws on silence (#230, while
+    // a rig is brought up). The capture leaves the graph.
+    unhear() {
+      detach();
+    },
     // Stopped and the input let go: the browser's capture leaves the graph.
     // A hidden tab is the same: nothing is heard while nothing is drawn.
     stop,

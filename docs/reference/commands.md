@@ -48,9 +48,9 @@ surface, and every run is what used to be called headless (`--headless` is
 still taken, and changes nothing).
 
 `up --muted` starts the rig with the master muted (Mute all, #224): nothing
-reaches the monitors until it is unmuted, from D on the pedals or **Unmute** on
-the page, and takes still record every channel. `restart` and a rig switch
-bring a muted rig back muted by themselves, from the state file.
+reaches the monitors until it is unmuted, from D on the pedals or the desk's
+**Mute** key, and takes still record every channel. `restart` and a rig
+switch bring a muted rig back muted by themselves, from the state file.
 
 `up --setlist NAME --song N` starts the rig following the setlist
 `config/setlists/NAME.yaml` at song N (#224, [the setlist
@@ -207,6 +207,19 @@ even when `up` itself was started with SIGINT ignored (a script's `&`, #236).
 
 Running `./sushi -c <config>` by hand, outside these commands, needs `LV2_PATH`
 set: see [Plugins](plugins.md#lv2_path).
+
+## The change log: `changes`
+
+```bash
+sushi-rig changes                    # every entry in changes/, newest first
+sushi-rig changes --since 2026-12-24 # only those on or after a day
+sushi-rig changes --check            # what is wrong with the files, as the tests say it
+```
+
+The record of what was done, found and decided is a file per change under
+`changes/` ([its README](../../changes/README.md) says how to add one); before
+2026-12-24 it is `MANIFEST.md`, kept as it stood then, which `changes` ends by
+pointing to. It reads the checkout it was installed from, and nothing else.
 
 ## The play log
 

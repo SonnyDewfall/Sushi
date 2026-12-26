@@ -231,7 +231,7 @@ def test_a_live_removal_whose_step_fails_restarts_into_the_file_and_its_undo_is_
     path = rig_file(root, "guitar_vocal")
     before = path.read_bytes()
 
-    def refused(connection, track):
+    def refused(connection, track, settle_s=None):
         raise LiveError(f"Sushi refused to delete track {track!r}")
 
     fake.remove_track = refused
@@ -447,15 +447,29 @@ def test_a_removal_changed_since_cannot_be_undone(root):
     assert status == 409 and body["code"] == "cant_undo" and "has changed since" in body["reason"], body
 
 
-def test_the_agents_own_sushi_link_removes_no_track_live_so_every_removal_is_a_restart_asked(root):
-    """PR #238's review: `Live.at` gives no `remove_track` (Sushi 1.3.0
-    was seen to leave a track's deletion unconfirmed, and to stop applying
-    graph changes: tool/spikes/live_remove_track/), so a removal
-    the stand-in takes out live is, on the agent's own link, a restart, and
-    with `"restart": false` it is asked first, nothing written."""
+def test_a_sushi_link_that_removes_no_track_live_makes_every_removal_a_restart_asked(root):
+    """PR #238's review made `Live.at` give no `remove_track` (Sushi 1.3.0
+    was seen to stop at a track's deletion when its processors were taken
+    off first: tool/spikes/live_remove_track/). Since #400 it gives one, the
+    sends ramped out and `delete_track` alone (`live.remove_live_track`, run
+    on JACK in tests/test_live_channels_sushi.py), and an add beside it. A
+    link without one still restarts every removal the stand-in takes out
+    live, and with `"restart": false` asks first, nothing written."""
+    from sushi_rig import live
     from sushi_rig.agent import Live
 
-    assert Live.at("localhost:1").remove_track is None
+    at = Live.at("localhost:1")
+    assert at.remove_track is not None and at.add_track is not None
+    calls = []
+    real = live.remove_live_track
+    try:
+        live.remove_live_track = lambda track, address, c, settle_s=None: calls.append((track, address, c, settle_s))
+        at.remove_track("controller", "vocal")
+        at.remove_track("controller", "vocal", settle_s=0.07)
+    finally:
+        live.remove_live_track = real
+    assert calls == [("vocal", "localhost:1", "controller", None), ("vocal", "localhost:1", "controller", 0.07)], \
+        "the ramped removal, on the link's own Sushi, with the wait the agent gives (#428's review, L1)"
     agent, world, fake, runner = make_agent(root)
     fake.remove_track = None  # as `Live.at`'s
     before = rig_file(root, "guitar_vocal").read_bytes()

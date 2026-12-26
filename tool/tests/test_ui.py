@@ -68,7 +68,9 @@ def test_only_what_the_browser_reads_is_sent_and_no_range():
     flat, _ = panel_profile(gxts9_profile())
     assert set(flat["parameters"][0]) == {
         "name", "label", "group", "visibility", "scale", "control", "phone", "description",
-        "unit", "integer", "toggled", "scale_points", "symbol"}
+        "unit", "integer", "toggled", "scale_points", "symbol", "limit"}
+    # A limit is sent (#178): where the page caps the knob. GxTS9 has none.
+    assert flat["parameters"][0]["limit"] is None
     # The port's symbol, a fact, which a card's All reads to leave out the
     # plugin's own bypass (R.ownSwitch).
     symbols = {p["name"]: p["symbol"] for p in gxts9_profile()["parameters"]}
@@ -705,13 +707,12 @@ def test_the_rack_keeps_the_send_and_return_apart_by_role_or_by_name(blank, serv
     plugins = served.rig.plugins(None)
     out = rigjs(blank, """
       const shape = (m) => m.tracks.map((t) => [t.name, t.units.map((u) => u.name), t.send && t.send.name, t.ret && t.ret.name]);
-      return [shape(R.rackModel(arg.live, arg.plugins, {})), shape(R.rackModel(arg.live, null, null)),
-              R.channelLevels(R.rackModel(arg.live, arg.plugins, {}), arg.live)];""", {"live": live, "plugins": plugins})
+      return [shape(R.rackModel(arg.live, arg.plugins, {})), shape(R.rackModel(arg.live, null, null))];""",
+               {"live": live, "plugins": plugins})
     expected = [["board", ["overdrive", "octave", "delay"], "board_send", None],
                 ["vocal", ["vocal_delay"], "vocal_send", None],
                 ["master", [], None, "master_return"]]
     assert out[0] == expected and out[1] == expected
-    assert out[2] == [{"channel": "board", "text": "0 dB"}, {"channel": "vocal", "text": "−6 dB"}]
 
 
 def test_the_rack_does_not_show_a_mono_plugins_copy_to_stereo_by_role_or_by_name(blank, served):
@@ -1020,18 +1021,6 @@ def test_a_saves_answer_says_what_was_written_and_what_git_says_of_the_file(blan
     assert half["title"] == "Written, but not running: config/rigs/b.yaml", "not \"not saved\": the file is there"
 
 
-def test_the_last_save_says_what_git_said_then_not_now(blank):
-    """From the log entry alone, so it cannot know of a commit since: it says
-    "when saved" (review, 2026-11-02)."""
-    last = {"file": "config/rigs/a.yaml", "at": at(5), "library": {"file": "changed"}}
-    assert rigjs(blank, "return R.lastSaveText(arg);", last) == {
-        "time": at(5), "file": "config/rigs/a.yaml", "then": "not committed when saved"}
-    assert rigjs(blank, "return R.lastSaveText(arg).then;", {**last, "library": {"file": "unchanged"}}) == \
-        "as its commit had it when saved"
-    assert rigjs(blank, "return R.lastSaveText(arg).then;", {**last, "library": None}) == "not committed when saved"
-    assert rigjs(blank, "return R.lastSaveText(null);") is None
-
-
 def test_the_last_save_is_the_newest_save_in_the_log(blank):
     log = [entry("save", {"file": "a"}, None, 10), entry("parameter", {}, 0, 11), entry("save", {"file": "b"}, None, 12)]
     assert rigjs(blank, "return R.lastSave(arg);", {"log": log, "first": 0}) == {"file": "b", "at": at(12)}
@@ -1076,6 +1065,103 @@ def test_live_is_asked_for_only_while_a_rig_is_up_and_still(blank):
     assert asks == [True, False, False, False, False]
 
 
+def test_with_the_push_stream_open_live_is_read_every_five_seconds_unless_asked(blank):
+    """The rig review of 4 Dec 2026, A3: /live is a full read of Sushi. With
+    the stream open it is read every 5 s, at once when a push or a gesture
+    asks, and whenever the page holds no good answer of this run; with the
+    stream down, every poll, as before."""
+    out = rigjs(blank, """
+      const up = {ok: true, body: {rig: {running: true}, agent: {}}};
+      const r = (o, h = up) => R.pollReadsLive(h, o);
+      const s = {streaming: true, had: true, lastAt: 10000};
+      return {ms: R.LIVE_STREAM_MS,
+        early: r({...s, now: 14999}), due: r({...s, now: 15000}), asked: r({...s, asked: true, now: 10001}),
+        polled: [r({...s, pollMs: 1000, now: 13999}), r({...s, pollMs: 1000, now: 14000})],
+        none: r({...s, had: false, now: 10001}), never: r({...s, lastAt: null, now: 10001}),
+        down: r({...s, streaming: false, now: 10001}), bare: r(),
+        noRig: r({...s, asked: true, now: 99999}, {ok: true, body: {rig: {running: false}, agent: {}}}),
+        busy: r({streaming: false}, {ok: true, body: {rig: {running: true}, agent: {busy: 'restart'}}})};""")
+    assert out["ms"] == 5000
+    assert out["early"] is False and out["due"] is True
+    # The review of #356: a poll starts its second after the last one ends,
+    # so the read is due that second sooner, and comes by 5 s and a poll's time.
+    assert out["polled"] == [False, True]
+    assert out["asked"] is True, "a push or a gesture reads it at once"
+    assert out["none"] is True and out["never"] is True, "nothing good of this run held: read"
+    assert out["down"] is True and out["bare"] is True, "no stream: every poll"
+    assert out["noRig"] is False and out["busy"] is False, "readsLive first (#111)"
+
+
+def test_an_open_stream_counts_only_while_the_agent_is_heard_on_it_and_is_opened_again_after_thirty_quiet_polls(blank):
+    """The review of #356: an EventSource stays OPEN on a connection whose
+    far end went without closing it (a phone that roamed). So the stream
+    counts while an event (its `hello`, a `changed`, the agent's `heartbeat`
+    every 15 s of quiet) came within 30 polls, each a second or more apart,
+    and one open and quiet that long is opened again."""
+    out = rigjs(blank, """
+      const h = (o) => R.streamHeard(o);
+      return {polls: R.STREAM_QUIET_POLLS,
+        heard: h({open: true, heardAt: 10, since: 4, now: 39}),
+        quiet: h({open: true, heardAt: 10, since: 4, now: 40}),
+        unheard: h({open: true, heardAt: null, since: 4, now: 5}),
+        neverHeard: h({open: true, heardAt: null, since: 4, now: 34}),
+        closed: h({open: false, heardAt: 10, since: 4, now: 999}),
+        bare: h()};""")
+    from sushi_rig import events
+    assert out["polls"] * 1.0 >= 2 * events.HEARTBEAT, "polls a second or more apart: twice the agent's heartbeat"
+    assert out["polls"] == 30
+    assert out["heard"] == {"streaming": True, "reopen": False}
+    assert out["quiet"] == {"streaming": False, "reopen": True}
+    assert out["unheard"] == {"streaming": False, "reopen": False}, "opened, its hello not yet come: not trusted"
+    assert out["neverHeard"] == {"streaming": False, "reopen": True}
+    assert out["closed"] == {"streaming": False, "reopen": False}, "a stream not open is the browser's to reconnect"
+    assert out["bare"] == {"streaming": False, "reopen": False}
+
+
+def test_a_write_that_failed_is_not_changed_when_refused_and_not_confirmed_when_it_may_have_landed(blank):
+    """#358's review: no answer (status 0), a 504, or a 502 the agent marks
+    `not_held` (#359: Sushi did not confirm the set in time, and it may land
+    after) may have been done: "Not confirmed", and a control's title says
+    "Not confirmed: " where it says "Refused: " for the rest. A 4xx, any
+    other 502 (Sushi refused it, or the agent put back what it had set), a
+    500, an answer saying `ok: false` and the page's own refusal (no
+    status) are certain: "Not changed". By code alone, never the words."""
+    out = rigjs(blank, """
+      const w = (status, code) => R.writeFailedWord(status === undefined ? {ok: false} : {ok: false, status, code});
+      const input = (status, code) => R.rigFileOutcome('input', "vocal's input", {ok: false, status, code, reason: 'x', body: {}}).title;
+      return {
+        unsure: [w(0), w(504), w(502, 'not_held')],
+        sure: [w(400), w(404), w(409, 'not_held'), w(422), w(200), w(500), w(502), w(502, 'other'), w(503), w(undefined)],
+        words: R.writeFailedWord({ok: false, status: 502, reason: 'Sushi does not hold delay/Feedback at 0.6'}),
+        bare: R.writeFailedWord(null),
+        input: [input(409), input(502, 'not_held'), input(0), input(502)],
+        lines: [R.failedLine('x (test)'), R.failedLine('x (test)', true)]};""")
+    assert out["unsure"] == ["Not confirmed"] * 3
+    assert out["sure"] == ["Not changed"] * 10
+    assert out["words"] == "Not changed", "a 502 without the code, whatever its words"
+    assert out["bare"] == "Not changed"
+    assert out["input"] == ["Not changed: vocal's input", "Not confirmed: vocal's input",
+                            "Not confirmed: vocal's input", "Not changed: vocal's input"]
+    assert out["lines"] == ["Refused: x (test)", "Not confirmed: x (test)"]
+
+
+def test_a_tab_says_a_change_may_not_have_been_applied_where_it_was_not_confirmed(blank):
+    """#358's review: the tab's mark says a refused change was refused, and
+    one that may have landed (`unconfirmed`, among `failed`) may not have
+    been applied; a refusal beside it, certain, is what the tab says."""
+    out = rigjs(blank, """
+      const model = {tracks: [{name: 'board', units: [{name: 'delay'}, {name: 'drive'}]}]};
+      const tabs = [{id: 'board', label: 'board'}];
+      const m = (failed, unconfirmed) => R.tabMarks(tabs, model, {failed, unconfirmed}).board;
+      const p = (n, c) => `p\u0000${n}\u0000${c}`;
+      return [m([p('delay', 'Feedback')], []), m([p('delay', 'Feedback')], [p('delay', 'Feedback')]),
+        m([p('delay', 'Feedback'), p('delay', 'Mix')], [p('delay', 'Feedback')]),
+        m([p('delay', 'Feedback'), p('drive', 'Tone')], [p('drive', 'Tone')]), m([], [])];""")
+    assert out == ["A change to delay was refused.", "A change to delay may not have been applied.",
+                   "A change to delay was refused.",
+                   "A change to delay was refused. A change to drive may not have been applied.", None]
+
+
 def test_a_two_state_control_is_on_past_half_its_travel_whatever_its_scale(blank):
     out = rigjs(blank, """
       const info = (v) => ({automatable: true, value: v, min_domain_value: 0, max_domain_value: 1});
@@ -1084,13 +1170,6 @@ def test_a_two_state_control_is_on_past_half_its_travel_whatever_its_scale(blank
       return [R.isOn(linear, 0.3), R.isOn(linear, 0.7), R.isOn(linear, null), R.formatValue(linear, 0.7),
               R.isOn(toggled, 1), R.isOn(toggled, 0)];""")
     assert out == [False, True, False, "0.70", True, False]
-
-
-def test_the_lock_refuses_structure_and_lets_sound_through(blank):
-    out = rigjs(blank, """return [R.lockRefusal(true, 'move'), R.lockRefusal(true, 'add'),
-      R.lockRefusal(true, 'parameter'), R.lockRefusal(true, 'bypass'), R.lockRefusal(false, 'move')];""")
-    assert out[0].startswith("Locked: reordering") and out[1].startswith("Locked: adding")
-    assert out[2:] == [None, None, None]
 
 
 def test_changes_are_sent_one_at_a_time_and_the_newest_wins(blank):
@@ -1387,6 +1466,8 @@ def test_what_a_lifecycle_answer_says_how_and_why_a_switch_was_made(blank):
         R.lifecycleOutcome('start', 'electric_board', ok({warnings: ['a patchbay link was not made']})),
         R.lifecycleOutcome('start', 'electric_board', no(409, {reason: 'error: a rig is already running'})),
         R.lifecycleOutcome('stop', 'electric_board', ok({})),
+        R.lifecycleOutcome('switch', 'grouped', ok({how: 'live', seconds: 0.03,
+          notes: ["the keep buffer's group stems have a cut at the move"]})),
       ];""")
     assert said[0] == {"ok": True, "title": "Switched to electric-delay",
                        "text": "Switched to electric-delay live in 0.4 s: Sushi was not restarted."}
@@ -1398,6 +1479,11 @@ def test_what_a_lifecycle_answer_says_how_and_why_a_switch_was_made(blank):
     assert said[4]["text"] == "Started electric_board. Warnings: a patchbay link was not made"
     assert said[5] == {"ok": False, "title": "Not started: electric_board", "reason": "error: a rig is already running"}
     assert said[6]["text"] == "Stopped electric_board."
+    assert said[7]["text"] == ("Switched to grouped live in 0.0 s: Sushi was not restarted. "
+                               "Note: the keep buffer's group stems have a cut at the move.")
+    # The title is what the notice shows; the text is only its hover.
+    assert said[7]["title"] == "Switched to grouped · Note: the keep buffer's group stems have a cut at the move"
+    assert said[0]["title"] == "Switched to electric-delay"
 
 
 class Watched(Page):
@@ -1477,7 +1563,6 @@ def test_the_amp_card_has_faders_for_the_panels_parameters_and_quality_shown_bes
     ({"known": "panel"}, {}, "started with the retired panel, which still writes to the amp: restart the rig"),
     ({"carla": {"pid": 4244, "alive": False}}, {}, "Carla is not running"),
     ({"held": False}, {}, "did not start the running rig"),
-    ({}, {"locked": True}, "Locked: changing the amp's model cuts the sound"),
     ({}, {"pending": "Edge.nam"}, "Loading Edge"),
 ])
 def test_the_model_picker_says_why_it_cannot_be_used_when_it_cannot(blank, over, options, why):
@@ -1512,18 +1597,11 @@ def test_a_model_is_titled_by_its_file_and_what_it_calls_itself_is_its_descripti
     models = {**MODELS, "body": {**MODELS["body"], "models": [
         {**MODELS["body"]["models"][0], "name": "Clean Room", "declared": "Twin Reverb Clean"},
         {**MODELS["body"]["models"][1], "declared": None}]}}
-    card, stage = rigjs(blank, "return [R.ampCard(arg.amp, arg.models), R.stageAmp(arg.amp)];",
-                        {"amp": amp, "models": models})
-    assert card["model"]["name"] == stage["name"] == "Clean Room"
+    card = rigjs(blank, "return R.ampCard(arg.amp, arg.models);", {"amp": amp, "models": models})
+    assert card["model"]["name"] == "Clean Room"
     assert card["model"]["declared"] == "Twin Reverb Clean"
     assert [(o["label"], o["declared"]) for o in card["picker"]["options"]] == [
         ("Clean Room (playing)", "Twin Reverb Clean"), ("Edge", None)]
-
-
-def test_the_stage_amp_is_the_model_and_the_output_level_only(blank):
-    view = rigjs(blank, "return [R.stageAmp(arg), R.stageAmp(null)];", amp_answer())
-    assert view[0]["name"] == "Clean Room" and view[0]["output"]["name"] == "Output Lvl"
-    assert view[1] is None
 
 
 def test_unsaved_amp_changes_are_what_was_sent_against_what_the_first_replaced(blank, served):
@@ -1613,11 +1691,9 @@ def test_a_switch_by_restart_that_warned_says_so_on_its_notice(blank):
 
 def test_an_amp_card_with_no_amp_offers_amp_on_only_for_a_rig_whose_file_has_one(blank):
     cards = rigjs(blank, """const no = (body) => ({ok: false, code: 'no_amp', reason: 'it was started with --no-amp', body});
-        return [R.ampCard(no({amp_on: true, rig: 'board'}), null), R.ampCard(no({amp_on: false}), null),
-                R.ampCard(no({amp_on: true, rig: 'board'}), null, {locked: true})];""")
+        return [R.ampCard(no({amp_on: true, rig: 'board'}), null), R.ampCard(no({amp_on: false}), null)];""")
     assert cards[0]["ampOn"] == {"rig": "board", "why": None}
     assert cards[1]["ampOn"] is None
-    assert cards[2]["ampOn"]["why"].startswith("Locked: turning the amp on restarts the rig")
     call = rigjs(blank, "return R.lifecycleCall('restart', 'board', {amp: true});")
     assert call == {"path": "/rig/restart", "json": {"amp": True}}
 
@@ -1625,13 +1701,12 @@ def test_an_amp_card_with_no_amp_offers_amp_on_only_for_a_rig_whose_file_has_one
 def test_an_amp_card_for_a_rig_whose_file_has_no_amp_offers_add_amp(blank):
     """#246's cause 1: no `amp:` in the file (`add_amp`) is offered Add amp,
     with the models GET /amp/models lists, over Amp on (a restart from that
-    file would bring none). Behind the lock, as Amp on is."""
+    file would bring none). Its Undo is held in Play, as Amp on's is."""
     out = rigjs(blank, """const no = (body) => ({ok: false, code: 'no_amp', reason: 'its config has no _amp', body});
         const models = {ok: true, body: {models: [{model: 'Room.nam', usable: true, declared: 'A room'},
                                                   {model: 'Slow.nam', usable: false, why: 'trained at 44100 Hz'}]}};
         return [R.ampCard(no({add_amp: true, amp_on: false, rig: 'board'}), models),
                 R.ampCard(no({add_amp: true, amp_on: true, rig: 'board'}), models),
-                R.ampCard(no({add_amp: true, rig: 'board'}), models, {locked: true}),
                 R.ampCard(no({add_amp: true, rig: 'board'}), {ok: true, body: {models: [models.body.models[1]]}}),
                 R.ampCard(no({add_amp: true, rig: 'board'}), null),
                 R.ampCard(no({add_amp: false, amp_on: false, rig: 'board'}), models),
@@ -1640,27 +1715,24 @@ def test_an_amp_card_for_a_rig_whose_file_has_no_amp_offers_add_amp(blank):
                 R.addAmpOutcome('board', 'Room.nam', {ok: true, body: {file: 'f', warnings: [arg]}}),
                 R.addAmpOutcome('board', 'Room.nam', {ok: false, code: 'unsaved', reason: 'board is running with 1 change', body: {}}),
                 R.undoButton({ok: true, body: {next: {kind: 'file', act: 'add_amp', label: 'add amp Room', can: true}}},
-                             {locked: true}),
-                R.lockRefusal(false, 'add_amp')];""", AMP_EXITED)
+                             {locked: true})];""", AMP_EXITED)
     assert out[0]["addAmp"] == {"rig": "board", "why": None, "options": [
         {"model": "Room.nam", "usable": True, "why": None, "declared": "A room", "label": "Room"},
         {"model": "Slow.nam", "usable": False, "why": "trained at 44100 Hz", "declared": None,
          "label": "Slow (cannot be played here)"}]}
     assert out[0]["ampOn"] is None
     assert out[1]["addAmp"]["rig"] == "board" and out[1]["ampOn"] is None, "Add amp, not Amp on"
-    assert out[2]["addAmp"]["why"].startswith("Locked: adding an amp writes the rig's file and restarts the rig")
-    assert out[3]["addAmp"]["why"] == "amp/models has no model that can be played here."
-    assert out[4]["addAmp"]["why"] == "Reading amp/models…"
-    assert out[5]["addAmp"] is None
-    assert out[6] == {"path": "/amp/add", "json": {"model": "Room.nam", "rig": "board"}}
-    assert out[7]["json"] == {"model": "Room.nam", "rig": "board", "discard": True}
-    assert out[8] == {"ok": True, "title": "Amp: Room",
+    assert out[2]["addAmp"]["why"] == "amp/models has no model that can be played here."
+    assert out[3]["addAmp"]["why"] == "Reading amp/models…"
+    assert out[4]["addAmp"] is None
+    assert out[5] == {"path": "/amp/add", "json": {"model": "Room.nam", "rig": "board"}}
+    assert out[6]["json"] == {"model": "Room.nam", "rig": "board", "discard": True}
+    assert out[7] == {"ok": True, "title": "Amp: Room",
                       "text": "Room added to config/rigs/board.yaml; board restarted with it. Not committed."}
-    assert out[9]["title"] == "Amp: Room · No amp" and out[9]["text"].endswith(AMP_EXITED)
-    assert out[10] == {"ok": False, "title": "Amp not added: Room", "reason": "board is running with 1 change",
-                       "offer": {"label": "Add anyway", "discard": True}}
-    assert out[11]["disabled"] is True, "its Undo restarts the rig: held while locked"
-    assert out[12] is None
+    assert out[8]["title"] == "Amp: Room · No amp" and out[8]["text"].endswith(AMP_EXITED)
+    assert out[9] == {"ok": False, "title": "Amp not added: Room", "reason": "board is running with 1 change",
+                      "offer": {"label": "Add anyway", "discard": True}}
+    assert out[10]["disabled"] is True, "its Undo restarts the rig: held while locked"
 
 
 def test_a_model_change_in_flight_is_said_as_the_amp_restarting(blank):
@@ -1784,22 +1856,6 @@ def test_what_a_start_or_stop_said_is_shown_as_it_was_said(blank):
     assert said[3]["title"] == "Not stopped"
     assert said[4:7] == [{"path": "/record/start", "json": {"name": "riff"}}, {"path": "/record/start", "json": {}},
                          {"path": "/record/stop", "json": {}}]
-
-
-def test_what_is_typed_is_what_differs_from_the_default_the_field_showed(blank):
-    """#134: the field starts as the agent's default, so only text that is
-    not it counts as the player's, and an emptied field is theirs no more."""
-    typed = rigjs(blank, """
-      const d = "electric_board-2026-11-12-take-03";
-      return [R.takeTyped(d, d), R.takeTyped("", d), R.takeTyped("   ", d), R.takeTyped(` ${d} `, d),
-              R.takeTyped("riff", d), R.takeTyped(d + "-solo", d), R.takeTyped("electric_board-2026-11-12-take-0", d),
-              R.takeTyped(" riff ", d), R.takeTyped("riff", null), R.takeTyped("", null), R.takeTyped(undefined, d)];
-    """)
-    assert typed == ["", "", "", "", "riff", "electric_board-2026-11-12-take-03-solo",
-                     "electric_board-2026-11-12-take-0", " riff ", "riff", "", ""]
-    # Only what was typed is sent: an untouched field sends no name, and the agent names the take.
-    assert rigjs(blank, 'return R.recordCall(R.takeTyped("x-take-03", "x-take-03"));') == {
-        "path": "/record/start", "json": {}}
 
 
 # The day the fake's agent names takes for (#134): its take clock is held, so

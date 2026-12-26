@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -423,6 +424,9 @@ def test_the_mode_plate_is_play_and_edit_the_lock_on_and_off(blank):
     assert got["play"]["play"]["title"].startswith("Play: dials, a plugin's light, Mute, the master and Undo work")
     assert got["play"]["edit"]["title"].startswith("Edit: two presses")
     assert got["edit"]["play"]["title"].startswith("Back to Play: one press")
+    # A sentence after the full stop starts with a capital (B8).
+    assert got["edit"]["play"]["title"].startswith(
+        "Back to Play: one press. Dials, a plugin's light, Mute, the master and Undo work")
     assert not got["armed"]["tell"].endswith("?"), "the line tells; the key asks"
 
 
@@ -485,41 +489,37 @@ def test_one_rule_for_what_play_holds(blank):
     assert got["unknownWords"]["title"] == "Held in Play: it changes the rig. Edit to change it."
 
 
-# What the desk's rule calls each op the lock refuses (`R.LOCK_OPS`): the
-# stage's volume is a channel's, its rig picker is a switch. An op added to
-# the lock with no line here fails the test below.
-LOCK_TO_PLAY = {"move": "move", "add": "add", "remove": "remove", "load_channel": "load_channel",
+# Every op the old screens' lock refused (rig.js's `LOCK_OPS`, removed with
+# the old page), frozen here, each with what the desk's rule calls it: the
+# stage's volume is a channel's, its rig picker is a switch. Play holds
+# every one (the test below); the desk tests that say an action was or was
+# not the old lock's read it here.
+OLD_LOCK_OPS = {"move": "move", "add": "add", "remove": "remove", "load_channel": "load_channel",
                 "remove_channel": "remove_channel", "move_channel": "move_channel", "amp_model": "amp_model",
                 "amp_on": "amp_on", "add_amp": "add_amp", "pedal": "pedal", "reload": "reload", "setlist": "setlist",
                 "stage_volume": "channel_volume", "stage_switch": "switch"}
 
 
-def test_play_holds_everything_the_lock_refuses_and_what_the_rack_let_through(blank):
+def test_play_holds_everything_the_lock_refused_and_what_the_rack_let_through(blank):
     """Play is the lock on, with one rule where the lock had two
-    (DESIGN-REVIEW.md 4.1): whatever `lockRefusal` refuses, on either screen,
-    Play holds, each by a row of its own; what it lets through on the rack
-    and Play holds is listed."""
-    ops = rigjs(blank, "return R.LOCK_OPS;")
-    assert len(ops) == len(set(ops)) >= 14
-    unmapped = [op for op in ops if op not in LOCK_TO_PLAY]
-    assert unmapped == [], "ops the lock refuses that the desk's rule does not name"
-    got = rigjs(blank, """return arg.ops.map((op) => {
-        const action = arg.map[op];
-        return [op, R.lockRefusal(true, op), R.lockRefusal(false, op), Object.hasOwn(R.PLAY_RULE, action),
-                R.playRule(action), R.playHeld(false, action)];});""", {"ops": ops, "map": LOCK_TO_PLAY})
-    for op, refusal, unlocked, row, rule, edit in got:
-        assert refusal and refusal.startswith("Locked: "), op
-        assert unlocked is None and edit is None, op
-        assert row, f"{op}: no row for {LOCK_TO_PLAY[op]} in PLAY_RULE"
+    (DESIGN-REVIEW.md 4.1): whatever the old lock refused, on either screen
+    (`OLD_LOCK_OPS`), Play holds, each by a row of its own; what it let
+    through on the rack and Play holds is listed."""
+    assert len(OLD_LOCK_OPS) == 14
+    got = rigjs(blank, """return Object.entries(arg).map(([op, action]) =>
+        [op, Object.hasOwn(R.PLAY_RULE, action), R.playRule(action), R.playHeld(true, action), R.playHeld(false, action)]);""",
+                OLD_LOCK_OPS)
+    for op, row, rule, play, edit in got:
+        assert row, f"{op}: no row for {OLD_LOCK_OPS[op]} in PLAY_RULE"
         assert rule == "held", op
-    # What the lock lets through, sound, is not among them, and is live.
-    through = rigjs(blank, """return ['parameter', 'bypass', 'toString'].map((op) => [R.LOCK_OPS.includes(op), R.lockRefusal(true, op)])
-        .concat([[R.playRule('dial'), R.playRule('bypass')]]);""")
-    assert through == [[False, None], [False, None], [False, None], ["live", "live"]]
+        assert play and play["title"].startswith("Held in Play: "), op
+        assert edit is None, op
+    # What the lock let through, sound, is not among them, and is live.
+    assert not {"parameter", "bypass", "dial"} & set(OLD_LOCK_OPS)
+    assert rigjs(blank, "return [R.playRule('dial'), R.playRule('bypass')];") == ["live", "live"]
     # The rack's volumes, its rig picker and a plugin's other controls on the
     # stage were not behind the lock; in Play they are held. A song is not.
-    rack = rigjs(blank, """return ['volume', 'switch', 'panel', 'song', 'input', 'revert'].map((op) => R.lockRefusal(true, op));""")
-    assert rack == [None] * 6
+    assert not {"volume", "switch", "panel", "song", "input", "revert"} & set(OLD_LOCK_OPS)
     held = rigjs(blank, "return ['channel_volume', 'switch', 'panel', 'input', 'revert', 'song'].map((a) => R.playRule(a));")
     assert held == ["held"] * 5 + ["live"]
 
@@ -736,9 +736,11 @@ def test_the_desk_is_its_own_screen_with_six_plates_and_three_empty_regions(brow
             else:
                 assert REGIONS[i] in ("Tuner", "Song", "Record"), REGIONS[i]
                 assert text.split("\n")[0] == REGIONS[i].lower()
-        # The mock-up's widths, and one screen: nothing scrolls.
+        # The mock-up's widths, and one screen: nothing scrolls. Status,
+        # Load and Master as the owner chose on 8 Dec 2026 for the Load
+        # plate's Visualiser key (they were 270, 126 and 180).
         widths = p.evaluate("() => [...document.querySelectorAll('.desk-top > .desk-plate')].map((e) => e.getBoundingClientRect().width)")
-        assert widths == [372, 270, 126, 180, 104, 136]
+        assert widths == [372, 234, 216, 126, 104, 136]
         assert p.evaluate("() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]") == [1280, 800]
         # The stand-in's run is an old one to the recorder (GET /record: v1):
         # the Record lamp is red, as the owner decided on 2 Dec, and so the
@@ -780,7 +782,8 @@ def test_load_is_never_crushed_and_reads_red_over_its_budget(browser):
             p = page.page
             fits = "(e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= e.parentElement.getBoundingClientRect().right"
             assert p.locator(".desk-load-value").evaluate(fits) and p.locator(".desk-xruns").evaluate(fits)
-            assert p.locator(".desk-load").bounding_box()["width"] == 126
+            assert p.locator(".desk-load").bounding_box()["width"] == 216
+            assert p.locator(".desk-load-well").bounding_box()["width"] == 100
 
             samples = []
 
@@ -853,6 +856,9 @@ def test_mute_mutes_the_master_and_lights_red_and_unmute_brings_it_back(browser)
         expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "muted")
         assert p.evaluate("() => getComputedStyle(document.querySelector('.desk-rig-word')).color") == "rgb(224, 81, 75)"
         expect(p.locator(".desk-master .volume")).to_have_class(re.compile(r"\bis-muted\b"))
+        # The desk's key reads Mute, so the fader says Mute all, not Unmute (#328's review).
+        expect(p.locator(".desk-master .volume")).to_have_attribute(
+            "title", "Muted: Mute all holds the master silent. Its level comes back when Mute all is released.")
         key.click()
         until(lambda: s.rig.info["master"]["mute"]["value"] == 0.0)
         expect(key).to_have_attribute("aria-pressed", "false")
@@ -883,6 +889,60 @@ def test_undo_takes_back_the_last_change_and_says_so_on_the_line(browser):
         page.close()
 
 
+def dial_box(p, label, timeout=10.0):
+    """The dial's box as the page draws it now, waited for until it has one:
+    `bounding_box()` does not wait, and a dial redrawn just then (the rack
+    after a change) had none, even just after it was seen visible."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    try:
+        return p.wait_for_function("""(label) => {
+          const e = document.querySelector(`.desk-dial[aria-label="${label}"]`);
+          const r = e && e.getBoundingClientRect();
+          return r && r.width > 0 && r.height > 0 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+        }""", arg=label, timeout=timeout * 1000).json_value()
+    except PlaywrightTimeout:
+        raise AssertionError(f"the dial {label!r} was not drawn within {timeout} s") from None
+
+
+UNDO_READ_MS = 150
+
+
+def undo_read_too_soon(log):
+    """The page's reads of GET /undo in `log` made while its writes had not
+    paused. `log` is the page's own fetches, `[what, ms, ...]` in its clock:
+    "sent" and "landed" for its writes, a landing with its HTTP status
+    third; "read", with whose third ("own", `readUndo`, once the writes
+    pause, or "poll"). Too soon is a write of the page's in flight, or less
+    than UNDO_READ_MS since the last one landed (a millisecond less, for the
+    clock's coarsening), refused or not: a write sent stops the pause and
+    each landing begins it again (`request`, `undoReadLater`).
+    A poll reads unless that pause runs, and it runs only while the answer
+    is stale: an answered write made it so, and a read since, the page's or
+    a poll's, begun after that write landed, settled it. With none answered
+    since the last read a refused write leaves nothing to wait for, and a
+    poll's read 38 ms after its answer (the drag having paused 199 ms, read
+    once) was the page doing as it should, as is a read when the drag the
+    test makes pauses past UNDO_READ_MS on a slow thread (40 ms between
+    moves by its clock, up to 430 by the page's under load)."""
+    too_soon = []
+    for i, (what, at, *rest) in enumerate(log):
+        if what != "read":
+            continue
+        before = log[:i]
+        sent = sum(1 for w, *_ in before if w == "sent")
+        landings = [(t, r) for w, t, *r in before if w == "landed"]
+        if rest[:1] == ["poll"]:
+            last_read = max((t for w, t, *_ in before if w == "read"), default=float("-inf"))
+            answered = [t for t, r in landings if t > last_read and (not r or 200 <= r[0] < 300)]
+            if sent == len(landings) and not answered:
+                continue  # nothing stale: no pause to wait out
+        landed = [t for t, _ in landings]
+        if sent > len(landed) or (landed and at - landed[-1] < UNDO_READ_MS - 1):
+            too_soon.append((round(at), rest[:1], sent - len(landed), round(at - landed[-1]) if landed else None))
+    return too_soon
+
+
 def test_a_dial_dragged_neither_flickers_undo_nor_reads_it_until_it_rests(browser):
     """Each write of the page's makes the step Undo shows stale, but the key
     is drawn as it was, lit throughout a dial's drag, and GET /undo is read
@@ -903,13 +963,70 @@ def test_a_dial_dragged_neither_flickers_undo_nor_reads_it_until_it_rests(browse
           const real = window.fetch;
           window.fetch = async (path, opts = {}) => {
             const method = opts.method || 'GET';
-            if (method === 'GET' && path === '/undo') window.__log.push(['read', performance.now()]);
+            // Whose read: the page's own once its writes pause (`readUndo`), or
+            // a poll's, which reads it each time for a step made elsewhere.
+            if (method === 'GET' && path === '/undo') window.__log.push(['read', performance.now(),
+              String(new Error().stack).includes('at readUndo ') ? 'own' : 'poll']);
+            const write = method === 'POST' && path === '/live/parameter';
+            if (write) window.__log.push(['sent', performance.now()]);
             const r = await real(path, opts);
-            if (method === 'POST' && path === '/live/parameter') window.__log.push(['landed', performance.now()]);
+            if (write) window.__log.push(['landed', performance.now(), r.status]);
             return r;
           };
         }""")
-        b = p.locator('.desk-dial[aria-label="overdrive Drive"]').bounding_box()
+        b = dial_box(p, "overdrive Drive")
+        x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        p.mouse.move(x, y)
+        p.mouse.down()
+        for i in range(1, 25):
+            p.mouse.move(x, y - 4 * i)
+            p.wait_for_timeout(40)
+        p.mouse.up()
+        p.wait_for_timeout(1500)  # rested: the one read, and the polls'
+        log = p.evaluate("() => window.__log")
+        landed = [entry[1] for entry in log if entry[0] == "landed"]
+        assert len(landed) >= 18, landed
+        assert undo_read_too_soon(log) == [], f"no read while the dial moves: {log}"
+        # Rested, the page reads Undo once of its own. Its polls read it too,
+        # one each (two in the second, most often, and a third where a push
+        # of the drag's last writes polls again: "<= 3" was those).
+        own = [entry[1] for entry in log if entry[0] == "read" and entry[1] > landed[-1] and entry[2] == "own"]
+        assert len(own) == 1, f"the one read once the dial rests: {log}"
+        assert p.evaluate("() => window.__flips") == 0, "the key never went off"
+        expect(undo).to_be_enabled()
+        expect(undo).not_to_have_attribute("title", "Undo bypass delay")  # the dial's step, once read
+        page.close()
+
+
+def test_a_write_slower_than_the_pause_mid_drag_is_waited_for_before_undo_is_read(browser):
+    """The pause before GET /undo is read (UNDO_READ_MS, 150 ms) was timed
+    from the last write that landed, so a write slower than it, sent as
+    the one before landed, had the page read Undo mid-drag. Now nothing is
+    read while a write of this page's is in flight, and the pause runs from
+    the last one landing with none outstanding. One write of a dial's drag
+    is held 600 ms before it goes."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        expect(undo).to_have_attribute("title", "Undo bypass delay")
+        p.evaluate("""() => {
+          window.__log = []; let n = 0;
+          const real = window.fetch;
+          window.fetch = async (path, opts = {}) => {
+            const method = opts.method || 'GET';
+            if (method === 'GET' && path === '/undo') window.__log.push(['read', performance.now()]);
+            if (method !== 'POST' || path !== '/live/parameter') return real(path, opts);
+            n += 1;
+            window.__log.push(['sent', performance.now(), n]);
+            if (n === 4) await new Promise((done) => setTimeout(done, 600));
+            const r = await real(path, opts);
+            window.__log.push(['landed', performance.now(), r.status, n]);
+            return r;
+          };
+        }""")
+        b = dial_box(p, "overdrive Drive")
         x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
         p.mouse.move(x, y)
         p.mouse.down()
@@ -919,14 +1036,145 @@ def test_a_dial_dragged_neither_flickers_undo_nor_reads_it_until_it_rests(browse
         p.mouse.up()
         p.wait_for_timeout(1500)  # rested: the one read, and a poll's
         log = p.evaluate("() => window.__log")
-        landed = [t for what, t in log if what == "landed"]
-        reads = [t for what, t in log if what == "read"]
-        assert len(landed) >= 18, landed
-        assert [t for t in reads if landed[0] < t < landed[-1]] == [], "no read while the dial moves"
-        assert 1 <= len([t for t in reads if t > landed[0]]) <= 3, reads
-        assert p.evaluate("() => window.__flips") == 0, "the key never went off"
-        expect(undo).to_be_enabled()
+        sent = [entry for entry in log if entry[0] == "sent"]
+        landed = [entry[1] for entry in log if entry[0] == "landed"]
+        reads = [entry[1] for entry in log if entry[0] == "read"]
+        held_sent = next(t for what, t, n in sent if n == 4)
+        held_landed = next(entry[1] for entry in log if entry[0] == "landed" and entry[3] == 4)
+        assert held_landed - held_sent >= 600, (held_sent, held_landed)
+        assert len(landed) >= 6, landed
+        assert [t for t in reads if held_sent < t < held_landed] == [], f"no read while the held write is in flight: {log}"
+        assert undo_read_too_soon(log) == [], f"no read while a write is in flight: {log}"
+        after = [t for t in reads if t > landed[-1]]
+        assert after and after[0] - landed[-1] >= UNDO_READ_MS - 1, f"read {after[:1]} ms, the last write landing at {landed[-1]}"
         expect(undo).not_to_have_attribute("title", "Undo bypass delay")  # the dial's step, once read
+        page.close()
+
+
+def test_a_write_in_flight_holds_undo_back_only_three_seconds(blank):
+    """The review of #357: Undo is not read while a write of this page's is
+    in flight, as the answer would be stale, but only for UNDO_WAIT_MS (3 s)
+    from when it was sent: one that hangs no longer holds it for good."""
+    out = rigjs(blank, """
+      const h = (starts, now) => R.writesHoldUndo(starts, now, 3000);
+      return [h([], 5000), h([4000], 5000), h([2001], 5000), h([2000], 5000), h([1000, 4500], 5000), h(null, 5000)];""")
+    assert out == [False, True, True, False, True, False]
+
+
+def test_a_write_that_hangs_holds_the_undo_key_stale_three_seconds_not_for_good(browser):
+    """The review of #357 on the desk, and of #436 here: one of this page's
+    writes held unanswered (a POST stuck on a dead phone connection, a long
+    switch) kept Undo from being read for as long as it hung, so a change
+    another device made meanwhile never reached the key. Now the write holds
+    the read back for UNDO_WAIT_MS (3 s) from when it was sent: the key
+    names the other device's change after that and a poll, the write still
+    held."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Nothing to undo")
+        held = []
+        p.route("**/live/bypass", lambda route: held.append(route) if route.request.method == "POST" else route.fallback())
+        p.locator('.desk-unit[data-unit="delay"] .desk-light').click()
+        waited(p, lambda: len(held) == 1)
+        sent = time.monotonic()
+        assert agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": True})[0] == 200
+        p.wait_for_timeout(2000)
+        assert undo.get_attribute("title") == "Nothing to undo", "held back while the write is young"
+        expect(undo).to_have_attribute("title", "Undo bypass overdrive", timeout=4000)
+        took = time.monotonic() - sent
+        assert len(held) == 1 and 2.9 <= took <= 5.5, took
+        print(f"the key named the other device's change {took:.2f} s after the write was sent, still held")
+        p.unroute("**/live/bypass")
+        let_go(held)
+        page.close()
+
+
+def test_a_write_landing_beside_one_hung_past_three_seconds_has_undo_read_after_the_pause(browser):
+    """The review of #444: with a write of this page's hung past UNDO_WAIT_MS
+    (3 s), another that lands still has GET /undo read by the page once the
+    writes pause (UNDO_READ_MS after it), as with nothing in flight: the
+    hung one holds nothing back now (`undoHeld`), so the pause is begun
+    (`undoReadLater`), not left to the next poll."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Nothing to undo")
+        held = []
+
+        def first_held(route):
+            if route.request.method == "POST" and not held:
+                held.append(route)
+            else:
+                route.fallback()
+
+        p.route("**/live/bypass", first_held)
+        p.evaluate("""() => {
+          window.__log = [];
+          const real = window.fetch;
+          window.fetch = async (path, opts = {}) => {
+            const method = opts.method || 'GET';
+            if (method === 'GET' && path === '/undo') window.__log.push(['read', performance.now(),
+              String(new Error().stack).includes('at readUndo ') ? 'own' : 'poll']);
+            const write = method === 'POST' && path === '/live/bypass';
+            if (write) window.__log.push(['sent', performance.now()]);
+            const r = await real(path, opts);
+            if (write) window.__log.push(['landed', performance.now(), r.status]);
+            return r;
+          };
+        }""")
+        p.locator('.desk-unit[data-unit="delay"] .desk-light').click()
+        waited(p, lambda: len(held) == 1)
+        # Past UNDO_WAIT_MS by the page's clock since the hung one was sent.
+        waited(p, lambda: p.evaluate("() => performance.now() - window.__log.find((e) => e[0] === 'sent')[1]") > 3100,
+               timeout=10.0)
+        p.locator('.desk-unit[data-unit="overdrive"] .desk-light').click()
+        until(lambda: s.rig.bypassed["overdrive"] is True)
+
+        def landed():
+            return [entry for entry in p.evaluate("() => window.__log") if entry[0] == "landed"]
+
+        waited(p, lambda: len(landed()) == 1)
+        landing = landed()[0][1]
+        waited(p, lambda: any(e[0] == "read" and e[2] == "own" and e[1] > landing
+                              for e in p.evaluate("() => window.__log")))
+        log = p.evaluate("() => window.__log")
+        own = [e[1] for e in log if e[0] == "read" and e[2] == "own" and e[1] > landing]
+        assert landed()[0][2] == 200 and len(held) == 1, log
+        assert own[0] - landing >= UNDO_READ_MS - 1, f"read once the writes pause: {log}"
+        expect(undo).to_have_attribute("title", "Undo bypass overdrive")
+        p.unroute("**/live/bypass")
+        let_go(held)
+        page.close()
+
+
+def test_a_write_that_hangs_as_the_clock_steps_back_still_holds_undo_three_seconds_only(browser):
+    """The re-review of #357: a write's age was by the wall clock, so a clock
+    stepped back (a laptop's time set right) left a hung write younger than
+    3 s for as long as the step, and the Undo key stale. It is by
+    `performance.now()`, which never steps back. The page's clock installed,
+    the wall clock stepped back an hour with the write held."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        p.clock.install()
+        p.reload()
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Nothing to undo")
+        held = []
+        p.route("**/live/bypass", lambda route: held.append(route) if route.request.method == "POST" else route.fallback())
+        p.locator('.desk-unit[data-unit="delay"] .desk-light').click()
+        waited(p, lambda: len(held) == 1)
+        now = p.evaluate("() => Date.now()")
+        p.clock.set_system_time((now - 3_600_000) / 1000)  # Playwright's Python clock takes seconds
+        sent = time.monotonic()
+        assert agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "overdrive", "bypassed": True})[0] == 200
+        expect(undo).to_have_attribute("title", "Undo bypass overdrive", timeout=6000)
+        assert len(held) == 1 and time.monotonic() - sent <= 5.5
+        p.unroute("**/live/bypass")
+        let_go(held)
         page.close()
 
 
@@ -1506,12 +1754,14 @@ def engine_down(s):
             "sushi", 4243, -9, at="2026-12-02T21:08:22+00:00", phase="running", config_name=up["config_name"],
             log=Path("/run/user/1000/sushi-rig/logs/sushi.log"), pgid=up["pgid"], started_at=up["started_at"])]
         s.rig.connect = refuse
+        s.push("supervisor")  # as the supervisor pushes the crash it records
         expect(lamp(p, "engine")).to_have_attribute("data-state", "bad")
         expect(lamp(p, "engine")).to_have_attribute("title", re.compile("SushiUnavailableError"))
 
     def leave(p):
         s.agent.supervisor.crashed.clear()
         del s.rig.connect
+        s.push()  # as the restart that brings it back is pushed
         expect(lamp(p, "engine")).to_have_attribute("data-state", "ok")
 
     return enter, leave
@@ -1543,7 +1793,9 @@ def sushi_silent(s):
 
     def enter(p):
         s.rig.connect = refuse
-        expect(lamp(p, "engine")).to_have_attribute("data-state", "bad")
+        # Nothing pushes Sushi gone quiet: the next read of /live, within 5 s
+        # and its poll's second with the push stream open (A3), hears it.
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "bad", timeout=7000)
         expect(p.locator(".desk-msg-text")).to_have_text("Sushi unreachable · Stop, then Start")
 
     def leave(p):
@@ -1649,4 +1901,485 @@ def test_nothing_moves_on_the_desk_in_any_state(browser, rig):
         assert len(DESK) == 30
         hold = assert_holds(p, DESK, states)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
+        page.close()
+
+
+# --------------------------------------------------------------------------- #
+# The agent not answering (the rig review of 4 Dec 2026, B2a and B2b)
+# --------------------------------------------------------------------------- #
+
+def test_a_get_waits_fifteen_seconds_for_health_forty_five_for_live_thirty_for_the_rest_and_a_write_as_long_as_it_takes(blank):
+    """Review of #345: 4 s for /health took a busy rig for a gone one (its
+    `describe` is synchronous and can take seconds); /live can take the
+    agent's 20 s to reach Sushi and 20 s more for its snapshot."""
+    out = rigjs(blank, """return [R.requestTimeout('GET', '/health'), R.requestTimeout('GET', '/live'),
+      R.requestTimeout('GET', '/live/plugins'), R.requestTimeout('GET', '/live/log'),
+      R.requestTimeout('GET', '/record'), R.requestTimeout('POST', '/live/bypass'), R.requestTimeout('POST', '/rig/switch'),
+      R.HEALTH_SLOW_MS, R.requestTimeout('POST', '/rig/mute')];""")
+    # Mute all's press 15 s (the re-review of #345): a hung one held the key faded, unsaid.
+    assert out == [15000, 45000, 45000, 30000, 30000, None, None, 4000, 15000]
+    assert out[1] > 40000, "longer than the agent's own limits on reaching Sushi and its snapshot, so a slow Sushi is said in its words"
+
+
+def test_the_agent_last_heard_is_said_while_it_is_not_answering_and_only_then(blank):
+    out = rigjs(blank, """
+      const down = {ok: false, status: 0, body: null, reason: 'the agent did not answer (no answer in 15 s)'};
+      const up = {ok: true, status: 200, body: {agent: {}, rig: {running: false}}};
+      const at = 1000000;
+      const heard = R.deskHeard(down, at, at + 5400);
+      return {
+        answering: R.deskHeard(up, at, at + 9000), asking: R.deskHeard(null, null, at),
+        never: R.deskHeard(down, null, at), heard,
+        minutes: R.deskHeard(down, at, at + 125000).label, hours: R.deskHeard(down, at, at + 7300000).label,
+        lamp: R.deskLamps(down, null, null, heard).find((l) => l.key === 'agent'),
+        plain: R.deskLamps(down).find((l) => l.key === 'agent'),
+        // A poll still running: nothing to say for 4 s, then slow, counting.
+        prompt: R.deskHeard(up, at, at + 9000, at + 5400), slow: R.deskHeard(up, at, at + 9000, at + 2600),
+        slower: R.deskHeard(up, at, at + 80000, at + 5000).label,
+        // Given up, it is when the agent was last heard, whatever is asked since.
+        downAsked: R.deskHeard(down, at, at + 5400, at + 5000),
+      };""")
+    assert out["answering"] is None and out["asking"] is None
+    assert out["never"] == {"label": "Never", "title": "The agent has not answered since this page opened."}
+    assert out["heard"] == {"label": "5 s ago", "title": "Last heard from the agent 5 s ago."}
+    assert out["minutes"] == "2 min ago" and out["hours"] == "2 h ago"
+    # The lamp's word, and so the line's, stays as it was: the time is in its title.
+    assert out["lamp"]["word"] == out["plain"]["word"] == "not answering" and out["lamp"]["state"] == "bad"
+    assert out["lamp"]["title"] == out["plain"]["title"] + " Last heard from the agent 5 s ago."
+    assert out["prompt"] is None
+    assert out["slow"] == {"label": "Slow · 6 s", "slow": True, "title": (
+        "No full answer from the rig for 6 s. The desk shows what it said last and keeps its keys.")}
+    assert out["slower"] == "Slow · 1 min"
+    assert out["downAsked"] == out["heard"]
+
+
+def test_mute_all_keeps_to_what_the_agent_last_said_while_it_is_not_heard(blank):
+    """Review of #345: a /health not answered took Mute all to faded and
+    unlit ("No rig is up to mute") on a muted rig. Not heard is not an
+    answer: an answer that refuses (a status) is."""
+    out = rigjs(blank, """
+      const up = {ok: true, status: 200, body: {agent: {}, rig: {running: true, muted: true, config_name: 'electric_board'}}};
+      const unheard = {ok: false, status: 0, body: null, reason: 'the agent did not answer (no answer in 15 s)'};
+      const refused = {ok: false, status: 500, body: null, reason: 'no'};
+      const kept = {health: up, live: null};
+      return {
+        unheard: R.agentUnheard(unheard), refused: R.agentUnheard(refused), answered: R.agentUnheard(up), none: R.agentUnheard(null),
+        mute: R.muteView(unheard, null, kept), plain: R.muteView(up, null),
+        refusedMute: R.muteView(refused, null, kept), noKept: R.muteView(unheard, null, null),
+      };""")
+    assert (out["unheard"], out["refused"], out["answered"], out["none"]) == (True, False, False, False)
+    assert out["mute"]["muted"] is True and out["mute"]["can"] is True
+    assert out["mute"]["title"] == out["plain"]["title"] + " The agent is not answering: this is as it last said, and a press is still sent."
+    # An answer that refused is the agent's word, said as it was.
+    assert out["refusedMute"]["can"] is False and out["refusedMute"]["muted"] is False
+    assert out["noKept"]["can"] is False
+
+
+def test_a_mute_press_past_its_limit_is_said_not_confirmed_as_it_may_have_landed(blank):
+    """The re-review of #345: a hung POST /rig/mute held the key faded with
+    no words, and landed whenever the agent got to it. Past 15 s the press
+    is said not confirmed: it may or may not have landed."""
+    out = rigjs(blank, """
+      const late = {ok: false, status: 0, body: null, timedOut: true, reason: 'the agent did not answer (no answer in 15 s)'};
+      const gone = {ok: false, status: 0, body: null, reason: 'the agent did not answer (Failed to fetch)'};
+      return [R.muteOutcome(true, late), R.muteOutcome(false, late), R.muteOutcome(true, gone)];""")
+    assert out[0] == {"ok": False, "title": "Not confirmed", "reason": (
+        "the agent did not answer in 15 s, so Mute all may or may not have landed: the key shows what the agent says next")}
+    assert out[1]["title"] == "Not confirmed" and "so the unmute may or may not have landed" in out[1]["reason"]
+    # No answer at all before the limit (#366's review): the page cannot tell
+    # a connection refused from one dropped once the press was sent, so it
+    # may have landed, as any write's (`writeUncertain`). This said "Not
+    # muted" until #366's review.
+    assert out[2] == {"ok": False, "title": "Not confirmed", "reason": (
+        "the agent did not answer (Failed to fetch): Mute all may or may not have landed: the key shows what the agent "
+        "says next")}
+
+
+def test_a_not_confirmed_press_is_over_once_a_poll_begun_after_it_reads_the_agent(blank):
+    """#345's review: Mute all's "Not confirmed" stays on the line only
+    until a poll begun after the press (past the one it was made at) has
+    /health answered: the key then shows what the agent says. A poll
+    already on its way, or one whose /health did not answer, does not end
+    it; a refusal with no `settleAfter` is not ended this way."""
+    out = rigjs(blank, """
+      const up = {ok: true, status: 200, body: {}};
+      const down = {ok: false, status: 0, reason: 'x'};
+      const f = {title: 'Not confirmed', settleAfter: 7};
+      return [R.unconfirmedOver(f, up, 8), R.unconfirmedOver(f, up, 7), R.unconfirmedOver(f, down, 9),
+              R.unconfirmedOver(f, null, 9), R.unconfirmedOver({title: 'Not muted', settleAfter: null}, up, 9),
+              R.unconfirmedOver({title: 'Not muted'}, up, 9), R.unconfirmedOver(f, up, undefined)];""")
+    assert out == [True, False, False, False, False, False, False]
+
+
+def test_a_mute_sushi_did_not_confirm_is_said_not_confirmed_and_a_refusal_not_muted(blank):
+    """#366's review: Mute all goes to Sushi as a set of the master, so the
+    agent answers 502 `not_held` where Sushi did not confirm it in time, and
+    the master may go silent a moment later; a 504 and a dropped connection
+    are as uncertain. Each is "Not confirmed"; a 502 with no code, a 409 and
+    a 500 are refusals, "Not muted" or "Not unmuted"."""
+    out = rigjs(blank, """
+      const a = (status, code = null) => ({ok: false, status, body: null, reason: `r${status}${code ? ' ' + code : ''}`,
+        ...(code ? {code} : {})});
+      return [[true, a(502, 'not_held')], [false, a(502, 'not_held')], [true, a(504)], [true, a(0)],
+              [true, a(502)], [false, a(409, 'busy')], [true, a(500)]].map(([m, x]) => R.muteOutcome(m, x));""")
+    assert [o["title"] for o in out] == ["Not confirmed", "Not confirmed", "Not confirmed", "Not confirmed",
+                                         "Not muted", "Not unmuted", "Not muted"]
+    assert out[0]["reason"] == "r502 not_held: Mute all may or may not have landed: the key shows what the agent says next"
+    assert out[1]["reason"].startswith("r502 not_held: the unmute may or may not have landed")
+    assert [o["reason"] for o in out[4:]] == ["r502", "r409 busy", "r500"]
+
+
+def hang_health(p):
+    """Every /health from now on left unanswered, as a hung agent leaves it
+    (the page's own limit ends each). Returns what answers them again: the
+    ones held are let go, and the rest reach the agent."""
+    held = []
+    p.route("**/health", lambda route: held.append(route))
+
+    def answer():
+        p.unroute("**/health")
+        for route in held:
+            try:
+                route.abort()
+            except Exception:  # noqa: BLE001 - the page gave it up already
+                pass
+    return answer
+
+
+def muted_at_the_agent(s):
+    """Mute all pressed at the agent (its real POST /rig/mute), as another
+    page or a pedal presses it."""
+    status, answer = agent_client.ask(s.url, "POST", "/rig/mute", {"muted": True})
+    assert status == 200 and answer["ok"], answer
+
+
+def recording_take(p):
+    """GET /record answered as a take 12 s in, until the test unroutes it."""
+    p.route("**/record", lambda route: route.fulfill(json={
+        "ok": True, "state": "recording", "name": "2026-12-09-01", "stems": [], "elapsed": 12})
+        if route.request.method == "GET" else route.continue_())
+
+
+DESK_NOW = """() => {
+  const q = (s) => document.querySelector(s);
+  return {word: q('.desk-rig-word').textContent, measured: q('.desk-rig-measured').textContent,
+    muteOff: q('.desk-mute').disabled, muted: q('.desk-mute').getAttribute('aria-pressed'),
+    muteLit: q('.desk-mute').classList.contains('lit'),
+    lamps: [...document.querySelectorAll('.desk-lamp')].map((l) => l.dataset.state).join(' '),
+    clock: q('.desk-rec-time').textContent, rec: q('.desk-rec').textContent,
+    recOff: q('.desk-rec').getAttribute('aria-disabled')};
+}"""
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["laptop", "phone"])
+def test_a_hung_agent_is_slow_then_not_answering_with_when_it_was_last_heard_and_mute_all_kept(browser, size):
+    """B2a: the page froze on "Up" while the agent hung (its fetch had no
+    limit). /health unanswered: from 4 s the Rig plate says Slow, counting,
+    the desk as it was; at 15 s Not answering, and beside it when the agent
+    was last heard, counting; the Agent lamp is red; Start and Save are
+    faded; Mute all, muted, stays lit and can be pressed (review of #345:
+    never faded or unlit on a timeout alone). Answered again, Up again."""
+    with Served(save=True) as s:
+        if size[0] > 932:
+            page = desk_page(browser, s)
+        else:
+            from test_ui_desk_phone import phone_page
+            page = phone_page(browser, s, size)
+        p = page.page
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        expect(p.locator(".desk-rig-measured")).to_have_text("Unmeasured")
+        muted_at_the_agent(s)
+        mute = p.locator(".desk-mute")
+        expect(mute).to_have_attribute("aria-pressed", "true")
+        hung_at = time.monotonic()
+        answer = hang_health(p)
+        said = p.locator(".desk-rig-measured")
+        expect(said).to_have_text(re.compile(r"^Slow · \d+ s$"), timeout=9000)
+        assert 3.5 <= time.monotonic() - hung_at < 7, "from 4 s of a /health waiting"
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        expect(p.locator(".desk-rig-word")).to_have_text("Not answering", timeout=20000)
+        assert 14 <= time.monotonic() - hung_at < 19, "at the 15 s limit, within a poll"
+        expect(said).to_have_text(re.compile(r"^\d+ s ago$"))
+        first = int(said.inner_text().split()[0])
+        assert 14 <= first <= 18, first
+        until(lambda: int(said.inner_text().split()[0]) >= first + 2, timeout=4)  # counting
+        expect(lamp(p, "agent")).to_have_attribute("data-state", "bad")
+        expect(lamp(p, "agent")).to_have_attribute("title", re.compile(r"no answer in 15 s\)\. Last heard from the agent \d+ s ago\.$"))
+        expect(p.locator(".desk-rig-well")).to_have_attribute("title", re.compile(r"Last heard from the agent \d+ s ago\."))
+        expect(p.locator(".desk-power")).to_have_attribute("aria-disabled", "true")
+        expect(p.locator(".desk-save")).to_have_attribute("aria-disabled", "true")
+        # Mute all: as the agent last said, and pressable.
+        expect(mute).to_be_enabled()
+        expect(mute).to_have_attribute("aria-pressed", "true")
+        expect(mute).to_have_class(re.compile(r"\blit\b"))
+        expect(mute).to_have_attribute("title", re.compile(r"The agent is not answering: this is as it last said"))
+        answer()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "), timeout=9000)
+        expect(said).not_to_have_text(re.compile(r"ago$|^Slow"))
+        expect(mute).to_have_attribute("aria-pressed", "true")
+        page.close()
+
+
+def slowed(s):
+    """/health answered slowly from when `slow["s"]` is set: the agent's own
+    `describe` taking that long for /health, as the rig's can (its first
+    wiring look waits on pw-dump and pw-link; a setlist adds its files).
+    Only /health's: the other routes that read the state file are left as
+    they are, so the test is of a slow /health and not of every read. 0
+    again answers at once."""
+    up = s.state["describe"]
+    slow = {"s": 0}
+
+    def for_health():
+        frame = sys._getframe(1)
+        while frame:
+            if frame.f_code.co_name == "health" and frame.f_code.co_filename.endswith("agent.py"):
+                return True
+            frame = frame.f_back
+        return False
+
+    def describe():
+        if slow["s"] and for_health():
+            time.sleep(slow["s"])
+        return up()
+    s.state["describe"] = describe
+    return slow
+
+
+def test_an_agent_slow_to_answer_keeps_the_desk_as_it_last_said_and_says_it_is_slow(browser):
+    """Review of #345: with /health taking 5 s the page went Not answering
+    and stayed there (each was given up at 4 s, so none was heard): Mute
+    all faded and unlit on a muted rig, the lamps dark, the record clock
+    0:00 and Stop faded, the visualiser closed. Over 20 s of 5 s answers,
+    a muted rig recording: Slow is said, and nothing else changes."""
+    with Served(save=True) as s:
+        slow = slowed(s)
+        page = desk_page(browser, s)
+        p = page.page
+        recording_take(p)
+        muted_at_the_agent(s)
+        mute = p.locator(".desk-mute")
+        expect(mute).to_have_attribute("aria-pressed", "true")
+        expect(p.locator(".desk-rec")).to_have_text("Stop")
+        expect(p.locator(".desk-rec-time")).not_to_have_text(re.compile(r"^(0:00)?$"))
+        was = p.evaluate(DESK_NOW)
+        p.evaluate("""() => { window.running = [];
+          document.addEventListener('sushi-rig:health', (e) => window.running.push(e.detail.running)); }""")
+        slow["s"] = 5
+        seen = []
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            seen.append(p.evaluate(DESK_NOW))
+            p.wait_for_timeout(250)
+        slow["s"] = 0
+        for name in ("muteOff", "muted", "muteLit", "lamps", "rec", "recOff", "word"):
+            assert {n[name] for n in seen} == {was[name]}, (name, {n[name] for n in seen})
+        assert any(re.fullmatch(r"Slow · \d+ s", n["measured"]) for n in seen), {n["measured"] for n in seen}
+        assert not any(n["clock"] in ("", "0:00") for n in seen), {n["clock"] for n in seen}
+        # The visualiser is told the rig runs, every poll (it closes on one that says not).
+        running = p.evaluate("() => window.running")
+        assert running and all(running), running
+        expect(p.locator(".desk-rig-measured")).not_to_have_text(re.compile(r"^Slow"), timeout=9000)
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def waited(p, check, timeout=5.0):
+    """Wait for `check` on what a route or event handler has seen, the
+    page's own wait between checks so Playwright delivers them."""
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, "not within the time"
+        p.wait_for_timeout(20)
+
+
+def let_go(routes):
+    for route in routes:
+        try:
+            route.abort()
+        except Exception:  # noqa: BLE001 - the page gave it up already
+            pass
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["answered", "every_other_refused"])
+def test_writes_a_tenth_of_a_second_apart_are_one_burst_with_none_in_flight_between(browser, refused):
+    """The review of #436: a dial moved every 100 ms, each write answered
+    long before the next is sent, is one burst: no read of GET /undo within
+    UNDO_READ_MS of any write's answer, refused or not, and the one read
+    once it rests. A write sent stops the pause (`request`): a refused one
+    makes nothing stale, so without that the pause begun by the write before
+    it ran on and read Undo 50 ms after the refused one's answer."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        expect(undo).to_have_attribute("title", "Undo bypass delay")
+        if refused:
+            count = [0]
+
+            def every_other(route):
+                count[0] += 1
+                if count[0] % 2 == 0:
+                    route.fulfill(status=409, json={"ok": False, "code": "refused", "reason": "refused (test)"})
+                else:
+                    route.fallback()
+
+            p.route("**/live/parameter", every_other)
+        p.evaluate("""() => {
+          window.__log = [];
+          const real = window.fetch;
+          window.fetch = async (path, opts = {}) => {
+            const method = opts.method || 'GET';
+            if (method === 'GET' && path === '/undo') window.__log.push(['read', performance.now(),
+              String(new Error().stack).includes('at readUndo ') ? 'own' : 'poll']);
+            const write = method === 'POST' && path === '/live/parameter';
+            if (write) window.__log.push(['sent', performance.now()]);
+            const r = await real(path, opts);
+            if (write) window.__log.push(['landed', performance.now(), r.status]);
+            return r;
+          };
+        }""")
+        b = dial_box(p, "overdrive Drive")
+        x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        p.mouse.move(x, y)
+        p.mouse.down()
+        for i in range(1, 13):
+            p.mouse.move(x, y - 8 * i)
+            p.wait_for_timeout(100)
+        p.mouse.up()
+        p.wait_for_timeout(1500)
+        log = p.evaluate("() => window.__log")
+        landed = [entry[1] for entry in log if entry[0] == "landed"]
+        sent = [entry[1] for entry in log if entry[0] == "sent"]
+        assert len(landed) >= 8, log
+        # None in flight between them: each answered before the next went.
+        assert all(a < b for a, b in zip(landed, sent[1:])), log
+        assert undo_read_too_soon(log) == [], f"no read within UNDO_READ_MS of a write's answer: {log}"
+        # The one read once the last write that changed anything landed: a
+        # refused one after it makes nothing stale, and on a slow thread the
+        # drag can pause long enough for that read to come before it.
+        answered = [entry[1] for entry in log if entry[0] == "landed" and 200 <= entry[2] < 300]
+        own = [entry[1] for entry in log if entry[0] == "read" and entry[1] > answered[-1] and entry[2] == "own"]
+        assert len(own) == 1, f"the one read once the dial rests: {log}"
+        page.close()
+
+
+def test_a_polls_slow_health_is_said_slow_though_a_pushs_own_health_was_answered_meanwhile(browser):
+    """The re-review of #345: a push's own read of /health (a pedal's
+    "midi", `readLights`) answered while the poll's still waited, and the
+    one slot both kept was cleared by it: Up and Unmeasured for 15 s, no
+    Slow, then Not answering. Slow is the poll's."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        held = []
+        p.route("**/health", lambda route: held.append(route))
+        waited(p, lambda: len(held) == 1)
+        held[0].continue_()  # a poll's: it ends, and the next is a second away
+        p.wait_for_timeout(300)
+        s.agent.events.publish("midi")  # its own /health, then the next poll's
+        waited(p, lambda: len(held) == 3)
+        asked = time.monotonic()
+        held[1].continue_()  # the push's, answered; the poll's still waits
+        said = p.locator(".desk-rig-measured")
+        expect(said).to_have_text(re.compile(r"^Slow · \d+ s$"), timeout=9000)
+        assert time.monotonic() - asked < 7, "from 4 s of the poll"
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        p.unroute("**/health")
+        let_go(held[2:])
+        page.close()
+
+
+def test_a_poll_held_on_live_is_said_slow_from_four_seconds(browser):
+    """The re-review of #345: a poll held on GET /live (the agent stuck on
+    a read of Sushi) said nothing for its 45 s: Up, unchanged. Slow is
+    the poll's, every question of it."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        held = []
+        p.route("**/live", lambda route: held.append(route) if route.request.method == "GET" else route.continue_())
+        s.push()  # a push reads /live at once; else within 5 s, the stream open (A3)
+        waited(p, lambda: len(held) == 1)
+        asked = time.monotonic()
+        said = p.locator(".desk-rig-measured")
+        expect(said).to_have_text(re.compile(r"^Slow · \d+ s$"), timeout=9000)
+        assert time.monotonic() - asked < 7, "from 4 s of the poll"
+        until(lambda: int(said.inner_text().split()[-2]) >= 6, timeout=4)  # counting
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        p.unroute("**/live")
+        let_go(held)
+        expect(said).not_to_have_text(re.compile(r"^Slow"), timeout=9000)
+        page.close()
+
+
+def test_a_mute_press_the_agent_does_not_answer_says_sending_then_not_confirmed(browser):
+    """The re-review of #345: a POST /rig/mute left unanswered held Mute all
+    faded with no words, for as long as it lasted. Now the line says
+    Sending while it waits, and at 15 s Not confirmed, that it may or may
+    not have landed; the key is pressable again."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        mute = p.locator(".desk-mute")
+        expect(mute).to_have_attribute("aria-pressed", "false")
+        held = []
+        p.route("**/rig/mute", lambda route: held.append(route))
+        pressed = time.monotonic()
+        mute.click()
+        waited(p, lambda: len(held) == 1)
+        assert held[0].request.post_data_json == {"muted": True}
+        line = p.locator(".desk-msg-text")
+        expect(line).to_have_text("Sending…")
+        expect(mute).to_be_disabled()
+        # "Not confirmed" stays on the line only until a poll begun after it
+        # reads the agent (#345's nit, `R.unconfirmedOver`): from a little
+        # before the limit every /health is held, so the line is read while
+        # none can, and held for less than a poll's own 15 s.
+        p.wait_for_timeout(max(0.0, pressed + 12 - time.monotonic()) * 1000)
+        polls = []
+        p.route("**/health", lambda route: polls.append(route))
+        waited(p, lambda: len(polls) >= 1)
+        expect(line).to_have_text("Not confirmed", timeout=20000)
+        assert 14 <= time.monotonic() - pressed < 19, "at its 15 s limit"
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(r"Mute all may or may not have landed"))
+        expect(mute).to_be_enabled()
+        p.unroute("**/health")
+        for route in polls:
+            route.continue_()
+        expect(line).not_to_have_text("Not confirmed")
+        p.unroute("**/rig/mute")
+        let_go(held)
+        page.close()
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["laptop", "phone"])
+def test_a_child_of_the_run_that_is_gone_with_no_crash_record_is_shown_on_the_laptop_and_the_phone(browser, size):
+    """B2b: after the agent restarts and adopts the rig, a child that died is
+    in the state file (`alive: false`) but in no crash record; the old
+    screens showed it only on the desk. The desk is every screen now, laid
+    out for a laptop or stacked for a phone: both say it."""
+    with Served() as s:
+        up = s.state["describe"]
+
+        def adopted():
+            rig = up()
+            return {**rig, "children": {"sushi": {"pid": 4243, "alive": True}, "recorder": {"pid": 4245, "alive": False}}}
+        s.state["describe"] = adopted
+        if size[0] > 932:
+            page = desk_page(browser, s)
+        else:
+            from test_ui_desk_phone import phone_page
+            page = phone_page(browser, s, size)
+        p = page.page
+        # The recorder's own answer is a recorder ready (`recorder_ready`), so
+        # what is red is the child gone, and that alone.
+        p.route("**/record", lambda route: route.fulfill(json={"ok": True, "state": "idle", "stems": []})
+                if route.request.method == "GET" else route.continue_())
+        expect(lamp(p, "record")).to_have_attribute("data-state", "bad")
+        expect(lamp(p, "record")).to_have_attribute("title", re.compile(r"Recorder is not running \(its process 4245 is gone\)"))
+        expect(p.locator(".desk-msg-text")).to_contain_text("Recorder not running")
+        expect(p.locator(".desk-rig-well")).to_have_attribute("data-tone", "bad")
+        p.unroute_all(behavior="wait")
         page.close()

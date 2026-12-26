@@ -217,18 +217,20 @@ def test_a_rig_whose_amp_model_is_not_there_is_not_valid(frozen_root):
 
 
 @pytest.mark.parametrize("parameters, said", [
-    ({"Output Lvl": 99.0}, r"amp parameter Output Lvl is 99.0, outside -20.0 to 20.0: the amp would be sent 20.0"),
-    ({"Quality": -1}, r"amp parameter Quality is -1, outside 0.0 to 1.0"),
-    ({"Gain": 1.0}, r"amp parameter 'Gain' is not one the amp has"),
-    ({"Input Lvl": "loud"}, r"amp parameter Input Lvl is 'loud', not a number"),
-    ({"Input Lvl": float("nan")}, r"Input Lvl got nan"),
+    ({"Output Lvl": 99.0}, r"the shared amp: amp: Output Lvl must be from -20 to 20 \(got 99\.0\)"),
+    ({"Quality": -1}, r"the shared amp: amp: Quality must be from 0 to 1 \(got -1\)"),
+    ({"Gain": 1.0}, r"the shared amp: amp: unknown parameter 'Gain'"),
+    ({"Input Lvl": "loud"}, r"the shared amp: amp: Input Lvl must be a number \(got 'loud'\)"),
+    ({"Input Lvl": float("nan")}, r"the shared amp: amp: Input Lvl must be a number \(got nan\)"),
 ])
 def test_a_rig_whose_amp_is_set_to_what_the_amp_cannot_be_is_not_valid(frozen_root, parameters, said):
     """A level past the amp's range is sent clamped, so the rig would not
     play what its file says. It used to pass here and fail seven tests of
-    pairs instead, none of them about this rig (review, 2026-11-12)."""
+    pairs instead, none of them about this rig (review, 2026-11-12). The
+    compiler refuses it now, in the words it refuses a channel's own amp
+    with (#445's review, M1), before the compiled config's check here."""
     path = _changed(frozen_root, "electric-clean", lambda raw: raw["amp"]["parameters"].update(parameters))
-    with pytest.raises(AssertionError, match="electric-clean.yaml: " + said):
+    with pytest.raises(rigfile.RigFileError, match=said):
         valid(path, frozen_root)
 
 
@@ -290,7 +292,17 @@ def test_every_frozen_rig_is_still_a_rig(name, frozen_root, tmp_path):
 # the same commit, and with its line here. The eleven rigs/ files differ from
 # c494625 by one line each, `  version: '1.0'` (`"1.0"` in guitar_vocal's)
 # under `meta:`, taken out when the format dropped the field (#143,
-# 2026-11-26, rigfile.RETIRED_META); every other byte as frozen.
+# 2026-11-26, rigfile.RETIRED_META); every other byte as frozen, but for
+# #423 (2026-12-25), which took gx_detune_ out of the rig: in the eight rigs
+# and their eight v1 configs that loaded it (all but electric-chorus,
+# electric-clean and guitar_vocal), and in v1/src/electric_board.yaml, its
+# two processors, octave_down and octave_up, are Rubber Band's live shifter
+# (lv2-rubberband#livemono), with their names and bypass as they were. Their
+# settings are the shifter's, as config/rigs/ sets it: an octave down or up,
+# the octave alone (Wet-Dry Mix 0); but for electric-octave-up's octave_up,
+# the one that plays, whose mix is 0.62 to keep the dry on top as its WET
+# 0.44 under DRY 0.73 did, and electric_board's pair, which set nothing and
+# still sets nothing (the plugin's defaults: no shift).
 CHECKSUMS = {
     # The machine's set-up, from master at 616b21a (2026-12-22): its
     # machines/ laptop file and Patchbay/rig.qpwgraph, byte for byte; and
@@ -300,29 +312,29 @@ CHECKSUMS = {
     "setup/example.yaml": "7d2d65f24db4160988eba4cd3b66924f14c127d8cb98caadc6b3d692724172bc",
     "setup/loopback-test.yaml": "3bc429a9f57a544ddf5273360d18e82afa4a98befe746fb13c36a637286df892",
     "machines/sonny-dewfall-XPS-9320.yaml": "f90c8f537dae347caf32ff648d2b3ac1f72a7d3fd4d15f1113a1bc431631f82a",
-    "rigs/accustomed.yaml": "5a861c692c874d0cda2a7dbd770577303c54bf9b2d900235a8ae2de300fb3d13",
-    "rigs/electric-chorus-2.yaml": "b717955b7c456769a64c9e9f28dc620f280fac0dea0bbfe34484326026d359f5",
-    "rigs/electric-chorus-hall.yaml": "a70ae1ed34edc1fd444ce3f16375ead31b2d84847cd5c6808fa9c49d6a52bfdd",
+    "rigs/accustomed.yaml": "2705df029153e75c7ea49842557b0bf3b8bf540b03f722ba4871ea5beb7cd5d0",
+    "rigs/electric-chorus-2.yaml": "58eb3ceed8666ec77dba5739d6963d29a318bc21f800269e376e8859306b61dd",
+    "rigs/electric-chorus-hall.yaml": "bdb96d4719d4807980bcc7831e7ee4351a016dc958e326a2c96efd554167db20",
     "rigs/electric-chorus.yaml": "1a737348f268e7ba6de96e06c40ee740ce0bee08d5d58bccd37d1113419a4dec",
     "rigs/electric-clean.yaml": "e1e45505dd9fc5ef29af7c54d40c0a52bad349070c6033f6452767754f5cdafa",
-    "rigs/electric-delay.yaml": "a4faa9fa7cf519e9c5f24805b95e9d5c59c4585778f6a57aa637da24ffe21eba",
-    "rigs/electric-octave-up.yaml": "d635d353c57b4dfcc57ebee1a4e17aeb0c6b03eb759aadd2185badbcd9f20359",
-    "rigs/electric-spacey-delay.yaml": "cdc0404ed60ab44646dc3fbff7d2b81b7ec0f23d2956047461725306f13b7145",
-    "rigs/electric_board.yaml": "610b98be202576e5a7c028d7cf86fa38c77b1b95d263a887bcf9560489b88649",
+    "rigs/electric-delay.yaml": "a5094489fa02c4d3a78b315b7914f55be4965da00f3106d90903b0a7c9248058",
+    "rigs/electric-octave-up.yaml": "149e8233b5bd14c4e9b551cb1f80db2fe61659e8a6c5e3cfc9a28bf937cf508e",
+    "rigs/electric-spacey-delay.yaml": "421b9941775c924b94aa78b22aa00b44fde4bac068357c2b45c949bdbd8e3556",
+    "rigs/electric_board.yaml": "520f2f0210e4f3165e38c690ffd1e280f0fde3477fefa6e34449ab75cb9c2a59",
     "rigs/guitar_vocal.yaml": "0d8db23decbfe8fd8f095e8922f98417dad7497c045dacd6eb2f695e4dcde9c9",
-    "rigs/hard-feelings.yaml": "957ee2044549ed9a4dd04d740f0d662eedb665100293113529f35205e2e9a5df",
-    "v1/accustomed.json": "cd6c2d93ff324ad95bc9933165ea7ce46ec9c2bce39507e10c30ab9e271b2a21",
-    "v1/electric-chorus-2.json": "274f10cf0067c4457b06f7f2b7dc458e2d5868c400bc80e6ceb9d9a757670ac6",
-    "v1/electric-chorus-hall.json": "d159fa3e4b1e751c8ce9e6ec7705f81c09bcc4d9b26dbe3365388e1e4ddcf354",
+    "rigs/hard-feelings.yaml": "a311e63c0f1f917b429e22fafa3392b1ec9ef152d3a2413da2374d100a1428d5",
+    "v1/accustomed.json": "8393e50ab8732f15263b058a5a7e5fafaeb63e49a5e8607b2c8227871b6bf368",
+    "v1/electric-chorus-2.json": "65175efad14e61e2905624580c04f2edebf9e8bf49cf2335c1578a5a3d18c739",
+    "v1/electric-chorus-hall.json": "7dfe36a5f4658164244c6a865cce934dc048cb4fec9acb757e9819218eb773f1",
     "v1/electric-chorus.json": "ae00ee2e75bcc6f526cbc14c06695ba5e4ba7fd62acd84f29d5c0142241e62ed",
     "v1/electric-clean.json": "d6f1e618265db6fe21a70f71c4b688179b22de98df9ffe6639252e59c2681d8b",
-    "v1/electric-delay.json": "2e1d0549e938104cf4df590fbc34dad70315f2419e2ae684cfa21b595162f243",
-    "v1/electric-octave-up.json": "1312871ebb3d1d996502660a40325a7742ce64953d984cfacf708028696ffa35",
-    "v1/electric-spacey-delay.json": "67665301651de6efab85082e9ea19ac9fe41445a2501acfcd8d4c4052634afb4",
-    "v1/electric_board.json": "6c17f4e62d367da3c7ec988238f0417c0c80c46ed5cfd4a8ab8c72eea37786f2",
+    "v1/electric-delay.json": "7665e19b666861bf7f3822a28aa31eddfa1d9f8cf445137b79c4c77ab8304ffe",
+    "v1/electric-octave-up.json": "155b209276ba0f44d5ed582dc16dbbc192f9e9ab64c36c3aa2ec17ccbed4270a",
+    "v1/electric-spacey-delay.json": "0205112cfd0473fcb3126815050d5a760773eeefa8ba3a0f24c8e1dd68b2b31d",
+    "v1/electric_board.json": "6cfbc0cd61a6a9787cc1b2dc49537c56cc346c1198efac0056b9e074a2a15625",
     "v1/guitar_vocal.json": "673a83bfee2dd5ff08969a06f8b608053b711d6d62d2dda241327bf8dfbb1010",
-    "v1/hard-feelings.json": "255f73f7357e479aa350eccced111f4fb325391d4f8acbefb7bc4b3ed4500d55",
-    "v1/src/electric_board.yaml": "8447844a055ca5043beac7d4cb00a49fce5ad0d6c12331c2b468033fdf7457c3",
+    "v1/hard-feelings.json": "8f8125c7250f870ac3f88db6854a2b3d926d1f8046818eb46c8af7250585423c",
+    "v1/src/electric_board.yaml": "f0c14a2396dd256155521acbd9c782df99439ada9ef94fe9156aa4bc1ca7fdf5",
     "v1/src/electric_stereo.yaml": "9741960288a45bbd51cebadd705ee697562d52dc25b92a0d8ba6ac5eb7af35e7",
     "v1/src/guitar_vocal.yaml": "113f13cde244aaaaf53ba8f063279a13467b31d36a04e0764a7ae1ffad9526b6",
     # The frozen rigs' sound references (#144), not of c494625. Each is
@@ -336,19 +348,43 @@ CHECKSUMS = {
     # except electric-delay's and electric_board's, whose `delay_samples` (and
     # electric_board's note on it) were rewritten when the delay became the
     # earliest path rather than the strongest (#143), 19440 to 0 and 4163 to
-    # 1, every other byte as frozen.
-    "sound/accustomed.yaml": "dea3c2aefb4ccc16026abc247561249b4eb37ee1b47f3f13aab8f2d7014be0dc",
-    "sound/electric-chorus-2.yaml": "7d6469d1840ee606d7976f00247d3880c80212d494403000466f6281525bbc3b",
-    "sound/electric-chorus-hall.yaml": "008d130a8209e96fb8130af04eaf6c31e60eb6cddbbeef773618a70b1c34a117",
+    # 1, every other byte as frozen. And but for #423 (2026-12-25), which
+    # put Rubber Band's live shifter in gx_detune_'s place in eight rigs:
+    # their references were calibrated again (`nulltest <rig> --calibrate`)
+    # in the CI image, where master's references all sounded the same. In
+    # the six whose pair is bypassed, the levels are 0.0016 to 0.0038 dB lower
+    # and a band or two moves by up to 0.0057 dB: the bypassed shifter is not
+    # quite nothing (accustomed without the pair renders as it did with
+    # gx_detune_ bypassed, to 0.0001 dB). electric-octave-up's octave_up
+    # plays: its delay is 2142 samples (the shifter's dry, 45 ms late), and
+    # every level moved. electric_board's pair plays at no shift: delay 5309,
+    # every level moved. Both of those were held to 0.01 dB, set by hand for
+    # gx_detune_'s FFT plans; the shifter rendered the same twice, so they
+    # are held to 0.0001 dB like the rest.
+    "sound/accustomed.yaml": "5ab8829735a20eae6d40372543595a9a266cc792fdc8877789c80710313d9df4",
+    "sound/electric-chorus-2.yaml": "66b64920c76c629c30ac561f8ee18d9e7e83c74435e1cdf5eed318fdad340b7a",
+    "sound/electric-chorus-hall.yaml": "2a9988bfb060ce1071d17a641feaf727551726c63a4b45ecc27f0c1f644a621d",
     "sound/electric-chorus.yaml": "d2a184db1b92133090bfc4b65e23fa7290696f93ff538f714ae7cbbd33f7c440",
     "sound/electric-clean.yaml": "ed29336ee65a8934a76a9a76edc39a56a91387ba7fa2bcb67c74c76aa5152f9e",
-    "sound/electric-delay.yaml": "b3e8cd27b40eeff888249de660b9fc637031d1c45d3c4c0fda931409ce10174d",
-    "sound/electric-octave-up.yaml": "c5346663244708688cf79c760ff0640b63c02ccc1088e3d14cd4a28deeb48853",
-    "sound/electric-spacey-delay.yaml": "456b672f1d6614bae2a5ebd6b8cd8146d38e0249c87498e1590721a07cff8692",
-    "sound/electric_board.yaml": "b801c22ffeb89e33ff32fd254ad2d613a8ba6b4e80688738a2e1235c6ef27fb6",
+    "sound/electric-delay.yaml": "5e9fe5a59b9ec62e7780b2ed6b735818637610ae8b4a68eb62034a2739fc4b3f",
+    "sound/electric-octave-up.yaml": "9d38e29146447e7237588b6af6d2854b3c58b283b128cd1a262e68c03c98bc02",
+    "sound/electric-spacey-delay.yaml": "142a85ac08fcc0b55e32a3a0ae861beaff7c11dbecf729ccebf6e0aa019cc623",
+    "sound/electric_board.yaml": "ad0d50c6734dfdb80078a7786bea5c5f16983ef960e19ac13619f52a964cca61",
     "sound/guitar_vocal.guitar.yaml": "722da50c8de79c51eee0853bc0063a610912fc6bba415843f7995f3f0215abfc",
     "sound/guitar_vocal.vocal.yaml": "2a0d60051d4b4ae4438d2f785224b20b963663c3d9ec05347596f77a34226f61",
-    "sound/hard-feelings.yaml": "45b54cecf78e87b7a7253b8e6347fa08c3a0c1d2a08b3ba99fbee1c97ed61a30",
+    "sound/hard-feelings.yaml": "56dc9d0e6d3df855169c175fc1432ab55ec96cdc381ad5d62f266d4a275b7c04",
+    # Written for an amp per channel (#128, 2026-12-24), not frozen from
+    # anywhere: see rig_fixtures.py.
+    "amps/four-inputs.yaml": "14e5997d71a5fa4d4b558a47637d62da344d5cb8b80ea5170ae491f26f27efbb",
+    "amps/two-amps.yaml": "e126f30c74b5fb0e65134823f9271f5cb4d59a9db9ebab028eab12ceffe4e5b2",
+    # Written for the synth channels (#286, 2026-12-24), not frozen from
+    # config/ or machines/: a machine with a placeholder pickup, and a rig.
+    "synth/machine.yaml": "794bca9bfce5f31fe81cec0744be57d7d3c7bac491c4a1bb8a69b02f445a034c",
+    "synth/pad-and-bass.yaml": "6e0b9116c870c4dd6e1b66366f07b0896671315cb3fd7bbcc53e82973c24071c",
+    # config/rigs/clean.yaml as master held it on 2026-12-26 (9b0a392, last
+    # changed in e63e266), byte for byte: the rig pickup day's synth rigs
+    # copy their guitar channel and amp from (test_pickup_day_rigs.py).
+    "pickup-day/clean.yaml": "ae98d62099442f0bb432e4035d71c5a687591d0dd44bc30fbd9941748383c052",
 }
 
 

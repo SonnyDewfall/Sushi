@@ -27,6 +27,7 @@ carry the exact sound wants a Save first.
     guitar.wav        the guitar channel after its chain, before its volume
     guitar-dry.wav    what went in: the interface's input, before the amp
     master.wav        the mix as it reached the monitors
+    cover.png         a frame of the visualiser, when a page had one (#228)
 ```
 
 For a rig of channels each channel gives two stems and the master one, in the
@@ -71,6 +72,18 @@ sushi-rig verify ~/sushi-rig-takes/riff-idea/config.json  # the rig that made it
 ```bash
 sushi-rig take repair ~/sushi-rig-takes/riff-idea      # after the rig was killed mid-take
 ```
+
+**The cover** (#228). `cover.png` is a frame of the visualiser, 512 px
+square, sent by a page that had the visualiser drawing when the take stopped,
+or had drawn it during the take ([the web UI](web-ui.md#a-takes-cover)). The
+agent writes it once the take is finished, never the recorder, so it is not on
+the audio's path; the first written stays. **With no page open, or the
+visualiser off or not shown during the take, there is no cover, and nothing
+fails:** a take is whole without one. It is not part of what a take is:
+`take.yaml` does not list it, and `take check` and `take repair` read only
+the files `take.yaml` names, so a take with a cover checks and repairs as it
+did without (a file they do not know of in a take's folder was never a
+problem). GET /takes says `cover: true` of a take that has one.
 
 The recorder writes float32, so a chain pushed past 0 dBFS is kept as it was
 rather than clipped, and it rewrites each stem's header after every block, so a
@@ -131,8 +144,8 @@ third take of electric-clean on 12 November.
   moves an existing take to the archive. Only a name typed does that.
 
 The agent works the name out, not the page: `GET /record` offers it while idle
-(`default_name`) and the record bar shows it in the name field, so two pages
-show the same one, and `POST /record/start` with no name asks the same function
+(`default_name`) and the desk's Record plate shows it ("Ready · take 01",
+the whole name in its `title`), so two pages show the same one, and `POST /record/start` with no name asks the same function
 again. The name shown is therefore the name used, unless a take was made in
 between (from another page, or midnight passed), when the start gets the next
 number instead of a name a take already has. A name typed is used as it is.

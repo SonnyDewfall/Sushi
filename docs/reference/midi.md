@@ -263,15 +263,16 @@ It is the page's Mute all too (`POST /rig/mute`, [the agent](agent.md#mute-all-2
   monitors, is silent while muted, as the monitors are). Measured on a running
   Sushi 1.3.0: the master to digital silence, both stems at their level
   (`tool/spikes/master_mute/`).
-- **A channel muted on its own stays muted after Unmute.** A channel's mute is
-  its send bypassed ([above](#a-mute-is-the-channels-send-bypassed-210)), a
-  switch of its own, which Mute all never touches.
+- **A channel muted on its own stays muted when Mute all is released.** A
+  channel's mute is its send bypassed
+  ([above](#a-mute-is-the-channels-send-bypassed-210)), a switch of its own,
+  which Mute all never touches.
 - **It holds across a rig switch and a restart**, kept in the state file
   (`muted`). A live switch never sets the master's mute; a switch by restart,
   and a restart, start the next Sushi with it already set (`up --muted`), so a
   muted rig never comes back loud.
-- **It is not an Undo step**: D, or the page's Unmute, is the way back. Nor is
-  it behind the page's lock: being stuck silent is worse than a stray tap.
+- **It is not an Undo step**: D, or the desk's **Mute** key, is the way back.
+  Nor is it held in Play: being stuck silent is worse than a stray tap.
 - A press while a lifecycle command or a switch runs is refused and said, as
   a step is.
 
@@ -314,12 +315,12 @@ always wins:
   volume is assigned), and removing or loading a channel it names is not
   refused for it (`rigfile.map_jobs` gives these the machine file's job
   switches).
-- **PEDALS says "Old line"** under that switch's row, on a line of its own so
+- **The Pedals tab says "Old line"** under that switch's row, on a line of its own so
   that it is not read as the job not being used, the line in its title, with
   a one-tap **Drop** that takes the line out of the file: `POST
   /rig/midi/assign` with `none`, which is never refused for a job (and takes
-  out each of the control's lines), so it is one Undo step, and behind the
-  page's lock as every pedal edit is. `GET /midi`'s `ignored` lists the lines,
+  out each of the control's lines), so it is one Undo step, and held in
+  Play as every pedal edit is. `GET /midi`'s `ignored` lists the lines,
   even when what they name is gone.
 - **To give C or D to a rig**, change its job in the machine file: give it
   another job, or none (take the `job:` key out). That is the one place a job
@@ -480,7 +481,7 @@ The curve, its ends and its cuffs are set in one place (`midi_listener.BLEND_CUR
   volume's heel does. Not in the live log: a pedal's position is not a change
   to undo or to save, and SAVE never writes a blended channel's gain as its
   `level`.
-- **Assigned from the rack it plays at once**: a blend is the agent's bindings
+- **Assigned from the page it plays at once**: a blend is the agent's bindings
   alone, so an assignment, a Swap and their Undo are live with no restart and
   ask nothing of Sushi's mappings.
 - **Without the agent, a blend does nothing.** The pedal moves no send, as a
@@ -490,7 +491,8 @@ The curve, its ends and its cuffs are set in one place (`midi_listener.BLEND_CUR
 - **A blended channel's `level:` moved in the file**, or the pedal's
   `range:` in the machine file, plays when the rig restarts, as a volume's
   range does: `GET /midi`'s `behind` says `ranges`
-  and `restart`, and **PEDALS** says **Ranges changed**, with **Restart**.
+  and `restart`, and the message line says **Ranges changed**, how to
+  restart in its title.
 - **Upgrading: restart the agent too.** An agent from before this change
   does not know the `blend` binding: it refuses the compiled config's whole
   `_midi_agent`, and every pedal of the rig (its switches, its jobs, its
@@ -500,10 +502,10 @@ The curve, its ends and its cuffs are set in one place (`midi_listener.BLEND_CUR
   was, the old straight line, alone: the listener serves no blend for it and
   the pedal stays linked to Sushi for it. `GET /midi`'s `behind` says `curve:
   true` (with `midi` and `restart`, and only for that exact shape: one CC
-  falling on one blended send and rising on the other), and **PEDALS** says
-  **New blend curve**, with **Restart**. A restart, any switch into the rig,
-  or any assignment from the rack that Sushi takes live (which takes the old
-  mappings off with it, [below](#assigning-from-the-rack-192)) moves it onto
+  falling on one blended send and rising on the other), and the message line
+  says **New blend curve**, how to restart in its title. A restart, any switch into the rig,
+  or any assignment from the page that Sushi takes live (which takes the old
+  mappings off with it, [below](#assigning-from-the-page-192)) moves it onto
   the curve.
 
 Measured against the old mapping: [tool/spikes/blend_curve/](../../tool/spikes/blend_curve/README.md).
@@ -542,24 +544,24 @@ Refused when the file is read, naming the line: `fades:` on anything but a
 blend, a channel not one of the blend's two, or a span that is not two whole
 numbers from 0 to 100, the first below the second.
 
-- **Set from the rack, it plays at once**: `POST /rig/midi/assign` with the
-  blend and `fades` ([assigning](#assigning-from-the-rack-192)), the agent's
-  bindings alone, live with no restart, behind the lock, one Undo step, the
-  file written in place with its comments. The rack sets them by dragging
-  each blended channel's cuffs on its volume fader ([the
-  guide](../guide/playing-live.md#assign-a-pedal-on-the-rack)). A request
+- **Set from the page, it plays at once**: `POST /rig/midi/assign` with the
+  blend and `fades` ([assigning](#assigning-from-the-page-192)), the agent's
+  bindings alone, live with no restart, held in Play, one Undo step, the
+  file written in place with its comments. The desk sets them by dragging
+  each blended channel's cuffs beside its fader in the mix ([the
+  guide](../guide/playing-live.md#assign-a-pedal)). A request
   naming one channel's fades leaves the other's as they were.
 - **A pedal at rest plays the new curve at once**: a change of a blend's
   curve on the same control and the same two sends (its cuffs moved, a Swap,
-  Even), set from the rack, has the agent set both sends again at the
+  Even), set from the page, has the agent set both sends again at the
   pedal's last value, through the pedal's own task (heel channel first,
   each read back until Sushi holds it), without the pedal moving. A pedal
   not heard since the rig came up sends nothing until it moves.
 - **Edited in the file by hand**, they play when the rig restarts: `GET
-  /midi`'s `behind` says `ranges` and `restart`, and **PEDALS** says **Ranges
-  changed**, with **Restart**, as for a blended channel's `level:`
+  /midi`'s `behind` says `ranges` and `restart`, and the message line says **Ranges
+  changed**, how to restart in its title, as for a blended channel's `level:`
   (`agent.BLEND_SCALE`).
-- Set from the rack only by dragging; setting a cuff from where the pedal is
+- Set from the page only by dragging or the arrow keys; setting a cuff from where the pedal is
   now is not there.
 - **Upgrading**: an agent from before this change refuses a binding with
   `fades` (and with it the config's whole `_midi_agent`, as for the blend
@@ -569,7 +571,7 @@ numbers from 0 to 100, the first below the second.
 
 ## What the page uses (#192)
 
-`GET /midi` is what the rack's pedal assignments read. It changes nothing.
+`GET /midi` is what the desk's pedal assignments and Pedals tab read. It changes nothing.
 
 ```bash
 curl localhost:8029/midi
@@ -601,21 +603,22 @@ curl localhost:8029/midi
 - `ignored` is each line of the running rig file's `midi:` on a switch with a
   job (#266), `{control, job, line, said, warning}`: not used, since the job
   wins, with the line in YAML's flow style (`said`) and the warning `up` gives.
-  It is read from the rig file, since that is what Drop changes; PEDALS shows
-  each as "Old line". `[]` when there are none. It replaces #224's `jobs_lost`: a job
+  It is read from the rig file, since that is what Drop changes; the Pedals tab
+  shows each as "Old line". `[]` when there are none. It replaces #224's `jobs_lost`: a job
   is never lost now.
 - `assignments` is the running rig file's `midi:`, as the file says it, or
   null when it has none.
 - `rigs` is the order Next steps through.
 - `listening` is `/health`'s `agent.midi.state`.
 - `behind` says whether the running rig's mappings are behind its file
-  (#210, [above](#assigning-from-the-rack-192)).
+  (#210, [above](#assigning-from-the-page-192)).
 - A machine file that will not read is `machine_problem`, with no controllers.
 
-## Assigning from the rack (#192)
+## Assigning from the page (#192)
 
-The rack assigns a device's controls to targets on the running rig (see
-[Playing live](../guide/playing-live.md#assign-a-pedal-on-the-rack)), through
+The desk assigns a device's controls to targets on the running rig, from a
+unit's pedal key and a channel's panel (see
+[Playing live](../guide/playing-live.md#assign-a-pedal)), through
 `POST /rig/midi/assign` ([the agent](agent.md#assigning-a-pedal)). It writes
 the rig file's `midi:` as you would by hand, keeping the file's comments,
 compiled and refused as above, so a page cannot write a map a compile would
@@ -663,9 +666,29 @@ names a processor the running rig does not have. **Unverified on a real Sushi**:
 whether 1.3.0 honours these calls on a running rig at all (`live.py`, "A
 pedal's mapping, live"); if it does not, every such assignment is the restart.
 
+**A disconnect takes its siblings with it (#425).** Sushi 1.3.0's
+`disconnect_cc` takes off every mapping of the processor on that MIDI input,
+CC and channel, whatever the parameter (`MidiDispatcher::disconnect_cc_from_parameter`,
+a `remove_if` on the processor), shown on 1.3.0 by
+`tests/test_cc_siblings_sushi.py`. So after its removes the agent reads
+Sushi's list and connects again each mapping of the running config that stays
+at a place a remove reached and that Sushi no longer lists (never a second of
+one it still lists), before the adds; the read-back is then exact at each such
+place: Sushi must list there what the change leaves, and nothing else. An
+add's own place is read back as an add, not exactly, whether or not a remove
+happened elsewhere. An entry Sushi lists at a sibling's place without a name
+it could read stands for that sibling (so it is not connected beside it) only
+when its processor is unnamed, or is the sibling's with its parameter
+unnamed. An undo's disconnect takes siblings too, so after an undo the running config's
+mappings at the places it touched are connected again where Sushi no longer
+lists them, before the list is checked against the running config. A sibling
+is unmapped for the two gRPC calls between, so a pedal moved in that moment
+moves its parameter only once it moves again. No rig file makes siblings today:
+the compiler refuses a control bound twice and two controls on one CC.
+
 A restart is refused while the rig holds unsaved changes, and so is an
-assignment that needs one, which the restart would drop: the page offers
-**Save & assign**, which saves, assigns again and offers the restart. An
+assignment that needs one, which the restart would drop: the page says
+so, and the player saves (the desk's Save key) and assigns again. An
 assignment that is tried live is not refused for unsaved work: if it falls
 back, the restart it offers asks for the save itself.
 
@@ -679,12 +702,12 @@ is `ranges` too, #222), `"curve"` when Sushi still plays a blend as its old stra
 mappings (#267, [above](#a-pedal-blending-two-channels-267)),
 `"unconfirmed"` (why, or null) when a live change left Sushi's mappings not
 known, and `"restart": true` when only a restart brings the file's map in
-(null when either cannot be read). The **PEDALS** section offers that restart
-whenever it says so, however the file got ahead (a hand edit, a save, an
-assignment that could not be live), in two words, **Not playing yet**,
-**Ranges changed** for ranges alone, or **New blend curve** for an old
-blend, with **Restart**; the whole of it is
-the line's title. A Save does not apply them live.
+(null when either cannot be read). The message line says so whenever it is
+so, however the file got ahead (a hand edit, a save, an assignment that could
+not be live), in a few words, **Not playing yet**, **Ranges changed** for
+ranges alone, or **New blend curve** for an old blend; the whole of it, and
+how to restart (Stop, then Start), is its title. The line draws no Restart
+key. A Save does not apply them live.
 
 **The running rig keeps the pedal it started with.** A compiled config with a
 map records its controller (`_meta`'s `midi_controller`), and the listener
@@ -695,8 +718,8 @@ map in it needs no pedal. One compiled before the controller was recorded
 there has its rig file read, as before.
 
 `/health`'s `agent.midi.seen` is the last message from each control, bound or
-not (`{controller: {control: {count, value, ago}}}`), which the rack's
-**PEDALS** lights read: a check that the board sends what the machine file
+not (`{controller: {control: {count, value, ago}}}`), which the Pedals tab's
+lights read: a check that the board sends what the machine file
 says, not a learn.
 
 ## When the FBV arrives
@@ -810,14 +833,32 @@ Sushi starts (from ALSA's announcements, as for a hot-plugged pedal):
   reads ALSA's own list of the pedal's links, not the plan. One taken down by
   hand while that Sushi still runs is left down until that Sushi goes
   (whichever ALSA announces first, the link going or Sushi going), or the
-  next `up`, restart or switch. The link outlives the agent: it is the
+  next `up`, restart or switch, which make it again, and stays down across
+  the pedal's port opened again or its listener restarted by a re-plan
+  (#233). An `up` or restart that changes nothing (refused, or failed
+  before the rig went down) leaves it down. It is that link that stays
+  down: a re-plan onto another of Sushi's inputs makes that one, and the
+  hold goes with it, so a re-plan back makes the first again. A listener's
+  port left reading past its listener's stop only reads and reports: it
+  makes no link and takes none down. So does one its thread was still
+  opening as the stop came: a port is of its listener's time, not of the
+  moment it opened. The link outlives the agent: it is the
   pedal's and Sushi's, and goes when either does.
+- **Which Sushi.** ALSA gives a client the lowest free number, so the next
+  Sushi often has the last one's. The agent tells them apart by their
+  process (ALSA's client info's `pid`, #233): its list of the links it made,
+  and a link taken down by hand, are each for the Sushi they were made to,
+  so a link to the next Sushi made by hand is never the agent's to take
+  down. Where ALSA gives no `pid` (an older kernel or libasound), or will not
+  say it at a look, the list of the agent's links goes by the number as
+  before, and a link taken down by hand stays down only for the port that
+  saw it go, as before #233: in doubt, the link is made again.
 - **`/health`**: each of `agent.midi.feeds` has `linked_to_sushi` (what ALSA
   lists), `link_wanted` (whether the plan links it) and `link`, why: "linked
   by the agent: ...", "linked already, not by this agent ...", or "not linked
   ..." (the pedal not plugged in, no `Sushi` listed yet, a clash, nothing of
   the map is Sushi's, what ALSA refused). The agent says each change on its
-  stderr. The page's **PEDALS** line says **listening, not linked** while a
+  stderr. The Pedals tab's device row says **listening, not linked** while a
   pedal that is to be linked is not, with the reason as its title.
 - **With the agent not running** nothing is linked by it, and nothing keeps a
   link across a restart or a replug. `sushi-rig up` with no agent to ask, and
@@ -831,6 +872,132 @@ Sushi starts (from ALSA's announcements, as for a hot-plugged pedal):
 Seen on the laptop: the names, and that a link made with `aconnect` works.
 **Not yet run with the agent making it**: `AlsaPort`'s link has been shown
 only against a stand-in for alsa-midi.
+
+## Synth channels: a MIDI pickup (#286)
+
+A synth channel plays from an **instrument** in the machine file (a MIDI
+pickup, [the machine file](machine-file.md#an-instrument-a-midi-pickup-286))
+rather than an audio input: `input: midi`, `device: pickup`, and a chain that
+starts with a synth ([the rig file](rig-file.md#synth-channels-286)). An
+instrument is not a controller. Nothing it sends is bound to anything, a
+rig's `midi:` map cannot name it, and the agent acts on none of it: its
+notes are Sushi's, for the synths.
+
+**Its own input on Sushi.** The compiler gives each instrument a rig plays
+from a MIDI input of its own, after the pedal's: the map's `port` (0 without
+a map, where a pedal assigned live goes) is the pedal's, and the first
+instrument has the next (1 on every rig so far), the next instrument the one
+after. The host opens one past the last. Each synth channel's track is
+connected to its instrument's input once for each MIDI channel it hears
+(`midi_channels`, or once on all of them), in Sushi's `midi.track_connections`:
+
+```json
+"host_config": {"samplerate": 48000, "midi_inputs": 2},
+"midi": {
+  "cc_mappings": [{"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "pad_send", "...": "..."}],
+  "track_connections": [
+    {"port": 1, "channel": 0, "track": "pad", "raw_midi": false},
+    {"port": 1, "channel": 1, "track": "pad", "raw_midi": false},
+    {"port": 1, "channel": 4, "track": "bass", "raw_midi": false}
+  ]
+}
+```
+
+and the compiled config's `_meta.midi_instruments` says which input each is
+on (`{"pickup": 1}`), for the agent.
+
+**Nothing of the pickup reaches the pedal's mappings.** The TriplePlay's
+volume knob sends CC 7, which is the FBV's volume pedal too, and in Hardware
+Mode its buttons send Program Changes (#284). Sushi looks a CC up by the
+input it came in on (`MidiDispatcher::send_midi`,
+`src/engine/midi_dispatcher.cpp:628` at Sushi's 1.3.0 tag,
+`_cc_routes.find(port)`), so CC 7 from the pickup on input 1 cannot move a
+mapping on input 0.
+
+**What reaches a synth: notes and performance, never a Program Change.**
+Every track connection is `raw_midi: false`, a keyboard connection
+(`src/engine/json_configurator.cpp:297-336`, `connect_kb_to_track`). Sushi hands such
+a track note on and off, pitch bend, polyphonic and channel aftertouch, and
+the mod wheel (CC 1), and nothing else (`send_midi`, lines 594-771). Every
+other CC goes only to a CC mapping on its input, and a Program Change only to
+a Program Change connection on its input, of which the compiler makes none
+for an instrument. So the pickup's knob and buttons reach no synth. That
+matters, because a synth's MIDI input is where it would take a Program
+Change and load one of its own presets, changing every sound behind its
+knobs, which would still show what they did (#285's review). A raw
+connection would pass everything on. The cost of keyboard connections is
+that the sustain pedal (CC 64) and any CC but the mod wheel do not reach a
+synth either. A rig that wants one is a change to make on purpose, and
+later.
+
+**Each note keeps its MIDI channel.** The events Sushi makes for a keyboard
+connection carry the channel the message came in on
+(`midi_dispatcher.cpp:35-87`, `make_note_on_event` and its fellows), and the
+LV2 wrapper writes that channel into the MIDI it hands the plugin
+(`src/library/lv2/lv2_wrapper.cpp:832-893`,
+`_convert_event_to_midi_buffer`). So one track hearing six channels hands its
+synth six channels, kept apart. Whether the synth keeps each string's bend
+to its own notes is the synth's business: a synth that treats every channel
+as one bends every note together (#288).
+
+**Linking it.** The agent links each instrument the running rig plays from
+to its Sushi input, as it links a pedal (#210, [above](#linking-the-pedals-to-sushi-210)),
+not the patchbay, which links audio alone. It finds Sushi's input by its
+place among the `Sushi` client's inputs, not by name. That matters here,
+because with two inputs Sushi names them `listen:in_1` and `listen:in_2`, not
+`listen:in` (`src/control_frontends/alsa_midi_frontend.cpp:262-288`, inputs
+first, then `read:out`). `up` with no agent links it once, as it does the
+pedal (`link_once`).
+
+**A missing pickup is a fault, and the rig plays on.** Its feed is
+`required`, as the pedal the rig's map is on is: unplugged, the agent's MIDI
+is failed, the pickup's feed `waiting`, and the page says it is not
+connected. The rig is not taken down and its other channels play. Plugged in,
+it is picked up and linked, with no restart. A rig that does not play from
+it does not open it. A machine file edited after `up` so that it no longer
+describes the instrument is a fault too (`agent.midi.faults`, and in
+`problem`): its synth channels are silent, and the pedal keeps its feed,
+its link and its bindings.
+
+**Run offline (2026-12-24), with Sushi 1.3.0's release AppImage** (Git commit
+08f24e9) in a container, with mda's plugins from Ubuntu 24.04's `mda-lv2`:
+
+- The frozen example rig, `tool/tests/fixtures/synth/pad-and-bass.yaml`
+  (cut to its pad as a render cuts a channel), loads: Sushi logs
+  `Connected MIDI port "1" to track` four times, the pad's four channels,
+  and the FBV's CC 7 mapping.
+- JX10, on a track with no audio input, sounds a note given in the config's
+  `events`: silent before it, sounding during it. That is
+  `test_synth_channels.py`'s slow test.
+- A track connection on an input Sushi did not open is refused (exit 5,
+  "Invalid port").
+
+What that run cannot show is the dispatcher at work. Offline, Sushi has no
+MIDI input (`NullMidiFrontend`), and a config's `events` go straight to the
+plugin, so the routing above is from the source, not heard.
+
+### Open until the pickup is here
+
+- **Its port and its channels.** The name `aseqdump -l` gives it, whether
+  the receiver is class compliant as the laptop sees it, and which channel
+  each string sends on in mono mode: [When the pickup arrives](machine-file.md#when-the-pickup-arrives).
+- **The link.** That the agent links it to `listen:in_2` (Sushi's second
+  input), and that the pad then plays from the strings. The link has been
+  shown only against a stand-in for alsa-midi, as the pedal's was.
+- **Sushi's routing, heard.** That a split by channel sends each string to
+  its own track, and that the pickup's CC 7 and Program Changes reach
+  nothing. Both are read from the source above, not heard.
+- **Per-string bend (#288).** Sushi keeps the channels apart. Whether JX10
+  and DX10 bend each channel's notes on their own is untested.
+- **A track taking audio and MIDI at once.** Not needed by a synth channel,
+  which has no audio input. In Sushi's source a track's audio inputs and its
+  track connections are set apart and look independent, but that has not
+  been run.
+- **The sustain pedal and other CCs**, which keyboard connections do not
+  pass. Whether they are wanted is to be found by playing.
+- **Latency** from string to sound, through the pickup, ALSA and the synth.
+- **What JX10 does with a Program Change.** Moot while no Program Change
+  reaches a synth. It is to be found out before anything passes one on.
 
 ## Not yet verified on the rig
 
@@ -862,8 +1029,8 @@ a pedal on a volume, linked by hand, followed smoothly. Still to verify:
 - that a pedal plugged in or unplugged is announced by ALSA as `AlsaPort`
   expects (shown against a stand-in for alsa-midi only);
 - how long a step that restarts takes;
-- an assignment made on the rack (#192) and heard: one applied live answering
-  the next press, and the **PEDALS** lights following a real board.
+- an assignment made on the page (#192) and heard: one applied live answering
+  the next press, and the Pedals tab's lights following a real board.
 
 ## What the agent does with a pedal
 
