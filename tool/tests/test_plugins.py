@@ -111,17 +111,65 @@ def test_an_unknown_amp_plugin_is_loud_rather_than_skipped():
         config_uris(config)
 
 
-def test_an_amp_section_with_no_plugin_key_says_which_config():
-    """`check` walks every config, so an error reading only "None" leaves you
-    grepping for the file it meant. It also has to name the key that is
-    missing, rather than reporting it as an unknown plugin."""
+def test_an_unknown_amp_plugin_says_which_config():
+    """`check` walks every config, so an error that names only the plugin
+    leaves you grepping for the file it meant."""
     with pytest.raises(PluginsError, match="electric-clean.json"):
-        config_uris({"_amp": {"model": "x.nam"}}, "config/electric-clean.json")
+        config_uris({"_amp": {"plugin": "some-future-amp", "model": "x.nam"}}, "config/electric-clean.json")
 
 
-def test_the_missing_key_is_reported_as_missing_not_as_unknown():
-    with pytest.raises(PluginsError, match="names no plugin"):
-        config_uris({"_amp": {"model": "x.nam"}})
+def test_an_amp_section_with_no_plugin_key_requires_the_amp_the_compiler_plays():
+    """The compiler plays NAM for an amp that names no plugin
+    (`amp.plugin_of`), so that is what it requires. This was refused, and
+    a single rig written as a model alone (the set-up screen's shared amp
+    made from no amp) stopped `plugins` for every rig in the checkout."""
+    assert config_uris({"_amp": {"model": "x.nam"}}) == {NAM_URI}
+
+
+def test_a_compiled_rig_whose_shared_amp_names_no_plugin_requires_nam(tmp_path):
+    """The same through the compiler: a rig file whose `amp:` is a model and
+    knobs compiles to an `_amp` with no plugin, and requires NAM."""
+    import yaml
+
+    from rig_fixtures import FROZEN
+    from sushi_rig.verify import config_to_check
+
+    raw = yaml.safe_load((FROZEN / "electric-clean.yaml").read_text())
+    del raw["amp"]["plugin"]
+    path = tmp_path / "electric-clean.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    config = config_to_check(path)
+    assert "plugin" not in config["_amp"], "the compiler kept the amp as written"
+    uris = config_uris(config, str(path))
+    assert NAM_URI in uris
+    assert uris - {NAM_URI} == config_uris({k: v for k, v in config.items() if k != "_amp"})
+
+
+def test_a_rig_whose_shared_amp_names_no_plugin_keeps_the_refusals_add_advice(tmp_path):
+    """What a start's refusal prescribes is worked out over every rig
+    (`_add_requires`). One rig whose amp names no plugin made that None,
+    and the refusal's `plugins add` lost the waivers it needs."""
+    import yaml
+
+    from rig_fixtures import FROZEN
+    from sushi_rig.plugins import _add_requires
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    raw = yaml.safe_load((FROZEN / "electric-clean.yaml").read_text())
+    del raw["amp"]["plugin"]
+    (rigs / "electric-clean.yaml").write_text(yaml.safe_dump(raw))
+    required = _add_requires(root)
+    assert required is not None and {A, NAM_URI} <= required
+
+
+def test_an_amp_that_names_its_plugin_as_none_is_refused_as_the_compiler_refuses_it():
+    """Only a missing key takes the default: `plugin: null` is a plugin
+    this tool has no URI for, as `amp_problems` has it."""
+    with pytest.raises(PluginsError, match="None"):
+        config_uris({"_amp": {"plugin": None, "model": "x.nam"}})
 
 
 def test_the_shipped_manifest_lists_the_amp():
