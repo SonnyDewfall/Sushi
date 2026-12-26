@@ -3814,7 +3814,10 @@ async function changeChannelAmp(channel, offer) {
     return;
   }
   const draft = R.setupWithChannelAmp(raw, channel, offer.value, offer.model);
-  const call = { path: `/rigs/${encodeURIComponent(rig)}/layout`, json: { layout: R.setupLayoutBody(draft, raw) } };
+  // With the hash of the file as just read: an edit landing between that
+  // read and this write is refused (409 `stale`), not written over.
+  const call = { path: `/rigs/${encodeURIComponent(rig)}/layout`,
+    json: { layout: R.setupLayoutBody(draft, raw), hash: read.body.hash } };
   const answer = await rigFileWrite(call, "amp", what, rig, channel);
   if (answer && answer.ok) state.deskAmp.own = null;
   await refreshAmpFile();
@@ -8722,11 +8725,11 @@ function renderDesk(regions, model = null, unsaved = null) {
 // Sushi's inputs, tracks and outputs each part takes, and the dropdowns'
 // options. Save writes the machine file (POST /machine, with the hash it
 // was read at) and the rig (POST /rigs/{name}/layout, the rig files' own
-// write), only on its press. Nothing else here writes. Decisions are
+// write, with the hash it was read at: `rigHash`), only on its press. Nothing else here writes. Decisions are
 // rig.js's (`R.setup*`).
 
 const setupBlank = () => ({
-  open: false, view: "io", rig: null, raw: null, draft: null, running: false, machine: null,
+  open: false, view: "io", rig: null, raw: null, rigHash: null, draft: null, running: false, machine: null,
   edit: { roles: {}, controllers: {} }, devices: null, models: [], check: null, layout: null, checkSeq: 0, formSeq: 0,
   checking: false, said: null, ampSaid: null, saving: false, channel: null, device: null, form: null, group: "", reading: false,
   showAll: false, devicesAt: 0,
@@ -8782,6 +8785,7 @@ async function setupRead({ devices: readDevices = false } = {}) {
   S.said = null;
   if (layout && layout.ok) {
     S.raw = layout.body.raw;
+    S.rigHash = layout.body.hash;
     S.draft = JSON.parse(JSON.stringify(S.raw));
     S.running = !!layout.body.running;
   } else if (layout) S.said = { refused: true, lines: [`${S.rig} could not be read: ${layout.reason}`] };
@@ -8864,10 +8868,11 @@ async function setupSave() {
     if (answer.body.note) lines.push(`${answer.body.note}.`);
   }
   if (S.draft && R.setupDirty(S.raw, S.draft)) {
-    const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/layout`, { layout: R.setupLayoutBody(S.draft, S.raw) });
+    const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/layout`,
+      { layout: R.setupLayoutBody(S.draft, S.raw), hash: S.rigHash });
     if (!answer.ok) {
       S.saving = false;
-      S.said = { refused: true, lines: [...lines, `${S.rig} not saved: ${answer.reason}`] };
+      S.said = { refused: true, stale: answer.code === "stale", lines: [...lines, `${S.rig} not saved: ${answer.reason}`] };
       render();
       if (machine) await setupRead();
       return;
@@ -8969,7 +8974,7 @@ function setupSaid(S) {
     if (S.check && Array.isArray(S.check.warnings)) lines.push(...S.check.warnings.map((w) => `${w}.`));
   }
   const keys = S.said && S.said.stale
-    ? [deskKey("setup-reread", "Read again", { "data-setup": "reread", title: "Read the machine file as it is now; what you changed here is let go.",
+    ? [deskKey("setup-reread", "Read again", { "data-setup": "reread", title: "Read the machine file and the rig's file as they are now; what you changed here is let go.",
       onclick: () => setupRead() })] : [];
   return h("div", { class: `setup-said${refused ? " refused" : ""}`, role: "status", "data-setup-said": refused ? "refused" : "ok" },
     lines.map((l) => h("p", {}, l)), keys);

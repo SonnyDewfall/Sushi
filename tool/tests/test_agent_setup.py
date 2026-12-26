@@ -144,6 +144,11 @@ def files_of(root):
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
+def layout_hash(root, name="guitar_vocal"):
+    """The hash GET /rigs/{name}/layout answers for the file as it is now."""
+    return iosetup.text_hash((root / "config" / "rigs" / f"{name}.yaml").read_bytes().decode("utf-8"))
+
+
 def guitar_in(**more):
     return {"ports": ["Audient iD14:capture_AUX0"], "mono_to_stereo": True, **more}
 
@@ -400,6 +405,7 @@ def test_the_layout_route_gives_the_rig_file_as_data(root):
     status, body = call(setup_agent(root), "GET", "/rigs/guitar_vocal/layout")
     assert status == 200, body
     assert body["raw"] == rig("guitar_vocal") and body["running"] is False
+    assert body["hash"] == layout_hash(root)
     assert call(setup_agent(root), "GET", "/rigs/nowhere/layout")[0] == 404
 
 
@@ -407,8 +413,10 @@ def test_a_layout_saved_writes_the_rig_in_place_keeping_its_comments(root):
     path = root / "config" / "rigs" / "guitar_vocal.yaml"
     before = path.read_text()
     status, body = call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={"layout": {
-        "channels": [{"name": "guitar", "input": "guitar-in"}, {"name": "vocal", "input": "guitar-in"}]}})
+        "channels": [{"name": "guitar", "input": "guitar-in"}, {"name": "vocal", "input": "guitar-in"}]},
+        "hash": layout_hash(root)})
     assert status == 200, body
+    assert body["hash"] == layout_hash(root), "the hash as written, for the next save"
     after = path.read_text()
     assert yaml.safe_load(after)["channels"][1]["input"] == "guitar-in"
     assert after.splitlines()[:14] == before.splitlines()[:14]  # the file's own comments
@@ -418,7 +426,7 @@ def test_a_layout_saved_writes_the_rig_in_place_keeping_its_comments(root):
 def test_a_layout_the_compiler_refuses_is_409_and_writes_nothing(root):
     before = files_of(root)
     status, body = call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={"layout": {
-        "channels": [{"name": "guitar", "input": "nowhere-in"}, {"name": "vocal"}]}})
+        "channels": [{"name": "guitar", "input": "nowhere-in"}, {"name": "vocal"}]}, "hash": layout_hash(root)})
     assert status == 409 and body["code"] == "rig_problem", body
     assert "nowhere-in" in body["reason"]
     assert files_of(root) == before
@@ -430,8 +438,46 @@ def test_a_layout_the_compiler_refuses_is_409_and_writes_nothing(root):
                                   {"layout": {"amp": {"plugin": "nam"}}}])
 def test_a_layout_of_the_wrong_shape_is_400_and_writes_nothing(root, body):
     before = files_of(root)
-    assert call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json=body)[0] == 400
+    # With the file's hash, so what is refused is the layout's shape.
+    assert call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={**body, "hash": layout_hash(root)})[0] == 400
     assert files_of(root) == before
+
+
+@pytest.mark.parametrize("seen", [None, "", 7])
+def test_a_layout_save_without_the_files_hash_is_400_and_writes_nothing(root, seen):
+    """As POST /machine (#473's review, L3): a save names the file it was
+    made on, by the hash GET /rigs/{name}/layout answered."""
+    before = files_of(root)
+    body = {"layout": {"channels": [{"name": "guitar"}, {"name": "vocal", "input": "guitar-in"}]}}
+    if seen is not None:
+        body["hash"] = seen
+    status, answer = call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json=body)
+    assert status == 400 and "hash" in answer["reason"], answer
+    assert files_of(root) == before
+
+
+def test_a_layout_save_onto_a_file_changed_since_it_was_read_is_refused_stale(root):
+    """#473's review, L3: the desk and the set-up screen each read the file,
+    then post a whole layout; an edit in between (by hand, another page's
+    save) was written over. Now refused 409 `stale`, nothing written."""
+    agent = setup_agent(root)
+    status, read = call(agent, "GET", "/rigs/guitar_vocal/layout")
+    assert status == 200, read
+    path = root / "config" / "rigs" / "guitar_vocal.yaml"
+    path.write_text(path.read_text() + "# an edit by hand\n")
+    before = files_of(root)
+    status, body = call(agent, "POST", "/rigs/guitar_vocal/layout", json={
+        "layout": {"channels": [{"name": "guitar"}, {"name": "vocal", "input": "guitar-in"}]}, "hash": read["hash"]})
+    assert status == 409 and body["code"] == "stale", body
+    assert body["reason"] == ("guitar_vocal.yaml changed since it was read: nothing was written. Read it again and "
+                              "make the change on that")
+    assert files_of(root) == before
+    # Read again, the same save is made.
+    status, read = call(agent, "GET", "/rigs/guitar_vocal/layout")
+    status, body = call(agent, "POST", "/rigs/guitar_vocal/layout", json={
+        "layout": {"channels": [{"name": "guitar"}, {"name": "vocal", "input": "guitar-in"}]}, "hash": read["hash"]})
+    assert status == 200, body
+    assert path.read_text().endswith("# an edit by hand\n")
 
 
 def test_a_check_of_the_running_rig_says_whether_its_save_restarts_it(root):
