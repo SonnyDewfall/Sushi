@@ -448,3 +448,45 @@ def test_only_the_roles_port_goes_through_a_channel_amp():
         amp.channel_amps_patchbay(base, [("NAM-x", ["sushi:audio_input_0"], "iface:a")]))}
     assert links == {("NAM-x:Output", "sushi:audio_input_0"), ("iface:a", "NAM-x:Input"),
                      ("iface:b", "sushi:audio_input_0")}
+
+
+def test_a_restart_onto_a_rig_without_that_channels_amp_drops_its_chosen_model_for_good(
+        runtime, monkeypatch, tmp_path, frozen_root):
+    """#128 part 5's review, L1: `prepare_launch` keeps a model chosen for a
+    channel's amp only while a channel amp of the run plays it. A restart
+    onto a rig where in2-amp has no amp of its own warns once that the
+    choice is dropped, and the run's state file no longer holds it: so a
+    live switch is not refused for it, and the next restart does not ask
+    for it, or warn again."""
+    import yaml
+    from rig_fixtures import stand_in_plugins
+
+    from sushi_rig import agent, patchbay
+
+    dump = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
+    monkeypatch.setattr(patchbay, "read_pw_dump", lambda *a, **k: dump)
+    monkeypatch.setattr(rig, "checkout_root", lambda: frozen_root)
+    monkeypatch.setattr(rig, "port_is_open", lambda *a, **k: False)
+    folder = stand_in_plugins(tmp_path / "plugins")
+    monkeypatch.setattr(rig, "plugins_folder", lambda root: folder)
+    rigs = frozen_root / "config" / "rigs"
+    document = yaml.safe_load(FROZEN_TWO_AMPS.read_text())
+    (rigs / "two-amps.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+    del document["channels"][2]["amp"]
+    document["name"] = "one-amp"
+    (rigs / "one-amp.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+    chosen = {"in2-amp": "Neve 2.nam"}
+
+    kept = rig.prepare_launch("two-amps", amp=True, warn=lambda w: None, machine=str(FROZEN_MACHINE),
+                              channel_amp_models=chosen)
+    assert kept.channel_amp_models_requested == chosen, "a channel amp of this run plays it"
+    heard: list[str] = []
+    launch = rig.prepare_launch("one-amp", amp=True, warn=heard.append, machine=str(FROZEN_MACHINE),
+                                channel_amp_models=chosen)
+    assert [a["channel"] for a in launch.channel_amps] == ["in1-amp"]
+    assert launch.channel_amp_models_requested == {}
+    assert [w for w in heard if "in2-amp" in w and "not used" in w], heard
+    state = rig.state_record(launch, supervisor_pid=1, pgid=1, children={}, log_dir=tmp_path, started_at="t")
+    assert "channel_amp_models_requested" not in state
+    assert agent.state_blockers(state) == [], "nothing chosen is left to rule a live switch out"
+    assert "channel_amp_models" not in rig.restart_arguments(state)[1], "the next restart asks for nothing"

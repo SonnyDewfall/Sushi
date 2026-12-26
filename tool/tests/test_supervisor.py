@@ -5202,10 +5202,14 @@ def test_a_channel_carla_that_exits_while_its_links_are_waited_for_is_a_start_th
         "no wait for a Carla that had exited; the put-back one's links waited for"
     assert recorded["channel_amp_models"]["in1-amp"] == "amp/models/M.nam", "the model that crashed is not recorded"
     assert "channel_amp_models_requested" not in recorded
+    # Part 5's review, L2: the put-back, too, is looked at before it is
+    # recorded, so no Carla that exited before its look is the state file's.
+    assert recorded["children"].get("amp-in1-amp") not in killed, (recorded["children"], killed)
     if model and kills == 1:
         assert result.restored is True and result.pid == pid and code is None
         assert "previous model was brought back" in result.reason and text == "<project/>"
         assert "in1-amp" not in dry
+        assert recorded["children"]["amp-in1-amp"] == pid, "the put-back Carla, recorded once it plays linked"
     else:
         assert result.restored is False and dry["in1-amp"]["links"], "the channel is linked dry"
 
