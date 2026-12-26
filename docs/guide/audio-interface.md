@@ -107,6 +107,15 @@ starting. Nothing is written until you press **Save**, and in Play Save is
 held: press **Edit** first. If the rig is up, the line says whether it will
 pick the change up live or restart when it is next reloaded.
 
+Save writes over only what this screen edits. If the machine file, or the
+rig's channels, inputs, amps or groups, changed since the screen read them
+(on the desk, say, or by hand), that file is not saved: the line says so
+and offers **Read again**, which reads both files as they are now and lets
+go of what you changed here. The same goes for amp knobs after you change
+**Amps** between a shared amp and an amp per channel, because the new amps
+take the knobs the screen read. Otherwise, knobs saved on the desk while
+the screen is open are kept.
+
 ## Things that may surprise you
 
 - **Do not use the iD14's "DAW" routing** (the DAW mix in Audient's own mixer

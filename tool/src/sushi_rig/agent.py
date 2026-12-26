@@ -99,9 +99,10 @@ its listener are retired (#139, #218); the page is the control surface.
     POST /rigs/{name}/amps  {"form": "none"|"shared"|"per_channel", "rig"?, "model"?, "keep"?} -- the rig file, or
                         the draft `rig`, in that amp form, as `rigfile.with_amp_form` converts it, or why not;
                         writes nothing
-    GET  /rigs/{name}/layout    a rig file as data (`raw`), and the layout hash its save sends back (#408)
-    POST /rigs/{name}/layout    {"layout", "hash"} -- the set-up screen's (and the desk's) save of a rig's
-                        channels, amps and groups; refused (409 `stale`) if what it overwrites changed since read
+    GET  /rigs/{name}/layout    a rig file as data (`raw`), and the hashes its save sends back (`hash`, `amps_hash`) (#408)
+    POST /rigs/{name}/layout    {"layout", "hash", "amps_hash"?} -- the set-up screen's (and the desk's) save of a rig's
+                        channels, amps and groups; refused (409 `stale`) if what it overwrites changed since read,
+                        amp knobs included when it gives them (`amps_hash`)
     GET  /rig/reload    whether the running rig's file differs from what plays, and what a reload would do (#142)
     POST /rig/reload    {"rig"?, "discard"?, "restart"?} -- play the running rig's file as it is now: live where
                         the switch can, by restart (asked first with `"restart": false`) where it cannot
