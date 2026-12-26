@@ -33,9 +33,6 @@
 # "N M <uri>" here, beside its line in plugin-manifest.txt.
 1 1 http://breakfastquay.com/rdf/lv2-rubberband#livemono
 1 1 http://breakfastquay.com/rdf/lv2-rubberband#mono
-1 1 http://breakfastquay.com/rdf/lv2-rubberband#r3mono
-2 2 http://breakfastquay.com/rdf/lv2-rubberband#r3stereo
-2 2 http://breakfastquay.com/rdf/lv2-rubberband#stereo
 4 2 http://calf.sourceforge.net/plugins/EnvelopeFilter
 2 2 http://calf.sourceforge.net/plugins/MultiChorus
 2 2 http://distrho.sf.net/plugins/3BandEQ

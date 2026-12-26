@@ -225,10 +225,13 @@ bundles of one name.
 What the build links at run time is `libfftw3.so.3` and `libsamplerate.so.0`
 (`libfftw3-double3` and `libsamplerate0`, which the `-dev` packages bring);
 Rubber Band itself is in the bundle, statically. A side effect: 4.0.0 fixes
-3.3.0's R3 URIs ("Fix incorrect URIs in LV2 plugins"), so the manifest's
-`#r3mono` and `#r3stereo`, which 3.3.0 lists and cannot instantiate
+3.3.0's R3 URIs ("Fix incorrect URIs in LV2 plugins"), so `#r3mono` and
+`#r3stereo`, which 3.3.0 lists and cannot instantiate
 (`tool/spikes/plugin_research/README.md`), now load: `#r3mono` rendered
-under Sushi 1.3.0 from the built bundle, 2026-11-17.
+under Sushi 1.3.0 from the built bundle, 2026-11-17. Neither is in the
+manifest now, nor is `#stereo`: no rig used them, and Sonny took them off on
+26 Dec (#437). The bundle still declares all six; `#livemono` is the one the
+rigs play, and `#mono` the one the UI's tests stand in with.
 
 ## string-machine chorus, built for the string machine
 
