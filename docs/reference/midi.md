@@ -951,10 +951,11 @@ pedal (`link_once`).
 
 **A missing pickup is a fault, and the rig plays on.** Its feed is
 `required`, as the pedal the rig's map is on is: unplugged, the agent's MIDI
-is failed, the pickup's feed `waiting`, and the page says it is not
-connected. The rig is not taken down and its other channels play. Plugged in,
-it is picked up and linked, with no restart. A rig that does not play from
-it does not open it. A machine file edited after `up` so that it no longer
+is failed, the pickup's feed `waiting`, and on the desk the **Pedals** lamp
+is red, its hover saying the port is not connected and is waited for (the
+**Pedals** tab lists pedals, never an instrument). The rig is not taken down
+and its other channels play. Plugged in, it is picked up and linked, with
+no restart. A rig that does not play from it does not open it. A machine file edited after `up` so that it no longer
 describes the instrument is a fault too (`agent.midi.faults`, and in
 `problem`): its synth channels are silent, and the pedal keeps its feed,
 its link and its bindings.
