@@ -1,0 +1,23 @@
+# Pickup day's three plugins that are built, not packaged (docs/design/pickup-day.md,
+# Part 5): their audio ports, in plugin-ports.txt's form (inputs outputs URI).
+# On the day these lines are appended to ~/Sushi/plugin-ports.txt, after the
+# bundles are built and copied into ~/Sushi/plugins/, so that a rig naming
+# any of them compiles. They are not in the committed table: every line there is a
+# plugin of plugin-manifest.txt that CI's image builds or installs and lilv
+# then reads under plugins/ (tests/test_stereo.py), and CI's image builds
+# none of these. tests/test_pickup_day_rigs.py compiles each of the day's
+# rigs with them, and holds each line to where its counts come from.
+#
+# string-machine's synth (not its chorus) at 7050cb1, the commit
+# ../synth_research/build_extras.sh builds: its meta/DistrhoPluginInfo.h
+# defines DISTRHO_PLUGIN_URI as this URI, DISTRHO_PLUGIN_NUM_INPUTS 0 and
+# DISTRHO_PLUGIN_NUM_OUTPUTS 2 (read upstream, 2026-12-26), and DPF's
+# generator writes the Turtle's audio ports from those.
+0 2 http://jpcima.sdf1.org/lv2/string-machine-mk2
+# ksvoice built with -DKS_MIDI_ONLY (build.sh; ksvoice-midi.ttl): no audio
+# input, one output, so the compiler puts its copy to stereo after it.
+0 1 urn:sushi-rig:spike:ksvoice-midi
+# ksvoice itself (ksvoice.ttl): one audio input, one output. Step 16 puts it
+# on the guitar channel, fed the guitar, which the compiler allows; it refuses
+# it at the head of a synth channel, as a synth has no audio input (#286).
+1 1 urn:sushi-rig:spike:ksvoice

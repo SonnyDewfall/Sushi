@@ -48,8 +48,23 @@ output. Its docstring says how each is read.
   channel, each bent by its own channel; the bend range, decay, brightness,
   how much of the audio input feeds the strings, and the level are control
   ports. Its MIDI input supports MIDI events alone.
-- **`build.sh`** builds both plugins; string-machine comes from
+- **ksvoice-midi** (`urn:sushi-rig:spike:ksvoice-midi`, `ksvoice-midi.ttl`)
+  is `ksvoice.c` built with `-DKS_MIDI_ONLY`: the same strings with no audio
+  input, and so no `input` control, its ports numbered from 0. It is the one
+  a synth channel can lead with. A rig file's synth is a plugin with no audio
+  input and an output (#286, rig-file.md, "Synth channels"), so the compiler
+  refuses ksvoice itself at the head of a synth channel. ksvoice, fed audio,
+  stays for #290's one track taking audio and MIDI at once (pickup day's
+  step 16).
+- **`build.sh`** builds the three plugins (the player, ksvoice and
+  ksvoice-midi); string-machine comes from
   `../synth_research/build_extras.sh`.
+- **`day-ports.txt`** holds the `plugin-ports.txt` lines for string-machine's
+  synth, ksvoice-midi and ksvoice, which pickup day appends to the rig's table once
+  the bundles are built (docs/design/pickup-day.md, Part 5). None is in
+  the committed table, because CI's image builds none of them.
+  `tool/tests/test_pickup_day_rigs.py` compiles the day's rigs with
+  them.
 
 ## The candidates
 
@@ -64,7 +79,7 @@ output. Its docstring says how each is read.
 | Cardinal | 26.02 | not read |
 | sfizz | 1.2.3 | the LV2 TTL template in `sfizz-ui` 1.2.3 (`plugins/lv2/sfizz.ttl.in`) |
 | Sushi simple_synth | Sushi 1.3.0 | its source |
-| our own plucked string | this spike | `ksvoice.c` |
+| our own plucked string | this spike | `ksvoice.c`; ksvoice-midi is the same source with `-DKS_MIDI_ONLY` |
 
 Surge XT, Cardinal and sfizz have no Ubuntu 24.04 package. Their upstream
 Linux releases were fetched once, by a route that went round a refusal, so
@@ -72,10 +87,12 @@ nothing from them is used here: Surge XT's and Cardinal's TTL included.
 
 ## What the probe says
 
-`sushi-rig probe` from master (7e326c1) says every candidate it was run on is
-not drivable, as the design page already says. Run with the #285 change as it
-stood, unmerged, on 2026-12-24 (an atom input that declares
-`atom:supports midi:MidiEvent` and nothing else no longer fails):
+`sushi-rig probe` from master as it was on 2026-12-24 (7e326c1), before #285,
+said every candidate it was run on was not drivable. The column below is
+`sushi-rig probe` run with the #285 change as it stood that day, before it was
+merged (an atom input that declares `atom:supports midi:MidiEvent` and nothing
+else no longer fails). #285 has since merged, so it is what master's probe
+says today. It is not run again here.
 
 | Synth | With #285's rule | What its TTL declares |
 |---|---|---|
@@ -83,6 +100,7 @@ stood, unmerged, on 2026-12-24 (an atom input that declares
 | mda DX10 | **drivable** | one atom input, MIDI only; 16 control ports |
 | string-machine | **drivable** | one atom input, MIDI only; 29 control ports; extension data: programs and options, no state |
 | our own plucked string | **drivable** | one atom input, MIDI only; 5 control ports |
+| ksvoice-midi (added 2026-12-26) | **drivable** | one atom input, MIDI only; 4 control ports; no audio input (master's probe, over a bundle built by `build.sh`) |
 | Calf Monosynth | not drivable | `state:interface`; its MIDI input also supports `atom:Property`. A `PBend Range` port (0–2400 cents) and a `MIDI Channel` port (0–16) |
 | ZynAddSubFX | not drivable | `state:interface`, worker; its input also supports `atom:String`; 16 generic control ports |
 | ACE Fluid Synth | not drivable | `state:interface`, one `patch:writable` (`sf2file`), worker |
