@@ -101,14 +101,16 @@ live switch a load makes does (`UiLifecycle.switch_held` says "live", and
 file's chain, as `rig_of` lays it out, at its captured defaults).
 
 Pedals (#192, `Served(save=True, pedals=True)`): `UiSave`'s checkout with the
-FBV Express MkII described in its machine file (`FBV_CONTROLLERS`, as
-machines/example.yaml has it, every line of which is unverified), the running
-config written where the state file says so the agent's real `plan_for` reads
-it, and the agent's real MIDI listener reading `UiPedals`' ports, into which a
-test sends what a footswitch or the pedal would (`press`, `sweep`). Invented:
-everything a pedal sends (the CCs are machines/example.yaml's placeholders),
-and that a port opens at once, plugged in unless `plugged` says not. Nothing
-here is ALSA or a board.
+FBV Express MkII described in its machine file (`FBV_CONTROLLERS`, the entry
+of machines/example.yaml's frozen copy, checked against the board with
+aseqdump on 2026-11-22, #204), the running config written where the state
+file says so the agent's real `plan_for` reads it, and the agent's real MIDI
+listener reading `UiPedals`' ports, into which a test sends what the board
+sends (`press`, `sweep`): A to D a CC n = 0 and a CC 0 = 0, the toe one
+message a press, 127 then 0, the pedal CC 7, or CC 11 once the toe has put it
+in Wah. Invented: that the board starts in Vol, where the pedal rests until
+moved, and that a port opens at once, plugged in unless `plugged` says not.
+Nothing here is ALSA or a board.
 
 A rig file's own rig (`rig_of`, #135): `UiRig` holding the tracks the real
 compiler lays out for a rig file (`rigfile.compile_rig`: each channel's
@@ -135,6 +137,8 @@ import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import yaml
 
 from sushi_rig import midi_listener
 from sushi_rig import setlist as setlist_module
@@ -458,7 +462,7 @@ class UiRig:
                 for held in (self.info, self.bypassed, self.classes, self._id_of):
                     held.pop(name, None)
 
-    def remove_track(self, connection, track):
+    def remove_track(self, connection, track, settle_s=None):
         """A channel removed from the running rig (#190), as `Live.remove_track`
         takes it: the track and all on it. Here so the agent plans a removal
         live as it would on a Sushi that can (the switch itself is
@@ -902,25 +906,28 @@ roles:
 """
 
 
-# The FBV Express MkII as machines/example.yaml describes it (#191, #224): A
-# and B are footswitches for a rig to assign, C is Next and D Mute all on
-# every rig unless the rig's map takes them, the pedal sweeps. Its CCs are
-# that file's; the behaviours are momentary here, not what the board sends.
-FBV_PORT = "FBV Express Mk II:FBV Express Mk II MIDI 1"
-FBV_CONTROLLERS = f"""\
-controllers:
-  fbv:
-    type: pedal
-    port: "{FBV_PORT}"
-    channel: 0
-    controls:
-      a: {{cc: 20, kind: switch, behaviour: momentary}}
-      b: {{cc: 21, kind: switch, behaviour: momentary}}
-      c: {{cc: 22, kind: switch, behaviour: momentary, job: next}}
-      d: {{cc: 23, kind: switch, behaviour: momentary, job: mute-all}}
-      pedal: {{cc: 7, kind: expression, range: [0, 127]}}
-"""
-FBV_CC = {"a": 20, "b": 21, "c": 22, "d": 23, "pedal": 7}
+# The FBV Express MkII as the board is set up (#191, #204, #224), its
+# machine entry taken whole from the frozen copy of machines/example.yaml
+# (`rig_fixtures.FROZEN_EXAMPLE`), which aseqdump checked against the board
+# on 2026-11-22: A and B footswitches for a rig to assign, C Next and D Mute
+# all on every rig, the pedal (CC 7 in Vol, CC 11 in Wah) and the toe switch
+# that flips it. So the stand-in is the board, not a guess at it (#205).
+def _fbv_entry() -> str:
+    from rig_fixtures import frozen_controller_entry
+
+    return "controllers:\n" + frozen_controller_entry("fbv")
+
+
+FBV_CONTROLLERS = _fbv_entry()
+_FBV = yaml.safe_load(FBV_CONTROLLERS)["controllers"]["fbv"]
+FBV_PORT = _FBV["port"]
+FBV_CC = {name: control["cc"] for name, control in _FBV["controls"].items()}
+FBV_BEHAVIOUR = {name: control.get("behaviour") for name, control in _FBV["controls"].items()}
+# Where the heel rests: 8 to 13 on the board, never 0 (the entry's comment,
+# aseqdump on the laptop, 2026-11-22). Below 8 the board was never heard to
+# send, so `UiPedals.sweep` will not send it either (#414's review).
+FBV_HEEL = 12
+FBV_LOWEST = 8
 
 
 class PedalPort:
@@ -991,15 +998,19 @@ class PedalPort:
 class UiPedals:
     """The agent's MIDI world for the fake: its real `plan_for`, and a
     `PedalPort` for each port it opens. `send` puts bytes on the newest open
-    port; `press` and `sweep` are what the FBV would send for a footswitch or
-    the pedal (machines/example.yaml's CCs, channel 0). `links` is the
-    board's links to Sushi's inputs, by input, "agent" or "hand"."""
+    port; `press` and `sweep` are what the FBV sends for a footswitch or the
+    pedal, as #204's capture has it, on channel 0. `links` is the board's
+    links to Sushi's inputs, by input, "agent" or "hand"."""
 
     def __init__(self):
         self.ports: list[PedalPort] = []
         self.plugged = True
         self.sushi = True  # Sushi's MIDI input is listed, for a link (#210)
         self.links: dict[int, str] = {}
+        # Each latching switch's last value, and so the toe's: 0 until its
+        # first press. The board in Vol at the start is invented (which
+        # mode a board comes up in was not captured).
+        self.latched: dict[str, int] = {}
 
     def open_port(self, name, link=None):
         if name != FBV_PORT:
@@ -1018,11 +1029,35 @@ class UiPedals:
         open_ports[-1].inbox.put(bytes(data))
 
     def press(self, control):
-        self.send(0xB0, FBV_CC[control], 127)
-        self.send(0xB0, FBV_CC[control], 0)
+        """One press, as the board sends it (#204): A to D (`single`), CC n
+        = 0 on the press and CC 0 = 0 on the release; the toe (`latching`),
+        one message a press, 127 then 0 then 127; a `momentary` switch,
+        were one set so, 127 then 0."""
+        number, behaviour = FBV_CC[control], FBV_BEHAVIOUR[control]
+        if behaviour == "single":
+            self.send(0xB0, number, 0)
+            self.send(0xB0, 0, 0)
+        elif behaviour == "latching":
+            self.latched[control] = 0 if self.latched.get(control) == 127 else 127
+            self.send(0xB0, number, self.latched[control])
+        else:
+            self.send(0xB0, number, 127)
+            self.send(0xB0, number, 0)
+
+    @property
+    def pedal_mode(self) -> str:
+        """`pedal` (Vol, CC 7) or `wah` (CC 11): the toe switch flips it,
+        each press."""
+        return "wah" if self.latched.get("toe") == 127 else "pedal"
 
     def sweep(self, value):
-        self.send(0xB0, FBV_CC["pedal"], value)
+        """The pedal at `value`, on the CC of the mode the toe left it in:
+        `FBV_LOWEST` to 127, what the board was heard to send (its heel
+        rests at `FBV_HEEL`); anything else is refused, not sent."""
+        if not FBV_LOWEST <= value <= 127:
+            raise ValueError(f"the board sends {FBV_LOWEST} to 127 from its pedal, not {value}: "
+                             f"its heel is FBV_HEEL ({FBV_HEEL})")
+        self.send(0xB0, FBV_CC[self.pedal_mode], value)
 
 
 class FakeClock:
@@ -1072,7 +1107,10 @@ class Playing:
     the same place in `levels` (dBFS; None for silence; a column past the
     list's end at the last one). A test changes `levels` while it plays.
     Nothing here is PipeWire: the blocks are made up, the pace is the
-    thread's sleep."""
+    thread's clock. Each block is due a quantum's time after the one before
+    by the clock, as a device's are, and one late goes at once: a wait of a
+    quantum after each push drifted, and under load a second's take held
+    0.4 to 0.9 s of frames."""
 
     levels: "list[float | None]" = [-12.0]
 
@@ -1089,12 +1127,15 @@ class Playing:
         self._stop.clear()
 
         def play():
+            period = self.quantum / self.rate
+            due = time.monotonic()
             while not self._stop.is_set():
                 levels = list(Playing.levels) or [None]
                 row = [0.0 if level is None else 10 ** (level / 20)
                        for level in (levels[min(i, len(levels) - 1)] for i in range(columns))]
                 push(np.tile(np.array(row, dtype=np.float32), (self.quantum, 1)))
-                self._stop.wait(self.quantum / self.rate)
+                due += period
+                self._stop.wait(max(0.0, due - time.monotonic()))
 
         self._thread = threading.Thread(target=play, name="playing-engine", daemon=True)
         self._thread.start()
@@ -1216,14 +1257,18 @@ class UiLifecycle:
         return "".join(f"warning: {line}\n" for line in self.warnings)
 
     async def switch_held(self, origin, name, program, mark, discarded=None, remove_tracks=(), amp_on=False,
-                          setlist=KEEP_SETLIST):
+                          setlist=KEEP_SETLIST, add_tracks=()):
         # `discarded`: the unsaved work a revert or a load drops, which the
         # agent's real switch puts back (`agent.discard_plan`); this stand-in
         # changes no value, so it has nothing to put back. `remove_tracks`:
         # a channel removed (#190), which `UiSave.switched` takes out.
         # `amp_on`: an amp put on the file (#246), which the real switch
         # brings even into a run with none; said in the call, nothing more.
+        # `add_tracks`: a channel added live (#400), an add's own or a
+        # removal's Undo, which the file's chains bring as `remove_tracks`'
+        # take out; said in the call.
         self.calls.append(["switch", name] + ([{"remove_tracks": list(remove_tracks)}] if remove_tracks else [])
+                          + ([{"add_tracks": list(add_tracks)}] if add_tracks else [])
                           + ([{"amp_on": True}] if amp_on else []))
         await asyncio.sleep(self.delay)
         if self.refuse_switch:

@@ -26,6 +26,10 @@ held at c494625 (2026-11-07):
 - `v1/*.json`: the eleven v1 configs of config/ those rigs were converted
   from (`FROZEN_V1`, `frozen_v1(name)`), and `v1/src/*.yaml`, config/src/'s
   three sources (`FROZEN_SRC`).
+- But for #423 (2026-12-25), which removed gx_detune_: in each rig, v1
+  config and source above that loaded it, its octave_down and octave_up are
+  Rubber Band's live shifter, names and bypass as they were
+  (test_rig_fixtures.py's CHECKSUMS says what they are set to).
 - `machines/sonny-dewfall-XPS-9320.yaml`: the machine file (`FROZEN_MACHINE`)
   the frozen rigs are wired against, with the pw-dump capture it describes
   (fixtures/pw-dump-rig.json, there before this).
@@ -50,6 +54,19 @@ held at c494625 (2026-11-07):
   #399. Named for what they are, not for the machine: the rig is to run on
   others, each with its own machine file and patchbay (Sonny's decision,
   22 Dec 2026).
+- `synth/` (#286, 2026-12-24): written as test data, not copied from
+  anywhere. `machine.yaml` (`FROZEN_SYNTH_MACHINE`) is a machine with the
+  FBV and a MIDI pickup, its port a placeholder until the real one is known;
+  `pad-and-bass.yaml` (`FROZEN_SYNTH_RIG`) a rig of a guitar channel and two
+  synth channels split by MIDI channel. Not in `rigs/`, so the tests that
+  take every frozen rig (the sound references, nulltest) do not take it.
+
+- `amps/` (#128, 2026-12-24): written as test data for an amp per channel
+  (ADR-0003), not copied from anywhere. `two-amps.yaml` (`FROZEN_TWO_AMPS`)
+  is iD14 input 1 through its own NAM and dry, and input 2 through its own;
+  `four-inputs.yaml` (`FROZEN_FOUR_INPUTS`) is Sonny's four-channel layout,
+  refused until #400 for its outputs alone. Not in `rigs/`, so the tests
+  over every frozen rig don't take them.
 
 `frozen_checkout` lays them out as a checkout. Two things a frozen rig still
 takes from the real one, and why: `plugin-ports.txt`, which is the compiler's
@@ -154,6 +171,17 @@ FROZEN_PATCHBAY = FROZEN_SETUP / "rig.qpwgraph"
 # machines/loopback-test.yaml, the loopback test's (review of #399).
 FROZEN_EXAMPLE = FROZEN_SETUP / "example.yaml"
 FROZEN_LOOPBACK = FROZEN_SETUP / "loopback-test.yaml"
+# A machine with a MIDI pickup, and a small rig of synth channels on it
+# (#286, 2026-12-24): test data written for the synth channels, not copied
+# from config/rigs/ or machines/, whose pickup port is a placeholder.
+FROZEN_SYNTH = FIXTURES / "synth"
+FROZEN_SYNTH_MACHINE = FROZEN_SYNTH / "machine.yaml"
+FROZEN_SYNTH_RIG = FROZEN_SYNTH / "pad-and-bass.yaml"
+# Two rigs with an amp per channel (#128, 2026-12-24): test data written for
+# ADR-0003, not copied from anywhere, wired against FROZEN_MACHINE.
+FROZEN_AMPS = FIXTURES / "amps"
+FROZEN_TWO_AMPS = FROZEN_AMPS / "two-amps.yaml"
+FROZEN_FOUR_INPUTS = FROZEN_AMPS / "four-inputs.yaml"
 COMMITTED = checkout_root() / "config" / "rigs"
 # The machine file the committed rigs are wired against: the rig machine's.
 COMMITTED_MACHINE = checkout_root() / "machines" / "sonny-dewfall-XPS-9320.yaml"
@@ -195,7 +223,22 @@ def frozen_v1(name: str) -> Path:
 def frozen_files() -> list[Path]:
     """Every file of the frozen set, for the checksums."""
     return sorted([*FROZEN.glob("*.yaml"), *FROZEN_V1.glob("*.json"), *FROZEN_SRC.glob("*.yaml"), FROZEN_MACHINE,
-                   *FROZEN_SOUND.glob("*.yaml"), *FROZEN_SETUP.iterdir()])
+                   *FROZEN_SOUND.glob("*.yaml"), *FROZEN_SETUP.iterdir(), *FROZEN_SYNTH.iterdir(),
+                   *FROZEN_AMPS.iterdir()])
+
+
+def frozen_controller_entry(name: str, machine: Path = FROZEN_EXAMPLE) -> str:
+    """Controller `name`'s entry in a frozen machine file, its comments and
+    all, as text indented under `controllers:`, for a test's own machine
+    file to carry the real thing (#205: the FBV as #204 captured it)."""
+    lines = machine.read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line == f"  {name}:" or line.startswith(f"  {name}: "))
+    block = [lines[start]]
+    for line in lines[start + 1:]:
+        if line.strip() and not line.startswith("   "):
+            break
+        block.append(line)
+    return "\n".join(block).rstrip() + "\n"
 
 
 def frozen_checkout(folder: Path) -> Path:
@@ -351,6 +394,10 @@ def amp_problems(config: dict, root: Path) -> list[str]:
             resolve_model(amp["model"], root)
         except AmpError as exc:
             found.append(str(exc).split("\n", 1)[0])
+    # The knob checks below are a backstop behind the compiler's own
+    # (`rigfile.parse_rig` runs `amp.amp_problems` on the shared amp, #445):
+    # no rig that parses reaches them now. Kept for a compiled config made
+    # some other way, and in case the compiler's check is ever loosened.
     parameters = amp.get("parameters") or {}
     if not isinstance(parameters, dict):
         return found + ["the amp's parameters are not a mapping"]

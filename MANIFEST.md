@@ -1,5 +1,10 @@
 # Work manifest
 
+> **Frozen on 2026-12-24.** New entries go in [changes/](changes/), a file
+> per change, so that two pull requests never write to the same file; `sushi-rig
+> changes` prints them newest first. This file is the record up to then,
+> oldest first, and is not written to again.
+
 What is being worked on, why, and what's been learned along the way. The live
 backlog of what's left to do now lives in
 [GitHub Issues](https://github.com/SonnyDewfall/Sushi/issues) — this file is
@@ -12452,26 +12457,406 @@ the check before Sushi starts, and a test of a bundle only in the multiarch
 folder. A dated note at its top says so. Its text is otherwise as Sonny
 wrote it, file and line numbers of 19 Nov included. *(2026-12-22)*
 
-**Which synth for the first guitar-MIDI rig (#289): string-machine, with a
-voice of our own as the likely next step, read from source and TTL.** The
-candidates were mda JX10 and DX10, string-machine, Calf Monosynth,
-ZynAddSubFX, Surge XT, Cardinal, sfizz, Sushi's simple_synth and a
-Karplus-Strong string written for the spike (`tool/spikes/synth_pick/`).
-string-machine's source keeps a controller set per MIDI channel, so one
-instance can bend each string on its own; under #285's rule it is drivable,
-and its TTL puts all its sound in control ports. Its bend range is 2 and can
-only be changed by RPN 0. A Sushi keyboard connection drops every CC but
-CC 1, so the pickup is to be set to ±2 to match, or the range sent through a
-`raw_midi` connection: neither is tried. mda JX10 reads every channel alike
-and its bend is fixed at ±2; DX10 bends only at a note's start. Surge XT
-starts with MPE off, turned on only by an RPN or saved state. Sushi registers
-only control ports as an LV2 plugin's parameters, so a config can't give
-sfizz its library. The spike also holds a player plugin that sends notes and
-bends on six channels in Sushi's offline frontend (whose config notes are on
-channel 1 alone), and a script that renders every candidate through it. No
-render result is published: they were run once on a copy of Sushi that was
-not cleared for use, and are held back until Sonny decides. Surge XT's and
-Cardinal's releases were fetched the same way, so their TTL isn't used
-either. The table, the shortlist for pickup day and the case for and against
-our own are in `docs/design/midi-rig.md`, "Which synth". Nothing was heard
-and nothing ran on the rig. *(2026-12-24)*
+**A synth's MIDI input no longer makes it undrivable (#285).** *Before:*
+`probe.is_config_drivable` failed any plugin with an atom port it needs
+connected, and a synth's MIDI input is one, so mda JX10 and DX10 probed not
+drivable and `profile.py` refused controls for any synth. *Now:* an atom
+input that declares `atom:supports midi:MidiEvent` and no other type does
+not count; probe reports these as `midi_atom_inputs`, and `sushi-rig probe
+URI` says so under "config drivable". It is where notes and performance
+messages arrive, which Sushi sends from the track's MIDI connections, and it
+takes no `patch:` or `state:` message; MIDI can still change a synth's sound
+inside it (a Program Change loading one of its presets), which is the
+compiler's to keep off synth channels (#286). Everything
+else the check guards stays: a `patch:writable` or `state:interface` still
+fails a plugin, Calf Monosynth still fails on `state:interface`, and an atom
+input that supports anything beside MIDI, or declares nothing, still counts
+(x42's MIDI delay, which takes `time:Position` too, and x42's tuner). Over
+the manifest four plugins change, all mda: DX10, EPiano, JX10 and Piano.
+Tested against the TTL of Ubuntu 24.04's mda-lv2, calf-plugins and
+x42-plugins as installed (the CI image's), and a JX10 profile, from a frozen
+probe, is accepted, and a profile's `instrument.midi_in` is now a fact,
+checked against `midi_atom_inputs`. The plugin-profile skill says how to
+profile a synth.
+No rig and no profile changed. *(2026-12-24)*
+
+**Synth channels: a MIDI pickup in the machine file, `input: midi` in the
+rig file (#286).** *Before:* a channel played from an audio role and nothing
+else, and the machine file's MIDI devices were controllers, so a pickup had
+nowhere to go. *Now:* a machine file's `type: instrument` entry describes a
+MIDI pickup by its port and mode (`mono`, a MIDI channel per string, the
+six listed in `strings`; or `poly`, one `channel`). A rig's channel with
+`input: midi` and `device:` plays from one, optionally hearing only some of
+its MIDI channels (`midi_channels`, the string split), and its chain starts
+with a synth, with only MIDI effects before it; anything else is refused by
+name. The compiler gives each instrument its own Sushi MIDI input after the
+pedal's and keyboard (`raw_midi: false`) track connections, one per MIDI
+channel heard, and writes which input in `_meta.midi_instruments`. Read from
+Sushi 1.3.0's source, cited in docs/reference/midi.md: a CC is looked up by
+the input it came in on, so the pickup's CC 7 cannot move the FBV's volume
+mapping; a keyboard connection passes notes, bend, aftertouch and the mod
+wheel and never a Program Change, so the pickup's Hardware Mode buttons
+cannot load a synth's own preset (#285's review); and each note keeps its
+MIDI channel into the LV2 plugin. The agent links the pickup to its input,
+as it does the pedal, not the patchbay, which links audio alone; a missing
+pickup is a fault and the rig plays on, and so is one the machine file stops
+describing after `up`, the pedal kept as it was. A take records a synth channel's
+sound with no dry tap. A sound reference's hash takes in `device` and
+`midi_channels`, which Sushi's part of a render reads; no existing hash
+changes. Run offline with Sushi 1.3.0's release AppImage: the
+frozen example rig (`tool/tests/fixtures/synth/`, a guitar, a pad and a
+transposed bass split by string) loads with its connections, and JX10 sounds
+a note on a track with no audio input; Sushi's MIDI routing itself cannot
+run offline and is unheard. The pickup's port is a placeholder until it
+arrives: docs/reference/machine-file.md, "When the pickup arrives", has the
+lines Sonny adds. No machine file, rig or patchbay changed. *(2026-12-24)*
+
+**qpwgraph's node label is checked against the capture, and against
+qpwgraph's source (#62).** *Before:* the one assumption #62 named, that
+qpwgraph labels a node by `node.description`, falling back to the nick and
+then `node.name`, was in the code as an inference from one device's labels.
+The test of it against the real `pw-dump` (`fixtures/pw-dump-rig.json`)
+asked only whether the saved names were among any of a node's names, so it
+would have passed with the nick first. *Now:* a test takes every `node=`
+label in the patchbay qpwgraph's GUI saved (`fixtures/patchbay-handmade.qpwgraph`)
+whose node is in the capture, four of them, and requires each to be that
+node's description, behind the application name for the tuner's ALSA
+stream. Three of the four have a nick or `node.name` that differs, so the
+test tells the three apart; with the nick put first in `_display_name`, it
+fails on `Audient iD14`. The fallback below the description cannot be seen
+in the capture, since no node qpwgraph saved a label for lacks one. It was
+read instead from qpwgraph's source, `qpwgraph_registry_event_global` in
+`src/qpwgraph_pipewire.cpp` on its main branch, read on 24 Dec 2026: the
+description, else the nick, else `node.name`, else the word "node", with
+`<application.name>/` in front when the application name is set and is not
+the label itself. That is the order the code already used. Which qpwgraph
+version Sonny's laptop runs was not checked. *(2026-12-24)*
+
+**What the tool needs of elkpy's insides is in one place, checked against
+the elkpy installed (#214).** *Before:* closing a connection
+(`live.close_controller`) read and wrote elkpy's notification thread, loop,
+`_async`, `tasks` and `_parent` and each sub-controller's `_parent`; the
+print filter (`live.quiet_elkpy`) gave a list of elkpy's modules a `print`
+of their own; and `live._controller` put `Confirmations` in place of
+`command_responses`. elkpy 1.3.0 offers no public way to do any of the
+three. Their tests use fakes built to 1.3.0's shape, so an elkpy that
+changed would have left them green. *Now:* those reads and writes are
+`elkpy_seam`'s alone, and `live` calls it; nothing else in `tool/src`
+touches a private name of elkpy's or its stubs (searched). At run time the
+seam does less, and never raises, on an elkpy it does not fit.
+`tests/test_elkpy_seam.py` reads the installed elkpy, its objects and its
+source: the version must be one the seam was read against (1.3.0); a real
+connection must have every attribute the seam reads, and once closed must
+be freed with the cyclic collector off; the modules that call `print` must
+be exactly the ones given one; and elkpy must use `command_responses` by
+storing, `.get` and `.pop` alone, the three `Confirmations` overrides. With
+the seam made to leave a back-reference and to miss a printing module, the
+tests fail on both. Run against elkpy 1.4.0 (Python 3.12), they fail two
+ways, recorded in the dependencies page: what a move of the pin would have
+to fit first. The rig container (Python 3.12) found a cycle the seam's test
+names and `disarm` does not reach: a cancelled task of elkpy's keeps its
+`CancelledError`, whose traceback holds `close_controller`'s frame, and so
+the controller, while grpc's call holds the task. `close_controller` now
+takes each cancelled task's error off it once they are done; the test
+fails on 3.12 without that and passes with it, with grpcio 1.85.4 and
+1.86.1 alike, and 3.13 never kept it. And an elkpy the seam does not fit is no
+longer quiet: the first connection of a process says, once, on stderr, an
+elkpy not in the versions it was read against and what of it is missing,
+and /health carries it (`agent.elkpy`), since a close the seam cannot finish
+leaves a connection's descriptors behind. Like every elkpy test they skip without elkpy, and CI's 3.14
+leg and the rig container fail on such a skip. *(2026-12-24)*
+
+**No test of frozen data can sit in the non-blocking job unseen, whatever
+it is called.** *Before:* the check that no frozen case was left to the
+rig set-up's job (`test_ci_split.py`, the review of #399) asked only whether
+a `rig_setup` case's id said "frozen". A frozen test whose name does not,
+`test_patchbay.py`'s check of the hand-made patchbay say, could be marked
+`rig_setup` and gate nowhere with the check green; tried, and it was.
+*Now:* a slow test beside it runs every case `-m rig_setup` selects with
+the set-up emptied, collects them again with another machine's set-up in
+its place, and requires each to be seen to read the set-up: pytest's case
+for a parametrize over nothing; a parameter, or a global its code names,
+holding a path into it; a use of one of `rig_fixtures`' ways to it
+(`committed`, `valid_committed`, ...) by the test or a helper of its module;
+what it is given changing with the set-up (a mapping indexed by its
+parameter taken at that key alone); or a file of it opened, scanned or
+listed while it ran. A mapping is taken at the key a case picks: a
+parameter, a string in its code, or a string default of a helper it calls
+(`compiled(name, where="frozen")`). A case whose set-up did not finish (no
+browser, say) is not judged, and said as a warning, since its code never
+ran. What the cases find is not asked. Tried by marking eleven modules
+`rig_setup` whole (`test_rig_diff`, `test_patchbay`, `test_ui_mix`,
+`test_doctor`, `test_probes`, `test_rigfile_master`, `test_ui_pedals`,
+`test_stereo`, `test_stereo_compile`, `test_render_spread`, `test_machine`):
+of their 1,171 cases not marked already, 1,051 were named, 106 were not
+judged (their set-up skips without Sushi, lilv or the plugins), and 14
+passed. Thirteen of the 14 have "frozen" in their ids, which the quick check
+by id names; `test_rig_diff.py`'s `test_steps_name_only_what_the_routes_take`
+passes both. What the check cannot tell: a case that picks its frozen half
+in its body by a test of a value, of a reader it names or a global holding
+both (`valid_committed() if which == "committed" else []`), a helper that
+computes its key, a read by a child process, and `rig_fixtures.controller_of`,
+which globs the checkout's machines/ rather than the set-up's folder. The
+quick check by id stays, on every leg. *(2026-12-24)*
+
+**Doctor and the page say when the iD14's volume fix is not in place
+(#136).** *Before:* the left-only fault of 12 Nov is cured by two settings
+on the laptop, a WirePlumber rule (`51-id14-soft-volume.conf`) and the
+iD14's `Speaker Playback Volume` stored at 127, and a reinstall or an update
+could undo either with nothing saying so; the guide said doctor did not
+check. *Now:* doctor's `id14-volume`, when the machine file's monitor output
+is on an iD14 and one is attached (its card from the iD14's nodes in
+`pw-dump`), reads the control with `amixer -c iD14 cget` and requires 127
+on all four values, and requires PipeWire to do the iD14's volume in
+software: `api.alsa.soft-mixer` on its device in `pw-dump`, or, where the
+graph does not say, the rule in one of WirePlumber's folders. Either missing
+is a fault that says the right side will be quiet or silent and gives the
+commands from the rule's header. It changes nothing itself. With no iD14 in
+the machine file or none attached it is unchecked. `/health` carries it as
+`agent.id14`, looked at off the loop once a minute as the power profile is,
+and a fault is a line in `warnings`: the desk lights the Engine lamp ("right
+side quiet"), the old page boxes it, and it is never the broken band, whose
+Restart would fix nothing. **Written, not captured:** the `amixer` output
+and the iD14's PipeWire device the tests read (`tests/fixtures/id14/`, whose
+README says from what, and gives the two-minute capture). The capture's
+nodes do not carry `api.alsa.soft-mixer`, so whether the device does is the
+one thing the check rests on that has not been seen. Not yet run on the
+laptop. After its review: the card is named by its id
+(`iD14`), never a number a replug can hand to a laptop's own speaker
+control, in the reading and in the fix; with two iD14s it takes the one the
+monitor output is on, and with two that both answer to its name reads
+neither; the fix is for the rig down and in the guide's order, the rule
+first, the rule's path absolute; the graph is parsed once a look; and no
+test runs the machine's `amixer` or looks in its WirePlumber folders, a
+fake `amixer` first on the PATH showing it. *(2026-12-24)*
+
+**Flaky tests on master: a signal missed between `ready` and a sleep.**
+test_procs' children that handle a signal printed `ready`, then slept
+60 s. A signal that landed between the two was taken by CPython's C
+handler, and the Python handler ran only once the sleep had ended, 60 s
+later: the stop moved on to SIGTERM or SIGKILL with a member that would
+have acted on SIGINT, and the test failed on its exit status or its note
+of the signals it had. Sent at once after `ready`, SIGINT was missed 11
+times in 40 on 3.14 (CI runs it) and 0 in 100 on 3.13; sent 0.2 s after,
+never. Each stuck child sat in `nanosleep` with nothing pending. The
+children now wait in 50 ms sleeps (`HANDLED_WAIT`), so a handler runs
+within 50 ms; only tests changed, and their claims are as they were. The
+five tests with such a child failed 17 runs in 100 under load before
+(the stopped-member ones 3 and 12 in 20, a step waited out 2 in 20), and
+passed 200 in 200 under load after. The rig's own processes have no such
+wait: the recorder looks at its stop flag every 0.2 s, and the
+supervisor's `HOLDER` leaves SIGINT and SIGTERM to the kernel.
+*(2026-12-24)*
+
+**A prompt for the day the pickup arrives (#284).** *Before:* the checks the
+TriplePlay Express needs on its first day were three lists in different places:
+#284's day-it-arrives steps, the machine file's steps for adding an
+instrument, and what synth channels (#286) leave open until a real pickup
+plays. Nothing joined them into one run Sonny could start. *Now:*
+`docs/design/pickup-day.md` is one ready-to-paste prompt for a Claude Code
+session on the laptop, in #207's shape: what to read, the rules, the parts,
+and what to send back in `~/pickup-day-writeup.md`. The parts are:
+- the plug-in checks, in factory and Hardware Mode;
+- the bend range worked out from what the pickup sends;
+- the Fishman setup on Windows, which Sonny does, and whether it survives an
+  unplug;
+- the `pickup:` lines for Sonny to add, then `machine check` and `doctor`;
+- a rig for each synth of the #289 shortlist, in order (string-machine, the
+  spike's plucked string, mda JX10 in Poly mode), checking the agent's link
+  to Sushi's second input, per-string bends, CC 7 and Program Change
+  isolation, an unplug, and Sonny's ear;
+- optionally, Sushi run by hand for one track taking audio and MIDI and for
+  a raw connection.
+It takes no figure from a render: bend ranges, CPU and latency are measured
+on the laptop, the latency from a take's stems. It changes nothing in
+`~/Sushi` except, if Sonny agrees, the spike's rig files in `config/rigs/`,
+because `up` starts rigs only from there. It builds nothing and copies no
+plugin without asking. Each part saves the writeup, so the day can be split.
+Not run. *(2026-12-24)*
+
+**The tests' stand-in FBV is the board as it is set up (#205).** *Before:*
+the UI and agent tests' fake board (`tests/ui_fake.py`) and the listener
+tests' description of it still had the guess from before the board came:
+momentary switches pressed as CC n = 127 then 0, a heel of 0, and no wah or
+toe switch. *Now:* both take the board's entry whole from the frozen copy of
+`machines/example.yaml` (`rig_fixtures.frozen_controller_entry`), which
+aseqdump checked against the board on 2026-11-22 (#204). The fake sends
+what the board sends: A to D a CC n = 0 and then CC 0 = 0 (`single`), the
+toe CC 43, 127 then 0, one message a press (`latching`), and the pedal CC 7,
+or CC 11 once the toe has put it in Wah. The tests that held the old
+shape say the real one now: a switch's binding is `single`, a press of B is
+heard once (its release is on CC 0), the rack offers the toe beside A to D
+and the wah beside the pedal. The tests of a momentary job switch keep a
+board set to momentary proper, as the entry says FBV Control could (not
+tried). New: assigning the toe to an effect's on/off, which plays now and
+follows its value; the wah sweeping a parameter, Sushi's mapping on CC 11;
+the pedal's sweep heard as the wah after the toe and as the pedal after it
+again; and the same from the rack in Chromium. A pedal with no range
+is still tested, on the file written before the board came. After the
+review: the rack's pure tests take the board from a fake agent's own GET
+/midi, not a copy written out, so the frozen file's ranges reach them (its
+CCs are pinned by the listener's tests); `board_of` refuses a control the
+board has, and gives a board of one pedal for the tests of one; the fake
+pedal sends only what the board was heard to (8 to 127), its heel at rest
+12, and the heel tests sweep there; the toe test starts with the effect
+off, so each press is seen to change it. The heel of 20 is Sonny's,
+confirmed on 24 Dec. Invented still: that the board starts in Vol. The
+rig is not changed. *(2026-12-24)*
+
+**A design for setting up inputs, amps and recording on the desk (#408).**
+*Before:* a new interface, the RØDE USB mic or another laptop meant editing
+the machine file by hand, and nothing showed which of Sushi's 8 inputs, 8
+outputs and 32 tracks a rig used. *Now:* `docs/design/io-setup.md` designs
+two desk screens, Sonny's tables of 24 Dec made editable: a rig's inputs,
+tracks and outputs, each row's source, amp and recording group picked in
+place, one shared amp or an amp per channel (with a CPU warning), the tuner
+fixed on input 1, and a layout that does not fit refused with the arithmetic; and this
+machine's devices, where ports are named and typed (instrument, mic,
+output, MIDI) instead of written in YAML. It proposes one schema for the
+two files (a role's optional `label` and `kind`; a channel's `amp:` as
+ADR-0003 has it; groups left to #400), the saving rules (the machine file
+written only when the user presses Save, never by tests) and the API. An interactive
+mock-up, `tool/spikes/io-setup/mock.html`, standalone in the desk's Glass
+and Rack skins, shows Sonny's layout on his laptop's real ports and a
+second machine that is invented; its renders are beside it. The one piece
+of code is read-only: `devices.from_pw_dump` lists a snapshot's devices and
+their physical ports (the iD14 as one device of two nodes, the RØDE's
+`capture_MONO`, no program's ports), on `patchbay.ports_with_nodes`, tested
+against the rig's capture. No endpoint, screen, rig or machine file changed.
+*(2026-12-24)*
+
+**The set-up screens' back end: devices, a layout check and the machine file's Save (#408).**
+*Before:* naming a new interface's ports, or the RØDE USB mic, meant
+editing the machine file by hand, and nothing could say whether a rig and
+a machine file together fit Sushi without starting it. *Now:* the agent
+answers `GET /devices` (this machine's devices and ports from one
+`pw-dump`, which role or controller names each, and what is not plugged
+in), `GET /machine`, `POST /layout/check` (an edit of the machine file and
+a rig, compiled and wired as `up --rig` would, with which of Sushi's 8
+inputs, 8 outputs and 32 tracks each track takes, refused in the
+compiler's own words), and `POST /machine`, the Save: the only thing that
+writes the machine file, keeping its comments, refusing a file changed
+since it was read and a role a rig still uses. A role may carry a `label`
+and a `kind` (instrument, mic, output) and a controller a `label`, checked
+by `machine check`; a pickup (#286's instrument) may have a label too.
+The answers carry the option lists the screens'
+dropdowns need, and the mock-up now uses dropdowns for every choice, as
+Sonny asked. No screen yet; the channel amp and the recording groups
+are left to their own issues. Tested on copies of the frozen machine file
+and the rig's pw-dump capture; not tried on the rig.
+*(2026-12-24)*
+
+**The machine file's Save no longer leaves a rig unable to start (#408, #418's review).**
+*Before:* the Save refused only taking away a role a rig used. Making
+guitar-in stereo, as the Devices screen's "Stereo, with the next port"
+writes it, saved, and two rigs then failed to wire at their next start or
+switch; an `output` kind on a capture saved; a role edit dropped the label
+and kind it did not repeat; a tab could go into a label; a dict of ports
+was taken and None a 500; every check read all of config/rigs/. *Now:* an
+edit that takes a role away or rewires one (its ports, `mono_to_stereo`,
+`kind`) compiles and wires every rig naming it against the edited file
+and is refused naming any that would not come up, in the compiler's
+words, and while a rig file will not read; with a graph, a kind its ports
+contradict is refused; a role edit patches; labels refuse control
+characters; config/rigs/ is read only when a role is taken away or
+rewired. The busy refusal and two saves at once are tested. Not tried on
+the rig.
+*(2026-12-24)*
+
+**CI plays the amp end to end (#212).** *Before:* CI's image had no Carla
+and no NAM, so nothing in CI had loaded the amp: its tests were pure, and
+the amp half of the rig was checked only on the rig machine. *Now:* the
+image has Ubuntu 24.04's Carla (2.5.8-0ubuntu5) and jackd2
+(1.9.21~dfsg-3ubuntu3), both pinned, and neural-amp-modeler-lv2 v0.2.5
+(commit `e9a4e4a`, its submodules pinned by that commit) built by the new
+`scripts/build-nam.sh` into `/opt/nam`, with NAM Core's 4 KB example WaveNet
+model (MIT, checked by sha256). `tests/test_amp_e2e.py` (marked `slow`, so
+in the rig-container job, which fails on a skip) starts a dummy jackd and
+Carla from the supervisor's own plan (`rig.plan_children`, less `pw-jack`),
+on the project and patchbay `amp.prepare` writes, links the patchbay's
+links, and plays a 220 Hz sine. Measured where it was written: dry −15.1
+dBFS RMS with no harmonics to speak of; amped −34.7 dBFS, THD 2.7 %, over
+selftest's 1 % and the bands above 220 Hz up by more than 20 dB against the
+fundamental's; `Output Lvl` −20 sent by `rig._replay_amp` is −20.00 dB;
+`Input Lvl` +12 raises the distortion several-fold. Those are the
+assertions, with `selftest.level_findings` and `nonlinearity_findings` as
+the verdicts. A control starts the same Carla on a model that is not there:
+it registers the same ports, answers OSC and passes the sine through
+untouched, which selftest calls linear. So, for NAM v0.2.5 at least, an
+amp with no model plays the guitar dry, not silent as `amp.resolve_model`'s
+docstring says; that text is left as it was. The amp's links are retried
+until they hold: jackd refuses (-1) a link to a port whose client has
+registered it but not yet activated, and the test waits only for Carla's
+ports to be registered. That is the harness's own race; on the rig the
+amp's links are qpwgraph's. The dummy jackd runs without realtime
+scheduling, and under load a client misses its cycle (jackd logs "XRun:
+client = NAM was not finished"); in review that failed 2 runs in 26. So a
+take is played in JACK's freewheel mode, where each cycle waits for every
+client and there is no clock to miss, and the stand-in counts the xruns the
+server reports while it freewheels: a take with one is taken again, up to
+three times, failing with "an xrun in every take" otherwise. No tolerance
+changed. Retaking alone was not enough: under four busy loops on a machine
+already at a load of about 10, every take had an xrun and 4 of the 5 tests
+failed in each of 5 runs. With freewheel, 30 runs in 30 passed under the
+same, with 2 takes taken again in all; the xruns left are the dummy
+driver's as it leaves freewheel, outside the take. NAM stays out of CI's `plugins/`,
+and stays waived there. The module takes about 6 to 15 s; the image build gains
+a NAM stage, about 2 minutes of compiling on four cores, and Carla's Qt
+and PyQt5 packages. Not yet run in CI: the image was not built where this
+was written, which has no Docker daemon. *(2026-12-24)*
+
+**Many channels: the spike, the architecture page and the first ADRs
+(#400).** *Before:* a rig had at most three channels, because the compiler
+gives the master and every channel's stem two of Sushi's eight outputs. A
+fourth channel was refused, and every add or remove was a restart. Nothing
+said whether either limit was Sushi's or ours. *Now:* the spike's answers
+are in `docs/design/channels.md`, each marked as measured, read from source
+(with file and line) or unknown. The findings:
+
+- The eight is a constant in Sushi 1.3.0 (`base_audio_frontend.h:27`). No
+  config or option reaches it, so raising it is a rebuild.
+- The three-channel limit is ours: a channel without a stem plays through
+  the master, as the tuner's track already does with no output.
+- Over gRPC, Sushi 1.3.0 can create a track, its plugins, its send and its
+  MIDI connection while it plays, but adds no audio or MIDI port. A track
+  added live runs after the master, so read from source it is one 64-sample
+  chunk late in the mix until a restart.
+- The master is recorded from its own output, so a master-only recording
+  needs no output of its own.
+
+Sonny's notes of 24 Dec are options in the page: a recording panel, a live
+mode with no stems, and one recording of everything. The page recommends
+stems chosen by how a rig records, then live add for synth channels after a
+probe, and no rebuild for now. `docs/adr/` is new: what an ADR is here, the
+template, the statuses and an index. ADR-0001 (recording decisions as ADRs)
+is Accepted by Sonny. ADR-0002 (many channels) is Proposed, its decision
+left open for him. The diagrams are Mermaid in the Markdown, and each was
+rendered with mermaid-cli (`tool/spikes/channels/render_mermaid.py`, kept
+with a README). Mermaid's C4 diagrams parsed but rendered with labels over
+boxes, so the C4 views are flowcharts in C4's style; the design index says
+how diagrams are kept. **Not measured:** CPU and live adds. The Sushi
+AppImage could not be fetched into this container (the download was refused
+with HTTP 403), so the CPU figures are earlier measurements, the totals are
+estimates, and no live add was run. No code, rig file or machine file
+changed. *(2026-12-24)*
+
+**ADR-0002 accepted (#400).** *Before:* ADR-0002 (many channels) was
+Proposed, with three questions open for Sonny. *Now:* it is Accepted,
+decided by Sonny on 24 Dec: B (recording decides the stems), then C1 (a
+channel added live, as a new track, for synth channels first), not A. His
+decisions are listed in it: three separate stems in one take is enough; a
+live-added channel may sit out of the rig file's order until the next
+restart; live mode is a switch on the desk that turns recording off for
+the night, while each rig's recording groups stay a setting of the rig;
+three recording groups, A, B and C, that each rig names and fills;
+channels named by input and amp. The input layout, the tuner and the amps
+are referred to ADR-0003, and the set-up screen to #408. A new table says
+which of the ADR's facts are measured and which are still read from
+source. The live-add facts are measured by the live-add probe
+(`tests/test_live_add_sushi.py`, not merged here), run on Sushi 1.3.0 in a
+container on 24 Dec but not yet in CI's image: clean, one chunk late, and
+clean only in the right order (a send pointed, bypassed and its ramp run
+out before its source is connected), which the ADR now says. In `docs/design/channels.md`, the person in
+the diagrams is now the user, the live-mode diagram is the desk's switch,
+and the page points to the ADR as the later word. Every diagram was
+rendered again with mermaid-cli and parses. *(2026-12-24)*

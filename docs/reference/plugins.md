@@ -172,7 +172,7 @@ the dry alone, the guitar comes out 2,144 samples (44.7 ms) late. That is why
 `electric-octave` puts the octave on a second channel from the same input
 and blends with the channel's level ([The rig file](rig-file.md)), keeping
 the board on time and the octave behind it, as electric-octave-up's
-gx_detune_ was (about 65 ms).
+gx_detune_ was (about 65 ms; the plugin was removed by #423).
 
 **On the rig machine**, once, and again whenever `plugins/` is rebuilt:
 
@@ -473,6 +473,37 @@ x42's tuner (tuna) is still not drivable, with an atom input, and Sushi
 1.3.0 cannot host it anyway: it writes MIDI tuning SysEx, which Sushi copies
 into 4 bytes and aborts on (`tool/spikes/tuner/README.md`).
 
+Nor does a synth's MIDI input (#285): an atom **input** it needs connected
+that declares `atom:supports midi:MidiEvent` and no other type. It is where
+notes and performance messages arrive (bend, aftertouch, CCs, Program
+Change), which Sushi sends from the track's MIDI connections, and it takes
+no `patch:` or `state:` message. probe counts these as `midi_atom_inputs`
+and says so:
+
+```
+MDA JX10  (Instrument Plugin)
+  uri     http://drobilla.net/plugins/mda/JX10
+  bundle  /usr/lib/lv2/mda.lv2
+  audio   0 in / 2 out
+  config  drivable — all state lives in control ports
+          its atom input carries MIDI events and nothing else (atom:supports midi:MidiEvent): notes and performance messages from the track's MIDI connections, and no patch: or state: message
+```
+
+mda's JX10, DX10, EPiano and Piano are drivable for that reason. An input
+that supports anything beside MIDI (`patch:Message`, `atom:Property`,
+`time:Position`) still counts, as does one that declares nothing (x42's
+tuner): x42's MIDI delay is not drivable, its input also taking the host's
+transport. And a synth that keeps state still declares a `patch:writable` or
+`state:interface`: Calf Monosynth, whose MIDI input is optional anyway, fails
+on its `state:interface`.
+
+Drivable does not mean MIDI cannot change a synth's sound. A Program Change
+may load one of the synth's own presets, and a CC may move one of its
+settings, inside the plugin, while its control ports, and so the page's
+knobs, stay where they were. What reaches a synth is the compiler's to
+choose, and a rig's synth channels (#286) are to send it notes and
+performance messages, never a Program Change.
+
 **GxTuner is in the manifest and not offered by the Library** (#58): every
 rig with a guitar channel has it, the compiler's, on a track of its own, so
 `GET /library` marks it `addable: false` with the reason, as it does the
@@ -501,15 +532,20 @@ That single path is deliberate and complete, as above. Do not add
 `plugins/` doesn't carry, which is exactly the silent portability break the
 layout exists to prevent.
 
-## Known issue: gx_detune_ can go silent an octave up
+## Removed: gx_detune_, which can go silent an octave up
 
-No rig runs it any more. The octave pair (gx_detune_, as `octave_down` and
-`octave_up`) was taken out of every rig in `config/rigs/` on 2026-11-16 (#152),
-and electric-octave-up, which existed for its octave up, was retired to
-`config/retired/`. Its replacement is `electric-octave`, on Rubber Band 4.0
-([above](#rubber-band-40-built-for-the-octave)). gx_detune_ stays in
-`plugin-manifest.txt` for the frozen rigs, and for the v1 config `electric_board.json` (and its source),
-retired to `config/retired/v1/` with the other v1 configs (#218), which runs it at no shift.
+gx_detune_ is not a rig plugin any more (#423). The octave pair (gx_detune_, as
+`octave_down` and `octave_up`) was taken out of every rig in `config/rigs/` on
+2026-11-16 (#152), and electric-octave-up, which existed for its octave up,
+was retired to `config/retired/`. Its replacement is `electric-octave`, on
+Rubber Band 4.0 ([above](#rubber-band-40-built-for-the-octave)). #423 took
+the plugin out of `plugin-manifest.txt` and `plugin-ports.txt`, so
+`plugins/` is assembled without it, and the compiler refuses a rig that
+loads it, saying why (`stereo.RETIRED_PLUGINS`). The frozen test rigs that
+had the pair run Rubber Band's live shifter in its place. The retired v1
+configs and their sources under `config/retired/` still name it, and are
+history, not rigs. Its bundle is still on a machine with `guitarix-lv2`,
+since that package ships every Guitarix plugin the rig uses.
 
 What was found, for whoever puts it back: an octave up (gx_detune_ at +12)
 has a plugin bug: on one or two loads in a hundred it starts putting out NaN

@@ -152,6 +152,16 @@ def test_a_drag_of_one_control_is_one_step_and_another_control_is_another():
         ("overdrive Drive", [0, 1, 2]), ("overdrive Tone", [3]), ("overdrive Drive", [4])]
 
 
+def test_the_dragged_ops_are_the_live_ops_whose_changes_are_merged():
+    """`DRAGGED` is read by nothing: a change is merged when `_target` names
+    its control. So the list says what merges only while this holds (#128
+    part 4's review: a channel amp's knob was in neither)."""
+    merged = [op for op in history_module.LIVE_OPS
+              if history_module._target({"op": op, "args": {}}) is not None]
+    assert merged == [op for op in history_module.LIVE_OPS if op in history_module.DRAGGED]
+    assert set(history_module.DRAGGED) <= set(history_module.LIVE_OPS)
+
+
 def test_a_run_of_moves_of_one_plugin_is_one_step_and_another_plugins_is_another():
     """A plugin dragged three places on the desk's rack is three one-step
     moves (POST /live/move takes a step), one after another: one Undo step."""

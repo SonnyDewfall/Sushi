@@ -168,9 +168,18 @@ def test_an_opener_that_fails_is_said_with_what_it_said(tmp_path):
 
 
 def test_the_loop_is_not_held_while_the_opener_runs(tmp_path):
-    """/health answers while an open is still waiting for its opener."""
+    """/health answers while an open is still waiting for its opener.
+
+    The opener runs until this side lets it go, which it does only once
+    /health has answered: nothing is raced. It raced a 0.8 s sleep once, and
+    anything that held this side up 0.6 s let the opener finish first, with
+    the loop free all along."""
     agent = make_agent(tmp_path)
-    opener, _ = recording_opener(tmp_path, then="time.sleep(0.8)")
+    go_on = tmp_path / "go-on"
+    opener, seen = recording_opener(tmp_path, then=(
+        f"deadline = time.monotonic() + 30\n"
+        f"while not __import__('os').path.exists({str(go_on)!r}) and time.monotonic() < deadline:\n"
+        f"    time.sleep(0.01)"))
     agent.folder_opener = lambda: opener
     done = []
 
@@ -181,8 +190,15 @@ def test_the_loop_is_not_held_while_the_opener_runs(tmp_path):
                 done.append((path, response.status))
 
             opening = asyncio.ensure_future(ask("POST", "/takes/open"))
-            await asyncio.sleep(0.2)
-            await ask("GET", "/health")
+            try:
+                deadline = time.monotonic() + 10
+                while not seen.exists():  # the opener is running, and waits for `go_on`
+                    assert time.monotonic() < deadline, "the opener never started"
+                    await asyncio.sleep(0.01)
+                await ask("GET", "/health")
+                assert not opening.done(), "the open answered first: the opener was not still running"
+            finally:
+                go_on.touch()
             await opening
 
     asyncio.run(go())

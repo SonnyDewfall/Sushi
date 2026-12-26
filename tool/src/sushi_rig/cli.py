@@ -53,7 +53,16 @@ _FROM_HELP = (
 
 def _plugins(args: argparse.Namespace) -> int:
     """`plugins assemble`, `add` and `check`, which share how they find what the
-    rig requires and differ only in what they do with it."""
+    rig requires and differ only in what they do with it.
+
+    A rig whose needs cannot be read (it does not compile, or its amp names
+    a plugin this tool has no URI for) is named, with why, and the rest are
+    still read: `check` and `add` act on them, as `verify --all` carries on
+    past a rig it cannot check, and exit 1, so nothing trusts it as the
+    whole answer. `assemble` changes nothing and exits 1: it rebuilds
+    plugins/ from what is required, so a rebuild without an unread rig
+    could take away plugins that rig needs. One such rig stopped the
+    command for every rig, and was a traceback for an unknown amp plugin."""
     from .paths import checkout_root
     from .plugins import (
         PluginsError, add, assemble, check, config_uris, default_sources, read_manifest,
@@ -68,19 +77,65 @@ def _plugins(args: argparse.Namespace) -> int:
     except OSError as exc:
         sys.exit(f"cannot read the plugin manifest: {exc}")
 
+    import yaml
+
     used: set[str] = set()
+    unread: list[str] = []
     if args.config_dir:
         for config in sorted(args.config_dir.glob("*.json")):
-            used |= config_uris(json.loads(config.read_text()), str(config))
+            try:
+                # Malformed JSON, or bytes that are not UTF-8: both ValueErrors.
+                loaded = json.loads(config.read_text())
+            except (OSError, ValueError) as exc:
+                unread.append(config.name)
+                print(f"{config.name} cannot be read, so what it needs cannot be said:\n  {exc}",
+                      file=sys.stderr)
+                continue
+            if not isinstance(loaded, dict):
+                unread.append(config.name)
+                print(f"{config.name} is not a config, so what it needs cannot be said:\n  "
+                      f"its top level is a {type(loaded).__name__}, not an object", file=sys.stderr)
+                continue
+            try:
+                used |= config_uris(loaded, str(config))
+            except PluginsError as exc:
+                unread.append(config.name)
+                print(f"{config.name}: what it needs cannot be said:\n  {exc}", file=sys.stderr)
     else:
         # Every rig of channels, compiled as Sushi loads it (the v1 configs,
         # config/*.json, until they were retired, #218).
         for path in configs_to_check(root):
             try:
+                # The read and parse `rigfile.load_rig` makes, alone: a file
+                # that cannot be read, is not UTF-8 or is not YAML, or whose
+                # YAML PyYAML cannot construct (a date of 2026-02-30, an
+                # `!!int abc`), which it raises as a plain ValueError. Not
+                # around the compile, whose ValueError is a bug to see.
+                yaml.safe_load(path.read_text())
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                unread.append(path.name)
+                print(f"{path.name} cannot be read, so what it needs cannot be said:\n  "
+                      + str(exc).replace("\n", "\n  "), file=sys.stderr)
+                continue
+            try:
                 used |= config_uris(config_to_check(path), str(path))
             except RigFileError as exc:
-                sys.exit(f"{path.name} does not compile, so what it needs cannot be said:\n  "
-                         + "\n  ".join(exc.problems))
+                unread.append(path.name)
+                print(f"{path.name} does not compile, so what it needs cannot be said:\n  "
+                      + "\n  ".join(exc.problems), file=sys.stderr)
+            except PluginsError as exc:
+                unread.append(path.name)
+                print(f"{path.name}: what it needs cannot be said:\n  {exc}", file=sys.stderr)
+
+    if unread and args.plugins_command == "assemble":
+        to = args.to or root / "plugins"
+        print(f"{to} was left as it is: assemble rebuilds it from what every rig needs, and "
+              f"what {', '.join(unread)} need{'s' if len(unread) == 1 else ''} could not be "
+              "read (why is said above)", file=sys.stderr)
+        return 1
+
+    def not_counted() -> str:
+        return f"not counted, so the above is for the rest: {', '.join(unread)} (why is said above)"
 
     waived = set(args.waive)
     try:
@@ -104,7 +159,13 @@ def _plugins(args: argparse.Namespace) -> int:
                 "with LV2_PATH set to it alone"
             )
     except PluginsError as exc:
-        sys.exit(str(exc))
+        if not unread:
+            sys.exit(str(exc))
+        # What was missing is of the rigs read: said last, so the list is
+        # not taken for the whole of it.
+        print(exc, file=sys.stderr)
+        print(not_counted(), file=sys.stderr)
+        return 1
 
     # Neither is a failure of this command, but both mean the next person to
     # trust the output is trusting something untrue, so they are not buried.
@@ -118,6 +179,9 @@ def _plugins(args: argparse.Namespace) -> int:
         )
         for uri in plan.undeclared:
             print(f"  {uri}", file=sys.stderr)
+    if unread:
+        print(not_counted(), file=sys.stderr)
+        return 1
     return 0
 
 
@@ -367,6 +431,20 @@ def _convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def _shared_amp_of(path: Path) -> dict:
+    """`plan_probes`' `amp_role` and `amp_dry` for a rig file: the role its
+    shared amp sits on, and its channels there with `amp: none` (#128's
+    review, M2). A v1 config's are the guitar's role and none."""
+    from .amp import shared_role
+    from .rigfile import Rig, load_any
+
+    rig = load_any(path)
+    if not isinstance(rig, Rig):
+        return {}
+    role = shared_role(rig.amp)
+    return {"amp_role": role, "amp_dry": [c.name for c in rig.channels if c.no_amp and c.input == role]}
+
+
 def _probes(args: argparse.Namespace) -> int:
     from .probes import ProbeError, plan_probes
 
@@ -386,7 +464,7 @@ def _probes(args: argparse.Namespace) -> int:
     problems = [f"{args.rig.name}: {p}" for p in rig.validate()]
     if not problems:
         try:
-            plan = plan_probes(rig, amp=args.amp)
+            plan = plan_probes(rig, amp=args.amp, **_shared_amp_of(args.rig))
         except ProbeError as exc:
             problems = exc.problems
     if problems:
@@ -504,7 +582,7 @@ def _nulltest(args: argparse.Namespace) -> int:
     )
     from .paths import checkout_root
     from .render import (
-        FROZEN_SOUND, RETRIED, RETRIED_PREFIX, SOUND_DIR, V1_REFERENCE_SUFFIX, RenderError, Unplayable,
+        FROZEN_SOUND, SOUND_DIR, V1_REFERENCE_SUFFIX, RenderError, Unplayable,
         calibrate,
         channels_of, frozen_reference_path, frozen_rigs_to_check, is_frozen, measure, offline_problem,
         reference_path, rig_channels, rig_file_hash, rigs_to_check, v1_reference_path,
@@ -539,9 +617,6 @@ def _nulltest(args: argparse.Namespace) -> int:
     failed = 0
     checked = 0
     unrenderable: list[str] = []
-    # Every render retried after gx_detune_'s known NaN (`render.measure`),
-    # printed beside its channel and again at the end, every time.
-    retried: list[str] = []
     # Each committed rig's channel with no reference made from the rig as it
     # is, and each orphaned reference of one: warnings, said at the end too.
     stale: list[str] = []
@@ -615,9 +690,6 @@ def _nulltest(args: argparse.Namespace) -> int:
                 ref_name = ref_file.stem
                 expected["frozen" if kind == "frozen" else "sound"].add(ref_name)
                 work = Path(tmp) / kind / ref_name
-                # Where this channel's retries start, so they are printed beside
-                # it whether it passes, differs or cannot be checked.
-                already = len(retried)
                 if args.calibrate and args.missing and ref_file.exists():
                     # --missing calibrates only what has no reference yet, so
                     # adding a channel does not quietly re-baseline the others,
@@ -675,7 +747,7 @@ def _nulltest(args: argparse.Namespace) -> int:
                             bypassed = work / "reverbs-bypassed.json"
                             bypassed.write_text(json.dumps(without, indent=2) + "\n")
                             rendered_without.append(measure(bypassed, root, work / "reverbs-bypassed",
-                                                            sushi_bin=sushi, retried=retried))
+                                                            sushi_bin=sushi))
                         return rendered_without[0]
 
                     def played(fp, is_rig=is_rig, config=channel.config, render_without=render_without):
@@ -686,7 +758,7 @@ def _nulltest(args: argparse.Namespace) -> int:
                     if args.calibrate:
                         try:
                             fp, measured = calibrate(source, root, work, sushi_bin=sushi,
-                                                     retried=retried, refuse=played)
+                                                     refuse=played)
                         except Unplayable as exc:
                             # Through --calibrate, --missing and the job's
                             # failure path alike: a reference made of such a
@@ -694,8 +766,6 @@ def _nulltest(args: argparse.Namespace) -> int:
                             failed += 1
                             print(f"{label}: NOT CALIBRATED — {'; '.join(str(f) for f in exc.findings)}",
                                   file=sys.stderr)
-                            for note in retried[already:]:
-                                print(f"   {note}", file=sys.stderr)
                             continue
                         tolerance = keep_wider(measured, committed_tolerance(ref_file))
                         if tolerance != measured:
@@ -714,8 +784,6 @@ def _nulltest(args: argparse.Namespace) -> int:
                             f"-> {ref_file.relative_to(root)}"
                         )
                         say_delay_margins(label, fp)
-                        for note in retried[already:]:
-                            print(f"   {note}")
                         continue
 
                     reference = tolerance = raw = None
@@ -736,10 +804,10 @@ def _nulltest(args: argparse.Namespace) -> int:
                         # same, and held to what any rig must sound like.
                         try:
                             if args.candidates is not None:
-                                fp, measured = calibrate(source, root, work, sushi_bin=sushi, retried=retried,
+                                fp, measured = calibrate(source, root, work, sushi_bin=sushi,
                                                          refuse=played)
                             else:
-                                fp = measure(source, root, work, sushi_bin=sushi, retried=retried)
+                                fp = measure(source, root, work, sushi_bin=sushi)
                             problems = played(fp)
                         except Unplayable as exc:
                             problems = exc.findings
@@ -767,8 +835,6 @@ def _nulltest(args: argparse.Namespace) -> int:
                                    "candidate"),
                                 file=sys.stderr,
                             )
-                        for note in retried[already:]:
-                            print(f"   {note}")
                         continue
 
                     if reference is None:
@@ -789,15 +855,13 @@ def _nulltest(args: argparse.Namespace) -> int:
                         failed += 1
                         continue
 
-                    fp = measure(source, root, work, sushi_bin=sushi, retried=retried)
+                    fp = measure(source, root, work, sushi_bin=sushi)
                     differences = compare(reference, fp, tolerance) + played(fp)
                 except (RenderError, ValueError, OSError, KeyError, TypeError,
                         AttributeError, yaml.YAMLError) as exc:
                     # Everything a hand-edited reference can do, caught per
                     # channel so one bad file does not abandon the rest.
                     cannot_check(label, exc)
-                    for note in retried[already:]:
-                        print(f"   {note}", file=sys.stderr)
                     continue
 
                 if differences:
@@ -807,8 +871,6 @@ def _nulltest(args: argparse.Namespace) -> int:
                         print(f"   {difference}")
                 else:
                     print(f"{label}: sounds the same")
-                for note in retried[already:]:
-                    print(f"   {note}")
 
     if args.check_all:
         # A reference nothing produces any more — a config renamed, a track
@@ -861,14 +923,6 @@ def _nulltest(args: argparse.Namespace) -> int:
             f"sound is not protected: {', '.join(unrenderable)}",
             file=sys.stderr,
         )
-    if retried:
-        # Every run, like the unrenderable list: a retry that passes is still a
-        # NaN the rig's plugin produced, and reading as a clean pass would hide
-        # how often that happens.
-        # One prefixed line per retry, here only: what the CI job counts.
-        print(f"\n{len(retried)} render(s) {RETRIED}, each once:", file=sys.stderr)
-        for note in retried:
-            print(f"{RETRIED_PREFIX} {note}", file=sys.stderr)
     if stale:
         # The warnings, one prefixed line each, here only: what the CI job
         # turns into its annotation. Not failures, and never quiet.
@@ -1346,6 +1400,10 @@ def _main(argv: list[str] | None = None) -> int:
         help="patchbay to check [default: the one the running rig's qpwgraph loaded]",
     )
 
+    p = sub.add_parser("changes", help="the change log, newest first: changes/, then where MANIFEST.md takes over")
+    p.add_argument("--since", metavar="YYYY-MM-DD", help="only the changes on or after this day")
+    p.add_argument("--check", action="store_true",
+                   help="say what is wrong with the files in changes/ (as the tests do), and print nothing else")
     p = sub.add_parser("status", help="what is running, if anything")
     p.add_argument("--direct", action="store_true", help=_DIRECT_HELP)
     p = sub.add_parser(
@@ -1539,9 +1597,18 @@ def _main(argv: list[str] | None = None) -> int:
             print(f"  audio   {d['audio_in']} in / {d['audio_out']} out")
             if d["config_drivable"]:
                 print("  config  drivable — all state lives in control ports")
+                midi_inputs = d.get("midi_atom_inputs", 0)
+                if midi_inputs:
+                    which = "its atom input carries" if midi_inputs == 1 else f"its {midi_inputs} atom inputs carry"
+                    print(
+                        f"          {which} MIDI events and nothing else (atom:supports "
+                        "midi:MidiEvent): notes and performance messages from the track's "
+                        "MIDI connections, and no patch: or state: message"
+                    )
             else:
                 reasons = []
-                required = d["atom_ports"] - d.get("optional_atom_ports", 0) - d.get("output_atom_ports", 0)
+                required = (d["atom_ports"] - d.get("optional_atom_ports", 0) - d.get("output_atom_ports", 0)
+                            - d.get("midi_atom_inputs", 0))
                 if required:
                     reasons.append(f"{required} atom port(s) it needs connected")
                 if d["patch_writables"]:
@@ -1695,6 +1762,24 @@ def _main(argv: list[str] | None = None) -> int:
                                                            interval=args.play_log_interval)} if flags else {}))
         except AgentError as exc:
             sys.exit(str(exc))
+    elif args.command == "changes":
+        from datetime import date
+
+        from . import changes
+        from .paths import checkout_root
+
+        root = checkout_root()
+        if args.check:
+            problems = changes.check(root)
+            for problem in problems:
+                print(f"sushi-rig changes: {problem}", file=sys.stderr)
+            return 1 if problems else 0
+        try:
+            since = date.fromisoformat(args.since) if args.since else None
+        except ValueError:
+            sys.exit(f"sushi-rig changes: --since takes a day, YYYY-MM-DD, not {args.since!r}")
+        sys.stdout.write(changes.render(root, since))
+        return 0
     elif args.command in ("up", "down", "status", "restart"):
         from .amp import AmpError
         from .rig import RigError, down, restart, status, up

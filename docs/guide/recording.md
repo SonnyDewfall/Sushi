@@ -141,6 +141,13 @@ Things worth knowing about these files:
 - **Stopping the rig, switching rigs or changing the amp's model while
   recording finishes the take first** (not yet tried on the rig). The take is
   kept, up to that moment.
+- **Nothing records in live mode.** Live mode is recording off for the night,
+  with the sound unchanged. While it is on, the bar reads **Recording is off**,
+  and the line under it says live mode is on. It stays on through stopping and
+  starting the rig, and through a reboot. The desk has no switch for it yet:
+  in a terminal on the laptop, `curl localhost:8029/live-mode` says whether it
+  is on, and `curl -X POST localhost:8029/live-mode -d '{"live": false}'` turns
+  it off ([the agent](../reference/agent.md#live-mode)).
 - **Recording needs a rig started the way the page starts one.** A rig started
   from a terminal in an older way cannot be recorded here. If the bar reads
   **Recording is off**, the line under it says why.

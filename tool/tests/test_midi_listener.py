@@ -743,9 +743,24 @@ MOMENTARY_BYPASS = {"control": "c", "cc": 22, "channel": 0, "bypass": "lead/driv
 MOMENTARY_MUTE = {"control": "d", "cc": 23, "channel": 0, "mute": "clean", "switch": "momentary"}
 LATCHING_BYPASS = {"control": "c", "cc": 22, "channel": 0, "bypass": "lead/drive", "switch": "latching"}
 
-# The machine file's FBV, as `MachineSpec.controller` describes it: #224's
-# plan, A and B free, C Next and D Mute all.
-FBV = {
+# The machine file's FBV, as `MachineSpec.controller` describes it: the
+# board as #204 captured it (machines/example.yaml's frozen copy, read
+# through the real loader), A and B free, C Next and D Mute all, each
+# switch `single` (A to D send CC n = 0 on a press, CC 0 = 0 on release),
+# the pedal CC 7 in Vol and CC 11 in Wah, the toe CC 43, latching (#205).
+def _the_board():
+    from rig_fixtures import FROZEN_EXAMPLE
+
+    from sushi_rig.machine import MachineSpec
+
+    return MachineSpec.load(FROZEN_EXAMPLE).controller("fbv")
+
+
+FBV = _the_board()
+# The same board with its switches set to FBV Control's momentary proper (127
+# on a press, 0 on release on the switch's own CC), which the entry's comment
+# says should be possible (not tried): what a momentary job switch does.
+MOMENTARY_FBV = {
     "port": "FBV Express Mk II:FBV Express Mk II MIDI 1", "channel": 0, "type": "pedal",
     "controls": {"a": ("cc", 20), "b": ("cc", 21), "c": ("cc", 22), "d": ("cc", 23), "pedal": ("cc", 7)},
     "model": {
@@ -758,8 +773,8 @@ FBV = {
 }
 # A machine file from before #224 (A previous-rig, B next-rig), as
 # `MachineSpec.controller` reads it: `next-rig` is `next` by its old name.
-OLD_FBV = {**FBV, "model": {
-    **FBV["model"],
+OLD_FBV = {**MOMENTARY_FBV, "model": {
+    **MOMENTARY_FBV["model"],
     "a": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "previous-rig"},
     "b": {"kind": "switch", "behaviour": "momentary", "range": None, "job": "next"},
     "c": {"kind": "switch", "behaviour": "momentary", "range": None, "job": None},
@@ -809,9 +824,10 @@ def test_the_machine_files_controls_with_jobs_are_bindings_of_their_own():
     machine file; A and B have no job and are not bound here."""
     jobs = ml.job_bindings(FBV)
     assert jobs == (
-        Binding("c", "cc", 22, 0, "step", "next", "next", "momentary"),
-        Binding("d", "cc", 23, 0, "mute_all", "master", "mute-all", "momentary"),
+        Binding("c", "cc", 22, 0, "step", "next", "next", "single"),
+        Binding("d", "cc", 23, 0, "mute_all", "master", "mute-all", "single"),
     )
+    assert [b.switch for b in ml.job_bindings(MOMENTARY_FBV)] == ["momentary", "momentary"]
     assert ml.job_bindings({"port": "x:y", "channel": "all", "controls": {"k": ("cc", 3)}}) == ()
 
 
@@ -829,7 +845,8 @@ def test_a_machine_file_from_before_224_still_steps_with_a_and_b():
 
 
 def test_a_job_press_is_its_job_and_its_release_nothing():
-    parsed = ml.Bindings(ml.job_bindings(FBV))
+    """On a board set momentary proper: 127 the press, 0 the release."""
+    parsed = ml.Bindings(ml.job_bindings(MOMENTARY_FBV))
     assert dispatch(cc(127, 22), parsed, {})[0] == ml.StepRig("c", "next")
     assert dispatch(cc(0, 22), parsed, {})[0] is None
     assert dispatch(cc(100, 23), parsed, {})[0] == ml.MuteAll("d")
@@ -837,10 +854,28 @@ def test_a_job_press_is_its_job_and_its_release_nothing():
     assert dispatch(cc(127, 20), parsed, {})[0] is None, "A has no job"
 
 
+def test_the_boards_own_press_is_the_job_and_its_release_nothing():
+    """#205, the board as it is set up (#204): a press of C or D is CC n =
+    0, its release CC 0 = 0. The press is the job, whatever its value; the
+    release is on a CC no control sends, so it is nothing. The toe, the
+    pedal and the wah have no job."""
+    parsed = ml.Bindings(ml.job_bindings(FBV))
+    assert dispatch(cc(0, 22), parsed, {})[0] == ml.StepRig("c", "next")
+    assert dispatch(cc(0, 0), parsed, {})[0] is None
+    assert dispatch(cc(0, 23), parsed, {})[0] == ml.MuteAll("d")
+    for number, value in ((20, 0), (21, 0), (43, 127), (43, 0), (7, 64), (11, 64)):
+        assert dispatch(cc(value, number), parsed, {})[0] is None, (number, value)
+    assert {c: m["kind"] for c, m in FBV["model"].items() if c in ("wah", "toe")} == {"wah": "expression",
+                                                                                    "toe": "switch"}
+    assert FBV["controls"]["wah"] == ("cc", 11) and FBV["controls"]["toe"] == ("cc", 43)
+    assert FBV["model"]["toe"]["behaviour"] == "latching"
+
+
 def test_a_switch_whose_job_is_keep_is_keep_that_and_nothing_else():
     """#225: the job is bound to no switch by any machine file; one that
     gives it a switch gets Keep that on its press, latching or not."""
-    machine = {**FBV, "model": {**FBV["model"], "a": {**FBV["model"]["a"], "job": "keep"}}}
+    machine = {**MOMENTARY_FBV, "model": {**MOMENTARY_FBV["model"],
+                                          "a": {**MOMENTARY_FBV["model"]["a"], "job": "keep"}}}
     jobs = ml.job_bindings(machine)
     assert jobs[0] == Binding("a", "cc", 20, 0, "keep", "master", "keep", "momentary")
     parsed = ml.Bindings(jobs)
@@ -890,23 +925,29 @@ def test_a_step_from_a_rig_outside_config_rigs_is_refused_and_said():
     assert isinstance(gone, Refused) and "electric_board is not a file of config/rigs/" in gone.reason
 
 
-FBV_MACHINE = MACHINE + """\
+# A machine file with the board in it as #204 captured it: its entry taken
+# whole from machines/example.yaml's frozen copy (#205).
+def _the_boards_entry() -> str:
+    from rig_fixtures import frozen_controller_entry
+
+    return frozen_controller_entry("fbv")
+
+
+FBV_MACHINE = MACHINE + _the_boards_entry()
+# The board in a machine file from before #224, when its switches were
+# written momentary: A previous-rig, B next-rig, C and D no job.
+OLD_FBV_MACHINE = MACHINE + """\
   fbv:
     type: pedal
     port: "FBV Express Mk II:FBV Express Mk II MIDI 1"
     channel: 0
     controls:
-      a: {cc: 20, kind: switch, behaviour: momentary}
-      b: {cc: 21, kind: switch, behaviour: momentary}
-      c: {cc: 22, kind: switch, behaviour: momentary, job: next}
-      d: {cc: 23, kind: switch, behaviour: momentary, job: mute-all}
+      a: {cc: 20, kind: switch, behaviour: momentary, job: previous-rig}
+      b: {cc: 21, kind: switch, behaviour: momentary, job: next-rig}
+      c: {cc: 22, kind: switch, behaviour: momentary}
+      d: {cc: 23, kind: switch, behaviour: momentary}
       pedal: {cc: 7, kind: expression}
 """
-# The same board in a machine file from before #224.
-OLD_FBV_MACHINE = FBV_MACHINE.replace(
-    "behaviour: momentary}\n      b:", "behaviour: momentary, job: previous-rig}\n      b:").replace(
-    "b: {cc: 21, kind: switch, behaviour: momentary}", "b: {cc: 21, kind: switch, behaviour: momentary, job: next-rig}").replace(
-    ", job: next}", "}").replace(", job: mute-all}", "}")
 
 UNMAPPED_RIG = RIG[:RIG.index("midi:")]
 
@@ -1410,6 +1451,10 @@ class FakeAlsa:
         self.subscribe_error = None
         self.events: queue.Queue = queue.Queue()
         self.subscribed = []
+        # Each client's process, as ALSA's client info gives it (`pid`);
+        # a client not in it has none known, as an older ALSA says.
+        self.pids: dict = {}
+        self.info_fails = 0  # this many client-info reads raise ALSAError, then they answer
         alsa = self
 
         class Port:
@@ -1423,6 +1468,12 @@ class FakeAlsa:
             def list_ports(self, input=None, output=None, type=1):
                 listed = alsa.inputs if output else alsa.ports
                 return [SimpleNamespace(client_name=c, name=n, client_id=i, port_id=j) for c, n, i, j in listed]
+
+            def get_client_info(self, client_id):
+                if alsa.info_fails:
+                    alsa.info_fails -= 1
+                    raise alsa.ALSAError("No such device", -19)
+                return SimpleNamespace(client_id=client_id, pid=alsa.pids.get(client_id))
 
             def list_port_subscribers(self, port, type=None):
                 assert type == FakeAlsa.SubscriptionQueryType.READ, "who the pedal sends to"
@@ -1646,7 +1697,8 @@ def fake_alsa(monkeypatch, pedal=True, sushi=True):
     alsa.ALSAError = type("ALSAError", (Exception,), {"__init__": lambda self, message, errnum: (
         Exception.__init__(self, message), setattr(self, "errnum", errnum))[0]})
     monkeypatch.setitem(sys.modules, "alsa_midi", alsa)
-    monkeypatch.setattr(ml, "_MADE", set())  # the links this process made: none, for each test
+    monkeypatch.setattr(ml, "_MADE", {})  # the links this process made: none, for each test
+    monkeypatch.setattr(ml, "_BY_HAND", {}, raising=False)  # and none taken down by hand (#233)
     if pedal:
         alsa.ports.append(FBV_ALSA)
     alsa.inputs.append(("sushi-rig agent", "pedals in", 130, 0))
@@ -1856,6 +1908,332 @@ def test_a_replan_takes_down_only_the_agents_own_link(monkeypatch):
     assert alsa.links == [((20, 0), (129, 1))] and moved.linked is True, moved.link_reason
 
 
+# --------------------------------------------------------------------------- #
+# #233: the agent's own links, and one taken down by hand, across listeners
+# --------------------------------------------------------------------------- #
+
+def test_a_link_the_agent_made_to_a_sushi_now_gone_does_not_make_the_next_sushis_link_its_own(monkeypatch):
+    """#233 (1): the agent links the pedal to Sushi, then Sushi stops while
+    no listener is up to hear it go, so the record of the link stays. ALSA
+    gives the next Sushi the same client number, and a link to it is made
+    by hand. A listener asked for no link must leave that one alone: it is
+    another process's Sushi (ALSA's client info says which), not the one
+    the agent linked."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    ml.AlsaPort(FBV_NAME, sushi_port=0).close()
+    assert alsa.links == [((20, 0), (129, 0))]
+    alsa.links.clear()  # Sushi stops, its link with it; no listener reads the exit
+    alsa.pids[129] = 4200  # the next Sushi, the same client number
+    alsa.links.append(((20, 0), (129, 0)))  # aconnect, by hand
+    port = ml.AlsaPort(FBV_NAME)
+    assert alsa.unsubscribe_calls == [], "a link the agent did not make is never taken down"
+    assert alsa.links == [((20, 0), (129, 0))]
+    assert port.linked is True and "not by this agent" in port.link_reason, port.link_reason
+
+
+def test_a_link_the_agent_made_is_still_its_own_for_the_same_sushi(monkeypatch):
+    """The other side of #233 (1): the same Sushi (its process the same), a
+    listener asked for no link takes the agent's own link down, as before."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    ml.AlsaPort(FBV_NAME, sushi_port=0).close()
+    port = ml.AlsaPort(FBV_NAME)
+    assert alsa.unsubscribe_calls == [((20, 0), (129, 0))] and alsa.links == []
+    assert port.linked is False and "taken down" in port.link_reason, port.link_reason
+
+
+def test_a_link_taken_down_by_hand_stays_down_when_the_listener_opens_the_port_again(monkeypatch):
+    """#233 (2): a link taken down by hand while that Sushi runs, then the
+    listener's port opened again (a read error's reopen, or a refresh that
+    restarts the listener): the same Sushi is still running, so the new
+    port leaves the link down too, and says why."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    alsa.links.clear()
+    alsa.events.put(FakeAlsa.PortUnsubscribedEvent((20, 0), (129, 0)))  # aconnect -d
+    first.read(0.01)
+    assert first.linked is False and "taken down" in first.link_reason
+    first.close()
+    again = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert len(alsa.subscribe_calls) == 1 and alsa.links == [], "not made again for the same Sushi"
+    assert again.linked is False and "taken down" in again.link_reason, again.link_reason
+
+
+def test_a_link_taken_down_by_hand_is_made_for_the_next_sushi_though_no_listener_saw_the_first_go(monkeypatch):
+    """#233 (2), its end: Sushi restarted while no listener was up (the
+    same client number, another process): that is the next Sushi, and the
+    next port links it."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    alsa.links.clear()
+    alsa.events.put(FakeAlsa.PortUnsubscribedEvent((20, 0), (129, 0)))
+    first.read(0.01)
+    first.close()
+    alsa.pids[129] = 4200
+    port = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))], port.link_reason
+    assert port.linked is True and port.link_reason.startswith("linked by the agent"), port.link_reason
+
+
+def _taken_down_by_hand(alsa, port):
+    alsa.links.clear()
+    alsa.events.put(FakeAlsa.PortUnsubscribedEvent((20, 0), (129, 0)))  # aconnect -d
+    port.read(0.01)
+    assert port.linked is False and "taken down" in port.link_reason, port.link_reason
+
+
+def test_a_hold_is_lifted_by_up_a_restart_or_a_switch(monkeypatch):
+    """#424's review (M1): `clear_by_hand`, which the agent calls on `up`,
+    a restart and a switch, lifts the hold: the same Sushi still running,
+    the next port links the pedal again, as the reason has always said."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    _taken_down_by_hand(alsa, first)
+    assert "when the rig is next brought up, restarted or switched" in first.link_reason
+    first.close()
+    ml.clear_by_hand()
+    again = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))] and again.linked is True, again.link_reason
+
+
+def test_a_hold_with_no_pid_known_is_the_ports_that_saw_it(monkeypatch):
+    """#424's review (M2): with no pid from ALSA a hold cannot say which
+    Sushi it was, so it lifts where in doubt: the port that saw the link go
+    leaves it down (as before #233), and the next port links it."""
+    alsa = fake_alsa(monkeypatch)  # no pids
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    _taken_down_by_hand(alsa, first)
+    alsa.events.put(FakeAlsa.PortStartEvent())
+    first.read(0.01)
+    assert first.linked is False and len(alsa.subscribe_calls) == 1, "still down for that port"
+    first.close()
+    again = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))] and again.linked is True, again.link_reason
+
+
+@pytest.mark.parametrize("pid", [None, 4100], ids=["no-pid", "pid-unreadable"])
+def test_a_hold_is_not_the_next_ports_though_it_has_the_last_ones_address(monkeypatch, pid):
+    """#424's re-review (N-M1): a re-plan drops one port and opens the
+    next, which CPython often puts at the freed address, so an `id()` makes
+    the next port the one that saw the link go. Each port has its own
+    token: the first gone, the next links the pedal. With the pid known
+    when the link went, a client-info read failing at the next look comes
+    to the same comparison.
+
+    "Often" is not always (#424's CI, once): every other re-plan here makes
+    the next port in the last one's own memory, by opening it again on the
+    same object, so a port at the last one's address is there every run,
+    not when the allocator obliges. The others are new objects, as a
+    re-plan's are."""
+    import gc
+
+    alsa = fake_alsa(monkeypatch)
+    if pid is not None:
+        alsa.pids[129] = pid
+    port = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    reused = 0
+    for replan in range(20):
+        _taken_down_by_hand(alsa, port)
+        port.close()
+        gone = id(port)
+        if pid is not None:
+            alsa.info_fails = 1
+        if replan % 2 == 0:
+            port.__init__(FBV_NAME, sushi_port=0)  # the next port, at the last one's address
+        else:
+            del port
+            gc.collect()
+            port = ml.AlsaPort(FBV_NAME, sushi_port=0)
+        reused += id(port) == gone
+        assert port.linked is True and alsa.links == [((20, 0), (129, 0))], port.link_reason
+    assert reused >= 10, "a port at the last one's address every other re-plan"
+
+
+def test_a_hold_whose_sushis_pid_cannot_be_read_now_is_lifted(monkeypatch):
+    """#424's review (M2): the pid known when the link went, and the client
+    info failing as the next port looks: not known to be the same Sushi, so
+    linked."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    _taken_down_by_hand(alsa, first)
+    first.close()
+    alsa.info_fails = 1
+    again = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))] and again.linked is True, again.link_reason
+
+
+def test_a_client_info_alsa_will_not_give_is_no_pid(monkeypatch):
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    port = ml.AlsaPort(FBV_NAME)
+    alsa.info_fails = 1
+    assert port._pid(129) is None
+    assert port._pid(129) == 4100
+    alsa.pids[129] = 0
+    assert port._pid(129) is None, "0 is libasound's no pid"
+
+
+def test_the_agents_own_link_is_still_its_own_when_sushis_pid_cannot_be_read_now(monkeypatch):
+    """The other side of `_same_sushi` (#424's review): a link the agent
+    made with the pid known, and the client info failing at the next look,
+    is still the agent's, by its address, and a re-plan takes it down."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    ml.AlsaPort(FBV_NAME, sushi_port=0).close()
+    alsa.info_fails = 1
+    port = ml.AlsaPort(FBV_NAME)
+    assert alsa.unsubscribe_calls == [((20, 0), (129, 0))] and alsa.links == []
+    assert port.linked is False and "taken down" in port.link_reason, port.link_reason
+
+
+def test_a_port_retired_by_a_stop_records_no_hold(monkeypatch):
+    """#424's review (L4): a listener's thread left reading past its stop
+    (`retire_ports`, at each stop of the agent's listeners) sees the link
+    go and records no hold, so the listener after it links the pedal."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    stale = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    ml.retire_ports()
+    alsa.links.clear()
+    alsa.events.put(FakeAlsa.PortUnsubscribedEvent((20, 0), (129, 0)))
+    stale.read(0.01)
+    assert ml._BY_HAND == {}
+    fresh = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links[-1] == ((20, 0), (129, 0)) and fresh.linked is True, fresh.link_reason
+
+
+def _run_listener(listener) -> None:
+    listener.start()
+    listener.thread.join(2)
+    assert not listener.thread.is_alive()
+
+
+def test_a_port_opened_after_its_listeners_stop_makes_no_link(monkeypatch):
+    """#424's review (the era's Low): the agent stops a listener and retires
+    its ports (`retire_ports`) while the listener's thread is in its open.
+    The port that open makes is that listener's, retired: it makes no link,
+    and says why, rather than taking the current era and linking for a
+    listener that has gone. Forced here: the opener sets the stop and
+    retires the ports before it makes the port."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    opened = []
+
+    def open_port(name, link=None):
+        listener._stop.set()
+        ml.retire_ports()  # the agent's `_midi_stop`, as the thread opens
+        opened.append(ml.AlsaPort(name, sushi_port=link))
+        return opened[-1]
+
+    listener = ml.Listener(FBV_NAME, open_port, post=lambda fn, *a: fn(*a), on_open=lambda: None,
+                           on_message=lambda m: None, on_failure=lambda e, o: None, link=0, poll=0.01)
+    _run_listener(listener)
+    assert len(opened) == 1, "opened once, in the stop"
+    assert alsa.subscribe_calls == [] and alsa.links == []
+    assert opened[0].linked is False and "has stopped, so it makes no link" in opened[0].link_reason
+    fresh = ml.AlsaPort(FBV_NAME, sushi_port=0)  # off any listener's thread: the current era
+    assert alsa.links == [((20, 0), (129, 0))] and fresh.linked is True, fresh.link_reason
+
+
+def test_a_listener_made_after_a_stop_links_its_pedal(monkeypatch):
+    """The other side: the next listener, made after the stop retired the
+    last one's ports, is of the current era, and its port links."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    ml.retire_ports()
+    opened = []
+
+    def open_port(name, link=None):
+        listener._stop.set()  # read no further once open
+        opened.append(ml.AlsaPort(name, sushi_port=link))
+        return opened[-1]
+
+    listener = ml.Listener(FBV_NAME, open_port, post=lambda fn, *a: fn(*a), on_open=lambda: None,
+                           on_message=lambda m: None, on_failure=lambda e, o: None, link=0, poll=0.01)
+    _run_listener(listener)
+    assert alsa.links == [((20, 0), (129, 0))] and opened[0].linked is True, opened[0].link_reason
+
+
+def test_a_listener_stopped_before_its_thread_runs_opens_nothing():
+    opened = []
+    listener = ml.Listener(FBV_NAME, lambda name, link=None: opened.append(name), post=lambda fn, *a: fn(*a),
+                           on_open=lambda: None, on_message=lambda m: None,
+                           on_failure=lambda e, o: opened.append(("failed", e)), link=0)
+    listener._stop.set()
+    _run_listener(listener)
+    assert opened == []
+
+
+def test_a_hold_is_on_the_input_taken_down_not_every_input_of_that_sushi(monkeypatch):
+    """The link to Sushi's input 0 taken down by hand; a re-plan onto input
+    1 of the same Sushi is another link, and is made."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    alsa.inputs.append(("Sushi", "listen:in 2", 129, 1))
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    _taken_down_by_hand(alsa, first)
+    first.close()
+    moved = ml.AlsaPort(FBV_NAME, sushi_port=1)
+    assert alsa.links == [((20, 0), (129, 1))] and moved.linked is True, moved.link_reason
+
+
+def test_clear_by_hand_retires_the_ports_open_then(monkeypatch):
+    """`clear_by_hand` moves the era on, as `retire_ports` does: a port
+    opened before it that sees its link go records no hold."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    stale = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    ml.clear_by_hand()
+    alsa.links.clear()
+    alsa.events.put(FakeAlsa.PortUnsubscribedEvent((20, 0), (129, 0)))
+    stale.read(0.01)
+    assert ml._BY_HAND == {}
+
+
+def test_a_retired_port_only_reads_and_reports_its_links(monkeypatch):
+    """#424's re-review (N-L3): `_MADE` is the process's, so a port left
+    reading past its listener's stop and the one after it would undo each
+    other's links. A retired port makes none and takes none down; it says
+    what it sees."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    alsa.inputs.append(("Sushi", "listen:in 2", 129, 1))
+    stale = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    ml.retire_ports()
+    fresh = ml.AlsaPort(FBV_NAME, sushi_port=1)  # the re-plan: input 1, and input 0 taken down
+    assert alsa.links == [((20, 0), (129, 1))] and fresh.linked is True, fresh.link_reason
+    made, unmade = len(alsa.subscribe_calls), len(alsa.unsubscribe_calls)
+    alsa.events.put(FakeAlsa.PortStartEvent())
+    stale.read(0.01)
+    assert (len(alsa.subscribe_calls), len(alsa.unsubscribe_calls)) == (made, unmade), "the stale port changed links"
+    assert alsa.links == [((20, 0), (129, 1))]
+    assert "stopped, so it makes no link" in stale.link_reason, stale.link_reason
+
+
+def test_a_hold_goes_once_the_pedal_is_linked_elsewhere(monkeypatch):
+    """#424's re-review (N-L2): input 0's link taken down by hand, a re-plan
+    to input 1, then one back to input 0. Input 0 is linked again, and the
+    agent's own link to input 1 taken down: the pedal is never left with no
+    link."""
+    alsa = fake_alsa(monkeypatch)
+    alsa.pids[129] = 4100
+    alsa.inputs.append(("Sushi", "listen:in 2", 129, 1))
+    first = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    _taken_down_by_hand(alsa, first)
+    first.close()
+    moved = ml.AlsaPort(FBV_NAME, sushi_port=1)
+    assert alsa.links == [((20, 0), (129, 1))] and moved.linked is True
+    assert ml._BY_HAND == {}, "linked elsewhere: the hold has gone"
+    moved.close()
+    back = ml.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))] and back.linked is True, back.link_reason
+
+
 def test_the_listener_says_each_change_of_the_link():
     class LinkingPort(FakePort):
         def __init__(self):
@@ -2017,3 +2395,81 @@ def test_a_blend_is_served_by_the_listener_and_an_older_configs_is_left_to_sushi
     (feed,) = plan_for(described, tmp_path).feeds
     assert not [b for b in feed.bindings.controls if b.action == "blend"], "the old mapping is Sushi's alone"
     assert feed.sushi_port == 0 and feed.sushi_ccs == ((7, 0), (7, 0))
+
+
+# --------------------------------------------------------------------------- #
+# A synth channel's instrument (#286)
+# --------------------------------------------------------------------------- #
+
+PICKUP_NAME = "PICKUP-CLIENT:PICKUP-PORT"
+PICKUP_MACHINE = FBV_MACHINE + f"""\
+  pickup:
+    type: instrument
+    port: "{PICKUP_NAME}"
+    mode: mono
+"""
+
+
+def synth_files(tmp_path, instruments, machine=PICKUP_MACHINE):
+    """The running rig's files, its compiled config naming `instruments` as
+    `compile_rig` writes them: `{device: Sushi's MIDI input}`."""
+    described = rig_files(tmp_path, bindings_=False, machine=machine, rig=UNMAPPED_RIG)
+    Path(described["config"]).write_text(json.dumps({"tracks": [], "_meta": {"midi_instruments": instruments}}))
+    return described
+
+
+def test_a_synth_rigs_instrument_is_a_required_feed_linked_to_its_own_sushi_input(tmp_path):
+    """Required, so one not plugged in is a problem the page shows, as a
+    pedal the rig's map is on is; linked to the input its track connections
+    are on; and nothing of what it sends is the agent's to act on."""
+    feeds = {f.controller: f for f in plan_for(synth_files(tmp_path, {"pickup": 1}), tmp_path).feeds}
+    assert set(feeds) == {"fbv", "pickup"}
+    pickup = feeds["pickup"]
+    assert (pickup.port, pickup.required, pickup.sushi_port) == (PICKUP_NAME, True, 1)
+    assert pickup.bindings.controls == () and pickup.bindings.programs is None, "no CC or Program Change of it acts"
+    assert pickup.sushi_ccs == () and pickup.sweeps == ()
+    assert feeds["fbv"].sushi_port is None, "the FBV steps rigs here, and this rig maps nothing of it"
+
+
+def test_an_instrument_the_machine_file_no_longer_describes_is_a_fault_and_the_pedal_plays_on(tmp_path):
+    """#286's review: the machine file edited after `up` to lose the pickup
+    must not take the pedal down. The pickup's feed is left out and said as
+    a fault; the FBV, which the rig's map is on, keeps its feed, its link to
+    Sushi's input 0 and its bindings."""
+    rig = RIG.replace("controller: mpd218", "controller: fbv").replace("  programs: rigs\n", "").replace(
+        "{control: pad1, bypass: lead/drive}", "{control: pedal, parameter: lead/drive/Drive}")
+    described = rig_files(tmp_path, bindings_=False, machine=FBV_MACHINE, rig=rig)
+    config = {"tracks": [], "_meta": {"midi_controller": "fbv", "midi_instruments": {"pickup": 1}},
+              "midi": {"cc_mappings": [{"port": 0, "channel": 0, "cc_number": 7, "plugin_name": "drive",
+                                        "parameter_name": "Drive", "min_range": 0.0, "max_range": 1.0,
+                                        "mode": "absolute"}]}}
+    Path(described["config"]).write_text(json.dumps(config))
+    plan = plan_for(described, tmp_path)
+    (fbv,) = plan.feeds
+    assert (fbv.controller, fbv.required, fbv.sushi_port, fbv.sushi_ccs) == ("fbv", True, 0, ((7, 0),))
+    assert {b.control for b in fbv.bindings.controls} == {"c", "d"}, "its jobs, as on any rig"
+    (fault,) = plan.faults
+    assert "'pickup'" in fault and "silent" in fault and "does not describe" in fault, fault
+    # A compiled config that names its instruments wrongly: the same.
+    config["_meta"]["midi_instruments"] = {"pickup": "1"}
+    Path(described["config"]).write_text(json.dumps(config))
+    plan = plan_for(described, tmp_path)
+    assert [f.controller for f in plan.feeds] == ["fbv"] and "wrongly" in plan.faults[0]
+
+
+def test_an_instrument_that_cannot_be_served_with_nothing_else_to_serve_fails_the_plan(tmp_path):
+    """No pedal to keep: the plan has nothing to listen to, and says why
+    rather than turning MIDI off as if the rig needed none."""
+    described = synth_files(tmp_path, {"pickup": 1}, machine=MACHINE)
+    with pytest.raises(ml.MidiError, match="'pickup'.*does not describe"):
+        plan_for(described, tmp_path)
+
+
+def test_up_with_no_agent_links_the_pickup_to_sushis_second_input(tmp_path, monkeypatch):
+    """With two inputs Sushi lists `listen:in_1` and `listen:in_2`
+    (alsa_midi_frontend.cpp:262-288), the pickup's the second."""
+    alsa = fake_alsa(monkeypatch, sushi=False)
+    alsa.inputs += [("Sushi", "listen:in_1", 129, 0), ("Sushi", "listen:in_2", 129, 1)]
+    alsa.ports.append(("PICKUP-CLIENT", "PICKUP-PORT", 24, 0))
+    (said,) = ml.link_once(synth_files(tmp_path, {"pickup": 1}), tmp_path)
+    assert said.startswith("pickup: linked by the agent") and alsa.links == [((24, 0), (129, 1))], said

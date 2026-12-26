@@ -583,14 +583,83 @@ def test_a_stale_press_whose_read_fails_says_so_sends_nothing_and_the_key_comes_
     at = fades(s, "board")[1]
     undo.click()
     expect(undo).to_have_attribute("title", "Undoing…")
+    # Every read fails until the line has said so: the poll reads GET /undo
+    # each second, and one let through before the held reads are answered
+    # is a fresh answer the press rightly goes on with (seen under load as
+    # "Undone: pedal"). Registered last, this route is asked first.
+    failed = {"ok": False, "status": 503, "reason": "sushi did not answer (test)"}
+
+    def failing(route):
+        if route.request.method == "GET":
+            route.fulfill(status=503, json=failed)
+        else:
+            route.fallback()
+
+    p.route("**/undo", failing)
     holding.clear()
     for route in held:
-        route.fulfill(status=503, json={"ok": False, "status": 503, "reason": "sushi did not answer (test)"})
+        route.fulfill(status=503, json=failed)
     expect(p.locator(".desk-msg-text")).to_have_text("Sushi not answering")
+    p.unroute("**/undo", failing)
     expect(undo).to_be_enabled()
     expect(undo).to_have_attribute("title", "Undo pedal")
     settled(p)
     assert sent == [] and fades(s, "board") == [0, at]
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
+def test_a_press_whose_own_read_fails_says_so_at_once_with_the_poll_stalled(browser, three_blended):
+    """The review of PR #460: a press held for a fresh GET /undo, answered
+    503, says so at once ("Sushi not answering"), not "Busy" three seconds
+    later. /health is held, so the poll, whose failing read settles the
+    answer too, stalls: only a read through `readUndo` can, the press's own
+    or `undoReadLater`'s, 150 ms after the write."""
+    s = three_blended
+    page = mix_page(browser, s, channels=("board", "vocal", "keys"))
+    p = page.page
+    undo = p.locator(".desk-undo")
+    expect(undo).to_have_attribute("title", "Undo pedal")
+    polls = []
+    p.route("**/health", lambda route: polls.append(route))
+    # Not `pumped_until`: its round trip is a GET /health, held here too.
+    for _ in range(200):
+        if polls:
+            break
+        p.wait_for_timeout(50)
+    assert polls, "the poll asked /health within 10 s"  # and waits on it from here
+    held, holding = held_undo_reads(p)
+    sent = undo_posts(p)
+    cuff_drag(p, cuff(p, "board", "end"), "board", 40)
+    until(lambda: fades(s, "board") != [0, 60])
+    at = fades(s, "board")[1]
+    # The drag's answer has reached the page, not only the agent: pressed
+    # while it is on its way, the press waits for it, and an answer later
+    # than UNDO_WAIT_MS rightly says "Busy: press again".
+    expect(p.locator(".desk-msg-text")).to_have_text(re.compile(r"^Assigned pedal: board fades out 0–"))
+    undo.click()
+    expect(undo).to_have_attribute("title", "Undoing…")
+    failed = {"ok": False, "status": 503, "reason": "sushi did not answer (test)"}
+
+    def failing(route):
+        if route.request.method == "GET":
+            route.fulfill(status=503, json=failed)
+        else:
+            route.fallback()
+
+    p.route("**/undo", failing)
+    holding.clear()
+    for route in held:
+        route.fulfill(status=503, json=failed)
+    # At once: under UNDO_WAIT_MS (3 s), after which a press not settled
+    # says "Busy: press again" instead.
+    expect(p.locator(".desk-msg-text")).to_have_text("Sushi not answering", timeout=2500)
+    assert len(polls) == 1, "the poll stayed stalled: the press's own read said it"
+    assert sent == [] and fades(s, "board") == [0, at]
+    p.unroute("**/undo", failing)
+    p.unroute("**/health")
+    for route in polls:
+        route.fallback()
     p.unroute_all(behavior="wait")
     page.close()
 
