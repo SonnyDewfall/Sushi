@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -304,6 +305,31 @@ KEEP_MIX = "recorder:\n  keep: mix\n  keep_seconds: 60\n"
 
 
 @pytest.fixture
+def closing():
+    """`closing(recorder)`: the recorder, closed as the recorder process
+    closes it at its end (`RecorderCore.close`) once the test is done, and
+    then no keep buffer watcher (`keep-marks`) or take writer
+    (`recorder-writer`) the test started is left running. Left, a
+    watcher polled on for the rest of the run (#470's review). Asked for
+    after `monkeypatch`, so it closes with the test's patches still on."""
+    names = ("keep-marks", "recorder-writer")
+
+    def alive():
+        return {t for t in threading.enumerate() if t.name in names and t.is_alive()}
+
+    before, made = alive(), []
+
+    def register(recorder):
+        made.append(recorder)
+        return recorder
+
+    yield register
+    for recorder in made:
+        recorder.close()
+    assert alive() - before == set(), "a keep buffer's watcher or a take's writer outlived the recorder's close"
+
+
+@pytest.fixture
 def duo(tmp_path):
     """The two-channel rig, its config, a machine file with `recorder: keep`
     as a test writes it, and where takes go: a run as the agent sends it."""
@@ -364,9 +390,9 @@ def test_with_keep_off_nothing_is_armed_no_client_no_ports(duo, text):
     assert not (Path(duo["takes_dir"]) / "that").exists()
 
 
-def test_a_keep_shortly_after_arming_is_a_whole_take_that_says_it_was_kept(duo):
+def test_a_keep_shortly_after_arming_is_a_whole_take_that_says_it_was_kept(duo, closing):
     keep_in(duo, KEEP_MIX)
-    recorder = core()
+    recorder = closing(core())
     armed = asked(recorder, {"op": "arm", "run": duo})
     assert armed["keep"] == {"state": "filling", "mode": "mix", "length_s": 60, "held_s": 0.0,
                              "stems": ["master.wav"]}
@@ -389,9 +415,9 @@ def test_a_keep_shortly_after_arming_is_a_whole_take_that_says_it_was_kept(duo):
     assert asked(recorder, {"op": "status", "run": duo})["keep"]["held_s"] == 2.0, "the buffer carries on"
 
 
-def test_stems_keeps_every_stem_a_take_records(duo):
+def test_stems_keeps_every_stem_a_take_records(duo, closing):
     keep_in(duo, "recorder:\n  keep: stems\n  keep_seconds: 60\n")
-    recorder = core()
+    recorder = closing(core())
     asked(recorder, {"op": "arm", "run": duo})
     Held.made[0].play(10)
     kept = asked(recorder, {"op": "keep", "name": "all-of-it", "run": duo, "amp": None})
@@ -400,9 +426,9 @@ def test_stems_keeps_every_stem_a_take_records(duo):
     assert kept["problems"] == []
 
 
-def test_a_switch_to_another_rig_starts_the_buffer_again_empty(duo):
+def test_a_switch_to_another_rig_starts_the_buffer_again_empty(duo, closing):
     keep_in(duo, KEEP_MIX)
-    recorder = core()
+    recorder = closing(core())
     asked(recorder, {"op": "arm", "run": duo})
     Held.made[0].play(100)
     asked(recorder, {"op": "arm", "run": duo})  # nothing changed: the same buffer
@@ -431,10 +457,10 @@ def test_turning_keep_off_closes_the_buffer(duo):
     assert Held.made[0].stopped == 1
 
 
-def test_a_keep_during_a_take_is_a_take_of_its_own_and_the_take_carries_on(duo):
+def test_a_keep_during_a_take_is_a_take_of_its_own_and_the_take_carries_on(duo, closing):
     keep_in(duo, KEEP_MIX)
     clock = FakeClock()
-    recorder = core(clock)
+    recorder = closing(core(clock))
     asked(recorder, {"op": "arm", "run": duo})
     (engine,) = Held.made
     engine.play(100)
@@ -460,8 +486,8 @@ def test_a_keep_during_a_take_is_a_take_of_its_own_and_the_take_carries_on(duo):
     asked(recorder, {"op": "stop"})
 
 
-def test_a_keep_is_refused_for_each_reason_with_its_code(duo, monkeypatch):
-    recorder = core()
+def test_a_keep_is_refused_for_each_reason_with_its_code(duo, monkeypatch, closing):
+    recorder = closing(core())
     keep_in(duo, "recorder:\n  keep: everything\n")
     refused = asked(recorder, {"op": "keep", "name": "x", "run": duo, "amp": None})
     assert refused["code"] == "not_armed" and "keep must be off, mix or stems" in refused["reason"]
@@ -482,14 +508,14 @@ def test_a_keep_is_refused_for_each_reason_with_its_code(duo, monkeypatch):
     assert not (Path(duo["takes_dir"]) / "x").exists()
 
 
-def test_a_buffer_that_could_not_be_planned_says_why_and_is_tried_again_later(duo, monkeypatch):
+def test_a_buffer_that_could_not_be_planned_says_why_and_is_tried_again_later(duo, monkeypatch, closing):
     """The graph changes without the files (a device plugged in): a plan
     refused for it is made again after `REPLAN_S`, not at every arm."""
     from sushi_rig import transport
 
     keep_in(duo, KEEP_MIX)
     clock = FakeClock()
-    recorder = core(clock)
+    recorder = closing(core(clock))
     graph = transport._live_jack_names
 
     def unreadable():
@@ -525,9 +551,9 @@ def test_close_finishes_the_take_and_then_closes_the_buffer(duo):
     assert Held.made[0].stopped == 1 and recorder._keep is None
 
 
-def test_a_switch_while_a_take_reads_the_buffer_waits_for_the_take(duo):
+def test_a_switch_while_a_take_reads_the_buffer_waits_for_the_take(duo, closing):
     keep_in(duo, KEEP_MIX)
-    recorder = core()
+    recorder = closing(core())
     asked(recorder, {"op": "arm", "run": duo})
     asked(recorder, {"op": "start", "name": "the-take", "run": duo, "amp": None})
     switched = {**duo, "rig": str(Path(duo["root"]) / "config" / "rigs" / "solo.yaml")}
@@ -612,10 +638,10 @@ class Dying(Held):
         return self.gone
 
 
-def test_a_keep_from_a_capture_the_server_shut_down_is_refused_stale_and_armed_again(duo):
+def test_a_keep_from_a_capture_the_server_shut_down_is_refused_stale_and_armed_again(duo, closing):
     keep_in(duo, KEEP_MIX)
-    recorder = RecorderCore(engine=Pushing, keep_engine=Dying, clock=FakeClock(), say=lambda m: None,
-                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    recorder = closing(RecorderCore(engine=Pushing, keep_engine=Dying, clock=FakeClock(), say=lambda m: None,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc)))
     asked(recorder, {"op": "arm", "run": duo})
     (engine,) = Held.made
     engine.play(1000)
@@ -629,10 +655,10 @@ def test_a_keep_from_a_capture_the_server_shut_down_is_refused_stale_and_armed_a
     assert asked(recorder, {"op": "status", "run": duo})["keep"]["state"] == "filling"
 
 
-def test_a_capture_no_longer_called_is_stale_after_stall_s_and_an_arm_starts_it_again(duo):
+def test_a_capture_no_longer_called_is_stale_after_stall_s_and_an_arm_starts_it_again(duo, closing):
     keep_in(duo, KEEP_MIX)
     clock = FakeClock()
-    recorder = core(clock)
+    recorder = closing(core(clock))
     asked(recorder, {"op": "arm", "run": duo})
     (engine,) = Held.made
     engine.play(1000)
@@ -649,12 +675,12 @@ def test_a_capture_no_longer_called_is_stale_after_stall_s_and_an_arm_starts_it_
     assert engine.stopped == 1 and len(Held.made) == 2, "the arm let it go and armed afresh"
 
 
-def test_a_keeps_write_runs_outside_the_lock_and_a_take_of_its_name_waits(duo, monkeypatch):
+def test_a_keeps_write_runs_outside_the_lock_and_a_take_of_its_name_waits(duo, monkeypatch, closing):
     """The write takes as long as the seconds held: an arm, a start or a
     stop is not held up by it, a take of the keep's own name is refused
     meanwhile, and the take's `doing` is not the keep's to set."""
     keep_in(duo, KEEP_MIX)
-    recorder = core()
+    recorder = closing(core())
     asked(recorder, {"op": "arm", "run": duo})
     Held.made[0].play(500)
     seen = {}
@@ -684,9 +710,9 @@ def test_a_keeps_write_runs_outside_the_lock_and_a_take_of_its_name_waits(duo, m
     asked(recorder, {"op": "stop"})
 
 
-def test_room_for_a_keep_counts_a_take_recording_meanwhile(duo, monkeypatch):
+def test_room_for_a_keep_counts_a_take_recording_meanwhile(duo, monkeypatch, closing):
     keep_in(duo, KEEP_MIX)
-    recorder = core()
+    recorder = closing(core())
     asked(recorder, {"op": "arm", "run": duo})
     Held.made[0].play(400)
     buffer = recorder._keep
@@ -930,14 +956,14 @@ def test_a_link_made_again_that_never_shows_is_refused_after_trying(monkeypatch)
 # #361's re-review
 # --------------------------------------------------------------------------- #
 
-def test_a_shared_take_whose_client_the_server_shut_down_says_so_and_its_keep_is_stale(duo):
+def test_a_shared_take_whose_client_the_server_shut_down_says_so_and_its_keep_is_stale(duo, closing):
     """A take on its own engine says "the capture engine failed: … shut the
     client down"; one reading the buffer's client says it too, and a keep
     meanwhile is refused `stale`. The buffer is let go once the take stops,
     not under it."""
     keep_in(duo, KEEP_MIX)
-    recorder = RecorderCore(engine=Pushing, keep_engine=Dying, clock=FakeClock(), say=lambda m: None,
-                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    recorder = closing(RecorderCore(engine=Pushing, keep_engine=Dying, clock=FakeClock(), say=lambda m: None,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc)))
     asked(recorder, {"op": "arm", "run": duo})
     (engine,) = Held.made
     engine.play(1000)
@@ -1028,11 +1054,11 @@ class Linked(Held):
         self.missing = []
 
 
-def test_each_arm_checks_the_buffers_own_links_and_makes_a_dropped_one_again(duo):
+def test_each_arm_checks_the_buffers_own_links_and_makes_a_dropped_one_again(duo, closing):
     keep_in(duo, KEEP_MIX)
     said = []
-    recorder = RecorderCore(engine=Pushing, keep_engine=Linked, clock=FakeClock(), say=said.append,
-                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    recorder = closing(RecorderCore(engine=Pushing, keep_engine=Linked, clock=FakeClock(), say=said.append,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc)))
     asked(recorder, {"op": "arm", "run": duo})
     (engine,) = Held.made
     asked(recorder, {"op": "arm", "run": duo})
@@ -1077,13 +1103,13 @@ def test_the_buffers_own_dropped_link_is_made_again_against_the_jack_stand_in(mo
     buffer.stop()
 
 
-def test_a_link_look_that_fails_as_the_graph_changes_is_said_not_an_arm_that_fails(duo):
+def test_a_link_look_that_fails_as_the_graph_changes_is_said_not_an_arm_that_fails(duo, closing):
     """JACK-Client's `get_all_connections` names each linked port, and one
     gone in between (the replug's own race) raises "not available"."""
     keep_in(duo, KEEP_MIX)
     said = []
-    recorder = RecorderCore(engine=Pushing, keep_engine=Linked, clock=FakeClock(), say=said.append,
-                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    recorder = closing(RecorderCore(engine=Pushing, keep_engine=Linked, clock=FakeClock(), say=said.append,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc)))
     asked(recorder, {"op": "arm", "run": duo})
     (engine,) = Held.made
     engine.missing = RuntimeError("Port 'system:capture_1' not available")
@@ -1093,10 +1119,10 @@ def test_a_link_look_that_fails_as_the_graph_changes_is_said_not_an_arm_that_fai
     assert asked(recorder, {"op": "keep", "name": "meanwhile", "run": duo, "amp": None})["ok"]
 
 
-def test_the_buffers_links_are_looked_at_while_a_take_reads_it_too(duo):
+def test_the_buffers_links_are_looked_at_while_a_take_reads_it_too(duo, closing):
     keep_in(duo, KEEP_MIX)
-    recorder = RecorderCore(engine=Pushing, keep_engine=Linked, clock=FakeClock(), say=lambda m: None,
-                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc))
+    recorder = closing(RecorderCore(engine=Pushing, keep_engine=Linked, clock=FakeClock(), say=lambda m: None,
+                            now=lambda: datetime(2026, 12, 11, 21, 0, 0, tzinfo=timezone.utc)))
     asked(recorder, {"op": "arm", "run": duo})
     (engine,) = Held.made
     assert asked(recorder, {"op": "start", "name": "the-take", "run": duo, "amp": None})["ok"]
