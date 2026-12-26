@@ -1,26 +1,25 @@
-"""The three alternatives (#325, #326, #327), each needing something the rig
-does not have yet: bluesbreaker.lv2, brummer's Bluesbreaker-style overdrive,
-built from a pinned commit (`scripts/build-bluesbreaker.sh`); Airwindows
-GlitchShifter, a pitch shifter with feedback, built from airwindows-lv2's
-pinned tag (`scripts/build-glitchshifter.sh`); and fomp's Triple chorus, a
-three-line chorus, from the `fomp` package. Each with a profile.
+"""Two of the alternatives of #325-#327, each needing something the rig does
+not have yet: Airwindows GlitchShifter, a pitch shifter with feedback, built
+from airwindows-lv2's pinned tag (`scripts/build-glitchshifter.sh`); and
+fomp's Triple chorus, a three-line chorus, from the `fomp` package. Each with
+a profile. The third, brummer's Bluesbreaker, was tested here too until
+Sonny took it off the rig on 26 Dec (#437); this file was
+test_bluesbreaker_glitchshifter_triple_chorus.py until then.
 
-The fast half needs nothing installed: each build pins its source, refuses
+The fast half needs nothing installed: the build pins its source, refuses
 another and keeps the bundle it had, and `--revert` removes only its own
 bundle; each plugin is in the inventory with the ports lilv reads, and the
 compiler treats the Triple chorus's three outputs as stereo; each profile is
 clean against its plugin's probe, frozen in `fixtures/probe_*.json`
-(`sushi-rig probe <uri> --json`, 2026-12-08: the two built ones from the
-scripts' builds, the chorus over Ubuntu 24.04's fomp 1.2.2, all in CI's
-image); and the panels show what the profiles say.
+(`sushi-rig probe <uri> --json`, 2026-12-08: GlitchShifter from the script's
+build, the chorus over Ubuntu 24.04's fomp 1.2.2, both in CI's image); and
+the panels show what the profiles say.
 
 The slow half needs the rig's plugins/ (and Sushi): plugins/ holds the
-pinned builds, and each plugin, compiled as a mono channel through the
-master, does what its profile tells a player. The Bluesbreaker's Level is
-low but not silent at 0 and rises most in its first quarter, its Tone is
-brighter up, its Gain barely moves the level, and its own switch at 0 passes
-the guitar untouched; GlitchShifter's repeats die away even at Feedback
-100 %; the Triple chorus is wet only and stereo. No rig is read here (the #133 rule): every chain is written out below.
+pinned build, and each plugin, compiled as a mono channel through the
+master, does what its profile tells a player: GlitchShifter's repeats die
+away even at Feedback 100 %; the Triple chorus is wet only and stereo. No
+rig is read here (the #133 rule): every chain is written out below.
 """
 
 from __future__ import annotations
@@ -39,13 +38,12 @@ from synth_renders import HERE, PLUGINS, ROOT, SR, SUSHI, compiled, normalised, 
 
 PROFILES = HERE.parent / "examples" / "profiles"
 
-BLUES = "urn:brummer:bluesbreaker"
 GLITCH = "https://hannesbraun.net/ns/lv2/airwindows/glitchshifter"
+GXTS9 = "http://guitarix.sourceforge.net/plugins/gxts9#ts9sim"
 TRIPLE = "http://drobilla.net/plugins/fomp/triple_chorus"
 
 # uri: (profile and frozen probe, audio in and out as lilv reads them)
 PLUGINS_OF = {
-    BLUES: ("bluesbreaker", (1, 1)),
     GLITCH: ("airwindows-glitchshifter", (2, 2)),
     TRIPLE: ("fomp-triple-chorus", (1, 3)),
 }
@@ -53,8 +51,6 @@ IDS = {uri: name for uri, (name, _) in PLUGINS_OF.items()}
 
 # The built ones: uri: (script, bundle it leaves, the pins it carries)
 BUILDS = {
-    BLUES: ("build-bluesbreaker.sh", "bluesbreaker.lv2",
-            {"COMMIT": "3ec021c878a9cc9b9586db27cb7301bacf9de43f"}),
     GLITCH: ("build-glitchshifter.sh", "airwindows-glitchshifter.lv2",
              {"TAG": "v34.0", "COMMIT": "1dfdf2839166809701654bd44b2a3a018ec21bf1"}),
 }
@@ -155,7 +151,7 @@ def test_revert_removes_the_bundle_the_script_built(tmp_path, uri):
     done, out, bundle = _run(tmp_path, uri, "--revert", bundle=None)
     assert done.returncode == 0 and "nothing to remove" in done.stdout, done.stdout + done.stderr
     bundle.mkdir(parents=True)
-    first = {BLUES: "bluesbreaker.lv2, commit ", GLITCH: "airwindows-lv2 v34.0, commit "}[uri]
+    first = {GLITCH: "airwindows-lv2 v34.0, commit "}[uri]
     (bundle / "BUILT-FROM").write_text(f"{first}{BUILDS[uri][2]['COMMIT']}, from upstream\n")
     done, out, bundle = _run(tmp_path, uri, "--revert", bundle=None)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -200,9 +196,9 @@ def test_each_plugin_is_in_the_manifest_and_the_port_table(uri):
 
 def test_the_triple_choruss_three_outputs_are_stereo_to_the_compiler():
     """Sushi gives it min(3, 2) outputs on a stereo track, so it needs no copy
-    to stereo, where the one-output Bluesbreaker gets one."""
+    to stereo, where the one-output GxTubeScreamer gets one."""
     config = compiled([{"name": "tri", "uri": TRIPLE, "parameters": {}},
-                       {"name": "drive", "uri": BLUES, "parameters": {}}])
+                       {"name": "drive", "uri": GXTS9, "parameters": {}}])
     names = [p["name"] for track in config["tracks"] for p in track.get("plugins", [])]
     assert "tri" in names and "tri" + stereo.COPY_SUFFIX not in names
     assert names[names.index("drive") + 1] == "drive" + stereo.COPY_SUFFIX
@@ -228,20 +224,11 @@ def test_every_label_a_player_sees_is_one_or_two_words(uri):
 
 
 def test_the_panels_put_the_pedals_parameter_first_on_a_phone():
-    assert shown(BLUES, "primary") == ["Gain", "Tone", "Level"]
     assert shown(GLITCH, "primary") == ["Interval", "Feedback", "Tighten", "Mix"]
     assert shown(TRIPLE, "primary") == ["Depth", "Rate", "Delay"]
-    for uri, pedal in ((BLUES, "volume"), (GLITCH, "Feedback"), (TRIPLE, "Mod Amplitude 1")):
+    for uri, pedal in ((GLITCH, "Feedback"), (TRIPLE, "Mod Amplitude 1")):
         assert params(uri)[pedal]["phone"]["value"] == 1
         assert "the pedal" in params(uri)[pedal]["description"]["value"]
-
-
-def test_the_bluesbreakers_own_switch_is_hidden_and_on():
-    """Its `lv2:enabled` port: 1 is on and 0 bypasses it, so hidden it must
-    start at 1, and say so."""
-    switch = params(BLUES)["bypass"]
-    assert switch["visibility"]["value"] == "hidden" and switch["facts"]["default"] == 1.0
-    assert "0 bypasses it" in switch["description"]["value"]
 
 
 def test_the_triple_chorus_says_it_is_wet_only():
@@ -267,55 +254,6 @@ def test_plugins_holds_the_pinned_build(uri):
 
 
 # --- under Sushi --------------------------------------------------------------
-
-def _blues(**real) -> list[dict]:
-    values = normalised(facts(BLUES), {"gain": 0.5, "tone": 0.5, "volume": 0.5, "bypass": 1.0, **real})
-    return [{"name": "drive", "uri": BLUES, "parameters": values}]
-
-
-@needs_sushi
-@pytest.mark.slow
-def test_the_bluesbreakers_level_is_low_not_silent_at_0_and_rises_most_in_its_first_quarter(tmp_path):
-    """What the Level's description says. Measured here: -54.6 dBFS at 0,
-    -18.8 at 25 %, -12.8 at 50 % and -7.0 at 100 %, the guitar alone -24.6."""
-    np = pytest.importorskip("numpy")
-    x = padded(np, string(np, 110.0))
-    note = slice(SR // 2, SR // 2 + SR)
-    level = {v: rms_db(np, render(np, tmp_path, f"v{v}", compiled(_blues(volume=v)), x)[note, 0])
-             for v in (0.0, 0.25, 1.0)}
-    assert -70 < level[0.0] < level[0.25] - 25, level
-    assert level[0.25] - level[0.0] > 2 * (level[1.0] - level[0.25]), level
-
-
-@needs_sushi
-@pytest.mark.slow
-def test_the_bluesbreakers_tone_is_brighter_up_and_its_gain_barely_moves_the_level(tmp_path):
-    np = pytest.importorskip("numpy")
-    x = padded(np, string(np, 110.0))
-    note = slice(SR // 2, SR // 2 + SR)
-
-    def centroid(y):
-        mag = np.abs(np.fft.rfft(y))
-        return float((mag * np.fft.rfftfreq(len(y), 1 / SR)).sum() / mag.sum())
-
-    dark, bright = (render(np, tmp_path, f"t{t}", compiled(_blues(tone=t)), x)[note, 0] for t in (0.0, 1.0))
-    assert centroid(bright) > centroid(dark) * 1.1, (centroid(dark), centroid(bright))
-    low, high = (render(np, tmp_path, f"g{g}", compiled(_blues(gain=g)), x)[note, 0] for g in (0.0, 1.0))
-    assert abs(rms_db(np, high) - rms_db(np, low)) < 2, (rms_db(np, low), rms_db(np, high))
-
-
-@needs_sushi
-@pytest.mark.slow
-def test_the_bluesbreakers_own_switch_at_0_passes_the_guitar_untouched(tmp_path):
-    """Why the profile keeps it hidden and on: at 0 the pedal is gone."""
-    np = pytest.importorskip("numpy")
-    x = padded(np, string(np, 110.0))
-    off = render(np, tmp_path, "off", compiled(_blues(bypass=0.0)), x)[:, 0]
-    on = render(np, tmp_path, "on", compiled(_blues()), x)[:, 0]
-    clean = render(np, tmp_path, "clean", compiled([]), x)[:, 0]
-    assert rms_db(np, off - clean) < rms_db(np, clean) - 80, "switched off, it still changes the guitar"
-    assert rms_db(np, on - clean) > rms_db(np, clean) - 20, "switched on, it does nothing"
-
 
 def _glitch(**real) -> list[dict]:
     values = normalised(facts(GLITCH), {"Note": 7.0, "Trim": 0.0, "Tighten": 0.5, "Feedback": 0.0,
