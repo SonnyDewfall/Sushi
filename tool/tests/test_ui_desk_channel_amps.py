@@ -42,7 +42,7 @@ from test_ui_desk_left import settled  # noqa: E402
 from test_ui_desk import until  # noqa: E402
 from ui_fake import RIG_FILE, Served, nam  # noqa: E402
 
-from rig_fixtures import FROZEN_LAPTOP  # noqa: E402
+from rig_fixtures import FROZEN_LAPTOP, FROZEN_SYNTH_MACHINE  # noqa: E402
 from sushi_rig.amp import PARAMETER_INDEX  # noqa: E402
 
 # --------------------------------------------------------------------------- #
@@ -348,10 +348,10 @@ OWN_AMP = "  amp:\n    model: amp/models/Clean Room.nam\n"
 SHARED_AMP = "amp:\n  plugin: nam\n  model: amp/models/Clean Room.nam\n"
 
 
-def file_served(rig_file):
+def file_served(rig_file, machine=FROZEN_LAPTOP):
     served = Served(save=True, rig_file=rig_file)
     served.__enter__()
-    served.save.machine.write_text(FROZEN_LAPTOP.read_text())
+    served.save.machine.write_text(machine.read_text())
     models = served.save.root / "amp" / "models"
     models.mkdir(parents=True)
     nam(models / "Clean Room.nam", "Invented Twin Clean Room Mic")
@@ -569,3 +569,46 @@ def test_another_writers_layout_change_landing_mid_save_is_refused_and_their_fil
     finally:
         s.__exit__(None, None, None)
 
+
+@pytest.mark.parametrize("form", ["shared", "own"])
+def test_a_synth_channels_panel_offers_no_amp_in_either_form(browser, form):
+    """#473's review, L1, in Chromium: vocal made a synth channel in the
+    rig's file (`input: midi`), its panel's Amp section says it has no audio
+    input and Add amp is off, "Not offered", with the compiler's reason, and
+    no model picker; a press writes nothing. Only the file's channel is a
+    synth's: the stand-in rig plays vocal as before."""
+    rig = RIG_FILE
+    if form == "shared":
+        rig = rig.replace("channels:\n", SHARED_AMP + "channels:\n", 1)
+    else:
+        rig = rig.replace("  width: mono\n  chain:\n  - name: overdrive", "  width: mono\n" + OWN_AMP
+                          + "  chain:\n  - name: overdrive", 1)
+    vocal = rig[rig.index("- name: vocal\n"):rig.index("master:\n")]
+    synth = rig.replace(vocal, "- name: vocal\n  input: midi\n  device: pickup\n  level: -6.0\n  chain:\n"
+                               "  - name: vocal_synth\n    uri: http://drobilla.net/plugins/mda/JX10\n", 1)
+    s = file_served(rig, FROZEN_SYNTH_MACHINE)  # its pickup, an instrument
+    try:
+        # The file made so after the rig came up: it plays vocal as before
+        # until a reload, and the panel reads the file.
+        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
+        path.write_text(synth)
+        before = path.read_bytes()
+        page = amp_desk(browser, s)
+        p = page.page
+        section = amp_section(p, "vocal")
+        expect(section.locator(".desk-amp-offer-says")).to_have_text("No amp")
+        expect(section.locator(".desk-amp-offer-says")).to_have_attribute(
+            "title", "vocal is a synth channel in electric_board's file: it has no audio input for an amp.")
+        key = section.locator(".desk-amp-offer")
+        expect(key).to_have_text("Add amp")
+        expect(key).to_have_attribute("aria-disabled", "true")
+        expect(key).to_have_attribute("title", re.compile(re.escape(
+            "vocal is a synth channel (input: midi), with no audio input for an amp: an amp goes only on an audio "
+            "channel.")))
+        expect(section.get_by_role("combobox")).to_have_count(0)
+        key.click(force=True)  # aria-disabled: Playwright's click would wait for it
+        settled(p)
+        assert path.read_bytes() == before
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
