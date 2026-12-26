@@ -3856,6 +3856,62 @@ def _amp_plan(
     return ([], reasons) if reasons else (steps, [])
 
 
+def _channel_amps_plan(
+    running: dict[str, Any], next_config: dict[str, Any], sent: dict[str, Any] | None, *,
+    off: bool = False, root: Path | None = None,
+) -> tuple[list[SwitchStep], list[RestartReason]]:
+    """The `channel_amp` steps that set each channel amp's parameters for the
+    next rig, or the reasons it needs a restart (#128 part 4). Pure, but for
+    reading where a model is (`root`), as `_amp_plan`.
+
+    Which channels have an amp of their own, and which take the shared amp's
+    socket dry (`_amp_dry`), are the patchbay's and the rig's set of Carla
+    processes, both made at the start: any change to either is a restart,
+    each said. A channel amp in both rigs is `_amp_plan`'s, with the
+    channel's own Carla: a parameter is a step, anything else about it (its
+    model, its engine, port or client) a restart. `sent` is what the agent
+    last sent each (`{channel: {"parameters": ...}}`), from the live
+    reading; without it, the running config stands for it. `off` is a run
+    with no amp at all, where nothing about any amp matters."""
+    from .amp import AMPS_KEY, DRY_KEY
+
+    if off:
+        return [], []
+    reasons: list[RestartReason] = []
+    if (running.get(DRY_KEY) or []) != (next_config.get(DRY_KEY) or []):
+        reasons.append(RestartReason("amp", (
+            f"the channels that take the shared amp's socket dry are {running.get(DRY_KEY) or []} and "
+            f"{next_config.get(DRY_KEY) or []} in the next rig, and which links go through a NAM is the "
+            "patchbay's, loaded with the rig")))
+
+    def entries(config: dict[str, Any]) -> dict[str, Any] | None:
+        found = config.get(AMPS_KEY)
+        if found is None:
+            return {}
+        if not isinstance(found, list):
+            return None
+        return {e.get("channel"): e for e in found if isinstance(e, dict)}
+
+    was, will = entries(running), entries(next_config)
+    if was is None or will is None:
+        return [], reasons + [RestartReason("amp", "an _amps section is not a list")]
+    for channel in [c for c in will if c not in was]:
+        reasons.append(RestartReason("amp", f"channel {channel} has an amp of its own in the next rig, "
+                                            "a Carla that is started with the rig"))
+    for channel in [c for c in was if c not in will]:
+        reasons.append(RestartReason("amp", f"channel {channel} has no amp of its own in the next rig, and its "
+                                            "Carla and links are the rig's, made at the start"))
+    steps: list[SwitchStep] = []
+    for channel in [c for c in will if c in was]:
+        live_sent = (sent or {}).get(channel) if sent is not None else None
+        own_steps, own_reasons = _amp_plan(
+            was[channel], will[channel],
+            live_sent.get("parameters") if isinstance(live_sent, dict) else None, root=root)
+        reasons.extend(RestartReason(r.code, f"channel {channel}'s own amp: {r.detail}") for r in own_reasons)
+        steps.extend(SwitchStep("channel_amp", {"channel": channel, **step.args}) for step in own_steps)
+    return ([], reasons) if reasons else (steps, [])
+
+
 def _cc_targets(midi: Any) -> set[str]:
     """Every processor Sushi's midi section names, cc_mappings above all:
     a mapping is bound to the processor when the config loads (a guess about
@@ -4039,7 +4095,7 @@ def diff(
 
     # -- what Sushi takes only at load, and what the agent cannot reach -------
     handled = {"tracks", "initial_state", "host_config", "midi", "_amp", WIRING,
-               "_meta", AGENT_BINDINGS, MIDI_UNCONFIRMED, VISUALISER}
+               "_meta", AGENT_BINDINGS, MIDI_UNCONFIRMED, VISUALISER, "_amps", "_amp_dry"}
     if running.get("host_config") != next_config.get("host_config"):
         need("host", f"host config {running.get('host_config')} is {next_config.get('host_config')} in the next rig")
     # A track taken out or put in whole takes its own keyboard connections
@@ -4062,6 +4118,11 @@ def diff(
         ((live or {}).get("amp") or {}).get("parameters") if live is not None and "amp" in live else None,
         off=amp_off, root=root)
     reasons.extend(amp_reasons)
+    channel_amp_steps, channel_amp_reasons = _channel_amps_plan(
+        running, next_config, (live or {}).get("channel_amps") if live is not None else None,
+        off=amp_off, root=root)
+    amp_steps = amp_steps + channel_amp_steps
+    reasons.extend(channel_amp_reasons)
     wiring_r, wiring_n = running.get(WIRING), next_config.get(WIRING)
     if not isinstance(wiring_r, dict) or not isinstance(wiring_n, dict):
         which = "the running rig's" if not isinstance(wiring_r, dict) else "the next rig's"

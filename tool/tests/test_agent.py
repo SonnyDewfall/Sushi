@@ -3562,6 +3562,82 @@ def test_a_switch_that_differs_in_the_amps_levels_is_made_live_through_carla():
         "what the steps sent carries over to the next rig's run"
 
 
+def _two_amps(monkeypatch, *, levels=None, model=None):
+    """two-amps.yaml (#128) compiled as `two-amps`, and as `two-amps-next`
+    with in2-amp's own amp's parameters (or model) changed, for a switch
+    between them; and the state of a run with both channel amps up."""
+    from rig_fixtures import FROZEN_TWO_AMPS
+
+    running = _rigfile.emit_rig(_rigfile.load_rig(FROZEN_TWO_AMPS))
+    upcoming = _copy.deepcopy(running)
+    (entry,) = [e for e in upcoming["_amps"] if e["channel"] == "in2-amp"]
+    if levels is not None:
+        entry["parameters"] = {**entry["parameters"], **levels}
+    if model is not None:
+        entry["model"] = model
+    monkeypatch.setitem(_COMPILED, "two-amps", running)
+    monkeypatch.setitem(_COMPILED, "two-amps-next", upcoming)
+    return {**NO_AMP, "children": {"sushi": 4243, "amp-in1-amp": 4245, "amp-in2-amp": 4246}}
+
+
+def test_a_switch_that_differs_in_a_channel_amps_levels_is_made_live_through_that_channels_carla(monkeypatch):
+    """#128 part 4: a channel's own amp in both rigs, its levels changed, is
+    a `channel_amp` step each, the call POST /channels/<name>/amp/parameter
+    makes, to that channel's Carla on its own port; the other channel's
+    Carla is sent nothing, and nothing is restarted."""
+    from carla_fake import FakeCarla
+
+    state = _two_amps(monkeypatch, levels={"Output Lvl": 4.0})
+    agent, fake, world, runner = switch_agent("two-amps", state=state)
+    carlas: dict = {}
+    agent._channel_carla = lambda port: carlas.setdefault(port, FakeCarla()).carla()
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "two-amps-next"})
+    assert status == 200 and body["how"] == "live", body
+    assert runner.calls == []
+    assert body["counts"] == {"channel_amp": 1}
+    assert body["plan"] == [{"op": "channel_amp", "channel": "in2-amp", "name": "Output Lvl", "value": 4.0}]
+    (port,) = carlas
+    assert port == next(e["osc_port"] for e in _COMPILED["two-amps"]["_amps"] if e["channel"] == "in2-amp")
+    assert carlas[port].sent == [("/Carla_in2_amp/0/set_parameter_value", [1, 4.0])]
+    assert world.carla.sent == [], "the shared amp's Carla, which this rig has none of, was sent nothing"
+    status, amp = call(agent, "GET", "/channels/in2-amp/amp")
+    assert status == 200, amp
+    assert {p["name"]: (p["value"], p["source"]) for p in amp["parameters"]}["Output Lvl"] == (4.0, "sent")
+
+
+def test_what_was_sent_a_channel_amp_before_a_live_switch_carries_into_the_next_rig(monkeypatch):
+    """#128 part 4's review, L2: the same Carlas play on through a live
+    switch, so what the agent sent a channel amp that the switch did not
+    touch is still what it plays (`_channel_amps_carry`), not reseeded from
+    the next rig's config as if `up` had replayed it."""
+    from carla_fake import FakeCarla
+
+    state = _two_amps(monkeypatch, levels={"Output Lvl": 4.0})
+    agent, fake, world, runner = switch_agent("two-amps", state=state)
+    carlas: dict = {}
+    agent._channel_carla = lambda port: carlas.setdefault(port, FakeCarla()).carla()
+    # Sent the value both rigs give it, so the switch has no step for it.
+    status, body = call(agent, "POST", "/channels/in1-amp/amp/parameter", json={"name": "Output Lvl", "value": -3.0})
+    assert status == 200, body
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "two-amps-next"})
+    assert status == 200 and body["how"] == "live", body
+    assert body["plan"] == [{"op": "channel_amp", "channel": "in2-amp", "name": "Output Lvl", "value": 4.0}]
+    status, amp = call(agent, "GET", "/channels/in1-amp/amp")
+    assert status == 200, amp
+    values = {p["name"]: (p["value"], p["source"]) for p in amp["parameters"]}
+    assert values["Output Lvl"] == (-3.0, "sent"), values
+    assert values["Input Lvl"] == (2.0, "replayed"), "what up replayed and nothing sent since stays so"
+
+
+def test_a_switch_that_changes_a_channel_amps_model_restarts_and_says_which(monkeypatch):
+    state = _two_amps(monkeypatch, model="amp/models/Other.nam")
+    agent, fake, world, runner = switch_agent("two-amps", state=state)
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "two-amps-next"})
+    assert status == 200 and body["how"] == "restart", body
+    assert [r["code"] for r in body["why"]] == ["amp"]
+    assert "channel in2-amp's own amp: the amp's model" in body["why"][0]["detail"], body["why"]
+
+
 def test_a_switch_whose_carla_does_not_answer_restarts_into_the_next_rig():
     from carla_fake import FakeCarla
 

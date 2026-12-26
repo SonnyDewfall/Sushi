@@ -276,16 +276,18 @@ def test_a_channel_added_while_another_moves_group_is_one_live_plan(checkout):
 
 
 def test_a_channel_with_an_amp_of_its_own_is_a_restart(checkout):
-    """An amp per channel (#417): the channel's NAM is run and wired by a
-    start alone, so a channel added with one is a restart (its `_amps`
-    differ), rather than a track added live with no amp in front of it."""
+    """An amp per channel (#417): the channel's NAM is a Carla started with
+    the rig, so a channel added with one is a restart, said by part 4's
+    own reason (#451), rather than a track added live with no amp in front
+    of it."""
     raw = rig(checkout)
     running = compiled(checkout, raw)
     upcoming = compiled(checkout, plus(raw, dict(VOX2, width="mono", amp={"model": "amp/models/a.nam"})))
     assert [a["channel"] for a in upcoming["_amps"]] == ["vox2"]
     decided = rigfile.diff(running, upcoming, add_tracks=("vox2",))
-    assert isinstance(decided, rigfile.NeedsRestart) and decided.codes == ["config_section"], decided
-    assert decided.reasons[0].detail == "'_amps' differs"
+    assert isinstance(decided, rigfile.NeedsRestart) and decided.codes == ["amp"], decided
+    assert decided.reasons[0].detail == ("channel vox2 has an amp of its own in the next rig, a Carla that is "
+                                         "started with the rig")
 
 
 @pytest.mark.parametrize("change, code", [
