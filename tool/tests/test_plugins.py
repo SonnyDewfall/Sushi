@@ -1418,3 +1418,92 @@ def test_plugins_add_names_a_rig_it_cannot_read_and_adds_for_the_rest(tmp_path, 
     assert out.startswith(f"added to {root / 'plugins'}: ")
     assert "broken.yaml does not compile, so what it needs cannot be said:\n  " in err
     assert err.splitlines()[-1] == "not counted, so the above is for the rest: broken.yaml (why is said above)"
+
+
+def _fake_check(seen):
+    def fake_check(manifest, used, plugins_dir, waived):
+        seen["used"] = set(used)
+        return Plan(resolved=len(set(manifest) | set(used)))
+    return fake_check
+
+
+@pytest.mark.parametrize("content, said", [
+    (b"kind: rig\nchannels: [\n", "while parsing a flow node"),  # not YAML
+    (b"\xff\xfe\x00kind: rig\n", "'utf-8' codec can't decode byte 0xff"),  # not UTF-8
+])
+def test_the_plugins_command_names_a_rig_file_it_cannot_read_and_carries_on(tmp_path, monkeypatch, capsys,
+                                                                           content, said):
+    """A rig file that is not YAML, or not text, was a traceback out of the
+    rig loop, which named a rig that does not compile and carried on. It is
+    named the same way now, with why, and the good rig is still checked."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins
+    from sushi_rig.verify import config_to_check
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+    (rigs / "garbled.yaml").write_bytes(content)
+    seen = {}
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(plugins, "check", _fake_check(seen))
+
+    assert cli.main(["plugins", "check", str(root / "plugins")]) == 1
+    _, err = capsys.readouterr()
+    assert seen["used"] == config_uris(config_to_check(rigs / "electric-clean.yaml"))
+    assert "garbled.yaml cannot be read, so what it needs cannot be said:\n  " in err and said in err
+    assert err.splitlines()[-1] == "not counted, so the above is for the rest: garbled.yaml (why is said above)"
+
+
+@pytest.mark.parametrize("content, said", [
+    (b'{"tracks": [', "garbled.json cannot be read, so what it needs cannot be said:\n  Expecting value"),
+    (b"\xff\xfe{}", "garbled.json cannot be read, so what it needs cannot be said:\n  "),
+    (b'[{"tracks": []}]', "garbled.json is not a config, so what it needs cannot be said:\n  "
+                          "its top level is a list, not an object"),
+])
+def test_the_plugins_command_names_a_config_dir_file_it_cannot_read_and_carries_on(
+        tmp_path, monkeypatch, capsys, content, said):
+    """`--config-dir`: malformed JSON, bytes that are not UTF-8, and JSON
+    whose top level is not an object were each a traceback."""
+    import json
+
+    from sushi_rig import cli, plugins
+
+    seen = {}
+    monkeypatch.setattr(plugins, "check", _fake_check(seen))
+    configs = tmp_path / "configs"
+    configs.mkdir()
+    (configs / "good.json").write_text(json.dumps({"tracks": [{"plugins": [{"uri": B}]}]}))
+    (configs / "garbled.json").write_bytes(content)
+    manifest = tmp_path / "manifest.txt"
+    manifest.write_text(f"{A}\n")
+    assert cli.main(["plugins", "check", str(tmp_path / "plugins"), "--manifest", str(manifest),
+                     "--config-dir", str(configs)]) == 1
+    _, err = capsys.readouterr()
+    assert seen["used"] == {B}
+    assert said in err
+    assert err.splitlines()[-1] == "not counted, so the above is for the rest: garbled.json (why is said above)"
+
+
+def test_a_rig_file_that_is_not_yaml_leaves_the_refusal_plain_not_a_traceback(tmp_path):
+    """What a start's refusal prescribes is worked out over every rig
+    (`_add_requires`): a rig file that is not YAML raised out of it, so a
+    refusal of another rig was a traceback. It is "cannot be read", None,
+    as a rig that does not compile is, and the refusal gives a plain add."""
+    from sushi_rig.plugins import _add_requires
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    (rigs / "garbled.yaml").write_text("kind: rig\nchannels: [\n")
+    assert _add_requires(root) is None
+    plugins = root / "plugins"
+    plugins.mkdir()
+    said = preflight_refusal("synth-lead", Preflight(missing=[A]), plugins, root)
+    assert said.splitlines()[-1] == "  sushi-rig plugins add"

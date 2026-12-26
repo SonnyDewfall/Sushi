@@ -877,6 +877,8 @@ def _add_requires(root: Path) -> set[str] | None:
     Sushi loads it (`cli._plugins`, `verify.config_to_check`), or None where
     that cannot be read. (Every plugin `config/*.json` used, until the v1
     configs were retired, #218.)"""
+    import yaml
+
     from .rigfile import RigFileError
     from .verify import config_to_check, configs_to_check
 
@@ -884,7 +886,9 @@ def _add_requires(root: Path) -> set[str] | None:
         required = set(read_manifest((root / "plugin-manifest.txt").read_text()))
         for path in configs_to_check(root):
             required |= config_uris(config_to_check(path), str(path))
-    except (OSError, ValueError, PluginsError, RigFileError):
+    except (OSError, ValueError, PluginsError, RigFileError, yaml.YAMLError):
+        # A rig file that is not YAML too: it was a traceback out of the
+        # start's refusal, in place of the refusal.
         return None
     return required
 
