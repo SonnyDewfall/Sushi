@@ -317,6 +317,13 @@ def test_a_mapped_pedal_swept_reads_the_rig_and_a_footswitch_only_health(browser
         watching.asked.clear()
         s.pedals.sweep(90)
         watching.until(lambda: "live" in watching.asked)
+        # The page has sent /live; the fake agent reads the rig as it answers
+        # it, a moment later, so its count is waited for, not read at once.
+        try:
+            watching.until(lambda: rig_reads(s) > reads, timeout=5.0)
+        except AssertionError:
+            raise AssertionError(f"the rig read {rig_reads(s)} times 5 s after the page asked /live, "
+                                 f"no more than the {reads} before the sweep") from None
         assert rig_reads(s) > reads
         watching.close()
 

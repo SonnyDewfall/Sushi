@@ -1,4 +1,4 @@
-**UI tests: pausing the page's fake clock no longer races it.** The push
+**UI tests: pausing the page's fake clock no longer races it, nor a pedal sweep its rig read.** The push
 tests' `freeze` read the page's `Date.now()` and then asked Playwright to
 pause the clock a millisecond after it. The two are separate calls, and the
 page's clock runs on between them. Under load it ran past that millisecond,
@@ -22,9 +22,12 @@ The first run's 4 other failures were not logged.
 After it, none of 30 failed that way, and every push test repeated 5 times
 under the same load passed, 65 of 65.
 
-Found beside it and not changed: the same test checks the fake agent's
-count of rig reads right after the page has sent its /live request. The
-agent can count it a moment later, so that assertion sometimes sees the old
-count. It failed 1 of 30 in the logged run before the fix, and 1 of 30
-after it. **Not run**:
-CI. *(2026-12-26)*
+The same test had a second race. It checked the fake agent's count of rig
+reads straight after the page had sent its /live request, but the agent
+counts the read as it answers, a moment later, so the assertion sometimes
+saw the old count. It failed 1 of 30 in the logged run before the clock fix,
+and 1 of 30 after. The test now waits up to 5 s for the count to pass the
+one before the sweep, and fails at that limit naming both counts. The claim
+is the same `>`. With both fixes, the pedal-sweep test repeated 30 times
+under 8 busy loops failed neither way: 30 of 30. **Not run**: CI.
+*(2026-12-26)*
