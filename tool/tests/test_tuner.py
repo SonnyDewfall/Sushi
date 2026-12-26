@@ -384,6 +384,55 @@ async def until(check, timeout=3.0):
         await asyncio.sleep(0.01)
 
 
+def test_the_lease_is_two_seconds_from_the_last_ask_on_the_readers_own_clock():
+    """The rig's lease, by a clock the test steps (#467's review): the
+    reader made as the agent makes it, with the module's lease, reads on to
+    just under 2 s after an ask and stops just over; an ask mid-lease moves
+    the deadline to 2 s after it. Every other test here gives the reader its
+    own short lease, so none held its length, or that an ask renews it."""
+    now = [100.0]
+    fake = FakeSushi()
+
+    async def step(_seconds):  # the period passes on the test's clock, not here
+        await asyncio.sleep(0.002)
+
+    async def body():
+        r = TunerReader(connect=fake.connect, disconnect=fake.disconnect, find=fake.find, read=fake.read,
+                        rig_up=lambda: True, busy=lambda: False, clock=lambda: now[0], sleep=step)
+        assert r.lease_s == tuner.TUNER_LEASE_S == 2.0, "the page asks once a second on a two-second lease"
+
+        async def reads_on(at):
+            now[0] = at
+            reads = fake.reads
+            await until(lambda: fake.reads >= reads + 3, timeout=2)
+            assert r.reading, f"stopped {at - asked:.2f}s after the ask"
+
+        async def stops(at):
+            now[0] = at
+            await until(lambda: not r.reading, timeout=2)
+            assert fake.closed == [1], "the connection let go with the lease"
+
+        asked = now[0]
+        r.ask()
+        await reads_on(asked + 1.99)
+        await stops(asked + 2.01)
+        # Asked again: a new lease. Half way through it, an ask moves the
+        # deadline to 2 s after that ask, past where the first would end.
+        asked = now[0]
+        r.ask()
+        await reads_on(asked + 1.0)
+        asked = now[0]
+        r.ask()
+        await reads_on(asked + 1.5)  # 2.5 s after the first ask of this lease
+        await reads_on(asked + 1.99)
+        now[0] = asked + 2.01
+        await until(lambda: not r.reading, timeout=2)
+        assert fake.opened == [1, 2] and fake.closed == [1, 2], "one connection a lease"
+        await r.close()
+
+    run(body)
+
+
 def test_a_reading_is_the_note_on_one_held_connection_off_the_loop():
     fake = FakeSushi(110 * 2 ** (5 / 1200))
 
