@@ -364,11 +364,11 @@ def test_a_switch_that_would_move_a_channel_while_a_take_records_is_refused_and_
 
 
 def moved_plus(t, monkeypatch):
-    """The grouped rig with in1_dry moved to group b and a channel `extra`
-    added in b on an input no other channel plays from, so the add is live
-    (`rigfile.diff`: one `move_group`, then one `add_track`); and an agent
-    on the grouped rig that can link the graph."""
-    raw = with_group(RIG, "in1_dry", "b")
+    """The grouped rig with in1_dry moved to group b, mic out of its group,
+    and a channel `extra` added in b on an input no other channel plays
+    from, so the add is live (`rigfile.diff`: two `move_group`s, then one
+    `add_track`); and an agent on the grouped rig that can link the graph."""
+    raw = with_group(with_group(RIG, "in1_dry", "b"), "mic", None)
     raw["channels"].append({"name": "extra", "input": "in-3", "width": "mono", "level": -9.0, "group": "b",
                             "chain": []})
     monkeypatch.setitem(t._COMPILED, "grouped-moved-plus", compiled(raw))
@@ -378,12 +378,14 @@ def moved_plus(t, monkeypatch):
     return agent, fake, world, runner
 
 
-def test_a_switch_that_moves_a_channel_and_adds_one_is_made_live_reading_the_session_once(
+def test_a_switch_that_moves_two_channels_and_adds_one_reads_the_session_once_for_both_moves(
         grouped_rigs, monkeypatch):
-    """The whole switch (#428 with #462), not steps by hand: the plan's move
-    and add go through `_switch_live`'s one `context`, the move reading the
-    session and the add its own chains and its input wired from the next
-    rig there, and the rig read back is the next rig's. Through `_switch_held`, as the add's route and Undo reach it."""
+    """The whole switch (#428 with #462), not steps by hand: the plan's two
+    moves and its add go through `_switch_live`'s one `context`. The first
+    move reads the session and the second uses it; the add reads its own
+    chains, not the session, and its input is wired from the next rig the
+    context holds; and the rig read back is the next rig's. Through
+    `_switch_held`, as the add's route and Undo reach it."""
     t = grouped_rigs
     agent, fake, world, runner = moved_plus(t, monkeypatch)
 
@@ -402,8 +404,11 @@ def test_a_switch_that_moves_a_channel_and_adds_one_is_made_live_reading_the_ses
     finally:
         agent._executor.shutdown(wait=True, cancel_futures=True)
     assert answer.get("how") == "live" and runner.calls == [], answer
-    assert [c[0] for c in fake.writes() if c[0] in ("move_group", "add_track")] == ["move_group", "add_track"]
+    assert [c[0] for c in fake.writes() if c[0] in ("move_group", "add_track")] == [
+        "move_group", "move_group", "add_track"]
     assert len([c for c in fake.calls if c[0] == "walk" and c[1] is True]) == 1, fake.calls
+    assert [c[0] for c in fake.calls if c[0] in ("walk", "add_track")][-3:] == ["walk", "add_track", "walk"], \
+        "the add's own walks, before and after it"
     assert agent.linked == [("extra", "in-3")], "the add's input wired from the next rig the context holds"
     assert diff_state(t.switch_config("grouped-moved-plus"), fake.reading()) == []
 
