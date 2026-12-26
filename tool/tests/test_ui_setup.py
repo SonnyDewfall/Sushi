@@ -37,6 +37,7 @@ from ui_fake import RIG_FILE, Served, nam  # noqa: E402
 
 from rig_fixtures import FROZEN_LAPTOP  # noqa: E402
 from sushi_rig import patchbay  # noqa: E402
+from sushi_rig.rigfile import amp_form_of  # noqa: E402
 
 CAPTURED = (Path(__file__).parent / "fixtures" / "pw-dump-rig.json").read_text()
 SETUP = "#desk-setup"
@@ -75,13 +76,17 @@ def test_the_amp_form_is_read_from_the_file_and_its_switch_is_the_agents(blank):
     assert got["untouched"] == RAW
 
 
-def test_an_empty_rig_level_amp_is_no_shared_amp_as_the_agent_reads_it(blank):
-    """`amp: {}` names no model: the compiler starts no amp for it, and the
-    agent's conversion (`rigfile.amp_form_of`) reads the rig as of no amp
-    form, so the screen does too, and puts no channel behind it."""
-    got = rigjs(blank, """const raw = {amp: {}, channels: [{name: 'a', input: 'guitar-in', chain: []}]};
-      return [R.setupAmpForm(raw), R.setupChannelAmp(raw, raw.channels[0]), R.setupAmpForm({...raw, amp: {plugin: 'nam'}})];""")
-    assert got == ["none", "none", "shared"]
+def test_an_empty_or_blank_rig_level_amp_is_the_shared_amp_as_the_agent_reads_it(blank):
+    """#478 (Sonny, 26 Dec): an empty or blank rig-level `amp:` is refused by
+    the compiler, and `rigfile.amp_form_of` reads it as the shared amp's, so
+    its refusal is the shared amp's; the screen reads it so too, and puts
+    the channel on the shared amp's input behind it."""
+    got = rigjs(blank, """const ch = () => [{name: 'a', input: 'guitar-in', chain: []}];
+      const raws = [{amp: {}, channels: ch()}, {amp: null, channels: ch()}, {amp: {plugin: 'nam'}, channels: ch()}];
+      return raws.map((raw) => [R.setupAmpForm(raw), R.setupChannelAmp(raw, raw.channels[0])]);""")
+    assert got == [["shared", "shared"], ["shared", "shared"], ["shared", "shared"]]
+    channel = [{"name": "a", "input": "guitar-in", "chain": []}]
+    assert [amp_form_of({"amp": amp, "channels": channel}) for amp in ({}, None, {"plugin": "nam"})] == ["shared"] * 3
 
 
 def test_a_blank_channel_amp_is_the_per_channel_form_as_the_agent_reads_it(blank):
@@ -98,8 +103,12 @@ def test_a_rig_level_amp_list_is_no_shared_amp_as_the_agent_reads_it(blank):
     """#474's review, a nit: `amp_form_of` takes only a mapping as the shared
     amp; `amp: [1]` is no amp form there, and here."""
     got = rigjs(blank, """const ch = [{name: 'a', input: 'guitar-in', chain: []}];
-      return [R.setupAmpForm({amp: [1], channels: ch}), R.setupAmpForm({amp: {plugin: 'nam'}, channels: ch})];""")
-    assert got == ["none", "shared"]
+      return [R.setupAmpForm({amp: [1], channels: ch}), R.setupAmpForm({amp: [], channels: ch}),
+              R.setupAmpForm({amp: 'x', channels: ch}), R.setupAmpForm({amp: {plugin: 'nam'}, channels: ch})];""")
+    assert got == ["none", "none", "none", "shared"]
+    channel = [{"name": "a", "input": "guitar-in", "chain": []}]
+    assert [amp_form_of({"amp": amp, "channels": channel}) for amp in ([1], [], "x", {"plugin": "nam"})] == [
+        "none", "none", "none", "shared"]
 
 
 def test_a_channels_amp_shared_amp_and_layout_body(blank):
@@ -411,6 +420,39 @@ def two_inputs_served(monkeypatch):
     served = amp_served(monkeypatch, rig)
     yield served
     served.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize("empty", ["amp: {}\n", "amp:\n"], ids=["empty", "blank"])
+def test_an_empty_or_blank_shared_amp_is_said_refused_and_a_model_mends_it(browser, setup_served, empty):
+    """#478 (Sonny, 26 Dec): the compiler refuses an empty or blank rig-level
+    `amp:`. The screen reads it as the shared amp's, as the agent does, and
+    says the compiler's refusal: no blank, and no error from a shared amp
+    with no model to show. Choosing a model mends it."""
+    path = rig_file(setup_served)
+    text = path.read_text()
+    assert text.count("\nchannels:\n") == 1 and "\namp:" not in text
+    path.write_text(text.replace("\nchannels:\n", "\n" + empty + "channels:\n"))  # after the rig is up
+    page = desk_page(browser, setup_served, unlocked=True)
+    p = page.page
+    p.locator('[data-opener="rig"]').click()
+    p.locator('#desk-panel [data-key="r:setup"]').click()
+    expect(p.locator(SETUP)).to_be_visible()
+    fit = p.locator(f'{SETUP} .setup-fit[data-fit="tracks"] b')
+    expect(fit).to_have_text("— / 32", timeout=10000)  # refused, so no layout to count (`opened` waits for 4)
+    said = p.locator(SAID)
+    expect(p.locator(f'{SETUP} select[data-setup="amp-form"]')).to_have_value("shared")
+    expect(said).to_have_attribute("data-setup-said", "refused")
+    expect(said).to_contain_text("Refused: ")
+    expect(said).to_contain_text("the shared amp: amp: is empty")
+    model = p.locator(f'{SETUP} select[data-setup="shared-model"]')
+    expect(model).to_have_value("")
+    expect(model.locator("option").first).to_have_text("No model: choose one")
+    pick(p, "shared-model", "amp/models/Clean Room.nam")
+    checked(p)
+    expect(said).not_to_contain_text("amp: is empty")
+    expect(said).to_have_attribute("data-setup-said", "ok")
+    expect(fit).to_have_text("4 / 32")
+    page.close()  # and no JavaScript error meanwhile
 
 
 def test_to_an_amp_per_channel_the_channel_keeps_the_shared_amps_plugin_and_knobs(browser, shared_served):

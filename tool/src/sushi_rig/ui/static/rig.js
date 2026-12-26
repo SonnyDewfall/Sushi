@@ -9171,12 +9171,13 @@ function setupOptionWords(key, role) {
 // The rig's amp form, from its file: "shared" for a rig-level `amp:`,
 // "channel" for a channel's own, else what the user picked and has not yet
 // given an amp (`wanted`), else "none". As the agent's conversion reads it
-// (`rigfile.amp_form_of`): only a mapping with something in it is the shared
-// amp (not `amp: {}`, nor a list), and a channel with any `amp:` but
-// "none" is the other form, a blank `amp:` too (#474's review).
+// (`rigfile.amp_form_of`): a rig-level mapping is the shared amp, an empty
+// one or a blank `amp:` too, which the compiler refuses (Sonny, 26 Dec:
+// a rig with no amp leaves `amp:` out), but not a list; and a channel with
+// any `amp:` but "none" is the other form, a blank `amp:` too (#474's review).
 export function setupAmpForm(raw, wanted = null) {
   const mapping = (x) => !!x && typeof x === "object" && !Array.isArray(x);
-  if (mapping(raw) && mapping(raw.amp) && Object.keys(raw.amp).length) return "shared";
+  if (mapping(raw) && "amp" in raw && (raw.amp === null || mapping(raw.amp))) return "shared";
   const channels = mapping(raw) && Array.isArray(raw.channels) ? raw.channels : [];
   if (channels.some((c) => mapping(c) && "amp" in c && c.amp !== undefined && c.amp !== "none")) return "channel";
   return wanted === "channel" ? "channel" : "none";
@@ -9264,7 +9265,10 @@ export function setupFormBody(raw, form, model = null) {
 // as it is; one on the old role is no longer behind it either way.
 export function setupWithShared(raw, { model = undefined, input = undefined } = {}) {
   const out = setupClone(raw);
-  if (!out.amp || typeof out.amp !== "object") return out;
+  // A blank `amp:` is the shared amp's with nothing in it (#478): a model
+  // chosen for it is its first key, as for `amp: {}`.
+  if (out.amp === null) out.amp = {};
+  if (!out.amp || typeof out.amp !== "object" || Array.isArray(out.amp)) return out;
   if (model !== undefined && model !== out.amp.model) {
     const plugin = out.amp.plugin;
     out.amp = { ...(plugin ? { plugin } : {}), model, ...(out.amp.input ? { input: out.amp.input } : {}) };

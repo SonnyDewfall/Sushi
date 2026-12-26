@@ -9102,10 +9102,17 @@ function setupIo(S) {
   return el;
 }
 
+// The shared amp's model in the draft: none for an empty or blank `amp:`,
+// which reads as the shared amp's and is the compiler's to refuse (#478).
+function setupSharedModel(S) {
+  const amp = S.draft && S.draft.amp;
+  return amp && typeof amp === "object" && typeof amp.model === "string" ? amp.model : null;
+}
+
 function setupAmpWords(S, channel, form) {
   if (channel.input === "midi") return "a synth channel";
   const amp = R.setupChannelAmp(S.draft, channel, S.form);
-  if (amp === "shared") return `the shared amp: ${setupModelName(S.draft.amp.model)}`;
+  if (amp === "shared") return setupSharedModel(S) ? `the shared amp: ${setupModelName(setupSharedModel(S))}` : "the shared amp: no model";
   if (amp === "own") return `its own amp: ${setupModelName(channel.amp.model)}`;
   return form === "none" ? "no amp" : "no amp (dry)";
 }
@@ -9144,8 +9151,11 @@ function setupAmpFoot(S, roles, form) {
     lines.push(h("div", { class: "setup-line" }, h("label", {}, "On"),
       setupSelect("shared-input", "The shared amp's input", { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "from"),
         value: R.setupSharedInput(S.draft), onchange: (v) => setupChange({ draft: R.setupWithShared(S.draft, { input: v }) }) }),
-      setupSelect("shared-model", "The shared amp's model", { options: setupModelOptions(S, S.draft.amp.model), value: S.draft.amp.model,
-        onchange: (v) => setupChange({ draft: R.setupWithShared(S.draft, { model: v }) }) })));
+      setupSelect("shared-model", "The shared amp's model", {
+        options: setupSharedModel(S) ? setupModelOptions(S, setupSharedModel(S))
+          : [{ value: "", label: "No model: choose one" }, ...setupModelOptions(S, null)],
+        value: setupSharedModel(S) || "",
+        onchange: (v) => { if (v) setupChange({ draft: R.setupWithShared(S.draft, { model: v }) }); } })));
   } else if (form === "channel") {
     const n = (S.draft.channels || []).filter((c) => c && c.amp && typeof c.amp === "object").length;
     lines.push(h("div", { class: `setup-line${n > 1 ? " warn" : ""}`, "data-setup-cpu": String(n) },
@@ -9206,8 +9216,9 @@ function setupChannelPanel(S, channel, roles, form) {
     const model = now === "own"
       ? setupSelect(`ch-model:${name}`, `${name}'s amp model`, { options: setupModelOptions(S, channel.amp.model), value: channel.amp.model,
         onchange: (v) => setupChange({ draft: R.setupWithChannelModel(S.draft, name, v) }) })
-      : now === "shared" ? setupSelect(`ch-model:${name}`, `${name}'s amp model`, { options: [{ value: S.draft.amp.model, label: setupModelName(S.draft.amp.model) }],
-        value: S.draft.amp.model, disabled: true, title: "The shared amp's model is set under the inputs." }) : h("span");
+      : now === "shared" ? setupSelect(`ch-model:${name}`, `${name}'s amp model`, {
+        options: [{ value: setupSharedModel(S) || "", label: setupSharedModel(S) ? setupModelName(setupSharedModel(S)) : "No model" }],
+        value: setupSharedModel(S) || "", disabled: true, title: "The shared amp's model is set under the inputs." }) : h("span");
     const greyed = choices.filter((c) => c.disabled && c.title);
     fields.push(h("label", { class: "setup-field" }, "Amp", h("span", { class: "setup-pair" }, ampPick, model)),
       greyed.length ? h("p", { class: "setup-why", "data-setup-why": "amp" }, greyed.map((c) => `${c.label}: ${c.title}.`).join(" ")) : null);
