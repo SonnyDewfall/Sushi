@@ -143,8 +143,9 @@ def fingerprint(
     The delay is the earliest path through the chain (`estimate_latency`),
     not the strongest. Until 2026-11-24 it was the strongest, and two
     references held it to the delay pedal's echo or the octave pair's (the
-    gx_detune_ units), where the dry signal was the weaker by 2 and 7 dB:
-    either would have failed on delay alone had the two traded places (#143).
+    gx_detune_ units, which the compiler refuses since #423), where the dry
+    signal was the weaker by 2 and 7 dB: either would have failed on delay
+    alone had the two traded places (#143).
     """
     np = require_numpy()
     arr = np.asarray(rendered)
@@ -537,29 +538,38 @@ RIG_HASH_RULE = 2
 #   `host_config`. `channels` and `master` are the tracks, their chains, levels
 #   and strips, in order: a channel's place decides its engine channels. A
 #   channel's `pan` and `mute` are its sends' gains, routing and bypass (#141).
+#   A synth channel's `device` and `midi_channels` (#286) are its track's MIDI
+#   connections and the host's MIDI inputs, which Sushi reads, map or none. Its
+#   `input: midi` never comes without a `device`, so a channel turned from a
+#   role to a synth, or back, changes the hash even though `input` is not in it.
+#   `recording` and a channel's `group` (#400) are the recording groups'
+#   tracks and where each channel's sends go: a channel's render goes
+#   through its group's track.
 # - Not rendered: `kind` (always "rig"); `name`, which names the references and
 #   the config's `_meta`, and no sound (a renamed rig has references of other
 #   names); `description` and `meta` (`_meta`); `amp` (`_amp`: the amp runs in
-#   Carla, outside Sushi and outside any render); `midi`, which a render
+#   Carla, outside Sushi and outside any render), and so a channel's `amp`
+#   (#128: `_amps`, or `amp: none`, `_amp_dry`: which links reach Sushi
+#   through a NAM, the patchbay's); `midi`, which a render
 #   compiles without (no controller); a channel's `input` and the master's
 #   `output`, which are machine roles, written to `_wiring` for the patchbay
 #   and never to Sushi; `visualiser` (#229: `_visualiser`), the laptop
 #   visualiser's look, which is drawn and never heard. Sushi ignores an
 #   underscored key.
 RENDERED = {
-    "rig": ("schema_version", "host", "channels", "master"),
-    "channel": ("name", "width", "strip", "chain", "level", "pan", "mute"),
+    "rig": ("schema_version", "host", "channels", "master", "recording"),
+    "channel": ("name", "width", "strip", "chain", "level", "pan", "mute", "device", "midi_channels", "group"),
     "master": ("chain", "level"),
 }
 NOT_RENDERED = {
     "rig": ("kind", "name", "description", "meta", "amp", "midi", "visualiser"),
-    "channel": ("input",),
+    "channel": ("input", "amp"),
     "master": ("output",),
 }
 
 # What starts each line of `nulltest`'s summary that reports a warning, and
 # only those lines: the container job counts them and makes its annotation of
-# them (.github/workflows/rig-container.yml), as it does `render.RETRIED_PREFIX`.
+# them (.github/workflows/rig-container.yml).
 STALE_PREFIX = "STALE-REFERENCE:"
 ORPHAN_PREFIX = "ORPHANED-REFERENCE:"
 

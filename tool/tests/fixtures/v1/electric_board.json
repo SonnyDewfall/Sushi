@@ -38,12 +38,12 @@
         {
           "name": "octave_down",
           "type": "lv2",
-          "uri": "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
+          "uri": "http://breakfastquay.com/rdf/lv2-rubberband#livemono"
         },
         {
           "name": "octave_up",
           "type": "lv2",
-          "uri": "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
+          "uri": "http://breakfastquay.com/rdf/lv2-rubberband#livemono"
         },
         {
           "name": "eq",

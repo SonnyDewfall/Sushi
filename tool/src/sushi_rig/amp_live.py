@@ -80,8 +80,14 @@ KNOWN_NOTE = {
                  "to Carla, so these are only what the rig started with: restart the rig to set the amp here",
 }
 
-# The ops an amp change is logged as. `amp` is a parameter, `amp_model` the model.
-OPS = ("amp", "amp_model")
+# The ops an amp change is logged as. `amp` is a parameter, `amp_model` the
+# model; `channel_amp` a parameter of a channel's own amp (#128 part 4), its
+# `args` naming the channel. Its own op, so what reads `amp` entries as the
+# shared amp's (the page's unsaved list, a save) does not take it for one.
+CHANNEL_OP = "channel_amp"
+# A channel amp's model change (#128 part 5), args `{channel, model}`.
+CHANNEL_MODEL_OP = "channel_amp_model"
+OPS = ("amp", "amp_model", CHANNEL_OP, CHANNEL_MODEL_OP)
 
 # How long a TCP probe of Carla's OSC port is taken to hold for the sends
 # after it: long enough that a fader's stream of sends costs one probe, short
@@ -449,6 +455,141 @@ def amp_view(amp: AmpState, state: dict[str, Any], model: dict[str, Any] | None)
     }
 
 
+def role_view(config: Any) -> dict[str, Any]:
+    """`{"role", "dry"}` of GET /amp: the role the shared amp sits on
+    (`amp.shared_role`, the guitar's when the config names none) and the
+    channels on it that take it dry (`amp.DRY_KEY`, `amp: none`), from the
+    running config; the guitar's and none when it cannot be read. Pure."""
+    from .amp import DRY_KEY, read_amp, shared_role
+
+    config = config if isinstance(config, dict) else {}
+    dry = config.get(DRY_KEY)
+    return {"role": shared_role(read_amp(config)),
+            "dry": [n for n in dry if isinstance(n, str)] if isinstance(dry, list) else []}
+
+
+# --------------------------------------------------------------------------- #
+# A channel's own amp (#128 part 4, ADR-0003)
+# --------------------------------------------------------------------------- #
+#
+# Each is a Carla of its own (`amp-<channel>`), with its engine name and OSC
+# port in the running config's `_amps` entry. The agent holds what it last
+# sent each, as it does the shared amp's, seeded per run from that entry's
+# parameters (what `up` replays into it). Its model is the entry's: the
+# state file records only the shared amp's, and a channel's model is changed
+# in its rig file (ADR-0003, Consequences).
+
+
+def channel_entry(config: Any, channel: str) -> dict[str, Any] | None:
+    """`channel`'s entry in a compiled config's `_amps`, or None. Pure."""
+    from .amp import AMPS_KEY
+
+    found = config.get(AMPS_KEY) if isinstance(config, dict) else None
+    for entry in found if isinstance(found, list) else ():
+        if isinstance(entry, dict) and entry.get("channel") == channel:
+            return entry
+    return None
+
+
+def channel_amps_of(config: Any) -> list[str]:
+    """The channels of a compiled config that have amps of their own, in its
+    order. Pure."""
+    from .amp import AMPS_KEY
+
+    found = config.get(AMPS_KEY) if isinstance(config, dict) else None
+    return [e["channel"] for e in found if isinstance(e, dict) and isinstance(e.get("channel"), str)] \
+        if isinstance(found, list) else []
+
+
+def seed_channel(state: dict[str, Any] | None, entry: dict[str, Any]) -> AmpState:
+    """A channel amp as `up` left it: the entry's model, and its parameters
+    as `rig._replay_amp` sends them (clamped; one it would refuse is not
+    here), as `seed` is for the shared amp. Pure."""
+    values: dict[str, float] = {}
+    parameters = entry.get("parameters")
+    for name, value in parameters.items() if isinstance(parameters, dict) else ():
+        try:
+            if isinstance(value, bool):
+                raise AmpError(f"{name} is not a number")
+            _, payload = parameter_message(name, value)
+        except (AmpError, TypeError, ValueError):
+            continue
+        values[name] = payload[1]
+    model = entry.get("model") if isinstance(entry.get("model"), str) else None
+    # What the state file says it runs (#128 part 5): a model changed on that
+    # channel's amp alone, or chosen over the rig file's and kept by `restart`.
+    ran = (state or {}).get("channel_amp_models")
+    if isinstance(ran, dict) and isinstance(ran.get(entry.get("channel")), str) and ran[entry.get("channel")]:
+        model = ran[entry["channel"]]
+    return AmpState(run_of(state), model, values, {name: REPLAYED for name in values})
+
+
+def channel_amp_problem(state: dict[str, Any] | None, described: dict[str, Any], config: Any, channel: str,
+                        *, writing: bool) -> AmpRefused | None:
+    """Why `channel`'s own amp cannot be read (or with `writing`, changed)
+    now, or None. Pure over the state file, `describe_rig`'s answer and the
+    running rig's compiled `config`.
+
+    - no rig up: 409 `no_rig`;
+    - the running config cannot be read: 409 `no_config`;
+    - the channel has no amp of its own: 404 `no_channel_amp`, saying
+      whether it is behind the shared amp (GET /amp), set to no amp, or not
+      a channel of the rig;
+    - its Carla is not a child of the run (started with --no-amp, or its
+      model was missing at the start, which left the channel dry): 409
+      `no_amp`;
+    - writing to a Carla that is dead: 502 `carla_down`.
+    """
+    from .amp import DRY_KEY, amp_child
+
+    if not described.get("running"):
+        return AmpRefused(
+            f"no rig is running, so there is no amp ({described.get('message') or 'nothing is up'})", 409, "no_rig")
+    if not isinstance(config, dict):
+        return AmpRefused("the running rig's compiled config cannot be read, so its channels' amps are not "
+                          "known", 409, "no_config")
+    entry = channel_entry(config, channel)
+    if entry is None:
+        tracks = {t.get("name") for t in config.get("tracks") or [] if isinstance(t, dict)}
+        if channel in (config.get(DRY_KEY) or []):
+            why = "it is set to no amp (amp: none), so it plays dry"
+        elif channel not in tracks:
+            why = "it is not a channel of the running rig"
+        elif read_amp(config):
+            why = "it is behind the rig's shared amp, which is GET /amp"
+        else:
+            why = "the rig has no amp on it"
+        return AmpRefused(f"channel {channel} has no amp of its own: {why}", 404, "no_channel_amp")
+    child = amp_child(channel)
+    children = described.get("children") or {}
+    if child not in children:
+        if (state or {}).get("amp_requested") is False:
+            why = "the rig was started with --no-amp"
+        else:
+            why = (f"its model ({entry.get('model')}) could not be found when the rig started, or its Carla "
+                   "did not start, so the channel plays dry (the start's warnings said why): put the model "
+                   "back, then restart the rig (POST /rig/restart)")
+        return AmpRefused(f"channel {channel}'s amp is not running: {why}", 409, "no_amp")
+    if writing and children[child].get("alive") is not True:
+        return AmpRefused(
+            f"channel {channel}'s Carla (pid {children[child].get('pid')}) is not running, so its amp cannot "
+            "be set: POST /channels/<name>/amp/restart starts it alone again, the rest of the rig playing on "
+            "(for a rig this agent started); POST /rig/restart restarts the whole rig", 502, "carla_down")
+    return None
+
+
+def channel_amp_view(channel: str, amp: AmpState, entry: dict[str, Any], model: dict[str, Any] | None,
+                     role: str | None) -> dict[str, Any]:
+    """GET /channels/<name>/amp's answer: as GET /amp's (`amp_view`), with
+    the channel, the role it plays from and its Carla's engine and port.
+    Pure."""
+    return {
+        "ok": True, "channel": channel, "known": KNOWN_SENT, "known_note": KNOWN_NOTE[KNOWN_SENT],
+        "model": model, "parameters": parameters_view(amp), "override": None,
+        "role": role, "engine": entry.get("engine"), "osc_port": entry.get("osc_port"),
+    }
+
+
 # --------------------------------------------------------------------------- #
 # Undo
 # --------------------------------------------------------------------------- #
@@ -465,20 +606,22 @@ def undo_check(entry: dict[str, Any], amp: AmpState, root: Path) -> None:
     restart's replay is caught. `previous` None is a value
     never sent: there is nothing to put back."""
     args = entry["args"]
-    if entry["op"] == "amp":
+    if entry["op"] in ("amp", CHANNEL_OP):
+        whose = f"channel {args['channel']}'s amp's" if entry["op"] == CHANNEL_OP else "the amp's"
         if entry.get("previous") is None:
             raise AmpRefused(
-                f"cannot undo the amp's {args['name']}: nothing had been sent for it before, so what it "
+                f"cannot undo {whose} {args['name']}: nothing had been sent for it before, so what it "
                 "was is not known (the plugin's own default)", 409, "stale")
         now = amp.values.get(args["name"])
         if now is None or abs(now - args["value"]) > TOLERANCE:
             raise AmpRefused(
-                f"cannot undo the amp's {args['name']}: it is no longer as the change left it (it was "
+                f"cannot undo {whose} {args['name']}: it is no longer as the change left it (it was "
                 f"last sent {now!r}, the change sent {args['value']!r})", 409, "stale")
         return
+    whose = f"channel {args['channel']}'s amp" if entry["op"] == CHANNEL_MODEL_OP else "the amp"
     if not same_model(amp.model, args["model"], root):
         raise AmpRefused(
-            f"cannot undo the model change: the amp plays {amp.model!r} now, not {args['model']!r}",
+            f"cannot undo the model change: {whose} plays {amp.model!r} now, not {args['model']!r}",
             409, "stale")
     if not entry.get("previous"):
         raise AmpRefused("cannot undo the model change: the model before it is not known", 409, "stale")
@@ -493,13 +636,19 @@ def undo_check(entry: dict[str, Any], amp: AmpState, root: Path) -> None:
 # and a `pw-link -l`; a link qpwgraph drops is said within this. A choice,
 # not a measurement.
 WIRING_EVERY = 10.0
+# How old a `pw-dump` the amp's look takes from the supervisor's looks may be
+# (`patchbay.SHARED`): half its pace. A "wired" a switch goes on is kept for
+# `WIRING_EVERY`, so it is now of the graph at most about 15 s before, where
+# a look of its own made it 10 and a dump up to `WIRING_EVERY` old made it 20.
+AMP_SHARED_AGE = WIRING_EVERY / 2
 
 # The patchbay `amp.prepare` writes for a run with an amp, in the runtime
 # directory, and the one qpwgraph loads for it.
 AMP_PATCHBAY = "rig-amp.qpwgraph"
 
 
-def unmade_amp_links(patchbay_xml: str, names: dict[str, list[str]], listing: str) -> list[str]:
+def unmade_amp_links(patchbay_xml: str, names: dict[str, list[str]], listing: str,
+                     client: str | None = None) -> list[str]:
     """What of the amp's wiring the live graph lacks, or `[]` when the guitar
     goes into NAM and NAM goes on into Sushi. Pure.
 
@@ -509,14 +658,17 @@ def unmade_amp_links(patchbay_xml: str, names: dict[str, list[str]], listing: st
     the links into `NAM:Input` and out of `NAM:Output` are looked at: Carla
     can be running, the model loaded and the rig healthy by every other
     measure while one of them is missing and the guitar goes in dry (#246).
-    A patchbay that asks for neither is said as that (`amp.unwired_amp`)."""
-    from .amp import AMP_INPUT, AMP_OUTPUT, unwired_amp
+    A patchbay that asks for neither is said as that (`amp.unwired_amp`).
+    `client` is a channel's own amp's (#128, `NAM-<channel>`), whose ports
+    are looked at instead; None, the shared amp's."""
+    from .amp import AMP_NODE, amp_ports, unwired_amp
     from .patchbay import parse_patchbay
     from .qpwgraph import unmade_links
 
-    problems = [f"{AMP_PATCHBAY} has no link {side}" for side in unwired_amp(patchbay_xml)]
+    amp_input, amp_output = amp_ports(client or AMP_NODE)
+    problems = [f"{AMP_PATCHBAY} has no link {side}" for side in unwired_amp(patchbay_xml, client or AMP_NODE)]
     wanted = [link for link in parse_patchbay(patchbay_xml)
-              if link.in_port == AMP_INPUT or link.out_port == AMP_OUTPUT]
+              if link.in_port == amp_input or link.out_port == amp_output]
     missing: list[tuple[str, str]] = []
     for pair in unmade_links(wanted, names, listing):
         if pair not in missing:  # one port saved under each profile of a device: one link
@@ -535,12 +687,17 @@ def wiring_said(problems: list[str] | None, *, checked: bool = True, why: str | 
     return {"wired": not problems, "problems": list(problems or [])}
 
 
-def read_links(patchbay: Path) -> dict[str, Any] | None:
+def read_links(patchbay: Path, client: str | None = None, dump: Any = None,
+               listing: Any = None) -> dict[str, Any] | None:
     """The amp's wiring as the live graph has it now: `wiring_said`'s answer,
     or None when the run has no amp patchbay to read (a run with no amp, or
     a checkout where there was none to wire it into, which `up` warned of).
     One look, no waiting: qpwgraph has made what it will by the time a rig
-    is up (`up` waits for it). Blocking."""
+    is up (`up` waits for it). `client` is a channel's own amp's
+    (`NAM-<channel>`, #128), None the shared amp's. `dump` reads the graph
+    (`read_pw_dump` when None; the agent's looks pass the shared one,
+    `patchbay.SHARED`), and `listing` runs `pw-link -l`
+    (`patchbay.SHARED_LINKS` for the agent's). Blocking."""
     import subprocess
 
     from .patchbay import PatchbayError, live_port_names, read_pw_dump
@@ -551,17 +708,17 @@ def read_links(patchbay: Path) -> dict[str, Any] | None:
     except OSError:
         return None
     try:
-        names = live_port_names(read_pw_dump())
-        result = subprocess.run(["pw-link", "-l"], capture_output=True, text=True, check=False,
-                                timeout=PATCHBAY_TIMEOUT)
+        names = live_port_names((dump or read_pw_dump)())
+        result = listing() if listing is not None else subprocess.run(
+            ["pw-link", "-l"], capture_output=True, text=True, check=False, timeout=PATCHBAY_TIMEOUT)
         if result.returncode != 0:
             raise OSError(f"pw-link -l exited {result.returncode}: {result.stderr.strip() or 'no output'}")
-        return wiring_said(unmade_amp_links(xml, names, result.stdout))
+        return wiring_said(unmade_amp_links(xml, names, result.stdout, client))
     except (OSError, ValueError, subprocess.TimeoutExpired, PatchbayError) as exc:
         return wiring_said(None, checked=False, why=f"the amp's links could not be looked at: {exc}")
 
 
-def link_dry(patchbay: Path) -> dict[str, Any]:
+def link_dry(patchbay: Path, client: str | None = None) -> dict[str, Any]:
     """Link the guitar straight into the Sushi inputs the amp fed
     (`amp.dry_ports` of the run's amp patchbay), with `pw-link`: what the
     supervisor does when Carla exits, so the guitar plays dry rather than
@@ -576,7 +733,8 @@ def link_dry(patchbay: Path) -> dict[str, Any]:
     from .patchbay import live_port_names, read_pw_dump
     from .qpwgraph import PATCHBAY_TIMEOUT
 
-    guitars, inputs = dry_ports(patchbay.read_text())
+    # `client`: a channel's own amp (#128), `NAM-<channel>`; None, the shared amp.
+    guitars, inputs = dry_ports(patchbay.read_text(), *([client] if client else []))
     if not guitars or not inputs:
         return {"links": [], "problems": [
             f"{patchbay.name} links nothing {'into the amp' if not guitars else 'out of the amp'}, so there is "
@@ -629,7 +787,8 @@ def dry_links_gone(links: list) -> list[tuple[str, str]]:
     return [(source, sink) for source, sink in links if (source, sink) not in listed]
 
 
-def wait_amp_links(patchbay: Path, settle: float | None = None, every: float = 0.5) -> dict[str, Any] | None:
+def wait_amp_links(patchbay: Path, settle: float | None = None, every: float = 0.5,
+                   client: str | None = None) -> dict[str, Any] | None:
     """The amp's wiring once a new Carla has had `settle` seconds (the
     patchbay's settle, `qpwgraph.PATCHBAY_SETTLE`) for qpwgraph to link it:
     `read_links`'s answer, the moment it says wired, or could not look, or
@@ -642,7 +801,7 @@ def wait_amp_links(patchbay: Path, settle: float | None = None, every: float = 0
 
     deadline = time.monotonic() + (PATCHBAY_SETTLE if settle is None else settle)
     while True:
-        said = read_links(patchbay)
+        said = read_links(patchbay, client)
         if said is None or said.get("wired") is not False or time.monotonic() >= deadline:
             return said
         time.sleep(every)
@@ -717,8 +876,16 @@ class Carla:
                     pass
 
         def links() -> dict[str, Any] | None:
+            from .patchbay import shared_pw_dump, shared_pw_links
             from .paths import runtime_dir
+            from .qpwgraph import PATCHBAY_TIMEOUT
 
-            return read_links(runtime_dir() / AMP_PATCHBAY)
+            # The agent's look, every `WIRING_EVERY` while a page polls: on
+            # the dump the supervisor's looks share (`patchbay.SHARED`), at
+            # most `AMP_SHARED_AGE` old (#419's review, L1), and the `pw-link
+            # -l` the links' looks share (`patchbay.SHARED_LINKS`) likewise.
+            return read_links(runtime_dir() / AMP_PATCHBAY,
+                              dump=lambda: shared_pw_dump("amp", AMP_SHARED_AGE),
+                              listing=lambda: shared_pw_links("amp", AMP_SHARED_AGE, PATCHBAY_TIMEOUT))
 
         return cls(answering=lambda: port_is_open(host, port), send=send, forget=forget, links=links)

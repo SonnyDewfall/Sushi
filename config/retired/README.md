@@ -16,8 +16,12 @@ into `config/`.
 
 Retired when the octave pair (gx_detune_) was taken out of every rig: it
 existed for its octave up, whose plugin goes silent now and then (the known
-issue in `docs/reference/plugins.md`). Unlike the configs above it loads
-as-is, since gx_detune_ is still in `plugin-manifest.txt`. What is here:
+issue in `docs/reference/plugins.md`). gx_detune_ has since been removed
+from the rig (#423), so as it is here it does not compile: the compiler
+refuses gx_detune_ by name. To play it again, change its octave to Rubber
+Band's live shifter, `http://breakfastquay.com/rdf/lv2-rubberband#livemono`,
+as the rigs do (the frozen copy, `tool/tests/fixtures/rigs/electric-octave-up.yaml`, is
+changed so). What is here:
 
 - `rigs/electric-octave-up.yaml`, the rig of channels, from `config/rigs/`
 - `electric-octave-up.json`, its v1 config, from `config/`
