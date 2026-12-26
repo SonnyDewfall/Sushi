@@ -130,6 +130,20 @@ AMP_KEYS = ("plugin", "model", "parameters")
 # can notice rather than silently treat as "no amp".
 PLUGIN_URIS: dict[str, str] = {"nam": NAM_URI}
 
+# The plugin an amp that names none plays: the compiler's reading of an
+# `amp:` with no `plugin:` (`amp_problems`, `channel_amp`), and so also what
+# `plugins.config_uris` requires for an `_amp` that names none, and what the
+# set-up screen's conversions write (`rigfile.with_amp_form`). One constant,
+# so the three cannot come to disagree.
+DEFAULT_PLUGIN = "nam"
+
+
+def plugin_of(raw: dict[str, Any]) -> Any:
+    """The plugin amp section `raw` plays: its `plugin`, or `DEFAULT_PLUGIN`
+    where it names none. Whatever it names, even a name `PLUGIN_URIS` lacks,
+    for the caller to refuse."""
+    return raw.get("plugin", DEFAULT_PLUGIN)
+
 
 class AmpError(Exception):
     """Something about the amp the user needs to fix."""
@@ -227,7 +241,7 @@ def amp_problems(where: str, raw: Any) -> list[str]:
                 f"channel (got {raw!r})"]
     problems = [f"{where}: amp: unknown key {key!r} (expected one of {', '.join(AMP_KEYS)})"
                 for key in raw if key not in AMP_KEYS]
-    plugin = raw.get("plugin", "nam")
+    plugin = plugin_of(raw)
     if plugin not in PLUGIN_URIS:
         problems.append(f"{where}: amp: plugin must be one of {', '.join(PLUGIN_URIS)} (got {plugin!r})")
     model = raw.get("model")
@@ -257,7 +271,7 @@ def channel_amp(channel: str, index: int, raw: dict[str, Any]) -> dict[str, Any]
     parameters = raw.get("parameters") or {}
     return {
         "channel": channel,
-        "plugin": raw.get("plugin", "nam"),
+        "plugin": plugin_of(raw),
         "model": raw["model"],
         "parameters": {name: round(float(parameters.get(name, DEFAULTS[name])), 4) for name in DEFAULTS},
         "engine": engine_name(channel),
@@ -308,7 +322,7 @@ def write_amp(
         return config
     was = config.get(CONFIG_KEY)
     config[CONFIG_KEY] = {
-        "plugin": "nam",
+        "plugin": DEFAULT_PLUGIN,
         "model": model,
         "parameters": {
             name: round(float(parameters.get(name, DEFAULTS[name])), 4)

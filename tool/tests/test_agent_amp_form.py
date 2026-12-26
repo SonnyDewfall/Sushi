@@ -114,7 +114,8 @@ def test_from_no_amp_to_shared_takes_the_model_given_or_is_refused(checkout):
     assert status == 409 and body["code"] == "amp_form", body
     status, body = amps(path, "shared", rig=none["rig"], model="amp/models/Neve 2.nam")
     assert status == 200, body
-    assert body["rig"]["amp"] == {"model": "amp/models/Neve 2.nam"}
+    # Its plugin stated: a model alone left `plugins` with a rig it could not read.
+    assert body["rig"]["amp"] == {"plugin": "nam", "model": "amp/models/Neve 2.nam"}
 
 
 def test_the_form_it_has_is_the_rig_as_it_is(checkout):
@@ -233,3 +234,47 @@ def test_none_on_a_rig_with_no_amp_at_all_says_nothing_dry():
     assert "amp" not in raw and all("amp" not in c for c in raw["channels"])
     out, notes = rigfile.with_amp_form(raw, "none")
     assert out == raw and notes == []
+
+
+# --- every amp a conversion makes says its plugin -----------------------------------
+
+def test_a_shared_amp_made_from_no_amp_states_its_plugin():
+    """A shared amp of a model alone compiled to an `_amp` with no plugin,
+    which `plugins` could not read, so `plugins check` failed for the whole
+    checkout over the one rig: it is written `plugin: nam`, the plugin the
+    compiler plays for it."""
+    raw = doc(FROZEN_TWO_AMPS)
+    none, _ = rigfile.with_amp_form(raw, "none")
+    out, _ = rigfile.with_amp_form(none, "shared", model="amp/models/Neve 2.nam")
+    assert out["amp"] == {"plugin": "nam", "model": "amp/models/Neve 2.nam"}
+    assert rigfile.parse_rig(out).amp == out["amp"]
+
+
+def test_a_shared_amp_kept_from_a_channel_amp_with_no_plugin_states_it():
+    """two-amps' in2-amp names no plugin: moved onto guitar-in and kept, the
+    shared amp it becomes says `plugin: nam`, its model and knobs as they were."""
+    raw = doc(FROZEN_TWO_AMPS)
+    raw["channels"][2]["input"] = "guitar-in"
+    assert "plugin" not in raw["channels"][2]["amp"]
+    out, _ = rigfile.with_amp_form(raw, "shared", keep="in2-amp")
+    assert out["amp"] == {"plugin": "nam", "model": "amp/models/Neve 1.nam"}
+
+
+def test_channel_amps_copied_from_a_shared_amp_with_no_plugin_state_it():
+    """A shared amp of a model alone, made an amp per channel: each copy
+    says `plugin: nam`, and nothing else of it changes."""
+    raw = doc(FROZEN / "electric-clean.yaml")
+    del raw["amp"]["plugin"]
+    shared = copy.deepcopy(raw["amp"])
+    out, _ = rigfile.with_amp_form(raw, "per_channel")
+    amped = [c["amp"] for c in out["channels"] if "amp" in c]
+    assert amped and all(a == {"plugin": "nam", **shared} for a in amped), amped
+
+
+def test_a_conversion_keeps_a_plugin_the_amp_already_names():
+    """Stated only where it is missing: an amp that names its plugin keeps
+    the mapping it had, key order too, so a file round-trips as it was."""
+    raw = doc(FROZEN / "electric-clean.yaml")
+    out, _ = rigfile.with_amp_form(raw, "per_channel")
+    amped = [c["amp"] for c in out["channels"] if "amp" in c]
+    assert amped and all(list(a.items()) == list(raw["amp"].items()) for a in amped)

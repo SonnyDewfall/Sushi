@@ -1933,6 +1933,16 @@ def shared_amp(raw: dict[str, Any], keep: str | None = None, *,
 AMP_FORMS = ("none", "shared", "per_channel")
 
 
+def _stating_plugin(amp: dict[str, Any]) -> dict[str, Any]:
+    """Amp section `amp` with its plugin written: `amp.DEFAULT_PLUGIN`, which
+    the compiler takes for an amp that names none, where it names none. A
+    rig file the set-up screen writes says what it plays, so that nothing
+    reading it later has to know the default."""
+    from .amp import DEFAULT_PLUGIN
+
+    return amp if "plugin" in amp else {"plugin": DEFAULT_PLUGIN, **amp}
+
+
 def amp_form_of(raw: dict[str, Any]) -> str:
     """A rig file's amp form (ADR-0003, one per rig): "shared" for a
     rig-level `amp:`, "per_channel" when a channel has an amp of its own,
@@ -1961,6 +1971,11 @@ def with_amp_form(raw: dict[str, Any], form: str, *, model: str | None = None,
       whose amp to keep): refused for amps on two inputs (Sonny, 24 Dec)
       and for different models with no `keep`. From no amp, a shared amp
       of `model` on the guitar's input, refused without one.
+
+    Every amp a conversion makes, shared or a channel's, says its `plugin:`:
+    the one it had, or `amp.DEFAULT_PLUGIN` where it had none, which is what
+    the compiler plays for it anyway. A shared amp of a model alone left
+    `plugins` unable to say what the rig needs (`plugins.config_uris`).
     - "none": every amp goes, the rig's and each channel's, `amp: none`
       too, since there is nothing left to be dry behind: so also on a rig
       already of no amp whose channels say `amp: none`.
@@ -1969,7 +1984,7 @@ def with_amp_form(raw: dict[str, Any], form: str, *, model: str | None = None,
     range) is refused, not converted, for any form but "none", which takes
     it away. Otherwise the form the file already has is the file as it is.
     Pure: `raw` is untouched."""
-    from .amp import NO_AMP, SHARED_INPUT_KEY, amp_problems
+    from .amp import DEFAULT_PLUGIN, NO_AMP, SHARED_INPUT_KEY, amp_problems
 
     if form not in AMP_FORMS:
         raise RigFileError([f"the amp form must be one of {', '.join(AMP_FORMS)} (got {form!r})"])
@@ -2002,16 +2017,23 @@ def with_amp_form(raw: dict[str, Any], form: str, *, model: str | None = None,
     if form == "per_channel":
         if was == "none":
             return copy.deepcopy(raw), []
-        return amp_per_channel(raw)
+        rig, notes = amp_per_channel(raw)
+        # Each a copy of the shared amp: the only amps of their own there are.
+        for channel in rig.get("channels") or []:
+            if isinstance(channel, dict) and isinstance(channel.get("amp"), dict):
+                channel["amp"] = _stating_plugin(channel["amp"])
+        return rig, notes
     if was == "per_channel":
-        return shared_amp(raw, keep)
+        rig, notes = shared_amp(raw, keep)
+        rig["amp"] = _stating_plugin(rig["amp"])
+        return rig, notes
     if not isinstance(model, str) or not model:
         raise RigFileError(["the rig has no amp to share: give the shared amp's model"])
     problems = amp_problems("the shared amp", {"model": model})
     if problems:
         raise RigFileError(problems)
     rig = copy.deepcopy(raw)
-    rig["amp"] = {"model": model}
+    rig["amp"] = {"plugin": DEFAULT_PLUGIN, "model": model}
     return rig, ["a shared amp of that model, on the guitar's input, in front of every channel on it"]
 
 

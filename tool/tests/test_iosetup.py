@@ -588,6 +588,92 @@ def test_a_grouped_rig_past_sushis_tracks_is_refused_with_the_compilers_arithmet
         "1 master) and Sushi holds 32: with this tuner and these groups, a rig has at most 27 channels"]
 
 
+# The target layout of #408 (24 Dec), as a fixture, on the frozen laptop
+# machine with a USB mic named as the screen names one: the interface's
+# input 1 through its own amp on in 0 and dry on in 1, its input 2 the same
+# on in 2 and 3, the mic on in 4, the tuner on in 7, and three recording
+# groups. Not anyone's rig file.
+TARGET_AMP = {"plugin": "nam", "model": "amp/models/Neve 2.nam"}
+TARGET_RIG = {
+    "kind": "rig", "schema_version": 1, "name": "target",
+    "recording": {"groups": ["a", "b", "c"]},
+    "channels": [
+        {"name": "in1_amp", "input": "guitar-in", "width": "mono", "amp": TARGET_AMP, "group": "a", "chain": []},
+        {"name": "in1_dry", "input": "guitar-in", "width": "mono", "group": "a", "chain": []},
+        {"name": "in2_amp", "input": "vocal-in", "width": "mono", "amp": TARGET_AMP, "group": "b", "chain": []},
+        {"name": "in2_dry", "input": "vocal-in", "width": "mono", "group": "b", "chain": []},
+        {"name": "mic", "input": "usb-mic", "width": "mono", "group": "c", "chain": []},
+    ],
+    "master": {"output": "monitor-out", "chain": []},
+}
+
+
+def _target_machine() -> str:
+    named = iosetup.machine_edit(LAPTOP, edit({"usb-mic": {"ports": ["RØDE NT-USB Mini:capture_MONO"],
+                                                           "mono_to_stereo": True}}), None)
+    assert named["problems"] == [], named["problems"]
+    roles = set(yaml.safe_load(named["text"])["roles"])
+    used = {c["input"] for c in TARGET_RIG["channels"]} | {TARGET_RIG["master"]["output"]}
+    assert used <= roles, f"the rig names roles the machine lacks: {sorted(used - roles)}"
+    return named["text"]
+
+
+def _ungrouped(raw: dict) -> dict:
+    raw = copy.deepcopy(raw)
+    raw.pop("recording")
+    for channel in raw["channels"]:
+        channel.pop("group")
+    return raw
+
+
+def test_the_target_layout_fits_with_its_recording_groups(tmp_path):
+    """#408's target layout, five channels on three groups: it fits Sushi's
+    8 outputs because a channel in a group has no stem of its own, so the
+    outputs are the master's and the groups', two each."""
+    laid = iosetup.check_layout(copy.deepcopy(TARGET_RIG), _target_machine(), checkout_root(), tmp_path)
+    assert laid["ok"], laid["refused"]
+    layout = laid["layout"]
+    assert [row["tracks"] for row in layout["inputs"]] == [
+        ["in1_amp"], ["in1_dry"], ["in2_amp"], ["in2_dry"], ["mic"], [], [], ["tuner"]]
+    assert [row["tracks"] for row in layout["outputs"]] == [
+        ["master"], ["master"], ["group_a"], ["group_a"], ["group_b"], ["group_b"], ["group_c"], ["group_c"]]
+    assert layout["counts"] == {"inputs": 6, "outputs": 8, "tracks": 10}
+
+
+def test_the_target_layout_without_its_groups_is_refused_in_the_compilers_words(tmp_path):
+    """The same five channels with no groups need a stem each, 12 outputs:
+    the compiler refuses them, and the screen gives its words as they are."""
+    from sushi_rig import rigfile
+
+    bare = _ungrouped(TARGET_RIG)
+    with pytest.raises(rigfile.RigFileError) as compiler:
+        rigfile.parse_rig(copy.deepcopy(bare))
+    laid = iosetup.check_layout(bare, _target_machine(), checkout_root(), tmp_path)
+    assert not laid["ok"] and laid["layout"] is None
+    assert laid["refused"] == [f"target.yaml: {compiler.value}"]
+    assert laid["refused"] == [
+        "target.yaml: 5 channels need 12 outputs — 2 for the master and 2 for each channel's stem — "
+        "and Sushi has 8, so a rig has at most 3 channels"]
+
+
+def test_the_target_layout_with_a_fourth_recording_group_is_refused(tmp_path):
+    """Three groups and the master are Sushi's 8 outputs: a fourth group,
+    with a channel in it, is the compiler's refusal, word for word."""
+    from sushi_rig import rigfile
+
+    raw = copy.deepcopy(TARGET_RIG)
+    raw["recording"]["groups"].append("d")
+    raw["channels"][1]["group"] = "d"
+    with pytest.raises(rigfile.RigFileError) as compiler:
+        rigfile.parse_rig(copy.deepcopy(raw))
+    laid = iosetup.check_layout(raw, _target_machine(), checkout_root(), tmp_path)
+    assert not laid["ok"] and laid["layout"] is None
+    assert laid["refused"] == [f"target.yaml: {compiler.value}"]
+    assert laid["refused"] == [
+        "target.yaml: recording: 4 groups, and Sushi has 8 outputs: 2 for the master and 2 for each group, "
+        "so a rig has at most 3"]
+
+
 def test_a_compiled_config_of_more_than_32_tracks_is_refused_by_the_backstop(monkeypatch, tmp_path):
     """The screen's own check on the compiler's limit: a compiled config with
     tracks the compiler's count left out (none today) is still refused."""

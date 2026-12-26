@@ -56,7 +56,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-from .amp import CONFIG_KEY as AMP_KEY, PLUGIN_URIS as AMP_PLUGIN_URIS
+from .amp import CONFIG_KEY as AMP_KEY, PLUGIN_URIS as AMP_PLUGIN_URIS, plugin_of as amp_plugin_of
 
 # Where distro packages put LV2 bundles: `/usr/lib/lv2`, and on Debian and
 # Ubuntu also the multiarch folder `/usr/lib/<triplet>/lv2`, where Ubuntu's
@@ -139,12 +139,10 @@ def config_uris(config: dict[str, Any], source: str | None = None) -> set[str]:
         # says only "None" leaves you grepping for which file it meant.
         known = ", ".join(sorted(AMP_PLUGIN_URIS)) or "none"
         where = f"{source}: " if source else ""
-        name = amp.get("plugin")
-        if name is None:
-            raise PluginsError(
-                f'{where}its "{AMP_KEY}" section names no plugin, so the amp\'s '
-                f'URI cannot be required. Add "plugin": "nam".'
-            )
+        # An amp that names no plugin plays the default, as the compiler
+        # reads it (`amp.plugin_of`), and so requires it: refused here, one
+        # rig of a model alone stopped `plugins` for every rig.
+        name = amp_plugin_of(amp)
         if name not in AMP_PLUGIN_URIS:
             # Loud, because the alternative is quietly not requiring an amp
             # the config says it wants — the precise failure this function was
