@@ -201,7 +201,7 @@ How each cell is known: **s**, read from the plugin's or Sushi's source;
 **t**, read from the plugin's TTL, by `sushi-rig probe` or lilv. A blank
 reason means not known yet.
 
-| Synth | Six strings, each its own bend | Bend range | Drivable once #285 lands | Its sound lives in control ports | Audio input |
+| Synth | Six strings, each its own bend | Bend range | Drivable under #285's rule | Its sound lives in control ports | Audio input |
 |---|---|---|---|---|---|
 | **string-machine** | **yes, in one instance:** a controller set per MIDI channel (s) | 2; changed only by RPN 0 (s) | **yes** (t) | **yes:** 29 ports, no state (t) | none (t) |
 | mda JX10 | not in one instance: it ignores the channel (s) | ±2, fixed (s) | **yes** (t) | yes: 24 ports, no state (t) | none (t) |
@@ -214,9 +214,9 @@ reason means not known yet.
 | Sushi simple_synth | no: one note, and it drops bends (s) | none (s) | built in | yes (s) | none (s) |
 | **a plucked string of our own** (spike) | **yes, in one instance:** a string per channel (s) | **0–24, a control port** (t) | **yes** (t) | **yes** (t) | **yes:** it feeds the strings (s) |
 
-- **"Drivable once #285 lands"** is `sushi-rig probe` run with the #285
-  change as it stood, unmerged, on 24 Dec. On master today every synth here
-  is not drivable, as above.
+- **"Drivable under #285's rule"** is `sushi-rig probe` run on 24 Dec with
+  the #285 change before it was merged. #285 has merged since, so this is
+  what master's probe says today.
 - **Surge XT's and Cardinal's TTL weren't read.** Neither has an Ubuntu
   package, and the copies of their releases were fetched by a route that
   went round a refusal, so nothing from them is used.
@@ -246,7 +246,7 @@ on a cleared Sushi and then by Sonny's ear.
 - **What it costs:**
   - **The bend range is 2 semitones.** It can only be changed by RPN 0,
     which Sushi's keyboard connection drops. Either the pickup is set to ±2 to
-    match, or the rig sends RPN 0 = 12 on channels 1–6 through a `raw_midi`
+    match, or the rig sends RPN 0 = 12 on MIDI channels 0–5 (1–6 as the pickup numbers them) through a `raw_midi`
     connection after every start. That second way is neither built nor
     tested. The one Mono preset listed above is ±12, so whether the pickup has
     a Mono ±2 setting, and what it sends for a bend wider than its range, is
@@ -264,6 +264,10 @@ on a cleared Sushi and then by Sonny's ear.
   - it is drivable under #285's rule, with all its settings in control
     ports;
   - an audio input that feeds its strings, which is the shape #290 wants.
+    A synth channel takes no audio (#286), so a synth channel leads with
+    ksvoice-midi, the same source built with no audio input
+    (`tool/spikes/synth_pick/README.md`). The audio-fed ksvoice goes only in
+    a config written by hand.
 - **Against:**
   - Nobody has heard it, and how it renders is among the results held back.
   - It is a plucked string, so it dies away instead of sustaining, unless the
@@ -276,8 +280,10 @@ on a cleared Sushi and then by Sonny's ear.
 **Shortlist for pickup day,** to listen to in this order:
 
 1. **string-machine,** one instance, all six channels, at ±2.
-2. **The plucked string of our own,** at a bend range matching the pickup.
-   Then again with `input` at 1 and the guitar's own sound into it.
+2. **The plucked string of our own,** as ksvoice-midi on a synth channel, at
+   a bend range matching the pickup. The audio-fed ksvoice, with `input` at 1
+   and the guitar's own sound into it, needs a config written by hand
+   ([pickup day](pickup-day.md), step 16).
 3. **mda JX10,** one instance in Poly mode: the cheap baseline, already in
    the manifest.
 
