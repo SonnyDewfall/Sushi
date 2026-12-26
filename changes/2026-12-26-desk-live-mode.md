@@ -15,14 +15,20 @@ said **Can't record**, with the agent's reason, which told you to
   made before that turns the first back instead of sending it again. It
   is disabled while a press waits for its answer.
 - **While it is on, RECORD reads Live mode**, and its key is held with
-  **Live mode is on: takes are off**. The Record lamp stays red, as it is
-  whenever nothing can be recorded (the decision of 2 Dec). It now says
-  **live mode** instead of **can't record**, and its hover names the switch.
+  **Live mode is on: takes are off**.
+- **The Record lamp is dark in live mode, not red** (Sonny's decision, 26
+  Dec 2026). This narrows his rule of 2 Dec, "red whenever nothing can
+  record", with one exception: live mode is chosen, not a fault, so red
+  keeps meaning something is wrong. Its word is **live mode**, and its hover
+  names the switch. Every other reason nothing can record is still red. So
+  is live mode where the agent cannot keep it (its state file not read or
+  written), which is a fault. Until this, the red lamp kept **Record: live
+  mode** standing on the message line all night. Now nothing stands there
+  for it.
 - **A press is said on the message line, as Mute all's is.** It says **Live
   mode on**, or **Live mode off**, and names a take that was stopped to turn
   it on. Where that stop went wrong, it says so in red, in the recorder's
-  words. While live mode holds, the line shows the Record lamp's **Record:
-  live mode** over that, and the press's words are in Messages. A refusal
+  words. Messages keeps the press's words. A refusal
   says **Not changed: live mode on**. No answer, a 504, or nothing within
   30 seconds says **Not confirmed: live mode on**, until a poll after it
   reads the agent. The 30 seconds is longer than the recorder's 20 seconds

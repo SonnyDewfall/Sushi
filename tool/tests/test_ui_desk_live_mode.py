@@ -186,23 +186,39 @@ def test_a_press_waits_longer_than_the_recorder_takes_to_stop_a_take(blank):
     assert got[4] == {"path": "/live-mode", "json": {"live": False}}
 
 
-def test_in_live_mode_the_record_key_is_held_with_the_reason_and_the_lamp_says_it(blank):
+def test_in_live_mode_the_record_key_is_held_with_the_reason_and_the_lamp_is_dark(blank):
+    """Sonny, 26 Dec 2026: the Record lamp is dark, not red, in live mode,
+    which is chosen, not a fault; red for every other reason nothing can
+    record (his rule of 2 Dec), and in live mode where the agent has a
+    problem with it (its state file), which is one."""
     got = rigjs(blank, f"""const health = {HEALTH};
       const record = {{ok: true, status: 200, body: {{ok: true, state: 'unavailable', code: 'live',
         reason: 'live mode is on: recording is off until it is turned off (POST /live-mode {{"live": false}}), and nothing of the sound changes either way'}}}};
       const plain = R.deskRecord(health(true), record);
       const problem = R.deskRecord(health(true, {{problem: 'the state file could not be written'}}), record);
-      const lamps = R.deskLamps(health(true), null, record);
+      const lamp = (h, r) => R.deskLamps(h, null, r).find((l) => l.key === 'record');
+      const other = (code) => ({{ok: true, status: 200, body: {{ok: true, state: 'unavailable', code, reason: 'why'}}}});
       return {{word: plain.word, title: plain.title, key: plain.key, problemTitle: problem.key.title,
-               lamp: lamps.find((l) => l.key === 'record')}};""")
+               tone: plain.tone, problemTone: problem.tone,
+               lamp: lamp(health(true), record), problemLamp: lamp(health(true, {{problem: 'the state file could not be written'}}), record),
+               others: ['no_recorder', 'recorder_timeout', 'v1', 'panel', 'something new'].map((c) => lamp(health(false), other(c)).state),
+               noRig: lamp(health(false), other('no_rig')).state}};""")
     assert got["word"] == "Live mode"
     assert got["title"] == f"{WORDS}."
     assert got["key"]["op"] is None and got["key"]["label"] == "Record"
     assert got["key"]["held"] == {"text": "Live mode", "title": f"{WORDS}."}
     assert got["key"]["title"] == f"Record: {WORDS}."
     assert got["problemTitle"] == f"Record: {WORDS}. the state file could not be written"
-    assert got["lamp"]["word"] == "live mode"
-    assert got["lamp"]["title"] == f"Record: live mode.\nRecord: {WORDS}. Live, on the set-up screen, turns it off."
+    assert got["tone"] == "", "the well is calm in live mode"
+    assert got["problemTone"] == "bad"
+    assert got["lamp"]["state"] == "off" and got["lamp"]["word"] == "live mode"
+    assert got["lamp"]["title"] == f"Record: {WORDS}. Live, on the set-up screen, turns it off."
+    assert got["problemLamp"]["state"] == "bad" and got["problemLamp"]["word"] == "live mode"
+    assert got["problemLamp"]["title"] == (
+        f"Record: live mode.\nRecord: {WORDS}. the state file could not be written Live, on the set-up screen, turns it off.")
+    # Every other reason nothing can record is red still, no rig dark.
+    assert got["others"] == ["bad"] * 5
+    assert got["noRig"] == "off"
 
 
 # --------------------------------------------------------------------------- #
@@ -275,12 +291,11 @@ def test_the_switch_turns_live_mode_on_and_off_in_play_and_is_no_undo_step(brows
     expect(switch).to_have_text("On")
     expect(switch).to_have_attribute("title", re.compile(f"^{re.escape(WORDS)}"))
     assert s.agent.live_mode is True
-    # The line stands at the Record lamp's red word while it holds (red
-    # whenever the recorder cannot record: the owner's decision of 2 Dec),
-    # over the press's own "Live mode on".
-    expect(line(p)).to_have_text("Record: live mode")
+    # The press's own words on the line, and the lamp dark (Sonny, 26 Dec).
+    expect(line(p)).to_have_text("Live mode on")
+    expect(p.locator('.desk-lamp[data-lamp="record"]')).to_have_attribute("data-state", "off")
     expect(p.locator('.desk-lamp[data-lamp="record"]')).to_have_attribute(
-        "title", f"Record: live mode.\nRecord: {WORDS}. Live, on the set-up screen, turns it off.")
+        "title", f"Record: {WORDS}. Live, on the set-up screen, turns it off.")
     # The record key held, with the reason.
     expect(p.locator(".desk-rec-state")).to_have_text("Live mode")
     expect(p.locator(".desk-rec")).to_have_attribute("aria-disabled", "true")
@@ -294,7 +309,7 @@ def test_the_switch_turns_live_mode_on_and_off_in_play_and_is_no_undo_step(brows
     assert s.agent.live_mode is False
     expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
     expect(p.locator(".desk-rec")).not_to_have_attribute("aria-disabled", "true")
-    # The press's own words, under the lamp's on the line while it held, are in Messages.
+    # The press's own words are in Messages too.
     p.locator(f'{SETUP} [data-setup="close"]').click()
     expect(p.locator(SETUP)).to_be_hidden()
     if p.locator("#desk-panel").is_visible():
@@ -523,5 +538,61 @@ def test_a_second_mute_press_before_the_next_poll_unmutes(browser, recorded):
     assert s.rig.info["master"]["mute"]["value"] == 0.0
     release()
     expect(key).to_have_attribute("aria-pressed", "false")
+    p.unroute_all(behavior="wait")
+    page.close()
+
+
+def record_lamp(p):
+    return p.locator('.desk-lamp[data-lamp="record"]')
+
+
+def test_the_record_lamp_is_dark_in_live_mode_and_the_line_does_not_stand_at_it(browser, recorded):
+    """Sonny, 26 Dec 2026: live mode is chosen, not a fault, so the lamp is
+    dark and nothing stands on the line for it all night. Set with curl,
+    so no press of the page's is said on the line either."""
+    s = recorded
+    page = desk_page(browser, s)
+    p = page.page
+    expect(record_lamp(p)).to_have_attribute("data-state", "ok")
+    post_live_mode(s, True)
+    expect(p.locator(".desk-rec-state")).to_have_text("Live mode")
+    expect(record_lamp(p)).to_have_attribute("data-state", "off")
+    expect(record_lamp(p)).to_have_attribute("aria-label", "Record: live mode")
+    expect(p.locator(".desk-rec-state").locator("..")).to_have_attribute("data-tone", "")
+    expect(p.locator(".desk-rec")).to_have_attribute("title", re.compile(f"^Record: {re.escape(WORDS)}\\."))
+    expect(line(p)).not_to_have_text(re.compile("^Record"))
+    expect(p.locator(".desk-msg")).not_to_have_attribute("data-tone", "bad")
+    page.close()
+
+
+def test_the_record_lamp_is_still_red_where_the_recorder_cannot_record(browser):
+    """Every other reason nothing can record stays red (the rule of 2 Dec):
+    here the fake's own run, which has no recorder, and live mode turned on
+    beside it changes nothing of that (the agent answers no_recorder, not
+    live, where it could not record anyway)."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        expect(record_lamp(p)).to_have_attribute("data-state", "bad")
+        expect(record_lamp(p)).to_have_attribute("aria-label", "Record: no recorder")
+        post_live_mode(s, True)
+        expect(p.locator(".desk-rec-state")).to_have_text("No recorder")
+        expect(record_lamp(p)).to_have_attribute("data-state", "bad")
+        expect(record_lamp(p)).to_have_attribute("aria-label", "Record: no recorder")
+        page.close()
+
+
+def test_the_record_lamp_is_still_red_for_a_recorder_not_answering(browser, recorded):
+    """And with a recorder that was ready, one that stops answering."""
+    s = recorded
+    page = desk_page(browser, s)
+    p = page.page
+    expect(record_lamp(p)).to_have_attribute("data-state", "ok")
+    p.route("**/record", lambda route: route.fulfill(json={"ok": True, "state": "unavailable", "code": "recorder_timeout",
+                                                           "reason": "the recorder did not answer (test)"})
+            if route.request.method == "GET" else route.continue_())
+    expect(record_lamp(p)).to_have_attribute("data-state", "bad")
+    expect(record_lamp(p)).to_have_attribute("aria-label", "Record: not answering")
+    expect(line(p)).to_have_text("Record: not answering")
     p.unroute_all(behavior="wait")
     page.close()

@@ -124,8 +124,11 @@ press it and it lights and reads **On**. Press it again to turn it off.
 While it is on:
 
 - **RECORD** reads **Live mode** and its key is held: hovering over it says
-  **Live mode is on: takes are off**. The **Record** lamp is red and the
-  message line says **Record: live mode**, since nothing can be recorded.
+  **Live mode is on: takes are off**. The **Record** lamp is dark, not
+  red, since live mode is something you chose, not something wrong. Its
+  word is **live mode**, and nothing stands on the message line for it.
+  (If the laptop could not save that live mode is on, the lamp is red and
+  says why.)
 - A take that was recording when you turned it on is stopped and finished
   first, and kept. If stopping it went wrong, the message line says so in
   red, with what the recorder said.

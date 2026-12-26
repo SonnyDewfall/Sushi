@@ -156,7 +156,8 @@ Things worth knowing about these files:
 - **Record is faded and the plate says why in a word or two**, such as
   **No rig**, **No recorder** or **Not answering**. Hover over it for the
   reason. Most often no rig is running. The **Record** lamp is red while a rig
-  is up and nothing can be recorded.
+  is up and nothing can be recorded, except in live mode, which you chose:
+  then it is dark.
 - **The line starts "Not recording".** The take did not start; hover over it
   for the reason.
 - **The verdict names a problem.** For the full story, run this in a terminal,

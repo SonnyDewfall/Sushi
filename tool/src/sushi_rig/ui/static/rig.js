@@ -5740,11 +5740,20 @@ export function busyWord(busy) {
 // the recorder cannot record, whatever the reason, an old run (`v1`, the
 // retired panel's) as much as a recorder gone; it was dark for an old run.
 // Dark only where there is no rig to record (`no_rig`: the rig went down
-// between /health and GET /record), as with no rig up at all.
-// Live mode is red too, by that decision, and says so in a word.
-const RECORD_BAD = { no_recorder: "no recorder", recorder_timeout: "not answering", v1: "old run", panel: "old run",
-  live: "live mode" };
-const RECORD_OFF = { no_rig: "off" };
+// between /health and GET /record), as with no rig up at all, and in live
+// mode (`live`): the owner's decision of 26 Dec 2026, narrowing that of
+// 2 Dec, since live mode is chosen, not a fault, and red keeps meaning
+// something is wrong. Red in live mode only where the agent has a problem
+// with it to say (its state file not read or written), which is.
+const RECORD_BAD = { no_recorder: "no recorder", recorder_timeout: "not answering", v1: "old run", panel: "old run" };
+const RECORD_OFF = { no_rig: "off", live: "live mode" };
+
+// The Record lamp's title in live mode, in the desk's words, not the
+// agent's curl; with the agent's problem with it, where it has one.
+function liveModeLampTitle(health) {
+  const problem = liveModeView(health).problem;
+  return `Record: ${LIVE_MODE_WORDS}.${problem ? ` ${problem}` : ""} Live, on the set-up screen, turns it off.`;
+}
 
 // The agent's last error, by its kind (agent.py `_remember`). Those it
 // clears once they are over light a lamp while they hold: `lifecycle` (a
@@ -5898,11 +5907,11 @@ function deskRead(health, live = null, record = null, heard = null) {
   const rec = record && record.ok ? record.body || {} : null;
   if (up && !busy && record && !record.ok) fault("record", "not answering", `GET /record failed: ${record.reason}`);
   if (up && !busy && rec && rec.state === "unavailable" && !RECORD_OFF[rec.code]) {
-    // Live mode's in the desk's words, not the agent's curl (`deskRecord`'s).
-    const lm = rec.code === "live" ? liveModeView(health).problem : null;
-    fault("record", RECORD_BAD[rec.code] || "can't record", rec.code === "live"
-      ? `Record: ${LIVE_MODE_WORDS}.${lm ? ` ${lm}` : ""} Live, on the set-up screen, turns it off.`
-      : `Record: ${rec.reason || "no take can be recorded"}`);
+    fault("record", RECORD_BAD[rec.code] || "can't record", `Record: ${rec.reason || "no take can be recorded"}`);
+  }
+  // Live mode is dark (`RECORD_OFF`), unless the agent has a problem with it.
+  if (up && !busy && rec && rec.state === "unavailable" && rec.code === "live" && liveModeView(health).problem) {
+    fault("record", RECORD_OFF.live, liveModeLampTitle(health));
   }
   // A take that stopped writing or is losing audio (#344's page half).
   const trouble = up && !busy ? recordTrouble(rec) : null;
@@ -5931,7 +5940,8 @@ function deskRead(health, live = null, record = null, heard = null) {
     pedals: midi.state === "listening" ? lamp("pedals", "ok", "heard", "Pedals: listening.")
       : off("pedals", midi.state === "absent" ? "not connected" : "off", `Pedals: ${midi.reason || midi.state || "off"}.`),
     record: !up ? down("record") : busy ? held("record") : !rec ? off("record", "not read", "Record: not read yet.")
-      : rec.state === "unavailable" ? off("record", RECORD_OFF[rec.code] || "off", `Record: ${rec.reason || "not here"}.`)
+      : rec.state === "unavailable" ? off("record", RECORD_OFF[rec.code] || "off",
+        rec.code === "live" ? liveModeLampTitle(health) : `Record: ${rec.reason || "not here"}.`)
         : lamp("record", "ok", rec.state === "recording" ? "recording" : "ready",
           rec.state === "recording" ? "Record: a take is recording." : "Record: ready to record."),
   };
@@ -7393,7 +7403,7 @@ export function deskRecord(health, answer, { pending = null, locked = false } = 
   const liveProblem = body && body.code === "live" ? liveModeView(health).problem : null;
   const reason = body && body.code === "live" ? `${LIVE_MODE_WORDS}.${liveProblem ? ` ${liveProblem}` : ""}`
     : bar.reason || "Nothing can be recorded now.";
-  const bad = agentUp && rig.running && bar.state === "unavailable" && !(body && RECORD_OFF[body.code]);
+  const bad = agentUp && rig.running && bar.state === "unavailable" && (!(body && RECORD_OFF[body.code]) || !!liveProblem);
   return out(bar.state, word, bad ? "bad" : "", reason,
     { label: "Record", held: { text: word, title: reason }, title: `Record: ${reason}` });
 }

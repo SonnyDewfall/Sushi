@@ -72,7 +72,11 @@ From the top:
   whenever a rig is up and the recorder cannot record: no recorder, one not
   answering, a run started before recording from the web UI existed (an old
   run), or no take that can be planned, by the owner's decision of 2 Dec;
-  dark only with no rig, or before GET /record is read). The agent's last error lights a lamp only for a kind the
+  dark only with no rig, before GET /record is read, or in live mode, by
+  Sonny's decision of 26 Dec 2026, which narrows that of 2 Dec: live mode
+  is chosen, not a fault, so red keeps meaning something is wrong. In live
+  mode it is red only where the agent has a problem with it to say, its
+  state file not read or written). The agent's last error lights a lamp only for a kind the
   agent clears once it is over, while it holds: a failed start, stop or
   switch (Agent), a failed call to Sushi (Engine) or the recorder (Record),
   the master left down (Engine). One it keeps until another replaces it
