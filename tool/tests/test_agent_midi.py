@@ -1810,18 +1810,31 @@ def test_a_burst_faster_than_sushi_answers_is_coalesced_into_its_latest_value(qu
 def test_a_blend_keeps_its_connection_for_the_next_value_and_lets_go_after(monkeypatch):
     """A connection is costly to make (`MIDI_PEDAL_LINGER`): values a while
     apart are set on the one connection, which is closed once the pedal has
-    been still that long.
+    been still that long, and not before.
 
-    The next value is played once the task is lingering, connected, for it:
+    The next value is played once the task is waiting, connected, for it:
     a fixed pause after the first sets raced the linger itself, and under
     load (a slow CI job) the pause, its oversleep and the listener's thread
-    together outran 0.5 s, so the value rightly got a connection of its own."""
+    together outran 0.5 s, so the value rightly got a connection of its own.
+    The wait is the task's own (`_midi_pedal_waits`, which has no await
+    before its timed wait): a state read off the agent also held while a
+    linger that had run out was closing its connection. How long it is kept
+    is a lower bound from the last wait's start, which load can only
+    lengthen."""
     monkeypatch.setattr(agent_module, "MIDI_PEDAL_LINGER", 0.5)
     agent, fake, world = blend_agent()
+    waiting, began = [False], []
+    waits = agent._midi_pedal_waits
 
-    def lingering():
-        waiting = [event for event in agent._midi_waking.values() if not event.is_set()]
-        return bool(waiting) and agent._midi_snapping and not fake.closed
+    async def watched(*args):
+        waiting[0] = True
+        began.append(time.monotonic())
+        try:
+            return await waits(*args)
+        finally:
+            waiting[0] = False
+
+    monkeypatch.setattr(agent, "_midi_pedal_waits", watched)
 
     async def test(client):
         await agent.midi_adopt()
@@ -1830,11 +1843,15 @@ def test_a_blend_keeps_its_connection_for_the_next_value_and_lets_go_after(monke
         fbv = world.named[FBV_PORT]
         fbv.send(0xB0, 7, 0)
         await until(lambda: len(sends(fake)) == 2)
-        await until(lingering)  # the sets done, connected, waiting for the next value
+        await until(lambda: waiting[0])  # the sets done, connected, waiting for the next value
         assert len(fake.opened) == before + 1 and fake.closed == []
         fbv.send(0xB0, 7, 127)
         await until(lambda: len(sends(fake)) == 4)
         assert len(fake.opened) == before + 1, "both on one connection"
+        await until(lambda: len(began) == 2 and waiting[0])  # the last value set: the pedal still from here
+        await until(lambda: fake.closed, timeout=agent_module.MIDI_PEDAL_LINGER + 3.0)
+        kept = time.monotonic() - began[1]
+        assert kept >= agent_module.MIDI_PEDAL_LINGER, f"let go after {kept:.3f} s, before the linger"
         await settle(agent)
         assert sends(fake) == curve(0) + curve(127)
         assert fake.one_connection_per_request_all_closed(), "let go once the pedal was still"
