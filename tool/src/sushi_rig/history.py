@@ -98,7 +98,7 @@ PAGE: contextvars.ContextVar[str | None] = contextvars.ContextVar("sushi_rig_und
 # here, a change to one was in the live log but no step, so the page's Undo
 # could not see it, and the step before it was given up on as too old.
 LIVE_OPS = ("parameter", "parameters", "bypass", "move", "add", "remove", "amp", "amp_model",
-            "level", "pan", "mute", "channel_amp")
+            "level", "pan", "mute", "channel_amp", "channel_amp_model")
 DRAGGED = ("parameter", "parameters", "amp", "move", "level", "pan", "channel_amp")
 
 
@@ -140,6 +140,8 @@ def live_label(entry: dict[str, Any]) -> str:
         return "amp model"
     if op == "channel_amp":  # a channel's own amp (#128)
         return f"{args.get('channel')} amp {args.get('name')}"
+    if op == "channel_amp_model":
+        return f"{args.get('channel')} amp model"
     return str(op)
 
 

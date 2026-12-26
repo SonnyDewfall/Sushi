@@ -251,16 +251,24 @@ class _Held:
 class FakeSupervisor:
     """What the agent asks of a supervisor for a channel amp's restart."""
 
-    def __init__(self, result=None):
+    def __init__(self, result=None, world=None):
         from sushi_rig.supervisor import AmpRestart
 
+        self.world = world
         self.held = _Held()
         self.calls = []
         self.result = result or AmpRestart(True, pid=77)
         self.crashed, self.problems = [], []
 
-    async def restart_channel_amp(self, channel, values):
-        self.calls.append((channel, values))
+    async def restart_channel_amp(self, channel, values, **change):
+        self.calls.append((channel, values, *([change] if change else [])))
+        if change and (self.result.ok or self.result.code == "not_linked") and self.world is not None:
+            # As the real one records a model change (`rig.channel_amp_restarted_state`).
+            from sushi_rig.rig import channel_amp_restarted_state
+
+            self.world.state = channel_amp_restarted_state(
+                self.world.state, channel=channel, child=f"amp-{channel}", model=change["model"],
+                override=change["override"], pid=self.result.pid or 0)
         return self.result
 
     def describe(self, rig=None):
@@ -272,7 +280,7 @@ def restart_agent(tmp_path, result=None, world=None, models=("in1-amp",)):
         (tmp_path / "amp" / "models").mkdir(parents=True, exist_ok=True)
         (tmp_path / "amp" / "models" / f"{name}.nam").write_text("{}")
     world = world or World()
-    supervisor = FakeSupervisor(result)
+    supervisor = FakeSupervisor(result, world)
     agent = Agent(root=tmp_path, describe=world.described, switching=world.switching(),
                   carla=FakeCarla().carla(), channel_carla=world.channel_carla, run=_runner, supervisor=supervisor)
     return agent, world, supervisor
@@ -313,6 +321,191 @@ def test_a_channel_amp_restart_needs_a_rig_this_agent_holds(tmp_path):
     agent, _ = channel_agent(tmp_path)
     status, body = call(agent, "POST", "/channels/in1-amp/amp/restart")
     assert (status, body["code"]) == (409, "not_held"), body
+
+
+# --- POST /channels/<name>/amp/model (#128 part 5) --------------------------------
+
+def model_agent(tmp_path, result=None):
+    """A checkout with each channel's own model and a second one to change to."""
+    from test_agent_amp import nam
+
+    models = tmp_path / "amp" / "models"
+    models.mkdir(parents=True, exist_ok=True)
+    for name in ("in1-amp", "in2-amp", "Second"):
+        nam(models / f"{name}.nam", name)
+    nam(models / "Slow.nam", "Slow", rate=44100)
+    world = World()
+    agent, world, supervisor = restart_agent(tmp_path, result=result, world=world, models=())
+    return agent, world, supervisor
+
+
+def test_a_channel_amps_model_change_restarts_its_carla_alone_on_a_project_of_its_own(tmp_path, capsys):
+    """The new project names the new model under the channel's own plugin
+    name, the knobs go as last sent, and the change is the channel's:
+    recorded as an override (the rig file names another), logged, and what
+    GET then says it plays."""
+    agent, world, supervisor = model_agent(tmp_path)
+    (status, body), (_, amp), (_, log), (_, other) = calls(
+        agent, ("POST", "/channels/in1-amp/amp/model", {"json": {"model": "Second.nam"}}),
+        ("GET", "/channels/in1-amp/amp", {}), ("GET", "/live/log", {}), ("GET", "/channels/in2-amp/amp", {}))
+    assert status == 200 and body["ok"] and body["changed"], body
+    [(channel, values, change)] = supervisor.calls
+    assert (channel, values) == ("in1-amp", {"Input Lvl": -2.0, "Output Lvl": 6.0})
+    assert f"<Value>{tmp_path / 'amp/models/Second.nam'}</Value>" in change["project"]
+    assert "NAM-in1-amp" in change["project"], "its plugin keeps the channel's client name"
+    assert (change["model"], change["override"]) == ("amp/models/Second.nam", "Second.nam")
+    assert body["op"] == "channel_amp_model" and body["args"] == {"channel": "in1-amp",
+                                                                   "model": "amp/models/Second.nam"}
+    assert body["previous"] == "amp/models/in1-amp.nam"
+    assert "ITS SOUND STOPS" in capsys.readouterr().err
+    assert amp["model"]["path"].endswith("amp/models/Second.nam"), amp["model"]
+    assert other["model"]["path"].endswith("amp/models/in2-amp.nam"), "the other channel's amp is untouched"
+    assert [e["op"] for e in log["log"]] == ["channel_amp_model"]
+    assert world.state["channel_amp_models_requested"] == {"in1-amp": "Second.nam"}
+
+
+def test_a_channel_amps_model_change_is_undone_by_restarting_it_on_the_model_before(tmp_path):
+    agent, world, supervisor = model_agent(tmp_path)
+    _, (status, body), (_, amp) = calls(
+        agent, ("POST", "/channels/in1-amp/amp/model", {"json": {"model": "Second.nam"}}),
+        ("POST", "/live/undo", {"json": {}}), ("GET", "/channels/in1-amp/amp", {}))
+    assert status == 200 and body["ok"] and body["op"] == "undo", body
+    assert body["state"] == {"channel": "in1-amp", "model": "amp/models/in1-amp.nam"}
+    _, undo = supervisor.calls
+    assert (undo[2]["model"], undo[2]["override"]) == ("amp/models/in1-amp.nam", None), (
+        "the rig file's own model again: no override kept")
+    assert amp["model"]["path"].endswith("amp/models/in1-amp.nam")
+    assert "channel_amp_models_requested" not in world.state
+
+
+def test_a_channel_amps_model_change_is_refused_before_anything_stops(tmp_path):
+    agent, _, supervisor = model_agent(tmp_path)
+    answers = calls(
+        agent, ("POST", "/channels/in1-amp/amp/model", {"json": {"model": "Slow.nam"}}),
+        ("POST", "/channels/in1-amp/amp/model", {"json": {"model": "Missing.nam"}}),
+        ("POST", "/channels/in1-dry/amp/model", {"json": {"model": "Second.nam"}}),
+        ("POST", "/channels/in1-amp/amp/model", {"json": {"model": "in1-amp.nam"}}))
+    assert [(s, b.get("code")) for s, b in answers[:3]] == [(400, "wrong_rate"), (400, None), (404, "no_channel_amp")]
+    assert answers[3][0] == 200 and answers[3][1]["changed"] is False, "already plays it"
+    assert supervisor.calls == []
+
+
+def test_a_channel_amps_model_change_that_fails_says_whether_the_previous_came_back(tmp_path):
+    from sushi_rig.supervisor import AmpRestart
+
+    back = AmpRestart(False, "channel in1-amp's amp's model was not changed (x): its previous model was brought back",
+                      pid=88, restored=True, code="did_not_start")
+    agent, _, _ = model_agent(tmp_path, result=back)
+    (status, body), (_, log) = calls(
+        agent, ("POST", "/channels/in1-amp/amp/model", {"json": {"model": "Second.nam"}}), ("GET", "/live/log", {}))
+    assert (status, body["code"], body["restored"]) == (502, "did_not_start", True), body
+    assert log["log"] == [], "nothing changed, nothing to undo"
+
+
+def test_a_channel_amps_chosen_model_rules_a_live_switch_out_as_the_shared_amps_override_does():
+    from sushi_rig.agent import state_blockers
+
+    [reason] = state_blockers({"amp_requested": True, "channel_amp_models_requested": {"in1-amp": "Second.nam"}})
+    assert reason.code == "amp_override" and "channel in1-amp's amp runs 'Second.nam'" in reason.detail
+    assert state_blockers({"amp_requested": True, "channel_amp_models": {"in1-amp": "amp/models/x.nam"}}) == []
+
+
+def test_a_channel_amps_changes_are_steps_of_the_history_and_a_drag_of_one_knob_is_one():
+    from sushi_rig.history import History
+
+    clock = [0.0]
+    history = History(clock=lambda: clock[0])
+    for index, value in enumerate((1.0, 2.0)):
+        history.push_live(index, {"op": "channel_amp", "args": {"channel": "in1-amp", "name": "Output Lvl",
+                                                                "value": value}})
+    history.push_live(2, {"op": "channel_amp_model", "args": {"channel": "in1-amp", "model": "amp/models/x.nam"}})
+    assert [(e["label"], e["indices"]) for e in history.entries] == [
+        ("in1-amp amp Output Lvl", [0, 1]), ("in1-amp amp model", [2])]
+
+
+# --- a take's channel amps (#128 part 5) ----------------------------------------
+
+def test_a_take_carries_each_running_channel_amp_as_last_sent_and_a_dead_one_as_compiled(tmp_path):
+    """After a knob moved and a model changed, each running channel amp goes
+    to the take as it plays; one whose Carla is gone is said, and the take
+    keeps it as compiled."""
+    agent, world, _ = model_agent(tmp_path)
+    calls(agent, ("POST", "/channels/in1-amp/amp/parameter", {"json": {"name": "Output Lvl", "value": 3.0}}),
+          ("POST", "/channels/in1-amp/amp/model", {"json": {"model": "Second.nam"}}))
+    amp, said = asyncio.run(agent._take_amp())
+    assert amp == {"channels": {
+        "in1-amp": {"model": "amp/models/Second.nam", "parameters": {"Input Lvl": -2.0, "Output Lvl": 3.0}},
+        "in2-amp": {"model": "amp/models/in2-amp.nam", "parameters": {"Output Lvl": 1.0}}}}
+    assert said["saved"] is True and said["channels"]["in1-amp"]["known"]
+
+    world.state["children"].pop("amp-in2-amp")
+    amp, said = asyncio.run(agent._take_amp())
+    assert set(amp["channels"]) == {"in1-amp"}
+    assert said["channels"]["in2-amp"]["saved"] is False and "as the rig was compiled" in said["channels"]["in2-amp"]["why"]
+
+
+# --- whether each channel amp is wired (#128 part 5) -----------------------------
+
+def wired_agent(tmp_path, said):
+    """`said`: {client: what one look at its links answers}. `looked` records
+    each look, by client."""
+    world = World()
+    looked = []
+
+    def links(client):
+        looked.append(client)
+        return said.get(client)
+
+    agent = Agent(root=tmp_path, describe=world.described, switching=world.switching(),
+                  carla=FakeCarla().carla(), channel_carla=world.channel_carla, channel_links=links, run=_runner)
+    return agent, world, looked
+
+
+def test_get_a_channel_amp_says_whether_its_own_links_are_made(tmp_path):
+    """As GET /amp's `wiring` for the shared amp: one look at that channel's
+    client, kept for the next GET, not each channel's."""
+    unwired = {"wired": False, "problems": ["no link guitar:out -> NAM-in2-amp:Input"]}
+    agent, _, looked = wired_agent(tmp_path, {"NAM-in1-amp": {"wired": True, "problems": []},
+                                              "NAM-in2-amp": unwired})
+    (_, first), (_, again), (_, second) = calls(
+        agent, ("GET", "/channels/in1-amp/amp", {}), ("GET", "/channels/in1-amp/amp", {}),
+        ("GET", "/channels/in2-amp/amp", {}))
+    assert first["wiring"] == {"wired": True, "problems": []} and again["wiring"] == first["wiring"]
+    assert second["wiring"] == unwired
+    assert looked == ["NAM-in1-amp", "NAM-in2-amp"], "one look per Carla run, kept"
+
+
+def test_a_dead_channel_amp_has_no_wiring_to_look_at(tmp_path):
+    agent, world, looked = wired_agent(tmp_path, {})
+    world.alive = False
+    status, body = call(agent, "GET", "/channels/in1-amp/amp")
+    assert status == 200 and body["wiring"] is None and looked == []
+
+
+def test_health_says_each_channel_amps_wiring_and_drops_its_start_warning_once_a_later_look_finds_it_made(tmp_path):
+    """The start's "THE AMP OF CHANNEL in2-amp IS NOT WIRED" was true when
+    said; a look taken after it, finding the links made, takes it out of
+    /health's warnings, as the shared amp's is. The other's stays."""
+    agent, world, _ = wired_agent(tmp_path, {"NAM-in1-amp": {"wired": False, "problems": ["x"]},
+                                             "NAM-in2-amp": {"wired": True, "problems": []}})
+    started = {**world.described(), "pgid": 10, "started_at": world.state["started_at"]}
+    world.described = lambda: started
+    agent.describe = world.described
+    warnings = ["THE AMP OF CHANNEL in1-amp IS NOT WIRED: rig-amp.qpwgraph has no link",
+                "THE AMP OF CHANNEL in2-amp IS NOT WIRED: rig-amp.qpwgraph has no link"]
+    agent._start_warnings = (agent_module_warned_run(started), warnings)
+    agent._start_warnings_at = agent.clock() - 1
+    status, body = call(agent, "GET", "/health")
+    assert status == 200, body
+    assert body["agent"]["channel_amp_wiring"] == {"in1-amp": {"wired": False, "problems": ["x"]},
+                                          "in2-amp": {"wired": True, "problems": []}}
+    assert [w for w in body["agent"]["warnings"] if "OF CHANNEL" in w] == warnings[:1]
+
+
+def agent_module_warned_run(described):
+    from sushi_rig.agent import _warned_run
+
+    return _warned_run(described)
 
 
 class HeldSupervisor(FakeSupervisor):

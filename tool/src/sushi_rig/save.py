@@ -95,6 +95,7 @@ def save_rig(
     unsure_mute: Any = (),
     notes: list[str] | None = None,
     channel_amps: dict[str, dict[str, float]] | None = None,
+    channel_amp_models: dict[str, str] | None = None,
 ) -> Path:
     """Capture the running Sushi's state and write it into a rig of channels,
     `<name>.yaml` beside `rig_path` (#30's last slice, the half SAVE is).
@@ -126,9 +127,11 @@ def save_rig(
     `channel_amps` is what the agent last sent each channel's own amp
     (#128 part 4), by channel: each named channel's `amp:` gets those
     parameters, one it lacks written as the plugin's default, as the shared
-    amp's are; its model and plugin stay the file's, since the state file
-    records no channel's model. A channel not named, or whose `amp:` is not
-    a mapping in the file, is left as it is.
+    amp's are; its plugin stays the file's. `channel_amp_models` is the model
+    each plays (#128 part 5: the state file records it, and a model change
+    of one channel's amp changes it), written as that channel's `model:`;
+    a channel not in it keeps the file's. A channel not named, or whose
+    `amp:` is not a mapping in the file, is left as it is.
 
     `unsure_mute` names the channels whose mute the agent could not check
     after the start, whose file mute is kept (#141); `notes`, when given,
@@ -206,6 +209,9 @@ def save_rig(
             if values is not None and isinstance(channel.get("amp"), dict):
                 channel["amp"]["parameters"] = {
                     name: round(float(values.get(name, DEFAULTS[name])), 4) for name in DEFAULTS}
+                model = (channel_amp_models or {}).get(channel.get("name"))
+                if isinstance(model, str) and model:
+                    channel["amp"]["model"] = model
 
     try:
         write_rig(out_path, folded)

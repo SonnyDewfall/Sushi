@@ -692,6 +692,26 @@ def test_a_run_without_an_amp_records_none(duo, tmp_path):
     assert "_amp" not in session.amend_config({"_amp": {"model": "stale.nam"}})
 
 
+def test_a_take_of_channel_amps_carries_each_as_it_played_and_the_rest_as_compiled(duo, tmp_path):
+    """#128 part 5: each named channel's `_amps` entry gets the model it
+    plays and the values last sent (one never sent, the plugin's default);
+    a channel not named is kept as compiled, and nothing of the shared amp's
+    is written or taken out."""
+    from sushi_rig.amp import DEFAULTS
+
+    session = session_for(duo, tmp_path,
+                          channel_amps={"a": {"model": "amp/models/New.nam", "parameters": {"Output Lvl": 2.0}}})
+    compiled = {"_amps": [{"channel": "a", "model": "amp/models/A.nam", "parameters": {"Output Lvl": 6.0}},
+                          {"channel": "b", "model": "amp/models/B.nam", "parameters": {"Input Lvl": 1.0}}],
+                "_amp_dry": []}
+    carried = session.amend_config(compiled)
+    a, b = carried["_amps"]
+    assert a["model"] == "amp/models/New.nam"
+    assert a["parameters"] == {**{name: DEFAULTS[name] for name in DEFAULTS}, "Output Lvl": 2.0}
+    assert b == {"channel": "b", "model": "amp/models/B.nam", "parameters": {"Input Lvl": 1.0}}
+    assert "_amp" not in carried and carried["_amp_dry"] == []
+
+
 def test_a_config_that_cannot_be_made_is_the_takes_own_refusal(duo, tmp_path):
     session = session_for(duo, tmp_path)
 

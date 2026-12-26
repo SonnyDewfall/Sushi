@@ -39,7 +39,7 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -915,6 +915,15 @@ def state_record(
         # play log's pw-top samples say that.
         "quantum": QUANTUM if launch.quantum is None else launch.quantum,
         **({"quantum_requested": launch.quantum_requested} if launch.quantum_requested is not None else {}),
+        # Each channel's own amp (#128 part 5): the model each runs, which a
+        # model change of one channel's amp rewrites (`channel_amp_restarted_state`),
+        # and the models chosen for some of them over the rig file's, which
+        # `restart` brings back as `amp_model_requested` is for the shared
+        # amp. Only for a rig whose channels have amps of their own.
+        **({"channel_amp_models": {a["channel"]: a.get("model") for a in launch.channel_amps}}
+           if launch.channel_amps else {}),
+        **({"channel_amp_models_requested": dict(launch.channel_amp_models_requested)}
+           if launch.channel_amp_models_requested else {}),
     }
 
 
@@ -1061,6 +1070,34 @@ def amp_restarted_state(
     children = dict(state.get("children") or {})
     children["amp"] = pid
     return {**state, "children": children, "amp_model": model, "amp_model_requested": override}
+
+
+def channel_amp_restarted_state(
+    state: dict[str, Any], *, channel: str, child: str, model: str, override: str | None, pid: int,
+) -> dict[str, Any]:
+    """The state file after one channel's own amp was restarted on another
+    model (#128 part 5, the agent's POST /channels/<name>/amp/model): its
+    Carla's new pid, the model it runs (`channel_amp_models`, prepare's
+    form), and the override `restart` brings back
+    (`channel_amp_models_requested`; `override` None is the rig file's own
+    model, so none is kept for that channel). Everything else as it was. Pure.
+
+    An override, as `amp_restarted_state` records the shared amp's: the rig
+    file still names the channel's own model, and `restart` would load it
+    again without one."""
+    children = {**(state.get("children") or {}), child: pid}
+    models = {**(state.get("channel_amp_models") or {}), channel: model}
+    requested = dict(state.get("channel_amp_models_requested") or {})
+    if override:
+        requested[channel] = override
+    else:
+        requested.pop(channel, None)
+    updated = {**state, "children": children, "channel_amp_models": models}
+    if requested:
+        updated["channel_amp_models_requested"] = requested
+    else:
+        updated.pop("channel_amp_models_requested", None)
+    return updated
 
 
 def start_children(
@@ -1611,6 +1648,12 @@ class Launch:
     # start that did not ask. None plans `QUANTUM`.
     quantum: int | None = None
     quantum_requested: int | None = None
+    # A model chosen for a channel's own amp over its rig file's (#128 part
+    # 5): `{channel: override}`, the override as `--amp-model` takes one (a
+    # name in amp/models, or an absolute path). Set by a model change of one
+    # channel's amp (`Supervisor.restart_channel_amp`), and passed on by
+    # `restart` (`restart_arguments`), so a restart keeps it.
+    channel_amp_models_requested: Any = field(default_factory=dict)
 
 
 def prepare_launch(
@@ -1626,6 +1669,7 @@ def prepare_launch(
     song: int = 0,
     rig_bytes: bytes | None = None,
     quantum: int | None = None,
+    channel_amp_models: dict[str, str] | None = None,
 ) -> Launch:
     """Everything `up` does before it starts a process: refuse a second rig,
     compile a rig of channels, prepare the amp, plan the children.
@@ -1729,7 +1773,8 @@ def prepare_launch(
         from .amp import prepare as prepare_amp
 
         prepared = prepare_amp(config, root, runtime_dir(), amp_model, base=rig_patchbay,
-                               machine_file=rig_machine)
+                               machine_file=rig_machine,
+                               **({"channel_models": channel_amp_models} if channel_amp_models else {}))
         # An amp asked for and left unwired (`amp.unwired_amp`): said with the
         # start's other warnings, so `up` prints it and the agent returns it.
         for warning in prepared.get("warnings") or []:
@@ -1754,6 +1799,10 @@ def prepare_launch(
         muted=muted, setlist=setlist, song=song if setlist else 0,
         quantum=QUANTUM if quantum is None else quantum, quantum_requested=quantum,
         channel_amps=tuple(_launch_amp(a) for a in channel_amps),
+        # Only those a channel amp of this run plays: one whose channel has
+        # no amp of its own now is dropped, as `prepare` warned.
+        channel_amp_models_requested={c: m for c, m in (channel_amp_models or {}).items()
+                                      if any(a.get("channel") == c for a in channel_amps)},
     )
 
 
@@ -1783,6 +1832,7 @@ def up(
     rig_bytes: bytes | None = None,
     warn: Callable[[str], None] | None = None,
     quantum: int | None = None,
+    channel_amp_models: dict[str, str] | None = None,
 ) -> int:
     """Start the rig and return to the prompt.
 
@@ -1833,6 +1883,7 @@ def up(
         **({"quantum": quantum} if quantum is not None else {}),
         **({"setlist": setlist, "song": song} if setlist else {}),
         **({"rig_bytes": rig_bytes} if rig_bytes is not None else {}),
+        **({"channel_amp_models": channel_amp_models} if channel_amp_models else {}),
     )
     pid, ready_r = _fork_supervisor(lambda ready_w: _supervise(launch, ready_w=ready_w))
     outcome = ""
@@ -2140,7 +2191,20 @@ def restart_arguments(state: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         # says then, and that one line goes on deciding.
         **({"quantum": state["quantum_requested"]}
            if quantum_refusal(state.get("quantum_requested")) is None else {}),
+        # The models chosen for channels' own amps over the rig file's (#128
+        # part 5), kept as the shared amp's override is. Only when there are.
+        **({"channel_amp_models": dict(requested)}
+           if (requested := _channel_models_requested(state)) else {}),
     }
+
+
+def _channel_models_requested(state: dict[str, Any]) -> dict[str, str]:
+    """`channel_amp_models_requested` as the state file has it, less what is
+    not a channel name and a model. Pure."""
+    found = state.get("channel_amp_models_requested")
+    if not isinstance(found, dict):
+        return {}
+    return {c: m for c, m in found.items() if isinstance(c, str) and c and isinstance(m, str) and m}
 
 
 def _setlist_option(state: dict[str, Any]) -> dict[str, Any]:
