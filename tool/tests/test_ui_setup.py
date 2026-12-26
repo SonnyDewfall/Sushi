@@ -777,8 +777,13 @@ def test_a_stale_rig_refused_after_the_machine_file_saved_stays_said_with_read_a
     expect(said).to_contain_text("Saved ")
     settled(p)
     expect(said).to_have_attribute("data-setup-said", "refused")
-    expect(said).to_contain_text("electric_board not saved: electric_board.yaml's channels, inputs, amps or groups "
-                                 "changed since it was read: nothing was written")
+    # #473's second re-review, N2: the screen has read the files again and
+    # let go of the rig changes, so the line says they need making again.
+    expect(said.locator("p").last).to_have_text(
+        "electric_board not saved: its file changed elsewhere since this screen read it, so nothing was written "
+        "to it. The machine file was saved, and both files have been read again as they are now: make your "
+        "changes to electric_board again.")
+    expect(said).not_to_contain_text("Read it again and make the change on that")
     expect(said).not_to_contain_text("Nothing changed")
     expect(p.locator(f'{SETUP} [data-setup="reread"]')).to_be_visible()
     assert path.read_bytes() == theirs

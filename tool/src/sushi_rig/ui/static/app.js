@@ -8875,18 +8875,26 @@ async function setupSave() {
       { layout: R.setupLayoutBody(S.draft, S.raw), hash: S.rigHash, amps_hash: S.ampsHash });
     if (!answer.ok) {
       S.saving = false;
-      const said = { refused: true, stale: answer.code === "stale", lines: [...lines, `${S.rig} not saved: ${answer.reason}`] };
-      S.said = said;
+      const stale = answer.code === "stale";
+      const refused = `${S.rig} not saved: ${answer.reason}`;
+      S.said = { refused: true, stale, lines: [...lines, refused] };
       render();
       // The machine file was written: read again for its new hash, the
       // refusal (and a stale one's Read again) kept through it, since the
-      // read clears what was said (#473's re-review, M2). A read that
-      // failed is said beside the refusal, not hidden by it.
+      // read clears what was said (#473's re-review, M2). The read lets go
+      // of the rig changes, so the line says they need making again; a
+      // read that failed is said beside the refusal, not hidden by it.
       if (machine) {
         await setupRead();
         if (state.setup !== S) return;
-        const failed = S.said ? S.said.lines : [];
-        S.said = { ...said, lines: [...said.lines, ...failed] };
+        const failed = S.said ? S.said.lines : null;
+        const again = failed ? refused
+          : stale ? `${S.rig} not saved: its file changed elsewhere since this screen read it, so nothing was `
+            + `written to it. The machine file was saved, and both files have been read again as they are now: `
+            + `make your changes to ${S.rig} again.`
+            : `${refused}. The machine file was saved, and both files have been read again as they are now: `
+              + `make your changes to ${S.rig} again.`;
+        S.said = { refused: true, stale, lines: [...lines, again, ...(failed || [])] };
         render();
       }
       return;
