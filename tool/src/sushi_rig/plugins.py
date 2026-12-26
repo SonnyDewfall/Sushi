@@ -56,7 +56,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-from .amp import CONFIG_KEY as AMP_KEY, PLUGIN_URIS as AMP_PLUGIN_URIS, plugin_of as amp_plugin_of
+from .amp import (
+    AMPS_KEY, CONFIG_KEY as AMP_KEY, PLUGIN_URIS as AMP_PLUGIN_URIS, plugin_of as amp_plugin_of,
+)
 
 # Where distro packages put LV2 bundles: `/usr/lib/lv2`, and on Debian and
 # Ubuntu also the multiarch folder `/usr/lib/<triplet>/lv2`, where Ubuntu's
@@ -150,6 +152,23 @@ def config_uris(config: dict[str, Any], source: str | None = None) -> set[str]:
             raise PluginsError(
                 f"{where}names an amp plugin this tool has no URI for: "
                 f"{name!r}. Known: {known}."
+            )
+        uris.add(AMP_PLUGIN_URIS[name])
+
+    # Each channel's own amp (#128), a Carla of its own on the same
+    # `LV2_PATH`: required as the shared amp is, or a rig of channel amps
+    # alone required no amp at all.
+    channel_amps = config.get(AMPS_KEY)
+    for entry in channel_amps if isinstance(channel_amps, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        known = ", ".join(sorted(AMP_PLUGIN_URIS)) or "none"
+        where = f"{source}: " if source else ""
+        name = amp_plugin_of(entry)
+        if name not in AMP_PLUGIN_URIS:
+            raise PluginsError(
+                f"{where}channel {entry.get('channel')!r}'s amp names a plugin this tool has no URI "
+                f"for: {name!r}. Known: {known}."
             )
         uris.add(AMP_PLUGIN_URIS[name])
 
@@ -728,16 +747,33 @@ def broken_files(plugins_dir: Path, binaries: dict[str, Path | None]) -> list[st
 def amp_starts(config: dict[str, Any], amp: bool = True, amp_model: str | None = None) -> bool:
     """Whether a start of `config` prepares an amp: `amp.prepare`'s rule, so
     the check before a start asks for the amp exactly when Carla will be
-    given one. An `_amp` with a model, or `--amp-model` with no `_amp`, and
-    the amp not turned off. A section without a model starts none, whatever
-    else it holds (no `plugin` key, say): never a reason to refuse a rig."""
+    given one (`amp_plugins`)."""
+    return bool(amp_plugins(config, amp, amp_model))
+
+
+def amp_plugins(config: dict[str, Any], amp: bool = True, amp_model: str | None = None) -> set[str]:
+    """The URI of each amp plugin a start of `config` gives a Carla:
+    `amp.prepare`'s rule, the amp not turned off. Channel amps (`_amps`),
+    where there are any, each with a model, as `prepare` starts them in
+    place of the shared amp; else an `_amp` with a model, or `--amp-model`
+    with no `_amp`. A section without a model starts none, whatever else it
+    holds (no `plugin` key, say), and a plugin this tool has no URI for is
+    the compile's to refuse: never a reason to refuse a rig here."""
     if not amp:
-        return False
-    described = config.get(AMP_KEY)
-    described = described if isinstance(described, dict) else None
-    if amp_model and not described:
-        return True
-    return bool(described and described.get("model"))
+        return set()
+    from .amp import DEFAULT_PLUGIN
+
+    channel_amps = config.get(AMPS_KEY)
+    if isinstance(channel_amps, list) and channel_amps:
+        sections = [a for a in channel_amps if isinstance(a, dict) and a.get("model")]
+    else:
+        described = config.get(AMP_KEY)
+        described = described if isinstance(described, dict) else None
+        if amp_model and not described:
+            sections = [{"plugin": DEFAULT_PLUGIN}]
+        else:
+            sections = [described] if described and described.get("model") else []
+    return {AMP_PLUGIN_URIS[amp_plugin_of(s)] for s in sections if amp_plugin_of(s) in AMP_PLUGIN_URIS}
 
 
 def _lilv_plugins(folder: Path) -> dict[str, tuple[Path, Path | None]] | None:
@@ -799,11 +835,11 @@ def preflight(
     no lilv and a bundle unread, what is unseen may be in that bundle, so it
     is `unsure`, said, and not refused. A binary is checked where the
     manifest names it, or lilv does; `check` is the whole check."""
-    from .amp import NAM_URI
     from .library import manifest_plugins
 
-    chain = config_uris({key: value for key, value in config.items() if key != AMP_KEY})
-    amp_uris = {NAM_URI} if amp_starts(config, amp, amp_model) else set()
+    # The amps apart: Carla's, not Sushi's, and asked for only when started.
+    chain = config_uris({key: value for key, value in config.items() if key not in (AMP_KEY, AMPS_KEY)})
+    amp_uris = amp_plugins(config, amp, amp_model)
     found, unread = manifest_plugins(plugins_dir)
     where = {uri: entry for uri, entry in found.items() if uri in chain | amp_uris}
     absent = (chain | amp_uris) - where.keys()
@@ -937,7 +973,6 @@ def _waivers_for_add(
     from what `plugins_dir` declares (less the bundles the fix removes),
     what `sources` declare, and what the fix's `scripts` build. Empty when
     what `add` requires cannot be read: the command is then plain."""
-    from .amp import NAM_URI
     from .library import declared_plugins
 
     required = _add_requires(root)
@@ -955,7 +990,7 @@ def _waivers_for_add(
     for uri in plan.missing:
         if uri in ours:
             continue  # this rig's own: installed or built by the steps above, never waived
-        if uri == NAM_URI:
+        if uri in AMP_PLUGIN_URIS.values():
             waived[uri] = ("the neural amp, which no distribution packages: carried into plugins/ by hand "
                            "(docs/reference/plugins.md)")
         elif uri in BUILT:

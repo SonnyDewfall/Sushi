@@ -1309,3 +1309,76 @@ def test_assemble_with_a_rig_it_cannot_read_leaves_plugins_as_it_is(system, tmp_
     assert err.splitlines()[-1] == (
         f"{plugins_dir} was left as it is: assemble rebuilds it from what every rig needs, and what "
         "broken.yaml needs could not be read (why is said above)")
+
+
+# --- channel amps (#128) are asked for as the shared amp is ---------------------------
+
+def _two_amps_compiled():
+    """two-amps, a rig whose only amps are its channels' own, compiled."""
+    from rig_fixtures import FROZEN_TWO_AMPS
+    from sushi_rig.verify import config_to_check
+
+    config = config_to_check(FROZEN_TWO_AMPS)
+    assert "_amp" not in config and len(config["_amps"]) == 2, "the rig this is about"
+    return config
+
+
+def test_a_rig_of_channel_amps_alone_with_no_nam_warns_of_it_and_is_not_refused(tmp_path):
+    """`amp_starts` read only `_amp`, so a rig whose amps are all channel
+    amps got no word at `up` or a switch that plugins/ lacks NAM, and its
+    channel Carlas started without it. It is the amp warning, as for the
+    shared amp: the rig still plays, its amped channels dry."""
+    from sushi_rig import rig
+
+    config = _two_amps_compiled()
+    plugins = tmp_path / "plugins"
+    for n, uri in enumerate(sorted(config_uris({k: v for k, v in config.items() if k not in ("_amp", "_amps")}))):
+        _declaring(plugins, f"p{n}", uri)
+    pre = preflight(config, plugins)
+    assert pre.amp == [NAM_URI] and pre.missing == [] and pre.broken == {}
+    refusal, warnings = rig.plugins_refusal(config, tmp_path, "two-amps", amp=True, folder=plugins)
+    assert refusal is None
+    assert len(warnings) == 1 and NAM_URI in warnings[0] and "NO AMP" in warnings[0]
+
+
+def test_a_rig_of_channel_amps_alone_with_nam_there_has_no_amp_warning(tmp_path):
+    from sushi_rig import rig
+
+    config = _two_amps_compiled()
+    plugins = tmp_path / "plugins"
+    for n, uri in enumerate(sorted(config_uris(config) | {NAM_URI})):
+        _declaring(plugins, f"p{n}", uri)
+    assert preflight(config, plugins) == Preflight()
+    assert rig.plugins_refusal(config, tmp_path, "two-amps", amp=True, folder=plugins) == (None, [])
+
+
+@pytest.mark.parametrize("amps, amp, amp_model, asked", [
+    ([{"channel": "a", "plugin": "nam", "model": "a.nam"}], True, None, True),
+    ([{"channel": "a", "model": "a.nam"}], True, None, True),  # no "plugin": NAM, as compiled
+    ([{"channel": "a", "plugin": "nam", "model": "a.nam"}], False, None, False),  # --no-amp: none start
+    ([{"channel": "a", "plugin": "nam"}], True, None, False),  # no model: none starts
+    ([{"channel": "a", "plugin": "some-future-amp", "model": "a.nam"}], True, None, False),  # the compile's
+    ([], True, None, False),
+])
+def test_channel_amps_are_asked_for_exactly_when_amp_prepare_starts_them(tmp_path, amps, amp, amp_model,
+                                                                         asked):
+    """`amp.prepare`'s rule for `_amps`: a Carla for each, unless the amp
+    is turned off. Never a refusal from here."""
+    from sushi_rig.plugins import amp_starts
+
+    config = {"tracks": [], "_amps": amps}
+    (tmp_path / "plugins").mkdir()
+    assert amp_starts(config, amp, amp_model) is asked
+    pre = preflight(config, tmp_path / "plugins", amp=amp, amp_model=amp_model)
+    assert pre.amp == ([NAM_URI] if asked else []) and not pre.missing
+
+
+def test_config_uris_requires_each_channel_amps_plugin():
+    """`plugins check` and `add` read a rig's needs through `config_uris`:
+    a rig of channel amps alone required no amp."""
+    config = _two_amps_compiled()
+    assert NAM_URI in config_uris(config)
+    assert config_uris({"_amps": [{"channel": "a", "model": "a.nam"}]}) == {NAM_URI}
+    with pytest.raises(PluginsError, match=r"two-amps.json: channel 'a'.*'some-future-amp'"):
+        config_uris({"_amps": [{"channel": "a", "plugin": "some-future-amp", "model": "a.nam"}]},
+                    "two-amps.json")
