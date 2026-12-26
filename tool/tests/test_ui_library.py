@@ -35,7 +35,7 @@ from sushi_rig.plugins import read_manifest  # noqa: E402
 LISTED = len(read_manifest((checkout_root() / "plugin-manifest.txt").read_text()))
 
 MVERB = "http://distrho.sf.net/plugins/MVerb"
-DARC_MONO = "http://gareus.org/oss/lv2/darc#mono"
+COMPRESSOR = "http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor"
 CHORUS = "http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo"
 NAM = "http://github.com/mikeoliphant/neural-amp-modeler-lv2"
 
@@ -270,11 +270,10 @@ def test_the_drawer_lists_the_library_by_kind_and_the_search_narrows_it_in_place
     expect(p.locator('.lib-group[data-kind="mod"] .lib-name')).to_have_text(["GxChorus-Stereo"])
     expect(p.locator('.lib-group[data-kind="delay"] .lib-name')).to_have_text(["MDA Delay"])
     expect(p.locator('.lib-group[data-kind="reverb"] .lib-name')).to_have_text(["MVerb"])
-    expect(p.locator('.lib-group[data-kind="dynamics"] .lib-name')).to_have_text(
-        ["x42-comp - Dynamic Compressor Mono", "x42-comp - Dynamic Compressor Stereo"])
+    expect(p.locator('.lib-group[data-kind="dynamics"] .lib-name')).to_have_text(["x42-comp - Dynamic Compressor Stereo"])
     expect(p.locator('.lib-group[data-kind="eq"] .lib-name')).to_have_text(["3 Band EQ"])
     # Every other plugin of the manifest: no kind its bundle declares, or no bundle read.
-    expect(p.locator('.lib-group[data-kind="other"] .lib-entry')).to_have_count(LISTED - 7)
+    expect(p.locator('.lib-group[data-kind="other"] .lib-entry')).to_have_count(LISTED - 6)
     # Its bundle, and the mono badge with the rack's own tooltip.
     ts = entry(p, GXTS9)
     expect(ts.locator(".lib-bundle")).to_have_text("gxts9.lv2")
@@ -286,10 +285,10 @@ def test_the_drawer_lists_the_library_by_kind_and_the_search_narrows_it_in_place
     expect(search).to_be_focused()
     first = entry(p, MVERB).element_handle()
     p.keyboard.type("compressor")
-    # The x42s by name and kind; guitarix's, whose bundle is not among the
+    # The x42 by name and kind; guitarix's, whose bundle is not among the
     # captured ones, by its URI's last part, under Other.
     expect(p.locator(".lib-entry:visible .lib-name")).to_have_text(
-        ["x42-comp - Dynamic Compressor Mono", "x42-comp - Dynamic Compressor Stereo", "_compressor"])
+        ["x42-comp - Dynamic Compressor Stereo", "_compressor"])
     expect(p.locator(".lib-group:visible h3")).to_have_text(["Dynamics", "Other"])
     search.fill("reverb")
     # MVerb by its kind, a-reverb by its name: its bundle is not captured, so
@@ -405,7 +404,7 @@ def test_the_collapse_warning_is_shown_before_a_mono_plugin_follows_a_stereo_one
     slot(p, "Add after delay…").click()
     expect(entry(p, GXTS9).locator(".lib-note")).to_have_text("after delay: this collapses its stereo width")
     expect(entry(p, GXTS9).locator(".lib-note")).to_have_class(re.compile(r"\bwarn\b"))
-    expect(entry(p, DARC_MONO).locator(".lib-note")).to_have_text("after delay: this collapses its stereo width")
+    expect(entry(p, COMPRESSOR).locator(".lib-note")).to_have_text("after delay: this collapses its stereo width")
     expect(entry(p, MDA_DELAY).locator(".lib-note")).to_have_text("")
     expect(entry(p, MVERB).locator(".lib-note")).to_have_text("")
     p.keyboard.press("Escape")
@@ -557,8 +556,8 @@ def test_undo_takes_an_add_out_with_its_copy_and_puts_a_remove_back_with_its_set
     undo = p.locator("button.undo")
     # An add, undone: the plugin and its copy go.
     slot(p, "Add after overdrive…").click()
-    entry(p, DARC_MONO).click()
-    name = "x42_comp_dynamic_compressor_mono"
+    entry(p, GXTS9).click()
+    name = "gxtubescreamer"
     until(lambda: lib.rig.chains["board"][1:3] == [name, name + "_to_stereo"])
     expect(undo).to_have_attribute("title", f"Undo add {name}")
     undo.click()
@@ -820,7 +819,9 @@ def test_the_drawer_keeps_the_focus_and_escape_closes_it_from_anywhere(browser, 
     close = p.get_by_role("button", name="Close the library")
     close.focus()
     p.keyboard.press("Shift+Tab")
-    expect(p.locator(".lib-entry").last).to_be_focused()
+    # The last entry that can take the focus: one that cannot be added (the
+    # tuner, say) is disabled, and the focus goes past it.
+    expect(p.locator(".lib-entry:not([disabled])").last).to_be_focused()
     p.keyboard.press("Tab")
     expect(close).to_be_focused()
     # Focus lost to the page however it happened: Escape still closes it.

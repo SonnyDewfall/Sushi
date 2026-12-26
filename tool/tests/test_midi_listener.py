@@ -1618,7 +1618,7 @@ def test_the_real_fbvs_messages_through_the_committed_machine_file_and_a_rig_usi
              "chain": [{"name": "drive", "uri": "http://drobilla.net/plugins/mda/Overdrive"},
                        {"name": "hall", "uri": "http://distrho.sf.net/plugins/MaGigaverb"}]},
         ],
-        "master": {"output": "monitor-out", "chain": [{"name": "lim", "uri": "http://drobilla.net/plugins/mda/Loudness"}]},
+        "master": {"output": "monitor-out", "chain": [{"name": "lim", "uri": "http://drobilla.net/plugins/mda/Dynamics"}]},
         "midi": {"controller": "fbv", "controls": [
             {"control": "a", "bypass": "clean/comp"},
             {"control": "b", "mute": "lead"},
