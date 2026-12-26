@@ -363,6 +363,101 @@ def test_a_switch_that_would_move_a_channel_while_a_take_records_is_refused_and_
     assert world.written_states == [] and world.written_configs == []
 
 
+def moved_plus(t, monkeypatch):
+    """The grouped rig with in1_dry moved to group b and a channel `extra`
+    added in b on an input no other channel plays from, so the add is live
+    (`rigfile.diff`: one `move_group`, then one `add_track`); and an agent
+    on the grouped rig that can link the graph."""
+    raw = with_group(RIG, "in1_dry", "b")
+    raw["channels"].append({"name": "extra", "input": "in-3", "width": "mono", "level": -9.0, "group": "b",
+                            "chain": []})
+    monkeypatch.setitem(t._COMPILED, "grouped-moved-plus", compiled(raw))
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+    agent.linked = []
+    agent.channel_input_links = live_links(agent.linked)
+    return agent, fake, world, runner
+
+
+def test_a_switch_that_moves_a_channel_and_adds_one_is_made_live_reading_the_session_once(
+        grouped_rigs, monkeypatch):
+    """The whole switch (#428 with #462), not steps by hand: the plan's move
+    and add go through `_switch_live`'s one `context`, the move reading the
+    session and the add its own chains and its input wired from the next
+    rig there, and the rig read back is the next rig's. Through `_switch_held`, as the add's route and Undo reach it."""
+    t = grouped_rigs
+    agent, fake, world, runner = moved_plus(t, monkeypatch)
+
+    async def idle():
+        return None, False
+
+    monkeypatch.setattr(agent, "_take_now", idle)
+    origin = SimpleNamespace(method="POST", path="/rig/channels/add")
+
+    async def go():
+        return await agent._switch_held(origin, "grouped-moved-plus", None, lambda entry: None,
+                                        add_tracks=("extra",))
+
+    try:
+        answer = asyncio.run(go())
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+    assert answer.get("how") == "live" and runner.calls == [], answer
+    assert [c[0] for c in fake.writes() if c[0] in ("move_group", "add_track")] == ["move_group", "add_track"]
+    assert len([c for c in fake.calls if c[0] == "walk" and c[1] is True]) == 1, fake.calls
+    assert agent.linked == [("extra", "in-3")], "the add's input wired from the next rig the context holds"
+    assert diff_state(t.switch_config("grouped-moved-plus"), fake.reading()) == []
+
+
+def test_a_switch_that_would_move_a_channel_and_add_one_while_a_take_records_names_the_add(
+        grouped_rigs, monkeypatch):
+    """A switch that moves a channel between groups and adds one live
+    (#428) is refused while a take records, as the move alone is, and the
+    refusal names the add too: it waits with the move, and nothing was
+    added. Through `_switch_held`, as the add's route and Undo reach it."""
+    t = grouped_rigs
+    agent, fake, world, runner = moved_plus(t, monkeypatch)
+    finished = []
+
+    async def recording():
+        return "take 'riff' is recording", False
+
+    async def finish(origin, why):
+        finished.append(why)
+
+    monkeypatch.setattr(agent, "_take_now", recording)
+    monkeypatch.setattr(agent, "_finish_take", finish)
+    origin = SimpleNamespace(method="POST", path="/rig/channels/add")
+
+    async def go():
+        await agent._switch_held(origin, "grouped-moved-plus", None, lambda entry: None, add_tracks=("extra",))
+
+    from sushi_rig.agent import SwitchRefused
+    try:
+        with pytest.raises(SwitchRefused) as refused:
+            asyncio.run(go())
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+    assert refused.value.code == "take_running"
+    assert str(refused.value) == ("a take is recording; move the channel and add extra after it stops, or stop "
+                                  "the take (take 'riff' is recording)")
+    assert fake.writes() == [] and runner.calls == [] and finished == []
+    assert world.written_states == [] and world.written_configs == []
+
+
+def live_links(linked=None):
+    """A `livechannel.Links` that links nothing and has no graph to check:
+    enough for `_addable` to plan an add live. Each track it is asked to
+    link, with its source, goes on `linked`."""
+    from sushi_rig import livechannel
+
+    def link(track, source, machine):
+        if linked is not None:
+            linked.append((track["name"], source))
+        return {"links": [], "problems": []}
+
+    return livechannel.Links(link=link, unlink=lambda *a: [], check=None)
+
+
 def test_a_switch_with_no_group_move_does_not_ask_about_a_take(grouped_rigs, monkeypatch):
     t = grouped_rigs
     monkeypatch.setitem(t._COMPILED, "grouped-louder", compiled({**RIG, "master": {**RIG["master"], "level": -3.0}}))
@@ -523,6 +618,41 @@ def test_a_track_added_in_the_switch_lets_the_session_it_read_go(grouped_rigs):
                     ("walk", True), ("move_group", ["extra_send"], "group_b_return")], fake.calls
     assert fake.properties["extra_send"] == {"destination_name": "group_b_return"}
     assert "extra_send" in context["seen"]["session"]["chains"]["extra"]
+
+
+@pytest.mark.parametrize("between", [
+    rigfile.SwitchStep("bypass", {"processor": "in2_delay", "bypassed": True}),
+    rigfile.SwitchStep("parameter", {"processor": "in2_delay", "parameter": "FX Mix", "value": 0.3}),
+], ids=["bypass", "parameter"])
+def test_a_step_that_changes_no_chain_keeps_the_session_for_the_next_move(grouped_rigs, between):
+    """`KEEPS_SEEN`'s own entries: a bypass or a parameter set between two
+    moves changes no chain and no uid, so the second move uses the session
+    the first read, and the switch reads it once. (Dropped for either, the
+    second move would read it again.)"""
+    t = grouped_rigs
+    agent, fake, world, runner = t.switch_agent("grouped", state=t.NO_AMP)
+    origin = SimpleNamespace(method="POST", path="/rig/switch")
+    context = {"running": None, "upcoming": None, "state": None, "seen": {}}
+    steps = [
+        rigfile.SwitchStep("move_group", {"track": "in1_dry", "sends": ["in1_dry_send", "in1_dry_send_r"],
+                                          "destination": "group_b_return"}),
+        between,
+        rigfile.SwitchStep("move_group", {"track": "mic", "sends": ["mic_send"], "destination": rigfile.RETURN}),
+    ]
+
+    async def go():
+        connection = fake.connect()
+        for step in steps:
+            await agent._switch_step(origin, connection, step, context)
+
+    try:
+        asyncio.run(go())
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+    assert len([c for c in fake.calls if c[0] == "walk" and c[1] is True]) == 1, fake.calls
+    assert [c[0] for c in fake.writes()] == ["move_group", {"bypass": "set_bypass",
+                                                            "parameter": "set_parameter"}[between.op], "move_group"]
+    assert fake.properties["mic_send"] == {"destination_name": rigfile.RETURN}
 
 
 def _reloaded_with_a_move(tmp_path, monkeypatch):

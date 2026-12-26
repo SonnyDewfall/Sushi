@@ -445,6 +445,32 @@ def test_a_channels_input_links_and_a_channel_amps_links_are_two_arguments():
             agent._executor.shutdown(wait=True, cancel_futures=True)
 
 
+def test_serve_gives_the_agent_its_input_links_by_their_own_name(monkeypatch):
+    """`_serve_on` makes the agent with the real patchbay links
+    (`livechannel.Links.at()`) as `channel_input_links`, and leaves part 5's
+    `channel_links` to its default: the wiring the rename (#428's merge of
+    #466) had no test for. The agent is a stub that keeps what it was given
+    and stops `_serve_on` there, before anything is served."""
+    from sushi_rig import agent as agent_module
+
+    sentinel = object()
+    made: dict = {}
+
+    class Stop(Exception):
+        pass
+
+    def stub(**kwargs):
+        made.update(kwargs)
+        raise Stop
+
+    monkeypatch.setattr(livechannel.Links, "at", staticmethod(lambda *a, **k: sentinel))
+    monkeypatch.setattr(agent_module, "Agent", stub)
+    with pytest.raises(Stop):
+        agent_module._serve_on("127.0.0.1", 0, [], None, (), play_log={"enabled": False})
+    assert made["channel_input_links"] is sentinel, made
+    assert "channel_links" not in made, made
+
+
 def test_an_agent_with_no_way_to_link_plans_the_add_as_a_restart_and_asks(root):
     agent, world, fake, runner = make_agent(root)
     assert agent.channel_input_links is None
@@ -706,6 +732,30 @@ def test_an_add_whose_live_switch_sent_nothing_and_would_not_come_up_says_so_who
             "to go on recording.") if take else ""
     assert body["reason"] == NOTHING_SENT.format(take=said), body["reason"]
     assert (body.get("take") or {}).get("name") == ("riff-idea" if take else None), body
+
+
+PART_WAY = (
+    "guitar_vocal's file was written (with vox2), but the rig was not switched to it: RuntimeError: the "
+    "switch broke off (test). It keeps playing as it was, unless the switch got part-way; restart it to play "
+    "the file as it is now.")
+
+
+def test_an_add_whose_switch_raised_says_it_may_have_got_part_way_whole(root, monkeypatch):
+    """The other form of the revert's wording (`_revert_switch`): the switch
+    raised something that is not a refusal, so it may have changed the rig
+    before it stopped. The 409's whole text says so, after one full stop,
+    and asks for a restart; the file stays written."""
+    agent, world, fake, runner = agent_with_links(root)
+
+    async def broke_off(*args, **kwargs):
+        raise RuntimeError("the switch broke off (test)")
+
+    monkeypatch.setattr(agent, "_switch_held", broke_off)
+    status, body = add(agent, VOX2)
+    assert status == 409 and body["code"] == "not_switched" and runner.calls == [], body
+    assert body["reason"] == PART_WAY, body["reason"]
+    assert body.get("written") is True and "take" not in body, body
+    assert "vox2" in rig_file(root, "guitar_vocal").read_text()
 
 
 def test_a_not_wired_refusal_names_the_take_as_a_clause(root, monkeypatch):
