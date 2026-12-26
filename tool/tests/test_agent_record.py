@@ -988,3 +988,18 @@ def test_each_route_reads_the_rig_once_inside_its_lock(root):
     seen.clear()
     calls(agent, ("POST", "/rig/down", {"json": {}}))
     assert seen == [True], "a down finishing the take"
+
+
+def test_a_panel_run_counts_as_recording_nothing(root):
+    """A run the agent cannot record from (`record_refusal`: here one started
+    with the retired panel) is taken as idle for a group move (#400's
+    review, L3), and the recorder is not asked: this agent could not say
+    what it records."""
+    world = World(root)
+    world.state["mode"] = "panel"
+    link = _Asked({"ok": True, "state": "recording", "name": "not-ours", "keep": {"state": "ready", "mode": "stems"}})
+    asked = []
+    link.ask = lambda request, timeout: asked.append(request) or link.answer
+    agent, _, _, _ = record_agent(root, world, link=link)
+    assert asyncio.run(agent._take_now()) == (None, False)
+    assert asked == []

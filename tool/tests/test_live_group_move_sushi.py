@@ -269,7 +269,7 @@ def test_the_analysis_passes_a_clean_run_and_reads_the_cut():
     # the master's peak, whose last digit is numpy's (8.3e-17 with 2.5, 1.1e-16
     # with 2.4). A thousand ulps is still far inside the analysis's own bound
     # (EXACT, for a float32 Sushi), which `problems` holds it to.
-    said = re.search(r"; the master (\d\.\de-\d\d) off at worst; ", summary)
+    said = re.search(r"; the master (\d\.\de[-+]\d\d) off at worst; ", summary)
     assert said, summary
     peak = float(np.max(np.abs(columns["master_l"])))
     assert float(said.group(1)) <= 1000 * np.finfo(np.float64).eps * peak, summary
