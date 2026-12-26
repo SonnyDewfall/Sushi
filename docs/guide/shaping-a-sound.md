@@ -236,6 +236,10 @@ it asks again, **Drop?**: a press then drops them. **Undo** takes an added amp
 out again. Switching to another rig also brings the amp back if that rig has
 one.
 
+A rig file edited by hand to an empty `amp:` (nothing after it, or `amp: {}`)
+is refused, saying its amp is empty. **Add amp** puts a real amp in
+its place. For a rig with no amp, leave `amp:` out of the file.
+
 When you load a channel from a rig that has an amp onto a rig that has none,
 the channel's panel also offers **With amp** beside **Load** (see
 [Use a channel from another rig](channel-from-another-rig.md)).

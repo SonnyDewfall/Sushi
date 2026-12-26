@@ -1643,6 +1643,8 @@ def parse_rig(raw: Any) -> Rig:
     for key in ("meta", "amp"):
         if raw.get(key) is not None and not isinstance(raw[key], dict):
             problems.append(f"{key} must be a mapping (got {raw[key]!r})")
+    if has_empty_amp(raw):
+        problems.append(empty_amp_problem(raw["amp"]))
     if isinstance(raw.get("amp"), dict) and "input" in raw["amp"]:
         # The role the shared amp sits on (#128, Sonny, 24 Dec); left out,
         # the guitar's. One role: NAM has one input.
@@ -1716,9 +1718,9 @@ def parse_rig(raw: Any) -> Rig:
             problems.append(f"{where}: an amp: only on an audio channel; this is a synth channel "
                             "(input: midi), with no audio input for an amp")
         elif "amp" in entry:
-            from .amp import NO_AMP, amp_problems
+            from .amp import NO_AMP
 
-            said = amp_problems(where, entry["amp"])
+            said = channel_amp_problems(where, entry["amp"])
             problems += said
             no_amp = entry["amp"] == NO_AMP
             channel_amp = None if said or no_amp else copy.deepcopy(entry["amp"])
@@ -1943,13 +1945,42 @@ def _stating_plugin(amp: dict[str, Any]) -> dict[str, Any]:
     return amp if "plugin" in amp else {"plugin": DEFAULT_PLUGIN, **amp}
 
 
+def has_empty_amp(raw: Any) -> bool:
+    """Whether a rig file's document has a rig-level `amp:` with nothing in
+    it, `amp: {}` or a blank `amp:`, which `parse_rig` refuses (Sonny,
+    26 Dec): a rig with no amp leaves `amp:` out. Pure."""
+    return isinstance(raw, dict) and "amp" in raw and raw["amp"] in (None, {})
+
+
+def empty_amp_problem(amp: Any) -> str:
+    """Why an empty or blank rig-level `amp:` is refused, and what to write
+    (`has_empty_amp`), said as the shared amp's other refusals are."""
+    return (f"the shared amp: amp: is empty (got {amp!r}): name a model for the shared amp, "
+            "or leave amp: out for a rig with no amp; Add amp gives it one")
+
+
+def channel_amp_problems(where: str, amp: Any) -> list[str]:
+    """What is wrong with a channel's `amp:`, said the same by the compiler
+    and the amp-form conversion (`with_amp_form`). An `amp:` with nothing in
+    it, `{}` or blank (Sonny, 26 Dec), is said as the rig-level one is: what
+    to write instead. Anything else is `amp.amp_problems`'."""
+    from .amp import NO_AMP, amp_problems
+
+    if amp in (None, {}):
+        return [f"{where}: amp: is empty (got {amp!r}): give it a model for the channel's own "
+                f"amp, or {NO_AMP} for no amp on this channel"]
+    return amp_problems(where, amp)
+
+
 def amp_form_of(raw: dict[str, Any]) -> str:
     """A rig file's amp form (ADR-0003, one per rig): "shared" for a
     rig-level `amp:`, "per_channel" when a channel has an amp of its own,
-    else "none". `amp: none` on a channel is not an amp."""
+    else "none". `amp: none` on a channel is not an amp. An empty or blank
+    `amp:` is the shared amp's, as `parse_rig` refuses it (`has_empty_amp`):
+    a rig with no amp leaves `amp:` out, so the file is never read as one."""
     from .amp import NO_AMP
 
-    if isinstance(raw.get("amp"), dict) and raw["amp"]:
+    if (isinstance(raw.get("amp"), dict) and raw["amp"]) or has_empty_amp(raw):
         return "shared"
     if any(isinstance(c, dict) and "amp" in c and c["amp"] != NO_AMP for c in raw.get("channels") or []):
         return "per_channel"
@@ -1992,22 +2023,31 @@ def with_amp_form(raw: dict[str, Any], form: str, *, model: str | None = None,
     if form == "none":
         rig = copy.deepcopy(raw)
         rig.pop("amp", None)
-        lost = []
+        lost, emptied = [], []
         for channel in rig.get("channels") or []:
             if isinstance(channel, dict) and "amp" in channel:
-                if channel["amp"] != NO_AMP:
+                if channel["amp"] in (None, {}):
+                    # Refused by the compiler, so it never played: not "now dry".
+                    emptied.append(str(channel.get("name")))
+                elif channel["amp"] != NO_AMP:
                     lost.append(str(channel.get("name")))
                 del channel["amp"]
-        notes = (["the shared amp is gone: every channel is dry"] if was == "shared"
+        notes = (["the empty amp: is gone: the rig has no amp"] if has_empty_amp(raw)
+                 else ["the shared amp is gone: every channel is dry"] if was == "shared"
                  else [f"{', '.join(lost)}: no amp of {'its' if len(lost) == 1 else 'their'} own now, dry"]
                  if lost else [])
+        if emptied:
+            notes.append(f"{', '.join(emptied)}: the empty amp: is gone: no amp of "
+                         f"{'its' if len(emptied) == 1 else 'their'} own")
         return rig, notes
     problems = []
+    if has_empty_amp(raw):
+        problems.append(empty_amp_problem(raw["amp"]))
     if isinstance(raw.get("amp"), dict) and raw["amp"]:
         problems += amp_problems("the shared amp", {k: v for k, v in raw["amp"].items() if k != SHARED_INPUT_KEY})
     for channel in raw.get("channels") or []:
         if isinstance(channel, dict) and "amp" in channel:
-            problems += amp_problems(f"channel {channel.get('name')!r}", channel["amp"])
+            problems += channel_amp_problems(f"channel {channel.get('name')!r}", channel["amp"])
     if problems:
         # Before a conversion, which would carry the bad amp along or meet
         # it as a TypeError (#445's review, L1: a channel's amp a list).

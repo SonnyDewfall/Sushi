@@ -755,16 +755,26 @@ def test_a_rigs_options_are_its_groups_and_the_amps_its_form_allows():
 
 def test_a_rigs_amp_form_is_the_one_the_agents_own_conversion_reads():
     """The screen's options read the form as `rigfile.amp_form_of` does, the
-    agent's conversion between the forms (POST /rigs/{name}/amps): an empty
-    `amp: {}` is no shared amp (the compiler starts none for it), and a
-    channel's `amp: none` is no amp of its own, so neither rig is offered
-    the shared amp or a channel's own; each is of no amp form."""
-    for raw in ({"amp": {}, "channels": [{"name": "a", "input": "guitar-in"}]},
-                {"channels": [{"name": "a", "input": "guitar-in", "amp": "none"}]}):
-        assert amp_form_of(raw) == "none"
-        options = iosetup.rig_options(raw)
-        assert (options["amp_form"], options["amps"], options["amp_input"]) == (None, ["none"], None), raw
-        assert options["channel_amps"] == {"a": [{"value": "none", "disabled": False, "reason": None}]}, raw
+    agent's conversion between the forms (POST /rigs/{name}/amps): a
+    channel's `amp: none` is no amp of its own, so that rig is offered
+    neither the shared amp nor a channel's own; it is of no amp form. An
+    empty `amp: {}` or a blank `amp:` is refused by the compiler (Sonny,
+    26 Dec) and is read as the shared amp's, never as a rig with no amp:
+    the conversion refuses it too (test_empty_amp.py)."""
+    raw = {"channels": [{"name": "a", "input": "guitar-in", "amp": "none"}]}
+    assert amp_form_of(raw) == "none"
+    options = iosetup.rig_options(raw)
+    assert (options["amp_form"], options["amps"], options["amp_input"]) == (None, ["none"], None), raw
+    assert options["channel_amps"] == {"a": [{"value": "none", "disabled": False, "reason": None}]}, raw
+    for amp in ({}, None):
+        raw = {"amp": amp, "channels": [{"name": "a", "input": "guitar-in"}]}
+        assert amp_form_of(raw) == "shared"
+        assert iosetup.rig_options(raw) == {
+            "amp_form": "shared", "amps": ["none", "shared"], "amp_forms": ["shared", "channel"],
+            "amp_input": "guitar-in", "groups": [None],
+            "channel_amps": {"a": [{"value": "none", "disabled": False, "reason": None},
+                                   {"value": "shared", "disabled": False, "reason": None}]},
+        }, raw
 
 
 def test_the_shared_amp_is_offered_on_its_own_role_and_greyed_with_why_elsewhere():

@@ -40,7 +40,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from .rigfile import KIND, SCHEMA_VERSION, TARGET_SHAPES, Channel, Master, Rig, check_rig, pedal_name
+from .rigfile import KIND, SCHEMA_VERSION, TARGET_SHAPES, Channel, Master, Rig, check_rig, has_empty_amp, pedal_name
 
 _CHANNEL_KEYS = ("name", "input", "width", "from")
 _FROM_KEYS = ("rig", "channel")
@@ -207,13 +207,16 @@ def has_amp(raw: Any) -> bool:
     channel's own (#128's review, L5), since a rig has one form or the
     other and Add amp writes the shared one. One that is there and wrong is
     the compiler's to refuse, never one to write over. A channel's `amp:
-    none` is no amp."""
+    none` is no amp, and nor is an empty or blank rig-level `amp:`
+    (`rigfile.has_empty_amp`, refused by the compiler; Sonny, 26 Dec): it
+    holds nothing to lose, so Add amp and a load "with amp" write a real
+    shared amp in its place, and the file compiles."""
     from .amp import NO_AMP
 
     if not isinstance(raw, dict):
         return False
     channels = raw.get("channels") if isinstance(raw.get("channels"), list) else []
-    return raw.get("amp") is not None or any(
+    return (raw.get("amp") is not None and not has_empty_amp(raw)) or any(
         isinstance(c, dict) and c.get("amp") is not None and c.get("amp") != NO_AMP for c in channels)
 
 
