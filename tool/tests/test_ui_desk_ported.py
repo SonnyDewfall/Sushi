@@ -947,7 +947,12 @@ def test_a_rig_with_the_same_names_and_another_plugin_gets_that_plugins_profile_
     # its plugins are read, `deskKeep`) is [], which a blank delay matches
     # too, and CI caught one landing there.
     profiled = ["Drive", "Level", "Tone"]
-    expect(overdrive).to_have_text(profiled)
+    # This wait is for GET /profiles, not a redraw: `desk_page` does not wait
+    # for it, and the rack is drawn unprofiled (Level, Tone, Drive) once the
+    # hold for it ends (HOLD_MS). The agent reads every profile per request,
+    # and under a heavily loaded runner that answer took 4 to 10 s (asked
+    # 1 to 2.5 s after the page opened), past the default 5 s.
+    expect(overdrive).to_have_text(profiled, timeout=30000)
     expect(delay.locator(".desk-dial-name")).not_to_contain_text(["Drive"])
     with served.rig.lock:  # the agent reads the rig from its worker threads
         served.rig.classes["delay"] = {"uri": GXTS9, "uid": None, "type": "lv2"}
