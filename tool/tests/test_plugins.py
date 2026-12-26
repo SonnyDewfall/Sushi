@@ -1324,9 +1324,9 @@ def _two_amps_compiled():
 
 
 def test_a_rig_of_channel_amps_alone_with_no_nam_warns_of_it_and_is_not_refused(tmp_path):
-    """`amp_starts` read only `_amp`, so a rig whose amps are all channel
-    amps got no word at `up` or a switch that plugins/ lacks NAM, and its
-    channel Carlas started without it. It is the amp warning, as for the
+    """The check read only `_amp` (`amp_starts`, since removed), so a rig
+    whose amps are all channel amps got no word at `up` or a switch that
+    plugins/ lacks NAM, and its channel Carlas started without it. It is the amp warning, as for the
     shared amp: the rig still plays, its amped channels dry."""
     from sushi_rig import rig
 
@@ -1380,18 +1380,50 @@ def test_a_rig_of_channel_amps_alone_with_nam_there_has_no_amp_warning(tmp_path)
     ([{"channel": "a", "plugin": "nam"}], True, None, False),  # no model: none starts
     ([{"channel": "a", "plugin": "some-future-amp", "model": "a.nam"}], True, None, False),  # the compile's
     ([], True, None, False),
+    # --amp-model with channel amps: `prepare` refuses the start, so none start.
+    ([{"channel": "a", "plugin": "nam", "model": "a.nam"}], True, "Other.nam", False),
 ])
 def test_channel_amps_are_asked_for_exactly_when_amp_prepare_starts_them(tmp_path, amps, amp, amp_model,
                                                                          asked):
     """`amp.prepare`'s rule for `_amps`: a Carla for each, unless the amp
     is turned off. Never a refusal from here."""
-    from sushi_rig.plugins import amp_starts
+    from sushi_rig.plugins import starting_amps
 
     config = {"tracks": [], "_amps": amps}
     (tmp_path / "plugins").mkdir()
-    assert amp_starts(config, amp, amp_model) is asked
+    assert bool(starting_amps(config, amp, amp_model)) is asked
+    assert starting_amps(config, amp, amp_model) == ({"a": NAM_URI} if asked else {})
     pre = preflight(config, tmp_path / "plugins", amp=amp, amp_model=amp_model)
     assert pre.amp == ([NAM_URI] if asked else []) and not pre.missing
+
+
+def test_amp_model_with_channel_amps_gives_no_amp_warning_for_the_start_prepare_refuses(tmp_path):
+    """`--amp-model` sets the one shared amp, and `amp.prepare` refuses it
+    for a rig of channel amps. With NAM missing, the check before the start
+    warned that the channels would have no amp, and the refusal came next:
+    a warning for a start that does not happen. No amp is asked for now,
+    and the refusal is `prepare`'s alone."""
+    import json
+
+    from sushi_rig import amp as amp_mod
+    from sushi_rig import rig
+    from sushi_rig.plugins import starting_amps
+
+    config = _two_amps_compiled()
+    plugins = tmp_path / "plugins"
+    for n, uri in enumerate(sorted(config_uris({k: v for k, v in config.items() if k not in ("_amp", "_amps")}))):
+        _declaring(plugins, f"p{n}", uri)
+    assert starting_amps(config, True, "amp/models/Neve 1.nam") == {}
+    pre = preflight(config, plugins, amp_model="amp/models/Neve 1.nam")
+    assert pre == Preflight()
+    assert rig.plugins_refusal(config, tmp_path, "two-amps", amp=True, amp_model="amp/models/Neve 1.nam",
+                               folder=plugins) == (None, [])
+    compiled = tmp_path / "two-amps.json"
+    compiled.write_text(json.dumps(config))
+    with pytest.raises(amp_mod.AmpError, match="--amp-model sets the one shared amp.*in1-amp, in2-amp"):
+        amp_mod.prepare(compiled, tmp_path, tmp_path / "run", "amp/models/Neve 1.nam")
+    # Without --amp-model the same rig is warned of, as before.
+    assert rig.plugins_refusal(config, tmp_path, "two-amps", amp=True, folder=plugins)[1]
 
 
 def test_config_uris_requires_each_channel_amps_plugin():
@@ -1448,9 +1480,26 @@ def _fake_check(seen):
     return fake_check
 
 
+def _construct_error(text: str) -> str:
+    """What PyYAML's ValueError says for `text`, which it cannot construct:
+    read from the same call the rig loop makes, since the standard library
+    words it differently from one Python to the next (3.13: "day is out of
+    range for month"; 3.14: "day 30 must be in range 1..28 for month 2 in
+    year 2026")."""
+    import yaml
+
+    try:
+        yaml.safe_load(text)
+    except ValueError as exc:
+        return str(exc)
+    raise AssertionError(f"PyYAML constructed {text!r}: the case tests nothing")
+
+
 @pytest.mark.parametrize("content, said", [
     (b"kind: rig\nchannels: [\n", "while parsing a flow node"),  # not YAML
     (b"\xff\xfe\x00kind: rig\n", "'utf-8' codec can't decode byte 0xff"),  # not UTF-8
+    # YAML PyYAML cannot construct: a plain ValueError, not a YAMLError.
+    (b"kind: rig\nmeta: {made: 2026-02-30}\n", _construct_error("kind: rig\nmeta: {made: 2026-02-30}\n")),
 ])
 def test_the_plugins_command_names_a_rig_file_it_cannot_read_and_carries_on(tmp_path, monkeypatch, capsys,
                                                                            content, said):
@@ -1478,6 +1527,8 @@ def test_the_plugins_command_names_a_rig_file_it_cannot_read_and_carries_on(tmp_
     _, err = capsys.readouterr()
     assert seen["used"] == config_uris(config_to_check(rigs / "electric-clean.yaml"))
     assert "garbled.yaml cannot be read, so what it needs cannot be said:\n  " in err and said in err
+    # The error itself, straight after the line that names the rig.
+    assert "garbled.yaml cannot be read, so what it needs cannot be said:\n  " + said in err
     assert err.splitlines()[-1] == "not counted, so the above is for the rest: garbled.yaml (why is said above)"
 
 
@@ -1586,3 +1637,31 @@ def test_a_check_that_fails_with_every_rig_read_exits_with_its_own_words_alone(t
     with pytest.raises(SystemExit) as exited:
         cli.main(["plugins", "check", str(root / "plugins")])
     assert exited.value.code == "1 required plugin URI(s) missing:\n  urn:t:gone"
+
+
+def test_a_valueerror_from_the_compiler_is_a_bug_to_see_not_a_rig_that_cannot_be_read(tmp_path, monkeypatch,
+                                                                                       capsys):
+    """The rig loop's catch of a rig file that is not UTF-8 (a ValueError)
+    took in a ValueError from inside the compiler too, and called a bug "cannot
+    be read". Only the read and parse are caught now: the compiler's raises."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins, verify
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+
+    def compiler_bug(path):
+        raise ValueError("a bug in the compiler")
+
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(verify, "config_to_check", compiler_bug)
+    monkeypatch.setattr(plugins, "check", _fake_check({}))
+    with pytest.raises(ValueError, match="a bug in the compiler"):
+        cli.main(["plugins", "check", str(root / "plugins")])
+    assert "cannot be read" not in capsys.readouterr().err
