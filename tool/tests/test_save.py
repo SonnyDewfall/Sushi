@@ -276,3 +276,56 @@ def test_a_save_with_the_amp_keeps_the_input_the_shared_amp_sits_on(rigs):
     save_rig("riff", path, amp_model="amp/models/Other.nam", amp_parameters={"Output Lvl": 2.0})
     saved = yaml.safe_load(path.read_text())["amp"]
     assert saved["input"] == "guitar-in" and saved["model"] == "amp/models/Other.nam"
+
+
+def test_a_save_writes_what_was_last_sent_each_channel_amp_into_its_own_amp(rigs, monkeypatch):
+    """#128 part 4: each channel's own `amp:` gets the values the agent last
+    sent that channel's Carla, one it never sent written as the plugin's
+    default; its model and plugin stay the file's. A channel not named, or
+    with no amp, is left alone."""
+    import yaml
+
+    from sushi_rig.amp import DEFAULTS
+
+    path = rigs / "riff.yaml"
+    document = yaml.safe_load(path.read_text())
+    own = document.pop("amp")
+    document["channels"][0]["amp"] = own
+    document["channels"].append({"name": "board2", "input": "guitar-in", "width": "mono", "chain": [],
+                                 "amp": {**own, "parameters": {"Output Lvl": -1.0}}})
+    document["channels"].append({"name": "dry", "input": "guitar-in", "width": "mono", "chain": []})
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    monkeypatch.setattr("sushi_rig.save.capture", lambda address: {
+        "processors": {"eq": {"parameters": {"Low": 0.4}}},
+        "tracks": {"board": ["eq", "board_send"], "board2": ["board2_send"], "dry": ["dry_send"],
+                   "master": ["master_return"]},
+    })
+    save_rig("riff", path, channel_amps={"board": {"Output Lvl": 2.123456, "Input Lvl": -3.0}})
+    saved = {c["name"]: c for c in yaml.safe_load(path.read_text())["channels"]}
+    assert saved["board"]["amp"] == {"plugin": "nam", "model": own["model"], "parameters": {
+        "Input Lvl": -3.0, "Output Lvl": 2.1235, "Quality": DEFAULTS["Quality"]}}
+    assert saved["board2"]["amp"]["parameters"] == {"Output Lvl": -1.0}, "a channel not named is left alone"
+    assert "amp" not in saved["dry"]
+
+
+def test_a_save_writes_the_model_each_channel_amp_plays_after_one_was_changed_alone(rigs, monkeypatch):
+    """#128 part 5: a model changed on one channel's amp is that channel's
+    `model:` once saved; a channel whose model is not given keeps the file's."""
+    import yaml
+
+    path = rigs / "riff.yaml"
+    document = yaml.safe_load(path.read_text())
+    own = document.pop("amp")
+    document["channels"][0]["amp"] = own
+    document["channels"].append({"name": "board2", "input": "guitar-in", "width": "mono", "chain": [],
+                                 "amp": dict(own)})
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    monkeypatch.setattr("sushi_rig.save.capture", lambda address: {
+        "processors": {"eq": {"parameters": {"Low": 0.4}}},
+        "tracks": {"board": ["eq", "board_send"], "board2": ["board2_send"], "master": ["master_return"]},
+    })
+    save_rig("riff", path, channel_amps={"board": {}, "board2": {}},
+             channel_amp_models={"board": "amp/models/Other.nam"})
+    saved = {c["name"]: c for c in yaml.safe_load(path.read_text())["channels"]}
+    assert saved["board"]["amp"]["model"] == "amp/models/Other.nam"
+    assert saved["board2"]["amp"]["model"] == own["model"]

@@ -31,10 +31,13 @@ routes; everything they decide is here, and pure but for `rig_files`,
   screen and the compiler cannot disagree on what fits. Its refusals are
   the compiler's words. From the compiled config it reads which of Sushi's
   8 inputs and 8 outputs each track uses, and how many tracks there are.
-  The one check of its own is the 32 tracks: Sushi's engine holds 32
-  (`MAX_TRACKS`), and the compiler does not count them because no rig it
-  accepts today comes near. Amps per channel (#128) and recording groups
-  (#400) are the compiler's: what they take is read off the compiled config.
+  Sushi's 32 tracks are the compiler's to count (`rigfile.MAX_TRACKS`,
+  `rigfile.track_count`, #416): a rig past them is refused in its words,
+  with its sum of channels, tuner, recording groups and master, as `up`
+  would refuse it. The one check of its own is a backstop on the same
+  limit, over the tracks the compiled config has, for any the compiler's
+  count leaves out. Amps per channel (#128) and recording groups (#400)
+  are the compiler's; here they are only what the compiled config shows.
 - **A rig's layout as the screen edits it** (`layout_request`,
   `with_layout`): the channels (their order, input, amp and group), the
   shared amp, the master's output and the recording groups, applied to the
@@ -52,10 +55,9 @@ from typing import Any, Callable
 
 from . import devices as devices_module
 from .machine import ROLE_KINDS, MachineError, MachineSpec
-from .rigfile import GROUP_PREFIX, MASTER, MAX_FRONTEND_CHANNELS, is_group_track, is_tuner_track
+# Sushi's engine holds `MAX_TRACKS` (32), the compiler's own (`check_layout`).
+from .rigfile import GROUP_PREFIX, MASTER, MAX_FRONTEND_CHANNELS, MAX_TRACKS, is_group_track, is_tuner_track
 
-# Sushi's engine: `MAX_TRACKS` in audio_engine.cpp (32, as 1.3.0 has it).
-MAX_TRACKS = 32
 # A role the screen adds: what a rig file can name and a person can type.
 # Lowercase words and digits joined by "-", as every role written so far.
 ROLE_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -469,18 +471,22 @@ def rigs_broken(rigs: dict[str, Any], names: list[str], machine_text: str, root:
     naming it, in the compiler's words (#418 review, H1: a role made stereo
     saved, and two rigs could no longer start). A rig that fails after is
     compiled against `before_text` too, the file as it is: if it fails
-    there as well (a plugin missing from plugin-ports.txt, a device this
-    machine lacks), the edit did not break it, and it is in `already`, a
-    warning, not a refusal (#418 review, L1). Without `before_text`, every
-    failure is the edit's. The texts are written to `scratch`, never
+    there for the same reasons (a plugin missing from plugin-ports.txt, a
+    device this machine lacks), the edit did not break it, and it is in
+    `already`, a warning, not a refusal (#418 review, L1). A failure after
+    that says anything the one before did not is the edit's, refused with
+    what it adds (#432's review). Without `before_text`, every failure is
+    the edit's. The texts are written to `scratch`, never
     machines/."""
     from .rig import RigError, compile_rig_draft
 
-    def fails(raw: dict[str, Any], machine_file: Path) -> str | None:
+    def fails(raw: dict[str, Any], machine_file: Path) -> list[str] | None:
+        """The compiler's words, a line each (the first names the rig), or
+        None when the rig compiles and wires."""
         try:
             compile_rig_draft(raw, root, machine_file)
         except RigError as exc:
-            return " ".join(str(exc).split())
+            return [" ".join(line.split()) for line in str(exc).splitlines() if line.strip()] or [str(exc)]
         return None
 
     after_file = Path(scratch) / "machine-edited.yaml"
@@ -492,19 +498,57 @@ def rigs_broken(rigs: dict[str, Any], names: list[str], machine_text: str, root:
         raw = rigs[name]
         if not isinstance(raw.get("name"), str):
             raw = {**raw, "name": name}
-        why = fails(raw, after_file)
-        if why is None:
+        after = fails(raw, after_file)
+        if after is None:
             continue
         if before_text is not None:
             if before_file is None:
                 before_file = Path(scratch) / "machine-as-is.yaml"
                 before_file.write_text(before_text)
-            if fails(raw, before_file) is not None:
-                already.append(f"{name} does not come up on this machine as it is, with or without this "
-                               f"change, so it was not checked: {why}")
+            before = fails(raw, before_file)
+            # Already broken only for the same reasons: a failure after
+            # the edit that says something the one before did not is the
+            # edit's, refused, naming what it adds (#432's review: a rig
+            # already failing on vocal-in let guitar-in be broken too).
+            new = [line for line in after[1:] if before is None or line not in before[1:]]
+            if before is not None and after == before and not _wired(after):
+                # The compile stopped before the wiring (a plugin missing):
+                # what the edit does to the rig was never reached.
+                already.append(f"{name} does not come up on this machine as it is, so this change could not "
+                               f"be checked against it: {' '.join(after)}")
                 continue
-        broken.append(f"{name} would not come up: {why}")
+            if before is not None and after[0] == before[0] and not new:
+                already.append(f"{name} does not come up on this machine as it is, and this change adds no "
+                               f"problem to it: {' '.join(after)}")
+                continue
+            if before is not None and new:
+                broken.append(f"{name} would not come up: {after[0]} " + " ".join(new))
+                continue
+        broken.append(f"{name} would not come up: {' '.join(after)}")
     return broken, already
+
+
+def _wired(lines: list[str]) -> bool:
+    """Whether a compile's refusal (`rigs_broken`'s lines) is the wiring's,
+    which is reached only once the rig has compiled."""
+    return bool(lines) and "cannot be wired on this machine" in lines[0]
+
+
+def graph_wanted(text: str, edit: dict[str, dict[str, Any]]) -> bool:
+    """Whether `machine_edit` of the file `text` with `edit` would read the
+    graph (`kind_roles`), asked before the Save's lock so a slow pw-dump
+    holds nothing up (#432's review). False for a file or an edit that will
+    not read: `machine_edit` refuses it without the graph."""
+    import yaml
+
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    after, problems = edited(data, edit)
+    return not problems and bool(kind_roles(data.get("roles"), after.get("roles")))
 
 
 def kind_roles(before: Any, after: Any) -> list[str]:
@@ -686,8 +730,10 @@ def layout_of(compiled: dict[str, Any]) -> dict[str, Any]:
 def check_layout(rig_raw: Any, machine_text: str, root: Path, scratch: Path) -> dict[str, Any]:
     """Whether a rig file holding `rig_raw` fits Sushi on a machine whose
     file is `machine_text`: `{"ok", "refused", "layout"}`. `refused`, the
-    compiler's and the patchbay's reasons (`rig.compile_rig_draft`), and the
-    track count's; `layout`, `layout_of` the compiled config, None when it
+    compiler's and the patchbay's reasons (`rig.compile_rig_draft`), Sushi's
+    32 tracks among them, and the backstop's, a compiled config with more
+    tracks than that whatever the compiler counted; `layout`, `layout_of`
+    the compiled config, None when it
     did not compile. The machine text is written to `scratch` for the
     compile to read: a folder of the caller's, never machines/."""
     from .rig import RigError, compile_rig_draft

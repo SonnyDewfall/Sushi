@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import time
 
 import pytest
 
@@ -21,7 +20,8 @@ aiohttp = pytest.importorskip("aiohttp")
 
 from test_agent import UP, FakeRunner, call  # noqa: E402
 from test_agent_events import next_event, opened, served  # noqa: E402
-from test_midi_listener import FBV_MACHINE, UNMAPPED_RIG, rig_files  # noqa: E402
+from test_midi_listener import FBV_MACHINE, OLD_FBV_MACHINE, UNMAPPED_RIG, rig_files  # noqa: E402
+from ui_fake import FBV_HEEL  # noqa: E402
 
 from sushi_rig import events as events_module  # noqa: E402
 from sushi_rig import midi_listener, rigfile  # noqa: E402
@@ -287,14 +287,21 @@ def test_anything_else_is_no_position(feed, message):
 
 def test_the_plan_gives_a_typed_boards_pedal_its_range(tmp_path):
     """From the machine file: a pedal with no `range` sends the full 0 to
-    127 (`MachineSpec.controller`); one with a range sweeps that."""
-    plan = plan_for(rig_files(tmp_path / "a", bindings_=False, machine=FBV_MACHINE, rig=UNMAPPED_RIG), tmp_path / "a")
+    127 (`MachineSpec.controller`); one with a range sweeps that. The
+    board's own entry (#204) has a range on both its pedal and its wah.
+    The no-range file is the one written before the board came, which
+    gives its pedal none."""
+    plan = plan_for(rig_files(tmp_path / "a", bindings_=False, machine=OLD_FBV_MACHINE, rig=UNMAPPED_RIG), tmp_path / "a")
     assert plan.feeds[0].sweeps == (("pedal", 0, 127),)
-    ranged = FBV_MACHINE.replace("pedal: {cc: 7, kind: expression}", "pedal: {cc: 7, kind: expression, range: [5, 120]}")
-    assert ranged != FBV_MACHINE
+    ranged = OLD_FBV_MACHINE.replace("pedal: {cc: 7, kind: expression}", "pedal: {cc: 7, kind: expression, range: [5, 120]}")
+    assert ranged != OLD_FBV_MACHINE
     plan = plan_for(rig_files(tmp_path / "b", bindings_=False, machine=ranged, rig=UNMAPPED_RIG), tmp_path / "b")
     assert plan.feeds[0].sweeps == (("pedal", 5, 120),)
     assert plan.feeds[0].position(Message("cc", 0, 7, 120)) == ("pedal", 1.0)
+    plan = plan_for(rig_files(tmp_path / "c", bindings_=False, machine=FBV_MACHINE, rig=UNMAPPED_RIG), tmp_path / "c")
+    assert plan.feeds[0].sweeps == (("pedal", 20, 127), ("wah", 20, 127))
+    assert plan.feeds[0].position(Message("cc", 0, 11, 20)) == ("wah", 0.0)
+    assert plan.feeds[0].position(Message("cc", 0, 7, FBV_HEEL)) == ("pedal", 0.0), "the heel at rest, below 20"
 
 
 def test_an_untyped_controller_has_no_sweeps(tmp_path):
@@ -350,25 +357,45 @@ def test_a_position_moves_no_seq_and_is_no_change():
 
 def test_a_rocked_pedal_sends_its_newest_position_at_most_every_gap():
     """A hundred CCs in a burst go as the first and then the newest, the
-    second no sooner than `POSITION_GAP` after the first."""
+    second no sooner than `POSITION_GAP` after the first.
+
+    The gap is timed where the agent keeps it: on the loop's clock, from the
+    first `pedal` write's end to the second's start. Timed from when this
+    side has read the first, it came up short whenever anything held the
+    process up between the two (85 ms in CI, 44 ms on a loaded machine),
+    while the agent's own gap was never under 100 ms."""
     async def go():
         async with served() as server:
             agent = server.agent
             agent._midi_plan = Plan(None, feeds=(board(),))
+            clock = asyncio.get_running_loop().time
+            pedal_writes = []
+            send = agent._events_send
+
+            async def timed(response, data):
+                pedal = data.startswith(b"event: pedal")
+                began = clock()
+                await send(response, data)
+                if pedal:
+                    pedal_writes.append((began, clock()))
+
+            agent._events_send = timed
             stream = await opened(server)
             generation = agent._midi_generation
             agent._midi_heard(generation, Message("cc", 0, 7, 0))
             first = await next_pedal(stream)
-            began = time.monotonic()
             for value in range(1, 101):
                 agent._midi_heard(generation, Message("cc", 0, 7, value))
             second = await next_pedal(stream)
-            took = time.monotonic() - began
             assert first["data"]["pedals"][0]["position"] == 0.0
             assert second["data"]["pedals"] == [
                 {"controller": "fbv", "control": "pedal", "position": round(100 / 127, 3)}]
             assert events_module.POSITION_GAP == 0.1, "the throttle agent.md documents: ten a second"
-            assert took >= events_module.POSITION_GAP * 0.9
+            (_, first_ended), (second_began, _) = pedal_writes
+            # The agent sends only once its clock reaches the first write's
+            # end plus the gap, and both are read on that same clock just
+            # outside its own reads: the whole gap, nothing forgiven.
+            assert second_began >= first_ended + events_module.POSITION_GAP, (first_ended, second_began)
             # Nothing more was waiting: no third position comes.
             agent.events.publish("marker")
             said = []

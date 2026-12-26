@@ -94,6 +94,8 @@ def save_rig(
     machine_file: Path | None = None,
     unsure_mute: Any = (),
     notes: list[str] | None = None,
+    channel_amps: dict[str, dict[str, float]] | None = None,
+    channel_amp_models: dict[str, str] | None = None,
 ) -> Path:
     """Capture the running Sushi's state and write it into a rig of channels,
     `<name>.yaml` beside `rig_path` (#30's last slice, the half SAVE is).
@@ -121,6 +123,15 @@ def save_rig(
     goes. Without it -- the CLI's `sushi-rig save`, which has no log -- a chain whose plugins are not the file's is
     refused, as a capture of a different rig or an edit nothing here saw: a
     plugin removed live used to be kept in the file with nothing said.
+
+    `channel_amps` is what the agent last sent each channel's own amp
+    (#128 part 4), by channel: each named channel's `amp:` gets those
+    parameters, one it lacks written as the plugin's default, as the shared
+    amp's are; its plugin stays the file's. `channel_amp_models` is the model
+    each plays (#128 part 5: the state file records it, and a model change
+    of one channel's amp changes it), written as that channel's `model:`;
+    a channel not in it keeps the file's. A channel not named, or whose
+    `amp:` is not a mapping in the file, is left as it is.
 
     `unsure_mute` names the channels whose mute the agent could not check
     after the start, whose file mute is kept (#141); `notes`, when given,
@@ -190,6 +201,17 @@ def save_rig(
         # The file's own amp is passed in so that what is the rig's and not
         # the listener's, the role the shared amp sits on (#128), is kept.
         folded["amp"] = write_amp({AMP_KEY: folded.get("amp")}, amp_model, amp_parameters or {})[AMP_KEY]
+    if channel_amps:
+        from .amp import DEFAULTS
+
+        for channel in folded.get("channels") or []:
+            values = channel_amps.get(channel.get("name")) if isinstance(channel, dict) else None
+            if values is not None and isinstance(channel.get("amp"), dict):
+                channel["amp"]["parameters"] = {
+                    name: round(float(values.get(name, DEFAULTS[name])), 4) for name in DEFAULTS}
+                model = (channel_amp_models or {}).get(channel.get("name"))
+                if isinstance(model, str) and model:
+                    channel["amp"]["model"] = model
 
     try:
         write_rig(out_path, folded)

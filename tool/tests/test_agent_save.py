@@ -839,3 +839,97 @@ def test_a_save_after_the_player_set_the_master_again_writes_the_players_level(r
     assert status_set == 200 and health["agent"]["master_down"] is None
     assert status_save == 200 and "master" not in saved
     assert _master_level(read(root)) == pytest.approx(-6.0, abs=1e-3), "the player's level, as set"
+
+
+def test_each_channel_amp_saved_is_what_the_agent_last_sent_its_carla(root):
+    """#128 part 4: a rig whose channel has an amp of its own saves what the
+    agent last sent that channel's Carla into the channel's `amp:`, and says
+    so per channel; the shared amp, which it has none of, is said as not
+    saved and why."""
+    own = {"plugin": "nam", "model": "amp/models/First.nam", "parameters": {"Input Lvl": -2.0, "Output Lvl": 6.0}}
+    document = yaml.safe_load(RIG_FILE)
+    document["channels"][0]["amp"] = copy.deepcopy(own)
+    (root / "config" / "rigs" / "electric_board.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+    config = {"tracks": [{"name": "board"}, {"name": "vocal"}], "_amps": [
+        {"channel": "board", **own, "engine": "Carla-board", "client": "NAM-board", "osc_port": 22760}]}
+    world = World(root, amp=False)
+    world.state["amp_requested"] = True
+    world.state["children"] = {"sushi": 11, "amp-board": 13}
+    world.switching = lambda: Switching(read_state=world.read_state, read_config=lambda path: copy.deepcopy(config),
+                                        write_state=world.write_state, compile=world.compile,
+                                        write_config=world.write_config)
+    agent, _, _ = save_agent(root, world)
+    carla = FakeCarla()
+    agent._channel_carla = lambda port: carla.carla()
+    (status, _), (_, saved) = calls(
+        agent,
+        ("POST", "/channels/board/amp/parameter", {"json": {"name": "Output Lvl", "value": 3.5}}),
+        ("POST", "/rig/save", {}),
+    )
+    assert status == 200
+    channels = {c["name"]: c for c in yaml.safe_load(read(root))["channels"]}
+    assert channels["board"]["amp"] == {"plugin": "nam", "model": "amp/models/First.nam",
+                                        "parameters": {"Input Lvl": -2.0, "Output Lvl": 3.5, "Quality": 1.0}}
+    assert "amp" not in channels["vocal"]
+    assert saved["channel_amps"]["board"]["saved"] is True
+    assert saved["channel_amps"]["board"]["parameters"] == {"Input Lvl": -2.0, "Output Lvl": 3.5}
+    assert saved["amp"]["saved"] is False and "amps of their own" in saved["amp"]["why"]
+    assert saved["entry"]["args"]["channel_amps"] == ["board"]
+
+
+def test_a_channel_amps_model_kept_by_a_restart_is_what_a_new_agent_reads_and_a_save_writes(root):
+    """#128 part 5's review, M1: a model changed on one channel's amp alone,
+    then kept by `POST /rig/restart`, is in the new run's state file
+    (`channel_amp_models`), while the compiled config still names the rig
+    file's. An agent seeding that run reads the state file's: GET says the
+    model it plays, and a save writes that one, not the rig file's back over
+    the change."""
+    from test_agent_amp import nam
+
+    own = {"plugin": "nam", "model": "amp/models/First.nam", "parameters": {"Output Lvl": 6.0}}
+    document = yaml.safe_load(RIG_FILE)
+    document["channels"][0]["amp"] = copy.deepcopy(own)
+    (root / "config" / "rigs" / "electric_board.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+    (root / "amp" / "models").mkdir(parents=True)
+    for name in ("First", "Second"):
+        nam(root / "amp" / "models" / f"{name}.nam", name)
+    config = {"tracks": [{"name": "board"}, {"name": "vocal"}], "_amps": [
+        {"channel": "board", **own, "engine": "Carla-board", "client": "NAM-board", "osc_port": 22760}]}
+    world = World(root, amp=False)
+    world.state["amp_requested"] = True
+    world.state["children"] = {"sushi": 11, "amp-board": 13}
+    # The restarted run's state file, as `restart` leaves it.
+    world.state["channel_amp_models"] = {"board": "amp/models/Second.nam"}
+    world.state["channel_amp_models_requested"] = {"board": "Second.nam"}
+    world.switching = lambda: Switching(read_state=world.read_state, read_config=lambda path: copy.deepcopy(config),
+                                        write_state=world.write_state, compile=world.compile,
+                                        write_config=world.write_config)
+    agent, _, _ = save_agent(root, world)
+    (status, amp), (status_save, saved) = calls(agent, ("GET", "/channels/board/amp", {}), ("POST", "/rig/save", {}))
+    assert status == 200 and amp["model"]["path"].endswith("amp/models/Second.nam"), amp["model"]
+    assert status_save == 200, saved
+    channels = {c["name"]: c for c in yaml.safe_load(read(root))["channels"]}
+    assert channels["board"]["amp"]["model"] == "amp/models/Second.nam", channels["board"]["amp"]
+
+
+def test_a_rig_with_a_shared_amp_whose_carla_did_not_start_is_not_said_to_have_none(root):
+    """#128 part 4's review, L4: a rig with a shared amp and a channel amp of
+    its own, the shared amp's Carla not running. Its amp is not saved, and
+    why is that Carla, not "the rig has no shared amp"."""
+    own = {"plugin": "nam", "model": "amp/models/First.nam", "parameters": {"Output Lvl": 6.0}}
+    config = {"tracks": [{"name": "board"}, {"name": "vocal"}],
+              "_amp": {"plugin": "nam", "model": "amp/models/Shared.nam", "parameters": {}},
+              "_amps": [{"channel": "vocal", **own, "engine": "Carla-vocal", "client": "NAM-vocal",
+                         "osc_port": 22760}]}
+    world = World(root, amp=False)
+    world.state["amp_requested"] = True
+    world.state["children"] = {"sushi": 11, "amp-vocal": 13}
+    world.switching = lambda: Switching(read_state=world.read_state, read_config=lambda path: copy.deepcopy(config),
+                                        write_state=world.write_state, compile=world.compile,
+                                        write_config=world.write_config)
+    agent, _, _ = save_agent(root, world)
+    status, saved = calls(agent, ("POST", "/rig/save", {}))[0]
+    assert status == 200, saved
+    assert saved["amp"]["saved"] is False, saved["amp"]
+    assert "no shared amp" not in saved["amp"]["why"], saved["amp"]["why"]
+    assert "the file's amp was left as it was" in saved["amp"]["why"]

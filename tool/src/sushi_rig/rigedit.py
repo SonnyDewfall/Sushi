@@ -277,6 +277,48 @@ def remove_request(body: Any) -> dict[str, Any]:
     return out
 
 
+_LIVE_ADD_KEYS = ("channel", "rig", "discard", "restart")
+
+
+def live_add_request(body: Any) -> dict[str, Any]:
+    """`{"channel", "rig", "discard", "restart"}` from `POST
+    /rig/channels/add`'s body (#400): `channel`, required, the channel as a
+    rig file writes one (a mapping with its `name`; everything else in it is
+    the compiler's to accept or refuse); `rig`, the rig the page drew, as a
+    removal's; `discard`, true to drop unsaved work; `restart`, true to go
+    ahead when the add cannot be made live. Unlike a removal's, `restart` is
+    false unless said: this route exists to add a channel without a stop in
+    the sound, and one that would stop it is asked about first. A channel's
+    own amp (`amp:`) is the route's to refuse (`live_add_amp`)."""
+    body = _only({} if body is None else body, _LIVE_ADD_KEYS, "the body of a channel added live")
+    channel = body.get("channel")
+    if not isinstance(channel, dict) or not isinstance(channel.get("name"), str) or not channel["name"].strip():
+        raise EditRequestError("the add: 'channel' must be a channel as a rig file writes one, with its name, "
+                               f"not {channel!r}")
+    rig = body.get("rig")
+    if rig is not None and (not isinstance(rig, str) or not rig.strip()):
+        raise EditRequestError(f"the add: 'rig' must name the rig it is meant for, not {rig!r}")
+    out: dict[str, Any] = {"channel": copy.deepcopy(channel), "rig": rig}
+    for key in ("discard", "restart"):
+        value = body.get(key)
+        if value is not None and not isinstance(value, bool):
+            raise EditRequestError(f"the add: {key!r} must be true or false, not {value!r}")
+        out[key] = bool(value)
+    return out
+
+
+def live_add_amp(channel: dict[str, Any]) -> str | None:
+    """Why channel `channel` (a rig file's entry) is not added live, or None:
+    one with an amp of its own (`amp:`), which waits for an amp per channel
+    (#128 part 4, ADR-0003). Until then the rig's one amp is the only one,
+    started with the rig and wired by its patchbay."""
+    if "amp" not in channel:
+        return None
+    return (f"nothing was written: {channel.get('name')} has an amp of its own ('amp:'), and a channel's own "
+            "amp is not added live until an amp per channel is built (#128 part 4): add the channel without "
+            "one")
+
+
 def without_channel(raw: dict[str, Any], channel: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """`(raw without channel `channel`, the channel's entry)`; `raw` is left
     as it is. `LookupError` for a channel it does not have. Its MIDI map is

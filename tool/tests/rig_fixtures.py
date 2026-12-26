@@ -26,6 +26,10 @@ held at c494625 (2026-11-07):
 - `v1/*.json`: the eleven v1 configs of config/ those rigs were converted
   from (`FROZEN_V1`, `frozen_v1(name)`), and `v1/src/*.yaml`, config/src/'s
   three sources (`FROZEN_SRC`).
+- But for #423 (2026-12-25), which removed gx_detune_: in each rig, v1
+  config and source above that loaded it, its octave_down and octave_up are
+  Rubber Band's live shifter, names and bypass as they were
+  (test_rig_fixtures.py's CHECKSUMS says what they are set to).
 - `machines/sonny-dewfall-XPS-9320.yaml`: the machine file (`FROZEN_MACHINE`)
   the frozen rigs are wired against, with the pw-dump capture it describes
   (fixtures/pw-dump-rig.json, there before this).
@@ -221,6 +225,20 @@ def frozen_files() -> list[Path]:
     return sorted([*FROZEN.glob("*.yaml"), *FROZEN_V1.glob("*.json"), *FROZEN_SRC.glob("*.yaml"), FROZEN_MACHINE,
                    *FROZEN_SOUND.glob("*.yaml"), *FROZEN_SETUP.iterdir(), *FROZEN_SYNTH.iterdir(),
                    *FROZEN_AMPS.iterdir()])
+
+
+def frozen_controller_entry(name: str, machine: Path = FROZEN_EXAMPLE) -> str:
+    """Controller `name`'s entry in a frozen machine file, its comments and
+    all, as text indented under `controllers:`, for a test's own machine
+    file to carry the real thing (#205: the FBV as #204 captured it)."""
+    lines = machine.read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line == f"  {name}:" or line.startswith(f"  {name}: "))
+    block = [lines[start]]
+    for line in lines[start + 1:]:
+        if line.strip() and not line.startswith("   "):
+            break
+        block.append(line)
+    return "\n".join(block).rstrip() + "\n"
 
 
 def frozen_checkout(folder: Path) -> Path:

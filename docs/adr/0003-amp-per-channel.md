@@ -182,7 +182,18 @@ today's rig-level one (`plugin`, `model`, `parameters`).
     port is never wired by position: the rig starts with that amp unwired,
     and the start says `THE AMP IS NOT WIRED` with the reason. The
     guitar's role keeps its old fallback to Sushi's first input, said out
-    loud, for a rig with no machine file.
+    loud, where there is no machine file or it gives the guitar two ports
+    or more: the start's warnings say it too, so `up` and the agent show
+    it, and say that the second port stays dry, since NAM has one input.
+    A machine file that gives the guitar no port leaves the amp unwired,
+    as another role does (part 4): Sushi's first input is then another
+    role's, and NAM by position would amp it.
+  - The shared amp's plugin, model and knobs are checked when the rig is
+    compiled, as a channel amp's are: a knob past its range, which was sent
+    clamped, or a name NAM does not have, is refused (part 4, #445). So is
+    a shared amp naming no model, which used to compile and start no amp,
+    leaving the user's guitar dry with nothing said: a rig with no amp
+    leaves `amp:` out, or gives a channel `amp: none` (decided 25 Dec).
   - **Two inputs never share one amp** (decided by Sonny, 24 Dec). The
     shared amp sits on one role, and only channels on that role use it.
     Nothing mixes two inputs into one NAM. Converting amps on two inputs to
@@ -306,14 +317,66 @@ today. Should a machine file ever put input 1 under another role, the
 tuner follows the role, not the socket; that is the fallback, and it is
 said here because no machine file does it yet.
 
-**The agent, the live switch and save.**
-- The amp routes take the channel: `/channels/<name>/amp`. The plain `/amp`
-  routes stay as the rig-level amp's, or the only amp's.
-- Each amp's state is held on its own.
-- A model change restarts that channel's Carla alone.
-- `_amp_plan` diffs each amp on its own: a parameter is a live step, a
-  model change is a restart of that amp.
-- Save writes each channel's values into its own `amp:`.
+**Starting them** (part 3). `amp.prepare` writes a Carla project for each
+channel amp, `amp-<channel>.carxp`, its plugin named `NAM-<channel>`, and
+one amp patchbay. In it, whatever fed the channel's own Sushi inputs feeds
+its NAM, and the NAM feeds those inputs; every other link stays as the base
+has it, so the socket also feeds a dry channel and the tuner directly
+(`amp.channel_amps_patchbay`). Each amp is a child of the rig, `amp-<channel>`,
+in the rig's process group, started as the shared amp is (`pw-jack carla -n`)
+with `CARLA_CLIENT_NAME`, `CARLA_OSC_TCP_PORT` and `CARLA_OSC_UDP_PORT` in
+its environment (`rig.plan_children`). After the start:
+- each amp's knobs are sent to its own port, on its engine's OSC path;
+- `amp_group` checks that each Carla has its ports by their exact names
+  (`NAM-<channel>:Input` and `:Output`), naming a near miss such as
+  `Carla-<channel>.01/NAM-<channel>:Input`;
+- it checks that each OSC port is held over UDP and TCP by that Carla's own
+  process, naming the process that holds it if not, and the port the Carla
+  moved to.
+
+Each problem is a warning of the start; the rest of the rig plays. A channel
+whose model is missing starts no amp and plays dry, said loudly; the others
+start. So does a channel whose role the run's machine file gives other than
+one port, since NAM has one input; with one, only that port's links go
+through the amp. A take of the rig keeps its channel amps as compiled, since
+the agent keeps no record of them until part 4. When a channel amp's Carla exits, the agent links that channel
+straight into Sushi, as it does for the shared amp; the other amps play on,
+and /health says so per channel (`amp_dry_channels`). Run with real Carlas
+on a dummy jackd (`tests/test_amp_channels_e2e.py`): two came up with their
+names and ports, one killed left the other with both, and a third given the
+first's name and port came up as `Carla-in1-amp.01/NAM-in1-amp` on port
+22761, which the checks named. Not run on PipeWire or the rig.
+
+**The agent, the live switch and save** (part 4).
+- The amp routes take the channel: `GET /channels/<name>/amp`, `POST
+  /channels/<name>/amp/parameter` and `/restart`. The plain `/amp` routes
+  stay as the rig-level amp's, or the only amp's. A channel with no amp of
+  its own is 404 `no_channel_amp`, saying whether it is behind the shared
+  amp, set to no amp, or not a channel.
+- Each amp's state is held on its own: what the agent last sent its Carla,
+  seeded per run from its `_amps` entry. Its changes are logged as op
+  `channel_amp`, which Undo takes back.
+- A restart starts that channel's Carla alone, on the model it plays, from
+  its plan: its dry links go first, its own links are waited for, and the
+  other channels play on.
+- `_amp_plan` diffs each amp on its own: a parameter is a live step to that
+  channel's Carla; a model change, or a channel gaining or losing its own
+  amp, is a restart of the rig, each said by channel.
+- Save writes each channel's values into its own `amp:`, and the model it
+  plays (part 5).
+- A model change of one channel's amp alone (part 5): `POST
+  /channels/<name>/amp/model` restarts that channel's Carla on a project of
+  the new model, the others playing on. The state file records the model
+  each channel amp runs (`channel_amp_models`) and those chosen over the
+  rig file's (`channel_amp_models_requested`), which `restart` passes back
+  to `up`, as `amp_model_requested` is for the shared amp; a chosen model
+  rules a live switch out, as the shared amp's override does. Undo takes it
+  back.
+- A take carries each running channel amp as last sent, its model and its
+  values, in that channel's `_amps` entry (part 5).
+- GET `/channels/<name>/amp` says whether that amp's links are made
+  (`wiring`), and `/health` says it of each (`channel_amp_wiring`), as
+  they do for the shared amp (part 5).
 
 ## Consequences
 
@@ -328,18 +391,20 @@ said here because no machine file does it yet.
     a clash;
   - two compiled forms of an amp to read (`_amp` and `_amps`), kept so that
     today's rigs don't change by a byte.
-  - until part 3, a rig with channel amps is refused at the start
-    (`amp.prepare`), naming the channels, rather than played dry in
-    silence; `--no-amp` starts it dry;
-  - until part 4, the live switch reloads the rig for any change to `_amps`
-    or `_amp_dry` (its rule for a config section it doesn't know), since
-    which links go through a NAM is the patchbay's, loaded with the rig.
+  - `--amp-model` sets the one shared amp, so a rig with channel amps
+    refuses it; a channel's model is changed in its rig file;
+  - the live switch reloads the rig when which channels have amps of their
+    own, or which take the shared amp's socket dry, changes, since which
+    links go through a NAM is the patchbay's, loaded with the rig; and when
+    a channel amp's model changes. A channel amp's levels are live steps to
+    its own Carla (part 4).
 - **To do, in this order (#128):**
   1. the rig file and compiler, with a fixture rig of Sonny's layout under
      `tool/tests/fixtures/`, and the before-and-after compare of every
      committed rig;
-  2. the patchbay, `amp.prepare` and the process group;
-  3. the agent, the live switch and save;
+  2. the patchbay, `amp.prepare` and the process group (done; "Starting
+     them" above);
+  3. the agent, the live switch and save (parts 4 and 5);
   4. the desk, after #318.
 - **For Sonny, on the rig:**
   - measure the CPU of two NAMs at the rig's quantum with `sushi-rig top`;

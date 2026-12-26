@@ -22,7 +22,6 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_agent_midi_assign import with_wah  # noqa: E402
 from test_ui import Page, browser, expect  # noqa: E402,F401
 from ui_fake import Playing  # noqa: E402
 from test_ui_desk import LONG_ARM_MS, until  # noqa: E402
@@ -87,7 +86,7 @@ def test_a_blend_assigned_from_one_strip_shows_on_both(browser, pedals_served):
     row = blend(p, "board")
     expect(row).to_have_attribute("title", re.compile("^Blend board with another channel.*board alone at the heel"))
     expect(row.get_by_label("board blend with", exact=True)).to_have_value("vocal")
-    expect(row.get_by_label("board blend", exact=True).locator("option")).to_have_text(["none", "pedal"])
+    expect(row.get_by_label("board blend", exact=True).locator("option")).to_have_text(["none", "pedal", "wah"])
     expect(row.get_by_role("button", name="Swap")).to_have_count(0)
     row.get_by_label("board blend", exact=True).select_option("pedal")
     expect(line(p)).to_have_text("Assigned pedal: blend board → vocal")
@@ -142,7 +141,6 @@ def test_a_second_driver_is_refused_by_the_agent_and_said_in_a_few_words(browser
     ahead in its title; the refusal says it in a few words, the compiler's
     whole sentence in its title and in Messages, and nothing is written."""
     s = pedals_served
-    with_wah(s)
     assert agent_client.ask(s.url, "POST", "/rig/midi/assign", {"control": "pedal", "volume": "vocal"})[0] == 200
     before = midi_of(s)
     page = mix_page(browser, s)
@@ -208,7 +206,6 @@ def test_from_the_toe_strip_the_control_is_changed_and_taken_off(browser, pedals
     """vocal is the toe: its row changes the control on the same pair, in
     the same order (the pedal comes off it), and none takes it off."""
     s = pedals_served
-    with_wah(s)
     page = mix_page(browser, s)
     p = page.page
     blend(p, "board").get_by_label("board blend", exact=True).select_option("pedal")

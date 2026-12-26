@@ -61,7 +61,7 @@ IN_TUNE_CENTS = 5.0
 # What may be left of the note itself, an octave up, below the octave.
 LEFT_OF_THE_NOTE_DB = -30.0
 # The octave's lag. #153 measured 3,203 samples (67 ms) offline at 48 kHz;
-# electric-octave-up's gx_detune_ was 65 ms. Longer than this is a change worth
+# electric-octave-up's gx_detune_, removed by #423, was 65 ms. Longer than this is a change worth
 # failing on: a player feels it.
 MOST_LAG_S = 0.075
 

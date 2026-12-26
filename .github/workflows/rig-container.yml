@@ -111,16 +111,6 @@ jobs:
           # its own, never blocking a merge: they are Sonny's, change often
           # and differ from machine to machine (22 Dec 2026).
           docker run --rm -e PY_COLORS=0 sushi-rig-ci python -m pytest -rs -m "(not browser or slow) and not rig_setup" 2>&1 | tee suite.log || status=$?
-          # A null-test render retried after gx_detune_'s known NaN passes, and
-          # says so at the end of the run, one `RETRIED-NAN:` line per retry
-          # (render.RETRIED_PREFIX, conftest); this puts it on the check run
-          # too, so a retry is seen every time it happens, not only when
-          # something fails. Anchored, so test source and tracebacks, which
-          # are indented or prefixed, cannot match.
-          retries="$(grep -c '^RETRIED-NAN: ' suite.log || true)"
-          if [ "$retries" -gt 0 ]; then
-            echo "::warning title=${retries} render(s) retried after a NaN::$(grep '^RETRIED-NAN: ' suite.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
-          fi
           if [ "$status" != 0 ]; then
             echo "::error title=Suite failed::$(tail -n 40 suite.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
             exit 1
@@ -152,8 +142,9 @@ jobs:
       # candidate attached; nothing of config/rigs/ is read here.
       #
       # It fingerprints Sushi's chain only. The neural amp runs in Carla outside
-      # Sushi and is not in this image, so a config's `_amp` section is never
-      # rendered here.
+      # Sushi, so a config's `_amp` section is never rendered here. The image
+      # has Carla and NAM since #212, for tests/test_amp_e2e.py in the suite
+      # above, which plays a sine through them and checks it comes out amped.
       # Runs whether or not the suite passed, once the image is built: the
       # sound check and the candidate references below are their own answer,
       # and a failing test is no reason to hide them. Without this, a change
@@ -184,12 +175,6 @@ jobs:
           docker run --rm -w /rig sushi-rig-ci \
               sushi-rig nulltest --all --only frozen --sushi ./sushi 2>&1 \
               | tee nulltest.log || status=$?
-          # nulltest's summary prints one `RETRIED-NAN:` line per retry, and
-          # only the summary does; the lines beside each channel are not counted.
-          retries="$(grep -c '^RETRIED-NAN: ' nulltest.log || true)"
-          if [ "$retries" -gt 0 ]; then
-            echo "::warning title=nulltest: ${retries} render(s) retried after a NaN::$(grep '^RETRIED-NAN: ' nulltest.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
-          fi
           if [ "$status" != 0 ]; then
             # Neutral on purpose: this fails on a changed sound, a missing
             # reference, a config that cannot be rendered or checked, and one

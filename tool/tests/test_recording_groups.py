@@ -298,6 +298,37 @@ def test_each_channel_sends_to_its_groups_return_and_each_group_to_the_masters()
     }
 
 
+def test_a_rig_with_groups_and_an_amp_on_each_input_keeps_both():
+    """#428's re-review, Low B: #416's groups and #417's channel amps in one
+    rig, Sonny's layout with an amp of its own on each input's "nam"
+    channel and `amp: none` on input 1's dry one. The merge kept both
+    fields: the sends go to the groups as before, and the amps are the two
+    channels', in channel order, the dry one without."""
+    raw = copy.deepcopy(RIG)
+    amps = {"in1_nam": "amp/models/One.nam", "in2_nam": "amp/models/Two.nam"}
+    for entry in raw["channels"]:
+        if entry["name"] in amps:
+            entry["amp"] = {"model": amps[entry["name"]]}
+        elif entry["name"] == "in1_dry":
+            entry["amp"] = "none"
+    rig = parse_rig(copy.deepcopy(raw))
+    assert {c.name: (c.group, c.amp and c.amp["model"], c.no_amp) for c in rig.channels} == {
+        "in1_nam": ("a", "amp/models/One.nam", False), "in1_dry": ("a", None, True),
+        "in2_nam": ("b", "amp/models/Two.nam", False), "in2_dry": (None, None, False),
+        "mic": ("c", None, False),
+    }
+    config = compiled(raw)
+    assert destinations(config) == {
+        "in1_nam_send": "group_a_return", "in1_dry_send": "group_a_return", "in1_dry_send_r": "group_a_return",
+        "in2_nam_send": "group_b_return", "in2_nam_send_r": "group_b_return",
+        "in2_dry_send": "master_return", "mic_send": "group_c_return",
+        "group_a_send": "master_return", "group_b_send": "master_return", "group_c_send": "master_return",
+    }
+    assert [(a["channel"], a["model"]) for a in config["_amps"]] == [
+        ("in1_nam", "amp/models/One.nam"), ("in2_nam", "amp/models/Two.nam")]
+    assert "_amp" not in config and "_amp_dry" not in config
+
+
 def test_a_groups_send_is_at_unity_so_its_stem_is_what_the_master_hears():
     state = {e["processor"]: e for e in compiled(RIG)["initial_state"]}
     for group in "abc":
@@ -391,7 +422,63 @@ def test_the_agent_takes_no_group_track_for_a_channel():
     assert Agent._channel_of(reading, "in1_dry") == ["in1_dry_send"]
     assert protected_processor("group_a", "group_a_return", rigfile.RETURN_UID) == "'group_a_return' is a return"
     assert protected_processor("group_a", "group_a_send", rigfile.SEND_UID)
-    assert not rigfile.is_group_chain("group_a", ["group_a_return", "echo", "group_a_send"])
+    uids = reading["uids"]
+    assert not rigfile.is_group_chain("group_a", ["group_a_return", "echo", "group_a_send"], uids)
+    # The reviewer's channel called group_a, its plugin an LV2 called
+    # group_a_return: a plugin goes on it, and it is a channel to set.
+    lookalike = {**reading, "uids": {"group_a_return": None, "group_a_send": rigfile.SEND_UID},
+                 "ids": {"group_a": 1, "group_a_return": 2, "group_a_send": 3}}
+    added = check_add(lookalike, AddRequest(track="group_a", uri=MDA + "Delay", name="echo", after=None, named=True))
+    assert added.expected == ["group_a_return", "echo", "group_a_send"]
+    assert Agent._channel_of(lookalike, "group_a") == ["group_a_return", "group_a_send"]
+
+
+def test_a_group_track_is_told_by_sushis_uids_and_in_order():
+    """#416's re-review: by name alone, a channel `group_a` with a plugin of
+    its own called `group_a_return` reads as a group's track. Sushi's uids
+    tell them apart; and the order is the compiler's, return then send."""
+    real = {"group_a_return": rigfile.RETURN_UID, "group_a_send": rigfile.SEND_UID}
+    named = {"group_a_return": None, "group_a_send": rigfile.SEND_UID}  # an LV2 plugin has no uid
+    chain = ["group_a_return", "group_a_send"]
+    assert rigfile.is_group_chain("group_a", chain, real)
+    assert not rigfile.is_group_chain("group_a", chain, named)
+    assert not rigfile.is_group_chain("group_a", chain, None), "without the uids, no track is a group's"
+    assert not rigfile.is_group_chain("group_a", chain, {"group_a_return": rigfile.SEND_UID,
+                                                         "group_a_send": rigfile.RETURN_UID})
+    backwards = ["group_a_send", "group_a_return"]
+    assert not rigfile.is_group_chain("group_a", backwards, real)
+    assert rigfile.is_group_chain("group_a", backwards, real, ordered=False)
+    assert not rigfile.is_group_chain("group_a", ["group_a_return"], real, ordered=False)
+    assert rigfile.group_shaped("group_a", chain) and not rigfile.group_shaped("group_a", backwards)
+
+
+def named_like_a_group() -> dict:
+    """The reviewer's rig: no group a, and a channel called `group_a` whose
+    one plugin is called `group_a_return` (mda Limiter)."""
+    return {"kind": "rig", "schema_version": 1, "name": "lookalike",
+            "channels": [{"name": "group_a", "input": "in-1", "width": "mono",
+                          "chain": chain(("group_a_return", MDA + "Limiter"))},
+                         {"name": "pad", "input": "midi", "device": "keys", "midi_channels": [0],
+                          "chain": chain(("group_b_return", MDA + "JX10"))}],
+            "master": {"output": "monitor-out", "chain": []}}
+
+
+def test_a_channel_named_like_a_group_compiles_as_a_channel_and_is_not_taken_for_one():
+    """#416's re-review (L-a): the compiled channel has the group's chain by
+    name, `group_a_return` then `group_a_send`, and inputs; a synth channel
+    called so has none. Neither is a group's track: their plugins are not
+    Sushi's return."""
+    raw = named_like_a_group()
+    raw["channels"][1]["name"] = "group_b"
+    config = compiled(raw)
+    tracks = {t["name"]: t for t in config["tracks"]}
+    assert [p["name"] for p in tracks["group_a"]["plugins"]] == ["group_a_return", "group_a_send"]
+    assert tracks["group_a"]["inputs"] and not tracks["group_b"]["inputs"]
+    assert [p["name"] for p in tracks["group_b"]["plugins"]] == ["group_b_return", "group_b_send"]
+    assert not rigfile.is_group_track(tracks["group_a"]) and not rigfile.is_group_track(tracks["group_b"])
+    real = {t["name"]: t for t in compiled(RIG)["tracks"]}["group_a"]
+    assert rigfile.is_group_track(real)
+    assert not rigfile.is_group_track({**real, "inputs": [{"engine_channel": 0, "track_channel": 0}]})
 
 
 def test_get_live_shows_no_group_track_as_a_channel():
@@ -405,16 +492,19 @@ def test_get_live_shows_no_group_track_as_a_channel():
     processors = {"in1_dry_send": {"parameters": {"gain": 0.5}, "bypassed": False},
                   "group_a_return": {"parameters": {}}, "group_a_send": {"parameters": {"gain": 0.8125}},
                   "master_return": {"parameters": {}}, "master_limiter": {"parameters": {}}}
-    assert list(mixes(tracks, processors)) == ["in1_dry"]
+    uids = {"group_a_return": rigfile.RETURN_UID, "group_a_send": rigfile.SEND_UID}
+    assert list(mixes(tracks, processors, uids)) == ["in1_dry"]
     reading = rigfile.without_groups({"ok": True, "tracks": tracks, "processors": processors,
                                       "parameter_info": {name: {} for name in processors},
-                                      "mix": mixes(tracks, processors)})
+                                      "mix": mixes(tracks, processors, uids)}, uids)
     assert list(reading["tracks"]) == ["in1_dry", "tuner", "master"]
     assert "group_a_return" not in reading["processors"] and "group_a_send" not in reading["parameter_info"]
     assert list(reading["mix"]) == ["in1_dry"]
     # A track only named like one, with a plugin of its own, is a channel.
-    assert rigfile.without_groups({"tracks": {"group_a": ["echo", "group_a_send"]}})["tracks"] == {
+    assert rigfile.without_groups({"tracks": {"group_a": ["echo", "group_a_send"]}}, uids)["tracks"] == {
         "group_a": ["echo", "group_a_send"]}
+    # Without the session's uids nothing is taken for a group's track.
+    assert list(mixes(tracks, processors)) == ["in1_dry", "group_a"]
 
 
 def grouped_ui_rig():
@@ -452,6 +542,194 @@ def test_live_and_live_plugins_leave_the_group_tracks_out():
     assert not {"group_a_return", "group_a_send"} & set(processors)
     assert {n: p["role"] for n, p in processors.items() if p["role"]} == {
         "board_send": "send", "vocal_send": "send", "master_return": "return", "master_limiter": "limiter"}
+
+
+def lookalike_ui_rig():
+    """The UI's fake rig with the reviewer's channel added: `group_a`, its
+    one plugin an LV2 called `group_a_return`, then its send."""
+    from ui_fake import UiRig, send, strip
+
+    rig = UiRig()
+    master = rig.chains.pop("master")
+    rig.chains["group_a"] = ["group_a_return", "group_a_send"]
+    rig.chains["master"] = master
+    rig.info.update({"group_a": strip(), "group_a_return": {}, "group_a_send": send(-6.0)})
+    rig.bypassed.update({"group_a_return": False, "group_a_send": False})
+    rig.classes.update({"group_a_return": {"uri": MDA + "Limiter", "uid": None, "type": "lv2"},
+                        "group_a_send": {"uri": None, "uid": rigfile.SEND_UID, "type": "internal"}})
+    return rig
+
+
+def _requests(agent, *asked):
+    import asyncio
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async def go():
+        out = []
+        async with TestClient(TestServer(agent.app())) as client:
+            for method, path, body in asked:
+                response = await client.request(method, path, **({"json": body} if body is not None else {}))
+                out.append((response.status, await response.json()))
+        return out
+
+    try:
+        return asyncio.run(go())
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+
+
+def test_a_channel_named_like_a_group_is_a_channel_on_the_running_rig():
+    """#416's re-review (M1'): the reviewer's channel stays in GET /live, its
+    mix and GET /live/plugins, and its level, pan and mute are set, where a
+    real group's track is left out and refused."""
+    pytest.importorskip("aiohttp")
+    from test_ui import ui_agent
+
+    rig = lookalike_ui_rig()
+    (status, live), (_, plugins), (level, _), (pan, panned), (mute, _) = _requests(
+        ui_agent(live=rig), ("GET", "/live", None), ("GET", "/live/plugins", None),
+        ("POST", "/live/level", {"channel": "group_a", "level": -3.0}),
+        ("POST", "/live/pan", {"channel": "group_a", "pan": -30}),
+        ("POST", "/live/mute", {"channel": "group_a", "muted": True}))
+    assert status == 200 and "group_a" in live["tracks"] and "group_a" in live["mix"]
+    assert {"group_a_return", "group_a_send"} <= set(live["processors"])
+    assert plugins["processors"]["group_a_return"]["role"] is None
+    assert plugins["processors"]["group_a_send"]["role"] == "send"
+    assert (level, mute) == (200, 200)
+    # This stand-in cannot add a second send live, for any channel: the pan
+    # is refused for that, as `board`'s is, not as no channel.
+    assert pan == 409 and panned["code"] == "restart" and "panning group_a" in panned["reason"]
+    real = grouped_ui_rig()
+    (status, live), (level, said) = _requests(
+        ui_agent(live=real), ("GET", "/live", None), ("POST", "/live/level", {"channel": "group_a", "level": -3.0}))
+    assert "group_a" not in live["tracks"] and level != 200, said
+    assert "no channel 'group_a'" in said.get("reason", "")
+
+
+def test_the_session_is_read_for_the_uids_only_when_the_group_tracks_change():
+    """GET /live is polled: the session (the heaviest read) is asked once
+    for a rig's group tracks, and again only after a rig change."""
+    import asyncio
+
+    pytest.importorskip("aiohttp")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from test_ui import ui_agent
+
+    rig = grouped_ui_rig()
+    agent = ui_agent(live=rig)
+
+    async def go():
+        async with TestClient(TestServer(agent.app())) as client:
+            for _ in range(3):
+                assert (await client.get("/live")).status == 200
+            first = rig.calls.count(("plugins",))
+            agent._group_uids_seen = None  # as `_midi_sync` forgets it on a rig change
+            assert (await client.get("/live")).status == 200
+            return first, rig.calls.count(("plugins",))
+
+    try:
+        assert asyncio.run(go()) == (1, 2)
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+    from ui_fake import UiRig
+
+    plain = UiRig()
+    agent = ui_agent(live=plain)
+    _requests(agent, ("GET", "/live", None))
+    assert ("plugins",) not in plain.calls, "a rig with no track shaped as a group's costs no session read"
+
+
+def _live_reads_of_the_session(agent, rig, between) -> tuple[int, int]:
+    """The session reads GET /live made over three polls, and over a fourth
+    after `between(agent)`, awaited: a cached read costs none."""
+    import asyncio
+
+    pytest.importorskip("aiohttp")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async def go():
+        async with TestClient(TestServer(agent.app())) as client:
+            for _ in range(3):
+                assert (await client.get("/live")).status == 200
+            first = rig.calls.count(("plugins",))
+            await between(agent)
+            assert (await client.get("/live")).status == 200
+            return first, rig.calls.count(("plugins",))
+
+    try:
+        return asyncio.run(go())
+    finally:
+        agent._executor.shutdown(wait=True, cancel_futures=True)
+
+
+def test_a_rig_change_the_agent_follows_reads_the_group_uids_again():
+    """`_midi_sync`, which every start, stop and switch of the agent's ends
+    with, forgets the group tracks' uids: the next GET /live asks again."""
+    from test_ui import ui_agent
+
+    rig = grouped_ui_rig()
+
+    async def sync(agent):
+        await agent._midi_sync()
+        await agent._midi_stop("the test is done")
+
+    assert _live_reads_of_the_session(ui_agent(live=rig), rig, sync) == (1, 2)
+
+
+def test_a_run_the_agent_did_not_start_reads_the_group_uids_again():
+    """#416's re-review (L): a rig restarted from the command line while the
+    agent runs is another run (`_run_identity`), with the same tracks and no
+    `_midi_sync` of the agent's: its uids are read again, not kept."""
+    from test_ui import ui_agent
+
+    rig = grouped_ui_rig()
+    run = {"verdict": "running", "running": True, "config_name": "x", "started_at": "16:00", "pgid": 100}
+    agent = ui_agent(live=rig, describe=lambda: dict(run))
+
+    async def restarted(agent):
+        run.update(started_at="16:05", pgid=200)
+
+    assert _live_reads_of_the_session(agent, rig, restarted) == (1, 2)
+
+    same = grouped_ui_rig()
+    agent = ui_agent(live=same, describe=lambda: dict(run))
+
+    async def nothing(agent):
+        pass
+
+    assert _live_reads_of_the_session(agent, same, nothing) == (1, 1), "the same run: read once"
+
+
+def test_a_group_track_needs_sushis_send_as_well_as_its_return():
+    """The send's uid is checked too: a track whose return is Sushi's but
+    whose `group_a_send` is not (a plugin a channel named so) is no group's."""
+    chain = ["group_a_return", "group_a_send"]
+    real = {"group_a_return": rigfile.RETURN_UID, "group_a_send": rigfile.SEND_UID}
+    assert rigfile.is_group_chain("group_a", chain, real)
+    for send in (None, "", rigfile.RETURN_UID, "some-other-uid"):
+        uids = {**real, "group_a_send": send}
+        assert not rigfile.is_group_chain("group_a", chain, uids), send
+        assert not rigfile.is_group_chain("group_a", chain, uids, ordered=False), send
+    assert not rigfile.is_group_chain("group_a", chain, {"group_a_return": rigfile.RETURN_UID})
+
+
+def test_only_a_group_named_track_with_the_groups_two_processors_is_a_group_chain():
+    """`is_group_chain`'s other refusals: the track's name, the chain's
+    type, and what is on it, ordered or not."""
+    real = {"group_a_return": rigfile.RETURN_UID, "group_a_send": rigfile.SEND_UID}
+    chain = ["group_a_return", "group_a_send"]
+    assert not rigfile.is_group_chain("board", chain, real), "not a group's name"
+    assert not rigfile.is_group_chain("group_b", chain, real), "another group's track"
+    assert not rigfile.is_group_chain(None, chain, real)
+    assert not rigfile.is_group_chain("group_a", "group_a_return,group_a_send", real), "not a chain"
+    assert not rigfile.is_group_chain("group_a", None, real)
+    assert rigfile.is_group_chain("group_a", tuple(chain), real), "a tuple is a chain"
+    for extra in (chain + ["echo"], ["echo"] + chain, chain + ["group_a_send"]):
+        assert not rigfile.is_group_chain("group_a", extra, real), extra
+        assert not rigfile.is_group_chain("group_a", extra, real, ordered=False), extra
+    assert not rigfile.is_group_chain("group_a", ["group_a_return", "group_a_return"], real, ordered=False)
 
 
 # --------------------------------------------------------------------------- #

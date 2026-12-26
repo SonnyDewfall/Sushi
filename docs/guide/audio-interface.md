@@ -114,8 +114,10 @@ pick the change up live or restart when it is next reloaded.
   test, a tone came back 52 dB louder with it on. That is a hazard to ears and
   speakers.
 - **The fix is on the laptop, not in the project.** A fresh laptop, or a fresh
-  install, needs it done again. The project cannot do it for you, and
-  `sushi-rig doctor` does not check for it.
+  install, needs it done again. The project cannot do it for you, but
+  `sushi-rig doctor` checks for it (`id14-volume`): if either part is missing
+  it says the right side will be quiet and gives the commands above, and the
+  web page shows the same as a problem while the agent runs.
 - This is what was found on this particular iD14 and this laptop. A different
   interface may not need it, and its sockets would need describing to the rig
   instead: see [The machine file](../reference/machine-file.md).

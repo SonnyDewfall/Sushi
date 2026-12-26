@@ -281,6 +281,42 @@ def test_a_kind_the_graphs_ports_contradict_is_refused_and_none_without_a_graph(
     assert done["problems"] == [] and done["warnings"] == []
 
 
+def broken_on_vocal_in():
+    """The laptop's file with vocal-in given two ports and no
+    `mono_to_stereo`: guitar_vocal's mono vocal channel already cannot be
+    wired on it (#432's review)."""
+    data = yaml.safe_load(LAPTOP)
+    data["roles"]["vocal-in"] = {"ports": ["Audient iD14:capture_AUX1", "Audient iD14:capture_AUX2"]}
+    return yaml.safe_dump(data, sort_keys=False)
+
+
+def test_a_rig_already_broken_on_one_role_is_refused_when_the_edit_breaks_another(root):
+    """#432's review: with guitar_vocal already failing on vocal-in, an edit
+    that broke it on guitar-in too was saved with only a warning, and once
+    vocal-in was mended the rig still would not start. A failure that says
+    more than the one before is the edit's: refused, naming what it adds."""
+    broken = broken_on_vocal_in()
+    # guitar-in made a stereo pair: guitar_vocal's guitar channel is mono.
+    done = iosetup.machine_edit(broken, edit({"guitar-in": {
+        "ports": ["Audient iD14:capture_AUX0", "Audient iD14:capture_AUX3"], "mono_to_stereo": None}}), root)
+    assert done["text"] is None
+    refused = [p for p in done["problems"] if p.startswith("guitar_vocal would not come up: ")]
+    assert len(refused) == 1, done["problems"]
+    assert "role 'guitar-in'" in refused[0] and "role 'vocal-in'" not in refused[0], refused[0]
+    assert not any(w.startswith("guitar_vocal") for w in done["warnings"]), done["warnings"]
+
+
+def test_a_rig_broken_the_same_way_before_and_after_is_a_warning_that_the_change_adds_nothing(root):
+    broken = broken_on_vocal_in()
+    done = iosetup.machine_edit(broken, edit({"vocal-in": {"ports": ["Audient iD14:capture_AUX1",
+                                                                     "Audient iD14:capture_AUX3"]}}), root)
+    assert done["problems"] == [] and done["text"] is not None
+    said = [w for w in done["warnings"] if w.startswith("guitar_vocal")]
+    assert len(said) == 1 and said[0].startswith(
+        "guitar_vocal does not come up on this machine as it is, and this change adds no problem to it: "), said
+    assert "role 'vocal-in' has 2 port(s)" in said[0]
+
+
 def test_a_kind_not_checked_is_saved_with_a_warning_that_says_so():
     """#418 review, L2: offline, or with the role's ports unplugged, a kind
     change was a plain 200."""
@@ -327,7 +363,7 @@ def test_a_rig_broken_before_the_edit_is_a_warning_not_a_refusal(root):
     done = iosetup.machine_edit(LAPTOP, edit({"vocal-in": {"ports": ["Audient iD14:capture_AUX2"]}}), root)
     assert done["problems"] == [] and done["text"] is not None
     assert len(done["warnings"]) == 1 and done["warnings"][0].startswith(
-        "guitar_vocal does not come up on this machine as it is, with or without this change, so it was not checked: ")
+        "guitar_vocal does not come up on this machine as it is, so this change could not be checked against it: ")
     # One the edit breaks is still refused beside it.
     stereo = {"monitor-out": {"ports": ["Audient iD14:playback_FL"]}}
     done = iosetup.machine_edit(LAPTOP, edit(stereo), root)
@@ -513,7 +549,47 @@ def test_a_rig_on_a_role_the_edited_machine_lacks_is_the_patchbays_refusal_and_n
     assert iosetup.check_layout(raw, named["text"], checkout_root(), tmp_path)["ok"]
 
 
-def test_more_than_32_tracks_is_refused_though_no_rig_the_compiler_takes_has_them(monkeypatch, tmp_path):
+def _grouped_synth_rig(channels: int) -> dict:
+    """The synth fixture with three recording groups and synth channels
+    (#286, no Sushi input each) to `channels`, so Sushi's 32 tracks are
+    reached before its 8 inputs or outputs."""
+    raw = yaml.safe_load(Path(FROZEN_SYNTH_RIG).read_text())
+    raw["recording"] = {"groups": ["one", "two", "three"]}
+    bass = raw["channels"][2]
+    for n in range(1, channels - len(raw["channels"]) + 1):
+        added = dict(copy.deepcopy(bass), name=f"synth{n}", group="two")
+        for plugin in added["chain"]:
+            plugin["name"] = f"{plugin['name']}_{n}"
+        raw["channels"].append(added)
+    return raw
+
+
+def test_a_grouped_rig_past_sushis_tracks_is_refused_with_the_compilers_arithmetic(tmp_path):
+    """#416's L1, the screen's half: the set-up screen and the compiler give
+    one answer on Sushi's 32 tracks. 27 synth channels, the tuner, three
+    groups and the master are 32 and fit; one more channel is the
+    compiler's refusal, in its words and with its sum, and nothing else."""
+    from sushi_rig import rigfile
+
+    machine = Path(FROZEN_SYNTH_MACHINE).read_text()
+    fits = iosetup.check_layout(_grouped_synth_rig(27), machine, checkout_root(), tmp_path)
+    assert fits["ok"], fits["refused"]
+    assert fits["layout"]["counts"]["tracks"] == iosetup.MAX_TRACKS == rigfile.MAX_TRACKS == 32
+    assert sum(rigfile.track_count(rigfile.parse_rig(_grouped_synth_rig(27))).values()) == 32
+    raw = _grouped_synth_rig(28)
+    with pytest.raises(rigfile.RigFileError) as compiler:
+        rigfile.parse_rig(copy.deepcopy(raw))
+    laid = iosetup.check_layout(raw, machine, checkout_root(), tmp_path)
+    assert not laid["ok"] and laid["layout"] is None
+    assert laid["refused"] == [f"pad-and-bass.yaml: {compiler.value}"]
+    assert laid["refused"] == [
+        "pad-and-bass.yaml: the rig needs 33 tracks (28 channels + 1 for the tuner + 3 recording groups + "
+        "1 master) and Sushi holds 32: with this tuner and these groups, a rig has at most 27 channels"]
+
+
+def test_a_compiled_config_of_more_than_32_tracks_is_refused_by_the_backstop(monkeypatch, tmp_path):
+    """The screen's own check on the compiler's limit: a compiled config with
+    tracks the compiler's count left out (none today) is still refused."""
     from sushi_rig import rig as rig_module
 
     compiled = {"tracks": [{"name": f"t{n}", "inputs": [], "outputs": []} for n in range(33)]}

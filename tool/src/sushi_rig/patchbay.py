@@ -14,15 +14,19 @@ here (issue #54):
   graph (returning a `NodeCheck`: `missing` and `not_running`), which is the
   cheap half and needs no machine file at all.
 
-Everything is pure except `read_pw_dump`. A role resolving to a live port is
+Everything is pure except `read_pw_dump` (and `SHARED`, the one dump the
+looks of a playing rig share). A role resolving to a live port is
 likewise a decision (`resolve_nodes`) over data that function fetched, so it can
 be tested without PipeWire (quality principle 1).
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
+import threading
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Any, Collection, Mapping
@@ -516,6 +520,7 @@ def parse_patchbay(xml: str) -> list[Link]:
 
 _NODE = "PipeWire:Interface:Node"
 _PORT = "PipeWire:Interface:Port"
+_DEVICE = "PipeWire:Interface:Device"
 
 
 def _props(obj: dict) -> dict:
@@ -542,6 +547,72 @@ def _display_name(props: dict) -> str | None:
         if props.get(key):
             return props[key]
     return None
+
+
+def _node_label(props: dict) -> str | None:
+    """The label qpwgraph shows a node under, and so the `node=` a saved
+    patchbay names it by: `_display_name`, with `<application.name>/` in
+    front when the application name is set and is not that name itself
+    (qpwgraph's own rule, as `_display_name`'s comment cites it). A client
+    through PipeWire's ALSA layer is the one that needs it: the capture's
+    tuner is `PipeWire ALSA [fmit]/ALSA Capture [fmit]` (#402's review).
+
+    Two more of qpwgraph's naming rules are not composed here; both are the
+    same in v0.9.9 and v1.1.0 (src/qpwgraph_pipewire.cpp and
+    src/qpwgraph_node.cpp, read 25 Dec 2026):
+
+    - `-N` after the label (`qpwgraph_node::nodeName`) numbers the nodes
+      that share a label, mode and media type (`Node::NameKey`), each given
+      the lowest number free when qpwgraph first sees it (`createNode`).
+      It depends on the order nodes appeared in, so it cannot be derived
+      from a dump. A role on such a node is written under the label without
+      it, which qpwgraph does not show, and its link is not made: untested,
+      as no capture holds two nodes with one label.
+    - ` [Monitor]` and ` [Control]` are per port, not per node, and only
+      for a port that is not physical (`findNodePort`); they are composed
+      on top of this label by `_port_node_label` (#430)."""
+    label = _display_name(props)
+    app = props.get("application.name")
+    return f"{app}/{label}" if label and app and app != label else label
+
+
+def _pw_bool(value) -> bool:
+    """A PipeWire boolean property as `pw_properties_parse_bool` reads one
+    (spa_atob: the string "true", or a number that is 1). pw-dump writes
+    such a property as JSON `true`, the form every port of the rig capture
+    has; the string forms are what the property is to PipeWire itself."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value == 1
+    if isinstance(value, str):
+        if value == "true":
+            return True
+        try:
+            return int(value) == 1
+        except ValueError:
+            return False
+    return False
+
+
+# What qpwgraph adds to a node's label for one of its ports (#430): a port
+# that is not `port.physical` and is a monitor, or a control, is drawn under
+# a node of its own, `<label> [Monitor]` or `<label> [Control]` (both, in
+# that order, for one that is both), and its links are saved under that
+# name. `findNodePort` in qpwgraph's src/qpwgraph_pipewire.cpp, the same in
+# v0.9.9 and v1.1.0 (read 24 Dec 2026); the flags are read from
+# `port.physical`, `port.monitor` and `port.control` in
+# `qpwgraph_registry_event_global`, each with `pw_properties_parse_bool`.
+PORT_NODE_SUFFIXES = (("port.monitor", " [Monitor]"), ("port.control", " [Control]"))
+
+
+def _port_node_label(label: str, port: dict) -> str:
+    """The name qpwgraph shows the node of `port` (its properties) under,
+    from the node's own `label`: with ` [Monitor]` and ` [Control]` for a
+    non-physical monitor or control port (`PORT_NODE_SUFFIXES`)."""
+    if _pw_bool(port.get("port.physical")):
+        return label
+    return label + "".join(suffix for key, suffix in PORT_NODE_SUFFIXES if _pw_bool(port.get(key)))
 
 
 def _jack_node_name(props: dict) -> str | None:
@@ -578,6 +649,28 @@ def nodes_by_id(dump: str) -> dict[int, dict]:
     return found
 
 
+def devices_by_id(dump: str) -> dict[int, dict]:
+    """Every device's properties, keyed by its PipeWire object id: an ALSA
+    card as WirePlumber made it, with what its rules set on it (the iD14's
+    `api.alsa.soft-mixer`, #136). `nodes_by_id`'s twin, here for the reason
+    it gives."""
+    return nodes_and_devices(dump)[1]
+
+
+def nodes_and_devices(dump: str) -> tuple[dict[int, dict], dict[int, dict]]:
+    """`nodes_by_id` and `devices_by_id` from one reading of `dump`, for a
+    caller that wants both (doctor's iD14 check, looked at once a minute)."""
+    nodes: dict[int, dict] = {}
+    devices: dict[int, dict] = {}
+    for obj in _objects(dump):
+        if isinstance(obj.get("id"), int):
+            if obj.get("type") == _NODE:
+                nodes[obj["id"]] = _props(obj)
+            elif obj.get("type") == _DEVICE:
+                devices[obj["id"]] = _props(obj)
+    return nodes, devices
+
+
 def live_node_names(dump: str) -> set[str]:
     """Every name a live node answers to: description, nick, node.name, and each
     of those behind the `<application.name>/` prefix qpwgraph shows for a client.
@@ -602,7 +695,10 @@ def live_node_names(dump: str) -> set[str]:
     against the nick and `node.name` as well as the description, because a node
     can carry an `application.name` and no description at all -- this capture's
     `speech-dispatcher-dummy` does -- and composing only against the description
-    would leave that node's saved name unmatchable for ever.
+    would leave that node's saved name unmatchable for ever. Each of those
+    names with ` [Monitor]` or ` [Control]` is live too, for a node with such
+    a port (`_port_node_label`, #430): qpwgraph shows a sink's monitor ports
+    under that node.
 
     Raises if the graph holds no nodes at all. PipeWire answering with nothing
     is a check that could not look, and reporting every link stale on that would
@@ -610,16 +706,28 @@ def live_node_names(dump: str) -> set[str]:
     """
     names: set[str] = set()
     found_node = False
-    for obj in _objects(dump):
+    objects = _objects(dump)
+    # Each node's port suffixes as qpwgraph adds them (#430): a sink with
+    # monitor ports is also `<label> [Monitor]`, and a patchbay that links
+    # one names that node, so it is live too.
+    suffixes: dict = {}
+    for obj in objects:
+        if obj.get("type") == _PORT:
+            port = _props(obj)
+            suffix = _port_node_label("", port)
+            if suffix:
+                suffixes.setdefault(port.get("node.id"), set()).add(suffix)
+    for obj in objects:
         if obj.get("type") != _NODE:
             continue
         found_node = True
         props = _props(obj)
         own = [props[k] for k in ("node.description", "node.nick", "node.name") if props.get(k)]
-        names.update(own)
         app = props.get("application.name")
         if app:
-            names.update(f"{app}/{name}" for name in own)
+            own += [f"{app}/{name}" for name in own]
+        names.update(own)
+        names.update(f"{name}{suffix}" for name in own for suffix in suffixes.get(obj.get("id"), ()))
     if not found_node:
         raise PatchbayError(["the PipeWire graph holds no nodes — cannot tell what is missing"])
     return names
@@ -661,13 +769,15 @@ def live_port_nodes(dump: str) -> dict[str, list[LivePort]]:
             continue
         props = _props(obj)
         node = nodes.get(props.get("node.id"))
-        alias, owner = props.get("port.alias"), _display_name(node) if node else None
+        alias, owner = props.get("port.alias"), _node_label(node) if node else None
         if alias and owner:
             node_name, port_name = node.get("node.name"), props.get("port.name")
             name = f"{node_name}:{port_name}" if node_name and port_name else None
             client = _jack_node_name(node)
             jack_name = f"{client}:{port_name}" if client and port_name else None
-            port = LivePort(owner, props.get("port.direction"), name, jack_name)
+            # qpwgraph's node for this port: a sink's monitor ports are under
+            # `<label> [Monitor]`, not the sink's own label (#430).
+            port = LivePort(_port_node_label(owner, props), props.get("port.direction"), name, jack_name)
             if port not in found.setdefault(alias, []):
                 found[alias].append(port)
     return found
@@ -851,8 +961,14 @@ def child_of_node(node: str) -> str | None:
     it by `top.CHILD_NODES`, so `NAM` and `Carla` are the amp's. The node's
     own name is not its child's (#274: the patchbay check looked for it
     among the children running, which only Sushi's matches). Pure."""
+    from .amp import amp_child_of_node
     from .top import CHILD_NODES
 
+    # A channel's own amp (#128): `NAM-<channel>` and `Carla-<channel>` are
+    # its child `amp-<channel>`'s, named for it as no other node is.
+    channel_amp = amp_child_of_node(node)
+    if channel_amp is not None:
+        return channel_amp
     found = _rig_child(node, rig_node_names())
     return next((child for child, names in CHILD_NODES.items() if found in names), None)
 
@@ -992,3 +1108,147 @@ def read_pw_dump(timeout: float = PW_DUMP_TIMEOUT) -> str:
             [f"pw-dump failed (exit {result.returncode}): {result.stderr.strip() or 'no message'}"]
         )
     return result.stdout
+
+
+# --- one pw-dump for the looks that run while a rig plays ----------------------
+#
+# Every look at the live graph made its own `pw-dump`: the supervisor's at
+# Sushi's place in the graph (every 5 s) and at the patchbay's links (every
+# 10 s), and the agent's at the amp's wiring (every 10 s while a page polls
+# /health): about 0.4 a second, each a process and a full listing of the graph
+# on the machine running the audio, and on the rig a `pw-dump` was among the
+# busiest processes while it crackled (Sonny's capture of 22 Dec). They share
+# one now, `SHARED`, about 0.1 a second. Only the looks that come round on
+# their own: what waits for links to be made (`up`, a restart, the amp's
+# start) reads afresh, as doctor and the CLI do.
+
+
+class SharedDump:
+    """The last `pw-dump` one of the looks took, handed to the next look
+    that asks within `max_age` seconds of when it began, and only to one
+    that would have had it from a read of its own:
+
+    - **in its time:** a dump is handed only to an asker whose timeout it
+      was read within (#419's review, M1). The graph's look gives a `pw-dump`
+      2 s; one the links' look waited 3 s for, with its 5 s, is not the
+      graph's to have, or a PipeWire slow to answer but answering would
+      never be said slow;
+    - **newer than its last:** never the dump a looker had before, nor one
+      begun before it, nor within `gap` seconds after it began (#419's
+      review, L2): a look made again to be sure (the links' settle, 2 s
+      on) sees the graph as it is then, not as it was a moment after its
+      own last.
+
+    A failed read is the asker's to say and is not kept, so each looker
+    meets a PipeWire that does not answer itself, with its own timeout. A
+    dump that finishes after a newer one began does not replace it.
+    Thread-safe; two that ask at the same moment may both read, which costs
+    a dump and nothing else. Its own clock, not any caller's: a test's
+    stand-in clock counts its ticks.
+
+    A look that comes round less often names a longer `max_age`: the iD14's,
+    once a minute, can take the dump of the 10 s looks while a rig plays and
+    reads its own when none does (`take("id14", 60.0)`). What a decision
+    rests on reads afresh, past this altogether (`read_afresh`).
+
+    The same for `pw-link -l` (`SHARED_LINKS`, with `read` and `keep`
+    given): "dump" here is then a listing."""
+
+    def __init__(self, read: Any = None, clock: Any = None, keep: Any = None) -> None:
+        self._read = read
+        self._clock = clock or time.monotonic
+        # Whether an answer that came back is one to hand on: every dump
+        # that did not raise is; a `pw-link -l` only when it exited 0
+        # (`SHARED_LINKS`). One that is not is still the asker's to say.
+        self._keep = keep or (lambda answer: True)
+        self._lock = threading.Lock()
+        self._kept: tuple[float, float, str] | None = None  # (began, how long it took, dump)
+        self._seen: dict[str, float] = {}  # looker -> when the dump it last had began
+        self.reads = 0  # how many pw-dumps were run, for the tests and the curious
+
+    def take(self, looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT, gap: float = 0.0) -> str:
+        """The graph as `read_pw_dump` prints it, shared (see the class).
+        Raises `PatchbayError` as `read_pw_dump` does. Blocking."""
+        with self._lock:
+            kept, last, began = self._kept, self._seen.get(looker), self._clock()
+            if (kept is not None and began - kept[0] < max_age and kept[1] <= timeout
+                    and (last is None or (kept[0] > last and kept[0] - last >= gap))):
+                self._seen[looker] = kept[0]
+                return kept[2]
+        # Looked up now, so a test that stands in for `read_pw_dump` has it here too.
+        dump = (self._read or read_pw_dump)(timeout)
+        with self._lock:
+            self.reads += 1
+            if not self._keep(dump):
+                return dump
+            if self._kept is None or self._kept[0] <= began:
+                self._kept = (began, self._clock() - began, dump)
+            self._seen[looker] = max(began, self._seen.get(looker, began))
+        return dump
+
+
+SHARED = SharedDump()
+
+
+_AFRESH = threading.local()
+
+
+@contextlib.contextmanager
+def read_afresh():
+    """Within it, on this thread, `shared_pw_dump` runs `read_pw_dump`
+    itself and leaves `SHARED` alone: for a look a decision rests on (the
+    amp's switch or restart, `Agent._amp_wiring_decided`), which must be of
+    the graph since it was asked (#419's review, M2: a read already under
+    way when it was asked could otherwise hand it one begun before). The
+    same for `pw-link -l` (`shared_pw_links`)."""
+    before = getattr(_AFRESH, "on", False)
+    _AFRESH.on = True
+    try:
+        yield
+    finally:
+        _AFRESH.on = before
+
+
+def shared_pw_dump(looker: str, max_age: float, timeout: float = PW_DUMP_TIMEOUT, gap: float = 0.0) -> str:
+    """`SHARED.take`: the one `pw-dump` of the looks that run while a rig
+    plays (see `SharedDump`), or a read of its own within `read_afresh`.
+    Through the module's names, so a test's fresh `SHARED` and its stand-in
+    `read_pw_dump` are the ones used."""
+    if getattr(_AFRESH, "on", False):
+        return read_pw_dump(timeout)
+    return SHARED.take(looker, max_age, timeout, gap)
+
+
+# --- and one `pw-link -l` for the two looks at links ----------------------------
+#
+# The supervisor's look at the patchbay's links and the agent's at the amp's
+# each ran a `pw-link -l` of their own too, every 10 s: about 0.2 a second
+# between them, 0.1 now, by the dump's rules (`SharedDump`). What waits for
+# links to be made, and the dry links' recheck, list afresh.
+
+
+def read_pw_links(timeout: float) -> subprocess.CompletedProcess:
+    """`pw-link -l` run once, its answer as `subprocess.run` gives it, for
+    the caller to read as it always has (a non-zero exit is each caller's
+    to say in its own words). Raises `OSError` and `TimeoutExpired` as
+    `subprocess.run` does. Blocking."""
+    return subprocess.run(["pw-link", "-l"], capture_output=True, text=True, check=False, timeout=timeout)
+
+
+def shared_links(clock: Any = None) -> SharedDump:
+    """A `SharedDump` of `pw-link -l` (`read_pw_links`, looked up at each
+    read): only a listing that exited 0 is handed on, a failed one is the
+    asker's."""
+    return SharedDump(read=lambda timeout: read_pw_links(timeout), clock=clock,
+                      keep=lambda done: done.returncode == 0)
+
+
+SHARED_LINKS = shared_links()
+
+
+def shared_pw_links(looker: str, max_age: float, timeout: float, gap: float = 0.0) -> subprocess.CompletedProcess:
+    """`SHARED_LINKS.take`, as `shared_pw_dump` is `SHARED`'s: within
+    `read_afresh`, a listing of its own."""
+    if getattr(_AFRESH, "on", False):
+        return read_pw_links(timeout)
+    return SHARED_LINKS.take(looker, max_age, timeout, gap)

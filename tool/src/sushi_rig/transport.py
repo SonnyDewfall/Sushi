@@ -828,13 +828,17 @@ def record_session(rig_path: Path | None, config_path: Path | None, *,
                    root: Path | None = None, quantum: int | None = None,
                    amp_model: str | None = None,
                    amp_parameters: dict[str, float] | None = None,
+                   channel_amps: dict[str, dict[str, Any]] | None = None,
                    engine: Callable[[int, int], Engine] | None = None) -> Session:
     """The session for a take of this run: a `TakeSession` when this run can
     be recorded, otherwise a `NoEngine` whose message says exactly why not.
 
     The take's config carries the amp by SAVE's rule (`amp.write_amp`): the
     model this run has, `amp_model`, and `amp_parameters`, the values last
-    sent, read when the take starts.
+    sent, read when the take starts. For a rig whose channels have amps of
+    their own (#128 part 5), `channel_amps` instead: `{channel: {"model",
+    "parameters"}}`, each written into that channel's `_amps` entry
+    (`amp.write_channel_amps`), the shared amp's left as compiled.
 
     Never raises: the recorder answers every RECORD, and a refusal is a
     sentence, not a crash. `engine(sample_rate,
@@ -857,8 +861,10 @@ def record_session(rig_path: Path | None, config_path: Path | None, *,
         return NoEngine(str(exc))
     except Exception as exc:  # noqa: BLE001 — see the docstring
         return NoEngine(f"the capture engine could not be made: {exc}")
-    from .amp import write_amp
+    from .amp import write_amp, write_channel_amps
 
+    if channel_amps is not None:
+        return TakeSession(plan, made, amend_config=lambda config: write_channel_amps(config, channel_amps))
     amp = amp_parameters if amp_parameters is not None else {}
     return TakeSession(plan, made,
                        amend_config=lambda config: write_amp(config, amp_model, amp))

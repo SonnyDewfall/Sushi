@@ -508,3 +508,47 @@ def test_two_saves_on_one_hash_at_once_exactly_one_is_written(root, monkeypatch)
     text = machine_file(root).read_text()
     assert won["hash"] == iosetup.text_hash(text)
     assert yaml.safe_load(text)["roles"]["guitar-in"]["label"] in ("First", "Second")
+
+
+def test_a_saves_graph_is_read_before_its_lock_and_a_stale_hash_reads_none(root, graph):
+    """#432's review: the graph was read under the Save's lock, so a hung
+    pw-dump held starts, switches and a pedal's Next off as busy for its
+    5 s. Now it is read first, outside the lock, for the file as it is; a
+    stale hash is refused before any of it."""
+    agent = setup_agent(root)
+    seen = []
+    real = agent._graph_directions
+
+    def read():
+        seen.append({"busy": agent.busy, "locked": agent._lock.locked()})
+        return real()
+
+    agent._graph_directions = read
+    status, body = call(agent, "POST", "/machine",
+                        json={"hash": iosetup.text_hash(LAPTOP), "roles": {"guitar-in": {"kind": "instrument"}}})
+    assert status == 200, body
+    assert seen == [{"busy": None, "locked": False}] and graph["calls"] == 1
+    seen.clear()
+    graph["calls"] = 0
+    status, body = call(agent, "POST", "/machine", json={"hash": "not-the-files", "roles": {"guitar-in": {"kind": "mic"}}})
+    assert status == 409 and body["code"] == "stale", body
+    assert seen == [] and graph["calls"] == 0
+
+
+def test_a_file_changed_between_the_check_before_the_lock_and_the_write_is_refused_stale(root, monkeypatch):
+    """#432's re-review: the hash is asked twice, before the lock and under
+    it. A hand edit landing between the two (here, while the edit is looked
+    at before the lock) is refused `stale` under the lock, and kept: the
+    concurrency test's second save is refused `busy` before it gets there."""
+    real = iosetup.graph_wanted
+    hand = LAPTOP + "# a hand edit, made while the save waited\n"
+
+    def wanted(text, edit):
+        machine_file(root).write_text(hand)
+        return real(text, edit)
+
+    monkeypatch.setattr(iosetup, "graph_wanted", wanted)
+    status, body = call(setup_agent(root), "POST", "/machine",
+                        json={"hash": iosetup.text_hash(LAPTOP), "roles": {"guitar-in": {"label": "In 1"}}})
+    assert status == 409 and body["code"] == "stale", body
+    assert machine_file(root).read_text() == hand
