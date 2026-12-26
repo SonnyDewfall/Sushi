@@ -77,12 +77,27 @@ def _plugins(args: argparse.Namespace) -> int:
     except OSError as exc:
         sys.exit(f"cannot read the plugin manifest: {exc}")
 
+    import yaml
+
     used: set[str] = set()
     unread: list[str] = []
     if args.config_dir:
         for config in sorted(args.config_dir.glob("*.json")):
             try:
-                used |= config_uris(json.loads(config.read_text()), str(config))
+                # Malformed JSON, or bytes that are not UTF-8: both ValueErrors.
+                loaded = json.loads(config.read_text())
+            except (OSError, ValueError) as exc:
+                unread.append(config.name)
+                print(f"{config.name} cannot be read, so what it needs cannot be said:\n  {exc}",
+                      file=sys.stderr)
+                continue
+            if not isinstance(loaded, dict):
+                unread.append(config.name)
+                print(f"{config.name} is not a config, so what it needs cannot be said:\n  "
+                      f"its top level is a {type(loaded).__name__}, not an object", file=sys.stderr)
+                continue
+            try:
+                used |= config_uris(loaded, str(config))
             except PluginsError as exc:
                 unread.append(config.name)
                 print(f"{config.name}: what it needs cannot be said:\n  {exc}", file=sys.stderr)
@@ -99,6 +114,11 @@ def _plugins(args: argparse.Namespace) -> int:
             except PluginsError as exc:
                 unread.append(path.name)
                 print(f"{path.name}: what it needs cannot be said:\n  {exc}", file=sys.stderr)
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                # Not YAML, or not UTF-8 (a ValueError), as `_add_requires` takes them.
+                unread.append(path.name)
+                print(f"{path.name} cannot be read, so what it needs cannot be said:\n  "
+                      + str(exc).replace("\n", "\n  "), file=sys.stderr)
 
     if unread and args.plugins_command == "assemble":
         to = args.to or root / "plugins"
@@ -106,6 +126,9 @@ def _plugins(args: argparse.Namespace) -> int:
               f"what {', '.join(unread)} need{'s' if len(unread) == 1 else ''} could not be "
               "read (why is said above)", file=sys.stderr)
         return 1
+
+    def not_counted() -> str:
+        return f"not counted, so the above is for the rest: {', '.join(unread)} (why is said above)"
 
     waived = set(args.waive)
     try:
@@ -129,7 +152,13 @@ def _plugins(args: argparse.Namespace) -> int:
                 "with LV2_PATH set to it alone"
             )
     except PluginsError as exc:
-        sys.exit(str(exc))
+        if not unread:
+            sys.exit(str(exc))
+        # What was missing is of the rigs read: said last, so the list is
+        # not taken for the whole of it.
+        print(exc, file=sys.stderr)
+        print(not_counted(), file=sys.stderr)
+        return 1
 
     # Neither is a failure of this command, but both mean the next person to
     # trust the output is trusting something untrue, so they are not buried.
@@ -144,8 +173,7 @@ def _plugins(args: argparse.Namespace) -> int:
         for uri in plan.undeclared:
             print(f"  {uri}", file=sys.stderr)
     if unread:
-        print(f"not counted, so the above is for the rest: {', '.join(unread)} "
-              "(why is said above)", file=sys.stderr)
+        print(not_counted(), file=sys.stderr)
         return 1
     return 0
 
