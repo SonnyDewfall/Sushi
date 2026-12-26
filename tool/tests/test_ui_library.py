@@ -35,7 +35,7 @@ from sushi_rig.plugins import read_manifest  # noqa: E402
 LISTED = len(read_manifest((checkout_root() / "plugin-manifest.txt").read_text()))
 
 MVERB = "http://distrho.sf.net/plugins/MVerb"
-DARC_MONO = "http://gareus.org/oss/lv2/darc#mono"
+COMPRESSOR = "http://guitarix.sourceforge.net/plugins/gx_compressor#_compressor"
 CHORUS = "http://guitarix.sourceforge.net/plugins/gx_chorus_stereo#_chorus_stereo"
 NAM = "http://github.com/mikeoliphant/neural-amp-modeler-lv2"
 

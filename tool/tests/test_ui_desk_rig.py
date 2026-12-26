@@ -166,7 +166,7 @@ def test_start_starts_the_rig_kept_at_once_and_with_none_opens_the_rigs_never_a_
         pending: k(arg.down, {last: 'clean', pending: {op: 'start', name: 'clean'}}),
         busy: k(arg.busy, {last: 'clean'}),
         asking: k(null, {last: 'clean'}), silent: k({ok: false, status: 0, reason: 'the agent did not answer'}, {last: 'clean'}),
-        rule: ['start', 'stop', 'save', 'library'].map((a) => R.playRule(a)), lockOps: R.LOCK_OPS,
+        rule: ['start', 'stop', 'save', 'library'].map((a) => R.playRule(a)),
       };""", {"down": health(), "busy": health(busy="up"), "rigs": RIGS})
     for name in ("kept", "keptPlay", "unread"):
         k = got[name]
@@ -186,10 +186,9 @@ def test_start_starts_the_rig_kept_at_once_and_with_none_opens_the_rigs_never_a_
     assert (got["asking"]["op"], got["asking"]["off"]["text"]) == (None, "Asking")
     assert (got["silent"]["op"], got["silent"]["off"]["text"]) == (None, "No agent")
     assert "the agent did not answer" in got["silent"]["off"]["title"]
-    # Start, Stop and Save are live in Play (PLAY_RULE), and the old lock
-    # never refused them (LOCK_OPS): nothing of the plate is held.
+    # Start, Stop and Save are live in Play (PLAY_RULE), as the old lock
+    # never refused them: nothing of the plate is held.
     assert got["rule"] == ["live"] * 4
-    assert not {"start", "stop", "save"} & set(got["lockOps"])
 
 
 def test_stop_asks_on_its_own_key_and_says_the_rig_only_in_its_title(blank):
@@ -844,7 +843,7 @@ def test_a_start_refused_as_busy_says_so_through_the_agents_real_refusal(browser
 
 
 def test_play_holds_none_of_the_plate_and_stop_still_asks(browser):
-    """Start, Stop and Save are live in Play (PLAY_RULE; LOCK_OPS never had
+    """Start, Stop and Save are live in Play (PLAY_RULE; the old lock never had
     them), Stop asking there as in Edit; song changes stay one press."""
     with Served(save=True) as s:
         page = desk_page(browser, s)

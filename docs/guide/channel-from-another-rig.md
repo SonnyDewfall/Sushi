@@ -14,46 +14,53 @@ The lists name each channel as `rig / channel`, such as `string-machine /
 strings`. To keep a sound for later, save it in a rig (**Save**, or
 **Save as…** for a rig of its own, [Saving and going back](saving.md)).
 
-These controls are on the rack only.
+Loading is held in Play: go into Edit first
+([Play and Edit](playing-live.md#play-and-edit)).
 
 ## Load a channel onto a channel
 
 1. Save the rig first if you have unsaved changes (see below).
-2. Unlock the page: loading changes the rig, so the lock refuses it.
-3. In the channel's strip on the left, click **Load…**, beside **Change
-   input**. A panel opens in the strip.
-4. Under **From**, pick the `rig / channel` to copy.
-5. Click **Load**.
+2. Press **More** under the channel's fader, in the **MIX** plate. The
+   channel's panel opens over the rack
+   ([Building a rig](building-a-rig.md#a-channels-panel)).
+3. Under **Load**, pick the `rig / channel` to copy from **From**.
+4. Press **Load**.
 
 The channel's effects and volume are replaced by the ones you picked. Its
-input stays the same. **Loaded … onto …**, in the bar at the top, says whether the rig
-changed without stopping ("Played live") or had to restart, and why. Where it
-can, the change is made while the rig plays; where it cannot, the sound stops
-for a few seconds while the rig restarts.
+input stays the same. **Loaded**, on the line, says whether the rig changed
+without stopping ("Played live") or had to restart, and why: hover over it.
+Where it can, the change is made while the rig plays; where it cannot, the
+sound stops for a few seconds while the rig restarts.
 
 Loading writes the rig's file, the same way a save does: the rig's file now
 holds the copied effects for that channel, with a comment above them naming
 where they came from. The other rig is not changed. Nothing is committed to
-git.
+git. **Undo** puts the channel back as it was.
+
+**With amp**, beside **Load**, is there when the rig you copy from has an amp
+and the rig you are playing has none: it brings that rig's amp, with its
+model and levels, along with the channel. The rig restarts for it, so the key
+asks **Restart?** first.
 
 ### Unsaved changes
 
 Loading replaces what is playing with the rig's file, so changes you have not
-saved would be lost. The page refuses the load and says so. Either click
-**Save** first, or click **Load anyway**, which drops the unsaved changes.
-Dropped means gone, on every channel: each knob and switch you changed goes
-back to what the rig's file says. If you had added, removed or moved a
-plugin, the rig restarts from its file to put that back, and the message at the top says so.
+saved would be lost. The page refuses the load and the line says so. Press
+**Save** first, or, where the key asks **Drop?**, press it again, which drops
+the unsaved changes. Dropped means gone, on every channel: each dial and
+light you changed goes back to what the rig's file says. If you had added,
+removed or moved a plugin, the rig restarts from its file to put that back,
+and the line says so.
 
 ## Start a channel, or a whole rig, from another rig's channel
 
-When you add a channel or make a new rig
-([Building a rig](building-a-rig.md)), the **Start from** list has every
-channel of every rig, grouped by rig:
+When you make a new rig
+([Building a rig](building-a-rig.md#make-a-new-rig)), each channel's
+**Start from** list has every channel of every rig, grouped by rig:
 
 1. Pick the channel's **Input** and **Width** as usual.
 2. Under **Start from**, pick the `rig / channel`.
-3. Click **Add** (or **Create**).
+3. Press **Create**.
 
 ## Things that may surprise you
 
@@ -68,7 +75,7 @@ channel of every rig, grouped by rig:
 - **The amp is not part of a channel.** The amp runs in front of the
   `guitar-in` input only, one for the whole rig. When a guitar channel that
   plays through the amp in its own rig lands where no amp is in front of it
-  (a second guitar on another input, or a rig without an amp), the message at the top says
+  (a second guitar on another input, or a rig without an amp), the line says
   "… has no amp". The rig cannot yet give each guitar channel an amp of its
   own.
 - **The channel keeps its width.** Loading onto an existing channel does not
@@ -77,25 +84,25 @@ channel of every rig, grouped by rig:
 - **Your pedals follow the plugin.** If a pedal or knob on your MIDI
   controller works a plugin on the channel you load onto, and the new chain
   has the same plugin, the mapping is moved to its new name. If it does not,
-  the load is refused and the message at the top lists each mapping (hover over it), what it did and why it
-  would work nothing. **Drop … and load** takes them out of the
-  rig's file and loads. Moving or dropping a mapping for a knob or a pedal
+  the load is refused and the line says so; hover over it, or open
+  **Messages**, for each mapping, what it did and why it would work nothing.
+  **Load** then asks **Drop?**: a second press takes them out of the rig's
+  file and loads. Moving or dropping a mapping for a knob or a pedal
   sweep makes the load a restart.
-- **Undo does not take a load back.** Undo stops at the load, as it does at a
-  rig switch. To go back, use **Revert…** ([Saving and going
-  back](saving.md)): the rig's file as it was before the load is kept there.
+- **Undo takes a load back**, putting the file and the channel back as they
+  were. **Revert…** ([Saving and going back](saving.md)) goes back further.
 - **A plugin that is not installed is refused.** If the channel you picked
-  uses a plugin missing from `plugins/`, nothing is written and the message at the top says
+  uses a plugin missing from `plugins/`, nothing is written and the line says
   which one, and how to add it.
 - Loading a channel from another rig has not yet been tried on the rig
   itself, only against a stand-in.
 
 ## If something goes wrong
 
-- **"Not loaded: … onto …" in the bar at the top.** Nothing was changed. It gives the
-  reason: unsaved changes (offered as a second button), MIDI mappings that
-  would work nothing (also offered), a rig file that cannot be read, a plugin
-  that is not installed, or a plugin name that another channel of the rig
-  already uses.
-- **The Load button is greyed out.** The page is locked (the line under it
-  says so), or nothing is picked.
+- **The line says "Not loaded".** Nothing was changed. Hover over it for the
+  reason: unsaved changes or MIDI mappings that would work nothing (the key
+  then asks **Drop?**), a rig file that cannot be read, a plugin that is not
+  installed, or a plugin name that another channel of the rig already uses.
+- **Load is faded, and a press says "Choose first".** Pick a channel under
+  **From** first.
+- **The line says "Edit first".** Loading is held in Play.

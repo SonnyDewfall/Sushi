@@ -234,3 +234,20 @@ def test_the_readme_is_a_front_page():
     assert lines < README_LIMIT, (
         f"README.md is {lines} lines; it is the front page and stays under {README_LIMIT}. "
         "Put the detail in a page under docs/ and link to it")
+
+
+# The old screen's controls, gone with the stage and the rack: the desk's Mute
+# key always reads Mute (released, never "Unmute"), there is no MUTED band
+# for a tuner to grow under, and xruns are the Load plate's, not a tile's.
+RETIRED_WORDS = [
+    r"XRUNS tile", r"XRUNS how many", r"\bthe one LOAD showed",
+    r"\b(on|after|with) Unmute\b", r"under the MUTED band",
+]
+
+
+def test_no_page_names_a_control_the_desk_has_not():
+    said = []
+    for page in PAGES:
+        text = re.sub(r"\s+", " ", page.read_text(encoding="utf-8"))
+        said += [f"{page.relative_to(ROOT)}: {m.group(0)!r}" for w in RETIRED_WORDS for m in re.finditer(w, text)]
+    assert not said, "\n".join(said)

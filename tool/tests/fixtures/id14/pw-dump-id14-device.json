@@ -1,0 +1,16 @@
+[
+  {
+    "id": 233,
+    "type": "PipeWire:Interface:Device",
+    "info": {
+      "props": {
+        "device.name": "alsa_card.usb-Audient_Audient_iD14-00",
+        "device.api": "alsa",
+        "device.description": "Audient iD14",
+        "api.alsa.card": "1",
+        "api.alsa.card.name": "Audient iD14",
+        "api.alsa.soft-mixer": true
+      }
+    }
+  }
+]

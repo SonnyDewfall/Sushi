@@ -1,6 +1,6 @@
 """The owner's small additions to the desk (`#desk`, 5 Dec 2026): what the
 old rack and stage did and the desk lacked, each test of the old page's
-that held it left as a gap in tests/REPLACED-TESTS.md ("gap: being built").
+that held it left as a gap in REPLACED-TESTS.md ("gap: being built").
 
 One part a feature, each laid out as the other desk tests are: rig.js's
 decision imported into a bare page and called, then the desk in Chromium
@@ -172,6 +172,83 @@ def test_an_amp_whose_models_cannot_be_listed_marks_its_tab(browser):
         expect(tab(p, "board")).to_have_attribute(
             "title", "board\nThe amp's models could not be listed: amp/models is unreadable (test)")
         expect(tab(p, "vocal")).not_to_have_class(MARKED)
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+@pytest.mark.parametrize("answer, unsure", [((502, "not_held"), True), (504, True), ("dropped", True),
+                                            ((502, None), False), (409, False)])
+def test_a_write_that_may_have_landed_is_said_not_confirmed_and_a_refusal_not_changed(browser, answer, unsure):
+    """#358's review: the agent answers 502 `not_held` (#359) when Sushi does
+    not confirm a set within about 0.5 s, and the value may land after; a
+    504, or no answer at all (the connection dropped), is as uncertain. The
+    line, the control's title and its tab's mark say "Not confirmed" and
+    "may not have been applied" for those; a refusal (a 4xx, or a 502
+    without the code: Sushi refused it) "Not changed", "Refused" and "was
+    refused", as before. The agent's answer stood in for by a route."""
+    import json
+
+    with Served() as s:
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        recorder_ready(p)
+        reason = "Sushi does not hold delay/Feedback at 0.6 (test)"
+        status, code = answer if isinstance(answer, tuple) else (answer, "test")
+
+        def answered(route):
+            if route.request.method != "POST":
+                route.fallback()
+            elif answer == "dropped":
+                route.abort()
+            else:
+                route.fulfill(status=status, content_type="application/json",
+                              body=json.dumps({"ok": False, "code": code, "reason": reason}))
+
+        p.route("**/live/parameter", answered)
+        dial = p.locator('.desk-unit[data-unit="delay"] .desk-dial[aria-label="delay Feedback"]')
+        dial.focus()
+        p.keyboard.press("ArrowUp")
+        said = "Not confirmed" if unsure else "Not changed"
+        expect(p.locator(".desk-msg-text")).to_have_text(f"{said}: delay · Feedback")
+        title = re.compile(r"\nNot confirmed: " if unsure else r"\nRefused: ")
+        expect(p.locator('.desk-unit[data-unit="delay"] .failed').first).to_have_attribute("title", title)
+        expect(tab(p, "board")).to_have_attribute(
+            "title", "board\nA change to delay may not have been applied." if unsure else "board\nA change to delay was refused.")
+        if answer != "dropped":
+            expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape(reason)))
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+@pytest.mark.parametrize("control", ["light", "fader"])
+def test_a_light_or_fader_change_sushi_did_not_confirm_says_not_confirmed_in_its_title(browser, control):
+    """#366's review: the bypass light and a strip's fader take the same
+    decision as a dial: a change answered 502 `not_held` is "Not
+    confirmed: " in the control's title, not "Refused: "."""
+    import json
+
+    from test_ui_desk_mix import fader
+
+    with Served() as s:
+        page = sized(browser, s, LAPTOP, edit=True)
+        p = page.page
+        recorder_ready(p)
+        body = json.dumps({"ok": False, "code": "not_held", "reason": "Sushi did not confirm it (test)"})
+        path = "**/live/bypass" if control == "light" else "**/live/parameter"
+        p.route(path, lambda route: route.fulfill(status=502, content_type="application/json", body=body)
+                if route.request.method == "POST" else route.fallback())
+        if control == "light":
+            el = p.locator('.desk-unit[data-unit="delay"] .desk-light')
+            expect(el).to_have_attribute("aria-label", "delay: on")
+            el.click()
+        else:
+            el = fader(p, "vocal")
+            expect(el).not_to_have_attribute("aria-disabled", "true")
+            el.focus()
+            p.keyboard.press("ArrowUp")
+        expect(p.locator(".desk-msg-text")).to_have_text(re.compile(r"^Not confirmed: "))
+        expect(el).to_have_class(re.compile(r"\bfailed\b"))
+        expect(el).to_have_attribute("title", re.compile(r"\nNot confirmed: Sushi did not confirm it \(test\)$"))
         p.unroute_all(behavior="wait")
         page.close()
 
@@ -538,6 +615,7 @@ def test_a_half_typed_level_is_kept_through_a_poll_a_channel_added_and_given_bac
         handle = field.element_handle()
         p.wait_for_timeout(1500)  # a poll or more
         s.rig.add_track("keys")
+        s.push()  # as the agent pushes the restart that brings it
         expect(p.locator('.desk-strip[data-channel="keys"]')).to_be_attached()
         assert handle.evaluate("(e) => e.isConnected && document.activeElement === e"), "kept, with the focus"
         expect(field).to_have_value("-9")
@@ -546,6 +624,7 @@ def test_a_half_typed_level_is_kept_through_a_poll_a_channel_added_and_given_bac
             s.rig.chains["vocal"] = [x if x != "vocal_send" else "vocal_send2" for x in s.rig.chains["vocal"]]
             for table in (s.rig.info, s.rig.bypassed, s.rig.classes):
                 table["vocal_send2"] = table.pop("vocal_send")
+        s.push()
         until(lambda: handle.evaluate("(e) => !e.isConnected"))
         field = level(p, "vocal")
         expect(field).to_have_value("-9")
@@ -731,6 +810,7 @@ def test_nothing_moves_as_a_mono_mark_comes_and_goes(browser, size):
                     chain = [x for x in s.rig.chains["board"] if x != "verb"]
                     chain.insert(0 if where == "first" else chain.index("delay"), "verb")
                     s.rig.chains["board"] = chain
+                s.push()  # as the agent pushes the restart that moves it
             return go
 
         def after(p):
@@ -1444,11 +1524,13 @@ def test_a_level_waiting_to_be_given_back_is_dropped_by_a_switch(browser):
         level(p, "vocal").click()
         p.keyboard.type("-9")
         s.rig.remove_track(None, "vocal")
+        s.push()
         expect(strip(p, "vocal")).to_have_count(0)
         status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": "clean"})
         assert status == 200 and answer["ok"], answer
         expect(p.locator(".desk-rig-name")).to_have_text("clean")
         s.rig.add_track("vocal")
+        s.push()
         expect(strip(p, "vocal")).to_have_count(1)
         was = gain_db(s, "vocal_send")
         p.wait_for_timeout(1200)  # renders enough for a give-back

@@ -190,6 +190,7 @@ probe track, so a silent chain on one cannot hide behind the other.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from collections.abc import Collection
 from typing import Any
 
 from .amp import AMP_INPUT, AMP_OUTPUT
@@ -303,14 +304,21 @@ class ProbePlan:
     not_checked: tuple[str, ...] = ()
 
 
-def plan_probes(rig: Any, *, amp: bool, sushi_node: str = SUSHI_NODE) -> ProbePlan:
+def plan_probes(rig: Any, *, amp: bool, sushi_node: str = SUSHI_NODE,
+                amp_role: str = GUITAR_ROLE, amp_dry: Collection[str] = ()) -> ProbePlan:
     """Every probe point in `rig`, or `ProbeError` naming everything wrong.
 
     `amp` is whether the amp runs for this rig: a config with an `_amp` model,
-    or `up --amp-model`, and not `--no-amp`. With it, the tracks the guitar role
-    feeds are the ones the amp sits in front of — the role, not input 0, for the
-    reason `amp.amp_patchbay` gives, and every one of them, as it wires them.
+    or `up --amp-model`, and not `--no-amp`. With it, the tracks the shared
+    amp's role feeds are the ones the amp sits in front of — the role, not
+    input 0, for the reason `amp.amp_patchbay` gives, and every one of them,
+    as it wires them. `amp_role` is that role (`amp.shared_role`: the rig
+    amp's `input:`, the guitar's when it names none), and `amp_dry` the
+    tracks on it that take it dry (`amp: none`, `amp.DRY_KEY`), which the
+    patchbay leaves dry too (#128's review, M2): `amp_of` reads both off a
+    rig file.
     """
+    dry_tracks = set(amp_dry)
     points: list[ProbePoint] = []
     not_checked: list[str] = []
     problems: list[str] = _name_problems(rig)
@@ -350,7 +358,7 @@ def plan_probes(rig: Any, *, amp: bool, sushi_node: str = SUSHI_NODE) -> ProbePl
         captures = sushi_ports(sushi_node, "output", out)
         is_master = master is not None and track is master
         sends = master is not None and _sends_to_master(track)
-        if track.source == GUITAR_ROLE:
+        if track.source == amp_role and track.name not in dry_tracks:
             # Recorded before anything can skip the track, so an amp in front
             # of a broken guitar track is reported as that, not as no guitar.
             guitar.append((track, None if found or more else captures, sends))
@@ -426,7 +434,7 @@ def plan_probes(rig: Any, *, amp: bool, sushi_node: str = SUSHI_NODE) -> ProbePl
     if amp:
         if not guitar:
             problems.append(
-                f"the amp is on but no track takes {GUITAR_ROLE!r}, so it is in front "
+                f"the amp is on but no track takes {amp_role!r} through it, so it is in front "
                 "of nothing; the amp follows that role"
             )
         # Several tracks on the guitar's role (electric-octave's board and
@@ -447,7 +455,7 @@ def plan_probes(rig: Any, *, amp: bool, sushi_node: str = SUSHI_NODE) -> ProbePl
                 continue
             if not heard:
                 points.append(ProbePoint(
-                    "amp", (AMP_INPUT,), AMP_OUTPUT, nonlinear=True, beside=GUITAR_ROLE,
+                    "amp", (AMP_INPUT,), AMP_OUTPUT, nonlinear=True, beside=amp_role,
                 ))
                 heard = True
             own, through = twins.get(track.name, [None, None])
@@ -468,7 +476,7 @@ def plan_probes(rig: Any, *, amp: bool, sushi_node: str = SUSHI_NODE) -> ProbePl
                 links = tuple((AMP_OUTPUT, port) for port in twin.input_ports)
                 points += [
                     replace(point, inject=(AMP_INPUT,), links=links, nonlinear=True,
-                            beside=GUITAR_ROLE)
+                            beside=amp_role)
                     for point in _through(twin, name, sushi_node)
                 ]
     if problems:

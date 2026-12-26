@@ -9,22 +9,39 @@
 # What this reproduces from docs/reference/ (environment.md, plugins.md), and how:
 #   plugins/   assembled from distro packages, Rubber Band 4.0.0 (built by
 #              scripts/build-rubberband4.sh), string-machine chorus (built by
-#              scripts/build-string-machine-chorus.sh), bluesbreaker (built by
-#              scripts/build-bluesbreaker.sh) and Airwindows GlitchShifter
-#              (built by scripts/build-glitchshifter.sh), each as on the rig, by
+#              scripts/build-string-machine-chorus.sh) and Airwindows
+#              GlitchShifter (built by scripts/build-glitchshifter.sh), each as
+#              on the rig, by
 #              `sushi-rig plugins assemble`, then proven self-contained by
 #              `sushi-rig plugins check` (which runs with LV2_PATH set to
 #              plugins/ alone, as the rig does)
 #   ./sushi    the Sushi AppImage, extracted
+#   the amp    Carla and a jackd from Ubuntu, and the neural amp
+#              (neural-amp-modeler-lv2) built by scripts/build-nam.sh into
+#              /opt/nam, with NAM Core's small example model (#212). Only
+#              tests/test_amp_e2e.py and tests/test_amp_channels_e2e.py use
+#              them: the first plays a sine through Carla hosting NAM on a
+#              dummy JACK server and measures that what comes out is amped;
+#              the second runs a Carla for each channel's own amp (#128 part
+#              3) on the same server. NAM is deliberately not in plugins/
+#              (see there).
+#   Sushi on JACK  the same jackd, and a stand-in for ALSA's sequencer built
+#              into /opt/alsa-seq-standin (#400): Sushi's JACK frontend will
+#              not start without /dev/snd/seq, which a container has not.
+#              Only tests/test_live_add_sushi.py,
+#              tests/test_live_channels_sushi.py and
+#              tests/test_live_group_move_sushi.py use it, preloaded into
+#              Sushi alone, to add channels to a running Sushi on JACK and
+#              move them between recording groups.
 #
 # What it deliberately does NOT contain, and what that costs:
-#   - The neural amp (neural-amp-modeler-lv2) and Carla. The distro does not
-#     package NAM, and nothing here needs it: the amp runs in Carla *outside*
-#     Sushi (see sushi_rig/amp.py), configs carry only an inert `_amp` section,
-#     and the amp's tests (tests/test_amp.py) are pure. Only `sushi-rig up`
-#     starts it. So this image proves the Sushi half of the rig and says
-#     nothing about the amp half. If that ever needs covering, NAM has to be
-#     built from source (mikeoliphant/neural-amp-modeler-lv2) -- not done.
+#   - PipeWire, `pw-jack` and qpwgraph. The rig runs Carla and Sushi under
+#     PipeWire; here the amp's tests and the live Sushi tests run them under a
+#     jackd and make the links themselves. Sushi and the amp are never run
+#     together on JACK here: the amp's output in those tests goes to a
+#     stand-in, or is rendered through Sushi's offline frontend after.
+#   - ALSA's sequencer. Sushi on JACK gets the stand-in, which never delivers
+#     a MIDI event, so nothing here plays MIDI into Sushi.
 #
 # VERIFIED: CI (.github/workflows/rig-container.yml) builds this image with the
 # real Sushi 1.3.0, then runs the full suite and `sushi-rig verify --all` in
@@ -66,23 +83,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY scripts/build-string-machine-chorus.sh /build/build-string-machine-chorus.sh
 RUN /build/build-string-machine-chorus.sh /opt/string-machine-chorus/lv2
 
-# --- bluesbreaker and Airwindows GlitchShifter, built (#325, #326) ----------
+# --- Airwindows GlitchShifter, built (#326) ---------------------------------
 #
-# Two alternatives no distribution packages: brummer's Bluesbreaker-style
-# overdrive (urn:brummer:bluesbreaker) and Airwindows GlitchShifter
-# (https://hannesbraun.net/ns/lv2/airwindows/glitchshifter). Each is built
+# An alternative no distribution packages: Airwindows GlitchShifter
+# (https://hannesbraun.net/ns/lv2/airwindows/glitchshifter). It is built
 # here by the same script, at the same pinned commit, that builds it on the
-# rig machine (scripts/build-bluesbreaker.sh, scripts/build-glitchshifter.sh;
-# docs/reference/plugins.md), in a stage of its own so the compilers stay out
-# of the image. Their bundles go into plugins/ below, through `plugins assemble`.
-FROM ubuntu:24.04 AS bluesbreaker
-ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates git g++ libc6-dev lv2-dev \
-    && rm -rf /var/lib/apt/lists/*
-COPY scripts/build-bluesbreaker.sh /build/build-bluesbreaker.sh
-RUN /build/build-bluesbreaker.sh /opt/bluesbreaker/lv2
-
+# rig machine (scripts/build-glitchshifter.sh; docs/reference/plugins.md), in
+# a stage of its own so the compiler stays out of the image. Its bundle goes
+# into plugins/ below, through `plugins assemble`. (brummer's Bluesbreaker was
+# built beside it until #437 took it off the manifest.)
 FROM ubuntu:24.04 AS glitchshifter
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -90,6 +99,40 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY scripts/build-glitchshifter.sh /build/build-glitchshifter.sh
 RUN /build/build-glitchshifter.sh /opt/glitchshifter/lv2
+
+# --- the neural amp, built (#212) -------------------------------------------
+#
+# neural-amp-modeler-lv2, which no distribution packages, at a pinned tag and
+# commit (its submodules pinned by that commit), and NAM Core's example
+# WaveNet model from the same tree, checked by sha256: scripts/build-nam.sh.
+# In a stage of its own so the compiler stays out of the image. It goes to
+# /opt/nam, not plugins/: see the plugins/ section below. About 2 minutes of
+# compiling on four cores (114 s where it was written, 2026-12-24).
+FROM ubuntu:24.04 AS nam
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates git cmake ninja-build g++ \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/build-nam.sh /build/build-nam.sh
+RUN /build/build-nam.sh /opt/nam
+
+# --- a stand-in for ALSA's sequencer, built (#400) ---------------------------
+#
+# Sushi's JACK frontend opens ALSA's sequencer for MIDI and fails to start
+# without /dev/snd/seq. tool/spikes/tuner/alsa_seq_standin.c answers those
+# calls with a sequencer that never has an event; it is preloaded into Sushi
+# alone by tests/test_live_add_sushi.py, tests/test_live_channels_sushi.py and
+# tests/test_live_group_move_sushi.py, which look for it here by default. Built in
+# a stage of its own so the
+# compiler stays out of the image. A second or so.
+FROM ubuntu:24.04 AS seq-standin
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY tool/spikes/tuner/alsa_seq_standin.c /build/alsa_seq_standin.c
+RUN mkdir -p /opt/alsa-seq-standin \
+    && gcc -shared -fPIC -O2 -Wall -Werror -o /opt/alsa-seq-standin/alsa_seq_standin.so \
+        /build/alsa_seq_standin.c
 
 FROM ubuntu:24.04
 
@@ -100,7 +143,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # The first group is the plugin set: together these packages provide every URI
 # in plugin-manifest.txt except the neural amp's, which is waived below, and
 # the plugins built above: Rubber Band 4.0's Live shifter, string-machine
-# chorus, bluesbreaker and GlitchShifter. libfftw3-double3 and libsamplerate0
+# chorus and GlitchShifter. libfftw3-double3 and libsamplerate0
 # are what the Rubber Band build links at run time. swh-lv2 and ardour-lv2-plugins are there for
 # `lcrDelay` and `urn:ardour:a-reverb`, which the configs load; calf-plugins
 # and abgate for Calf's Envelope Filter and abGate (#177); fomp for its Triple
@@ -118,7 +161,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         # Sushi is built with JACK and ALSA support and links those libraries
         # dynamically, and AppImages usually leave them out. With them, the
         # real Sushi starts here (CI); without them it would likely not.
-        libjack-jackd2-0 libasound2t64 \
+        # libjack pinned to jackd2's version below (which depends on exactly
+        # that version), so the server and the library the tests load agree.
+        libjack-jackd2-0=1.9.21~dfsg-3ubuntu3 libasound2t64 \
         python3 python3-venv python3-pip python3-lilv \
         lilv-utils liblilv-dev lv2-dev \
         # git: a save reports the rig file's own git state (save.file_git_state)
@@ -132,6 +177,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         # on the build before, does not link it). ci.yml's runner image has
         # the library, so the same playwright installed there without a word.
         libatomic1 \
+        # The amp's host and a JACK server for it (#212, tests/test_amp_e2e.py).
+        # Pinned, unlike the rest, so the amp's test runs the versions it was
+        # written against: Ubuntu 24.04's own, from the release pocket, which
+        # does not change. Carla's launcher runs on the image's Python 3.12
+        # with Ubuntu's PyQt5 (the venv sees it, being --system-site-packages),
+        # headless with `-n`. jackd only for the test's dummy server: the rig
+        # runs Carla under PipeWire's `pw-jack`.
+        carla=2.5.8-0ubuntu5 jackd2=1.9.21~dfsg-3ubuntu3 \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
@@ -217,8 +270,11 @@ RUN ln -s /opt/sushi/squashfs-root/AppRun /rig/sushi
 # "NAM is the thing you carry by hand" something the build says out loud on
 # every run, which is the same bargain `--waive` was built for.
 #
-# The consequence for this image: it has no amp, so the container cannot run
-# the rig's amped path. That was already true; it is now stated.
+# The image does have an amp now (#212), in /opt/nam, and it stays out of
+# plugins/ and waived here: plugins/ is what every Sushi-side test and
+# `plugins check` read as the rig's tree, and the amp's test points Carla's
+# LV2_PATH at /opt/nam/lv2 instead. Whether CI's plugins/ should carry NAM as
+# the rig's does is a separate change, not made.
 #
 # Rubber Band's directory comes first, and both trees hold a rubberband.lv2
 # declaring the same URIs. lilv takes the higher lv2:minorVersion for each URI
@@ -238,10 +294,11 @@ RUN ln -s /opt/sushi/squashfs-root/AppRun /rig/sushi
 ARG NAM_URI=http://github.com/mikeoliphant/neural-amp-modeler-lv2
 COPY --from=rubberband /opt/rubberband-4.0.0/lv2 /opt/rubberband-4.0.0/lv2
 COPY --from=string-machine-chorus /opt/string-machine-chorus/lv2 /opt/string-machine-chorus/lv2
-COPY --from=bluesbreaker /opt/bluesbreaker/lv2 /opt/bluesbreaker/lv2
 COPY --from=glitchshifter /opt/glitchshifter/lv2 /opt/glitchshifter/lv2
+COPY --from=nam /opt/nam /opt/nam
+COPY --from=seq-standin /opt/alsa-seq-standin /opt/alsa-seq-standin
 RUN sushi-rig plugins assemble --from /opt/rubberband-4.0.0/lv2 \
-        --from /opt/string-machine-chorus/lv2 --from /opt/bluesbreaker/lv2 \
+        --from /opt/string-machine-chorus/lv2 \
         --from /opt/glitchshifter/lv2 --from /usr/lib/lv2 \
         --to /rig/plugins --waive "$NAM_URI" \
     && sushi-rig plugins check /rig/plugins --waive "$NAM_URI" \
@@ -250,8 +307,6 @@ RUN sushi-rig plugins assemble --from /opt/rubberband-4.0.0/lv2 \
     && grep -q 'string-machine commit 7050cb1516fbaf5aaaa2c6cc9999fe5ac100d746' \
         /rig/plugins/string-machine-chorus.lv2/BUILT-FROM \
     && ! ldd /rig/plugins/string-machine-chorus.lv2/string-machine-chorus.so | grep 'not found' \
-    && grep -q 'commit 3ec021c878a9cc9b9586db27cb7301bacf9de43f' /rig/plugins/bluesbreaker.lv2/BUILT-FROM \
-    && ! ldd /rig/plugins/bluesbreaker.lv2/bluesbreaker.so | grep 'not found' \
     && grep -q 'airwindows-lv2 v34.0, commit 1dfdf2839166809701654bd44b2a3a018ec21bf1' \
         /rig/plugins/airwindows-glitchshifter.lv2/BUILT-FROM \
     && ! ldd /rig/plugins/airwindows-glitchshifter.lv2/GlitchShifter.so | grep 'not found'
@@ -276,6 +331,23 @@ RUN ln -s /rig /root/Sushi \
 # skip itself silently (its `needs_sushi` marker skips when ./sushi is absent).
 RUN test -x /rig/sushi \
     && /rig/sushi --version | tee /dev/stderr | grep -qi lv2
+
+# The amp's (#212): the pinned build, linked, seen by lilv on its own path,
+# with its model; and the host and server on PATH. A missing one would make
+# tests/test_amp_e2e.py and tests/test_amp_channels_e2e.py skip, which fails
+# the job; this says which, earlier.
+RUN grep -q 'neural-amp-modeler-lv2 v0.2.5, commit e9a4e4ad12f3464fe6f3bf8583ea2a03854cb460' \
+        /opt/nam/BUILT-FROM \
+    && ! ldd /opt/nam/lv2/neural_amp_modeler.lv2/neural_amp_modeler.so | grep 'not found' \
+    && LV2_PATH=/opt/nam/lv2 lv2ls | grep -qx "$NAM_URI" \
+    && test -f /opt/nam/model/test.nam \
+    && command -v carla && command -v jackd
+
+# The live-add, live-channel and group-move tests' (#400): the sequencer
+# stand-in, with the calls Sushi makes. Without it tests/test_live_add_sushi.py,
+# tests/test_live_channels_sushi.py and tests/test_live_group_move_sushi.py
+# skip, which fails the job.
+RUN python3 -c "import ctypes; ctypes.CDLL('/opt/alsa-seq-standin/alsa_seq_standin.so').snd_seq_open"
 
 WORKDIR /rig/tool
 CMD ["python", "-m", "pytest", "-rs"]

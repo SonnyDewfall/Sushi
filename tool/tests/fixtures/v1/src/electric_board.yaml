@@ -65,12 +65,16 @@ tracks:
       # carries the dry note, an octave below and an octave above together.
       #
       # Both are mono (1 in / 1 out), as the OC-2 model was.
+      #
+      # #423 took GxDetune out of the rig (it can render NaN an octave up), and
+      # this frozen copy with it: the pair is Rubber Band's live shifter now, as
+      # the rigs' octave is. Its mix is one knob, not a WET and a DRY.
       - name: octave_down
         type: lv2
-        uri: http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_
+        uri: http://breakfastquay.com/rdf/lv2-rubberband#livemono
       - name: octave_up
         type: lv2
-        uri: http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_
+        uri: http://breakfastquay.com/rdf/lv2-rubberband#livemono
       - name: eq
         type: lv2
         uri: http://distrho.sf.net/plugins/3BandEQ

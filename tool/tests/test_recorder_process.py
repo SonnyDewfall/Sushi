@@ -90,11 +90,22 @@ AMP = {"model": "amp/models/Sent.nam", "parameters": {"Input Lvl": 2.5, "Output 
     (b'{"op": "status", "run": {"shell": "/bin/sh"}}', "run must be a mapping of"),
     (b'{"op": "start", "run": {}, "name": "x", "amp": {"model": "a", "parameters": {"Input Lvl": "loud"}}}',
      "amp.parameters must map names to numbers"),
+    (b'{"op": "start", "run": {}, "name": "x", "amp": {"channels": {"a": {"model": null, "parameters": {}}}}}',
+     "amp.channels.a must be"),
+    (b'{"op": "start", "run": {}, "name": "x", "amp": {"channels": ["a"]}}', "amp.channels must map"),
     (b'{"op": "stop", "by": ""}', "by is what stopped the take"),
 ])
 def test_a_request_is_one_op_and_only_what_that_op_takes(line, said):
     with pytest.raises(RequestError, match=said):
         parse_request(line)
+
+
+def test_a_takes_channel_amps_are_read_as_each_channels_model_and_values():
+    """#128 part 5: a rig whose channels have amps of their own sends each."""
+    line = json.dumps({"op": "start", "run": {}, "name": "x", "amp": {"channels": {
+        "in1-amp": {"model": "amp/models/A.nam", "parameters": {"Output Lvl": 2}}}}}).encode()
+    assert parse_request(line)["amp"] == {"channels": {
+        "in1-amp": {"model": "amp/models/A.nam", "parameters": {"Output Lvl": 2.0}}}}
 
 
 def test_a_run_is_read_back_as_absolute_paths_and_keyed_by_what_is_at_them(duo):

@@ -1,9 +1,9 @@
 """How far a config differs from itself, render to render: the table the
-repeated renders print at the end of a run, and the renders retried after a NaN.
+repeated renders print at the end of a run.
 
-Shared by `test_render_spread.py`, which adds a row per target, the null-test
-renders that may retry (`test_convert.py`), which add a line per retry, and
-`conftest.py`, whose `pytest_terminal_summary` prints both. The same mechanism
+Shared by `test_render_spread.py`, which adds a row per target, and
+`conftest.py`, whose `pytest_terminal_summary` prints it. (Until #423 it
+also kept the renders retried after gx_detune_'s NaN.) The same mechanism
 as `stereo_table.py`, for the same reason: the real Sushi and the plugins exist
 only in CI's container, and pytest shows a passing test's output nowhere.
 """
@@ -37,18 +37,12 @@ class Row:
 
 
 ROWS = pytest.StashKey[list]()
-RETRIES = pytest.StashKey[list]()
 
 TITLE = "render against render: the same config rendered again and again"
-RETRIES_TITLE = "renders retried after a NaN"
 
 
 def rows(config) -> list[Row]:
     return config.stash.setdefault(ROWS, [])
-
-
-def retries(config) -> list[str]:
-    return config.stash.setdefault(RETRIES, [])
 
 
 def _db(value: float | None) -> str:

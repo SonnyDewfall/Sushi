@@ -12,13 +12,13 @@ kind: rig
 schema_version: 1
 name: guitar_vocal
 description: ...                # optional, as are meta: and host:
-amp:                            # optional: the neural amp, in front of the board
+amp:                            # optional: the neural amp, in front of the board; with none, leave amp: out
   plugin: nam
   model: amp/models/Neve 2.nam
   parameters: {Input Lvl: 0.0, Output Lvl: 6.0, Quality: 1.0}   # in the amp's own units
 channels:
   - name: guitar
-    input: guitar-in            # a role in the machine file
+    input: guitar-in            # a role in the machine file, or midi: a synth channel (#286, below)
     width: mono                 # what the input is; the chain is always stereo
     chain:
       - name: guitar_compressor
@@ -68,7 +68,7 @@ and the line ("C is Next on every rig (its job in the machine file), so this
 rig's `{control: c, bypass: lead/drive}` is not used: …"). What such a line
 names is not checked (a plugin or channel gone, say), so it never stops the
 rig: a map's targets are checked when it is compiled against the machine
-file's controller. PEDALS says "Old line" under that switch and offers Drop,
+file's controller. The Pedals tab says "Old line" under that switch and offers Drop,
 which takes the line out. Only the machine file changes a job
 ([MIDI](midi.md#c-is-next-and-d-is-mute-all-224)).
 
@@ -222,6 +222,77 @@ The page does not read it yet; what it does with a palette and a list of
 looks is the page's work, still to come. Scenes per song are left out,
 pending #224.
 
+## Synth channels (#286)
+
+A channel can play from a MIDI instrument rather than an audio input: a
+pickup, described in the machine file as `type: instrument`
+([the machine file](machine-file.md#an-instrument-a-midi-pickup-286)). Its
+`input` is `midi`, its `device` names the instrument, and its chain starts
+with a synth:
+
+```yaml
+channels:
+  - name: guitar                 # the strings themselves, as any channel
+    input: guitar-in
+    width: mono
+    chain: [...]
+  - name: pad
+    input: midi                  # a synth channel
+    device: pickup               # an instrument of the machine file
+    midi_channels: [0, 1, 2, 3]  # optional: the MIDI channels it hears; all of them if left out
+    chain:
+      - {name: pad_synth, uri: "http://drobilla.net/plugins/mda/JX10"}
+    level: -6.0
+  - name: bass
+    input: midi
+    device: pickup
+    midi_channels: [4, 5]        # the other two strings, on a pickup in mono mode
+    chain:
+      - {name: octave_down, uid: sushi.testing.transposer, type: internal, parameters: {transpose: 0.25}}   # -12 semitones
+      - {name: bass_synth, uri: "http://drobilla.net/plugins/mda/DX10"}
+```
+
+(`tool/tests/fixtures/synth/pad-and-bass.yaml`, the frozen example.)
+
+- **No width.** A synth channel has no audio input for a width to describe,
+  and its chain is stereo, as every channel's is: leave `width` out
+  (`width: stereo` is allowed, and anything else refused). It takes none of
+  Sushi's audio inputs, so it does not count towards the channels' inputs,
+  and no role or patchbay line is asked for it.
+- **`midi_channels`** is the string split. A pickup in mono mode sends each
+  string on its own MIDI channel, so two channels hearing different strings
+  play different synths from one guitar. It is a list of different
+  channels, 0 to 15 as the machine file counts them. Left out, the channel
+  hears everything the instrument sends. A channel that names a channel its
+  instrument never sends on (a split by string on a pickup in poly mode) is
+  refused when the rig compiles against the machine file (`up`, a switch,
+  the page's edits), since that part of it would be silent.
+- **The chain starts with its synth**, with only MIDI effects before it.
+  A synth is a plugin with no audio input and an output: an LV2 plugin
+  whose `plugin-ports.txt` line is `0 <n>` (JX10 and DX10 are `0 2`), or
+  Sushi's own `sushi.brickworks.simple_synth` or `sushi.testing.sampleplayer`.
+  A MIDI effect has neither: an LV2 plugin listed `0 0`, or Sushi's
+  `sushi.testing.transposer` or `sushi.testing.arpeggiator`. After the synth
+  the chain is any channel's chain, with the compiler's copy to stereo where
+  a plugin needs it. A chain that starts with anything else (an audio effect,
+  which would only hear silence) is refused by name. So is an empty chain,
+  or one of MIDI effects alone. The compiler does not check that the synth
+  is one a config can drive: `sushi-rig probe` says ([plugins](plugins.md)).
+- `device` and `midi_channels` belong to synth channels: on a channel with a
+  role they are refused.
+
+The compiler gives each instrument a MIDI input of its own on Sushi, after
+the pedal's, and connects each synth channel's track to it, once for each
+MIDI channel it hears. Nothing the instrument sends can reach the pedal's
+mappings, and a synth hears notes, bend, aftertouch and the mod wheel, never
+a Program Change. Its stem in a take is its sound, with no dry tap. A
+missing instrument is a fault the agent shows while the rig plays on. All of
+it, with what Sushi's source says and what is still to be heard on the rig,
+is in [MIDI](midi.md#synth-channels-a-midi-pickup-286).
+
+The web page cannot add a synth channel yet, so one is written by hand, and
+how the page shows one has not been tried.
+
 ## What `emit` makes of it
 
 ```bash
@@ -250,7 +321,7 @@ it. Not yet run with the amp. Processor names are the whole rig's, so the second
 channel's plugins carry its name (`octave_compressor`, `octave_hall`).
 
 A rig of channels can be made, and a channel added, moved to another
-input or removed, from the web UI's New rig screen and the rack
+input or removed, from the web UI's Rigs tab (New rig) and a channel's panel
 ([the agent](agent.md#new-rigs-and-channel-edits),
 [removing a channel](agent.md#removing-a-channel)). Those write these files, in place and keeping their
 comments, and only once the rig compiles and wires against the machine file
@@ -301,7 +372,7 @@ master. It is the compiler's, as the limiter is: never written in a rig file
 (a channel or plugin of either name is refused), never saved into one, never
 rendered, and the agent never moves, removes, bypasses or retunes it. It
 replaces fmit, the external tuner the rig ran until #262. **Always on**, never
-bypassed. The page shows it wherever the rack or the stage is in view
+bypassed. The page shows it on the desk's Tuner plate
 while a rig is up, and the agent reads it only then, on a lease that each
 of the page's asks renews ([the agent](agent.md#the-guitars-tuner-58),
 [the web UI](web-ui.md)): with no page asking, nothing reads it.
@@ -350,8 +421,9 @@ with the lesser of its own ports and the track's channels, and then
 the first mono plugin on, the right channel is silent; bypassing the plugin
 changes nothing, since a bypassed plugin keeps its channel count. Every
 guitar chain here starts with the Guitarix compressor, which is mono, as are
-the Tube Screamer and the octavers (gx_oc_2_, and the gx_detune_ pair every
-rig had until #152 took it out). Measured in CI's container (2026-11-02): seven of
+the Tube Screamer and the octavers (gx_oc_2_, Rubber Band's live shifter,
+and the gx_detune_ pair every rig had until #152 took it out; #423 removed
+the plugin). Measured in CI's container (2026-11-02): seven of
 the eleven rigs had nothing on the right at all, and the other four only
 what a later reverb or delay fed across, 5 to 18 dB down. That is "I only get
 the left channel out."

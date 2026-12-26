@@ -6,7 +6,7 @@ and on its dial, what the mix says with no rig or a v1 run, and the wheel
 over a fader a blend drives.
 
 Each keeps the old test's name and asserts what it asserted, against the
-panel where the old rack's open row was. tool/tests/REPLACED-TESTS.md lists
+panel where the old rack's open row was. REPLACED-TESTS.md listed
 each beside the one it came from.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`); not a

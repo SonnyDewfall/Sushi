@@ -342,6 +342,114 @@ def test_a_faders_pedal_is_named_and_how_it_drives_it(blank):
     assert got["bare"]["off"]["title"].startswith("Driven by b, a MIDI blend")
 
 
+SAVE_FIRST = "If the rig has unsaved changes, Save first: Stop and Start reload the rig file."
+NOT_IN_GRAPH = ("Sushi is not in the audio graph, though it is running: PipeWire restarted or dropped it, and the rig "
+                "is SILENT until it is started again: restart the rig (Save first if you've changed it)")
+STALLED = ("the audio graph is not answering (pw-dump did not answer within 2 s): PipeWire may be stalled, and the rig "
+           "is silent while it is. If it goes on, restart PipeWire (systemctl --user restart pipewire), then restart "
+           "the rig; if the start is refused as cannot be wired, wait a moment and try again")
+NO_PIPEWIRE = ("PipeWire is not running (pw-dump failed: can't connect: Host is down): the rig is SILENT. Start it: "
+               "restart PipeWire (systemctl --user restart pipewire), then restart the rig; if the start is refused as "
+               "cannot be wired, wait a moment and try again")
+
+
+def graph(message):
+    return {"problems": [{"kind": "graph", "at": "2026-12-02T21:10:00+00:00", "message": message}]}
+
+
+def test_sushi_out_of_the_audio_graph_lights_the_engine_and_says_stop_then_start_saving_first(blank):
+    """#344's page half: a supervisor problem of `kind: graph` (B2d) is the
+    sound, so the Engine lamp's, not the Agent's "a problem". The agent's
+    words name a Restart; the desk has no Restart key (the owner, 5 Dec), so
+    the line says Stop, then Start, and the title says to Save first, since
+    a Start reloads the rig file. PipeWire stalled or not running says to
+    restart PipeWire before that."""
+    def one(message):
+        got = lamps(blank, health(supervisor=graph(message)))
+        return got, items(blank, health(supervisor=graph(message)))
+
+    for message, word, title in ((NOT_IN_GRAPH, "not in graph", "Not in audio graph · Stop, then Start"),
+                                 (STALLED, "PipeWire stalled", "PipeWire stalled · Stop, then Start"),
+                                 (NO_PIPEWIRE, "no PipeWire", "PipeWire not running · Stop, then Start")):
+        state, said = one(message)
+        assert (state["engine"], state["agent"]) == (("bad", word), ("ok", "answering")), message
+        assert [i["title"] for i in said] == [title]
+        detail = said[0]["detail"]
+        assert f"The audio graph: {message}" in detail and detail.endswith(f"{TODO} {SAVE_FIRST}"), detail
+        pipewire = "Restart PipeWire first (systemctl --user restart pipewire)"
+        assert (pipewire in detail) == (message != NOT_IN_GRAPH), detail
+    # Any other problem of the supervisor's is the Agent's, as it was.
+    stuck = lamps(blank, health(supervisor={"problems": [{"kind": "stuck", "message": "pids 1, 2 still held"}]}))
+    assert (stuck["agent"], stuck["engine"]) == (("bad", "a problem"), ("ok", "running"))
+    # While the agent is busy, nothing to press: a restart may be mending it.
+    busy = items(blank, health(busy="restart", supervisor=graph(NOT_IN_GRAPH)))
+    assert [i["title"] for i in busy] == ["Engine: not in graph"]
+
+
+def lamps(page, h, live=LIVE_OK, record=READY):
+    got = rigjs(page, "return R.deskLamps(arg.h, arg.live, arg.record);", {"h": h, "live": live, "record": record})
+    return {lamp["key"]: (lamp["state"], lamp["word"]) for lamp in got}
+
+
+def links(linked, missing=(), **more):
+    return {"links": {"linked": linked, "missing": [list(pair) for pair in missing], "patchbay": "rig.qpwgraph",
+                      "at": "2026-12-02T21:10:00+00:00", **more}}
+
+
+DROPPED = [("sushi:audio_output_0", "iface:playback_FL")]
+
+
+def test_links_missing_light_the_links_lamp_red_naming_them_and_a_look_not_made_is_dark(blank):
+    """#347's page half: `supervisor.links` (B2e). Links missing, the lamp
+    red, "Not linked: <out> → <in>" by the names the owner knows, the
+    patchbay's after; Stop, then Start, with Save first, as for the graph.
+    A look that could not be made (`linked` null) is no finding: dark,
+    "could not look", its problem the title. None yet, or all made, as
+    before."""
+    def lamp_of(h):
+        got = rigjs(blank, "return R.deskLamps(arg, {ok: true, status: 200, body: {}}, null);", h)
+        return next(lamp for lamp in got if lamp["key"] == "links")
+
+    dropped = health(supervisor=links(False, DROPPED))
+    assert lamps(blank, dropped)["links"] == ("bad", "not linked")
+    said = items(blank, dropped)
+    assert [i["title"] for i in said] == ["Not linked · Stop, then Start"]
+    detail = said[0]["detail"].split("\n")
+    assert detail[:3] == ["Not linked.", "Not linked: Sushi out 1 → iface playback FL.",
+                          "In rig.qpwgraph: sushi:audio_output_0 -> iface:playback_FL."], detail
+    assert detail[3].startswith("With qpwgraph running, a device that comes back is linked again by it")
+    assert detail[3].endswith(f"{TODO} {SAVE_FIRST}"), detail
+    # Many: four named, then how many more; all of them by the patchbay's names.
+    many = [(f"sushi:audio_output_{i}", "iface:playback_FL") for i in range(6)]
+    title = lamp_of(health(supervisor=links(False, many)))["title"]
+    assert "Not linked: Sushi out 1 → iface playback FL; Sushi out 2 → iface playback FL; Sushi out 3 → iface " \
+           "playback FL; Sushi out 4 → iface playback FL, and 2 more." in title, title
+    assert "sushi:audio_output_5 -> iface:playback_FL." in title
+    # A look not made: dark, with why; nothing on the line.
+    unseen = health(supervisor=links(None, problem="pw-link -l failed: exit 1"))
+    assert lamps(blank, unseen)["links"] == ("off", "could not look")
+    assert lamp_of(unseen)["title"] == "Links: could not look at rig.qpwgraph. pw-link -l failed: exit 1"
+    assert items(blank, unseen) == []
+    # All made: green, and the title says the patchbay was looked at.
+    made = lamp_of(health(supervisor=links(True)))
+    assert (made["state"], made["word"]) == ("ok", "made")
+    assert made["title"] == "Links: none reported missing. Every link of rig.qpwgraph is in the graph."
+    # No look yet (null, or an agent that has none), as before.
+    for none in ({"links": None}, {}):
+        assert lamp_of(health(supervisor=none))["title"] == "Links: none reported missing."
+    # No rig up, or the agent busy: the last look is not read.
+    assert lamps(blank, health({**UP, "running": False}, supervisor=links(False, DROPPED)))["links"] == ("off", "off")
+    assert lamps(blank, health(busy="switch", supervisor=links(False, DROPPED)))["links"] == ("off", "switching")
+
+
+def test_a_port_is_named_as_the_owner_knows_it(blank):
+    got = rigjs(blank, "return arg.map((p) => R.portWords(p));",
+                ["sushi:audio_output_0", "sushi:audio_input_3", "NAM:Input", "NAM:Output", "iface:capture_AUX0",
+                 "Desk 2:playback_FL", "sushi:midi_in", "bare"])
+    assert got == ["Sushi out 1", "Sushi in 4", "Amp in", "Amp out", "iface capture AUX0", "Desk 2 playback FL",
+                   "sushi midi in", "bare"]
+
+
 # --------------------------------------------------------------------------- #
 # In Chromium: the rig has failed
 # --------------------------------------------------------------------------- #
@@ -440,6 +548,48 @@ def test_the_power_warning_lights_the_engine_and_is_said_on_the_line_and_on_the_
     assert got["other"] == [], "only the warning's own words light it"
 
 
+def test_the_id14_warning_lights_the_engine_and_is_a_box_but_never_the_broken_band(blank):
+    """#136: /health's line when the iD14's volume fix is missing, made by
+    doctor itself so the page and the words cannot drift apart, lights the
+    Engine lamp, the sound's, with the whole line and its fix; the old page
+    boxes it as "Right side quiet". Restart, the broken band's first action,
+    leaves the laptop's settings as they were, so it is never that band."""
+    from sushi_rig import doctor
+
+    line = doctor.id14_warning(doctor.check_id14_volume(True, "iD14", [83] * 4, True, "/rule"))
+    got = rigjs(blank, """return {
+      desk: R.deskLampItems(R.deskLamps(arg.h, arg.live, arg.ready)),
+      lamp: R.deskLamps(arg.h, arg.live, arg.ready).find((l) => l.key === 'engine'),
+      old: R.agentProblems(arg.h).map((p) => [p.title, p.reason]),
+      boxed: R.boxedWarnings(['no machine file at box.yaml', arg.line]),
+      band: R.brokenView(arg.h, {ok: true}),
+    };""", {"h": health(warnings=[line]), "live": LIVE_OK, "ready": READY, "line": line})
+    assert [(i["title"], i["detail"]) for i in got["desk"]] == [("Engine: right side quiet",
+                                                                 f"Engine: right side quiet.\n{line}")]
+    assert got["lamp"]["state"] == "bad" and got["lamp"]["word"] == "right side quiet"
+    assert got["old"] == [["Right side quiet", line]]
+    assert got["boxed"] == [line]
+    assert got["band"] is None
+
+
+def test_with_no_rig_up_the_id14_warning_still_lights_the_engine(blank):
+    """#405's review: the iD14's fix is the laptop's, to be in place before
+    anything plays, so its line lights the Engine lamp with no rig up too,
+    where the lamp would otherwise say off. /health gives the line with no
+    rig up (test_agent.py's iD14 test runs its agent with none)."""
+    from sushi_rig import doctor
+
+    line = doctor.id14_warning(doctor.check_id14_volume(True, "iD14", [83] * 4, True, "/rule"))
+    down = {"running": False, "verdict": "absent"}
+    got = rigjs(blank, """
+      const engine = (h) => R.deskLamps(h, arg.live, arg.ready).find((l) => l.key === 'engine');
+      return {id14: engine(arg.id14), none: engine(arg.none)};""",
+                {"id14": health(down, warnings=[line]), "none": health(down), "live": LIVE_OK, "ready": READY})
+    assert got["id14"]["state"] == "bad" and got["id14"]["word"] == "right side quiet"
+    assert line in got["id14"]["title"]
+    assert (got["none"]["state"], got["none"]["word"]) == ("off", "off")
+
+
 def test_the_power_warning_is_on_the_desk_line_while_it_holds_and_goes_when_performance_is_back(browser):
     """Against a real agent: its power look stood in (the daemon answering
     balanced while the rig's hold runs, as after a change by hand), the
@@ -487,7 +637,10 @@ def test_sushi_not_answering_says_so_and_what_to_press_until_it_answers(browser)
             raise LiveError(GONE)
 
         s.rig.connect = refuse
-        expect(line(p)).to_have_text("Sushi unreachable · Stop, then Start")
+        # Sushi gone quiet is nothing the agent pushes: with the push stream
+        # open the page's next read of /live, within 5 s and its poll's
+        # second (A3), is the first to hear it.
+        expect(line(p)).to_have_text("Sushi unreachable · Stop, then Start", timeout=7000)
         title = p.locator(".desk-msg").get_attribute("title")
         assert "SushiUnavailableError" in title and title.endswith(f"\n{TODO}"), title
         assert "SushiUnavailableError" not in p.locator(".desk-screen").inner_text()
@@ -496,6 +649,67 @@ def test_sushi_not_answering_says_so_and_what_to_press_until_it_answers(browser)
         del s.rig.connect
         expect(lamp(p, "engine")).to_have_attribute("data-state", "ok")
         expect(line(p)).not_to_have_text(re.compile("Sushi unreachable"))
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_sushi_out_of_the_audio_graph_says_stop_then_start_on_the_line_until_the_problem_goes(browser):
+    """#344's page half, in Chromium: the supervisor's `kind: graph`
+    problem (stood in on the fake's supervisor, as the stuck calls are)
+    lights the Engine lamp, not the Agent's, and the line says what to
+    press, Save first in its title; no Restart key appears for it."""
+    with Served() as s:
+        page = desk_page(browser, s)
+        p = page.page
+        recorder_ready(p)
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "ok")
+        s.agent.supervisor.problems.append({"kind": "graph", "at": "2026-12-02T21:10:00+00:00", "message": NOT_IN_GRAPH})
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "bad")
+        expect(lamp(p, "engine")).to_have_attribute("aria-label", "Engine: not in graph")
+        expect(lamp(p, "agent")).to_have_attribute("data-state", "ok")
+        expect(line(p)).to_have_text("Not in audio graph · Stop, then Start")
+        title = p.locator(".desk-msg").get_attribute("title")
+        assert f"The audio graph: {NOT_IN_GRAPH}" in title and title.endswith(f"{TODO} {SAVE_FIRST}"), title
+        assert p.locator(".desk-screen button", has_text=re.compile("Restart")).count() == 0
+        # A look that finds it right again takes the problem away.
+        s.agent.supervisor.problems.clear()
+        expect(lamp(p, "engine")).to_have_attribute("data-state", "ok")
+        expect(line(p)).not_to_have_text(re.compile("audio graph"))
+        assert page.errors == []
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
+def test_links_missing_light_the_links_lamp_and_say_which_and_a_look_not_made_goes_dark(browser):
+    """#347's page half, in Chromium: /health's `supervisor.links` (the
+    agent's B2e look, stood in on /health's answer, since this fake has
+    none) lights the Links lamp red with the links named, and the line
+    says what to press; a look that could not be made is dark, its problem
+    the lamp's title, and nothing on the line."""
+    with Served() as s:
+        page = desk_page(browser, s)
+        p = page.page
+        recorder_ready(p)
+        look = {"links": links(False, DROPPED)["links"]}
+
+        def with_links(route):
+            answer = route.fetch()
+            body = answer.json()
+            body["agent"]["supervisor"]["links"] = look["links"]
+            route.fulfill(response=answer, json=body)
+
+        p.route("**/health", with_links)
+        expect(lamp(p, "links")).to_have_attribute("data-state", "bad")
+        expect(lamp(p, "links")).to_have_attribute("aria-label", "Links: not linked")
+        assert "Not linked: Sushi out 1 → iface playback FL." in lamp(p, "links").get_attribute("title")
+        expect(line(p)).to_have_text("Not linked · Stop, then Start")
+        title = p.locator(".desk-msg").get_attribute("title")
+        assert "sushi:audio_output_0 -> iface:playback_FL" in title and title.endswith(SAVE_FIRST), title
+        look["links"] = links(None, problem="pw-link -l failed: exit 1")["links"]
+        expect(lamp(p, "links")).to_have_attribute("data-state", "off")
+        expect(lamp(p, "links")).to_have_attribute("title", "Links: could not look at rig.qpwgraph. pw-link -l failed: exit 1")
+        expect(line(p)).not_to_have_text(re.compile("Not linked"))
+        assert page.errors == []
         p.unroute_all(behavior="wait")
         page.close()
 
@@ -809,6 +1023,7 @@ def test_a_pedal_on_a_channels_volume_is_said_when_its_fader_is_touched_and_neve
         assert gain_db(s, "vocal_send") == pytest.approx(-6, abs=1e-4)
         # The pedal moves it (Sushi's mapping, stood in): the fader follows.
         s.rig.set_parameter(None, "vocal_send", "gain", level_to_gain(-20.0))
+        s.push()  # as the agent pushes a CC Sushi maps (A3)
         expect(well(p, "vocal")).to_have_value("−20.0")  # the level a field since TYPEDVOL
         settled(p)
         assert gain_posts(sent, "vocal_send") == []

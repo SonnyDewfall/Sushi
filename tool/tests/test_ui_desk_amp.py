@@ -9,11 +9,12 @@ its panel (`R.deskAmpUnit`, `R.deskAmpMore`, `R.deskAmpPanel`), what a rig
 with no amp is offered and in which channel's panel (`R.deskAmpOffer`,
 `R.deskAmpChannel`), the limiter's unit (`R.deskLimiter`), the panel kept on
 the amp (`R.deskPanelKept`), and Play's rule for each, which is the old
-lock's (`PLAY_RULE`, `LOCK_OPS`). Then the desk in Chromium at 1280x800
-against a real agent over the stand-ins (`ui_fake`: `Served(amp=True)`, its
-amp a FakeCarla and invented models; the plain one, whose master ends with
-the compiler's limiter; a checkout with a rig file for Add amp): the amp
-pinned at the head of the guitar's chain as a unit like the others, its
+lock's (`PLAY_RULE`, test_ui_desk.py's `OLD_LOCK_OPS`). Then the desk in
+Chromium at 1280x800 against a real agent over the stand-ins (`ui_fake`:
+`Served(amp=True)`, its amp a FakeCarla and invented models; the plain
+one, whose master ends with the compiler's limiter; a checkout with a rig
+file for Add amp): the amp pinned at the head of the guitar's chain as a
+unit like the others, its
 levels turned on its dials in Edit and in Play, its panel with the model
 and levels, a model loaded after "Restart?", Play holding More and the
 model, Amp on and Add amp in the guitar channel's panel, the Master tab with
@@ -108,14 +109,14 @@ def test_a_desk_dial_shows_its_number_alone_and_all_of_it_in_its_title(blank):
 def test_play_follows_the_old_lock_dials_live_the_model_and_restarts_held(blank):
     out = rigjs(blank, """return {
         rows: ['dial', 'panel', 'amp_model', 'amp_on', 'add_amp'].map((a) => [a, R.playHeld(true, a), R.playHeld(false, a)]),
-        ops: ['amp_model', 'amp_on', 'add_amp'].map((a) => [a, R.LOCK_OPS.includes(a), R.PLAY_RULE[a]]),
+        ops: ['amp_model', 'amp_on', 'add_amp'].map((a) => [a, R.PLAY_RULE[a]]),
         more: [R.deskAmpMore({locked: true}), R.deskAmpMore({locked: false}), R.deskAmpMore({locked: false, open: true}),
                R.deskAmpMore({locked: true, open: true})]};""")
     rows = {a: (play, edit) for a, play, edit in out["rows"]}
     assert rows["dial"] == (None, None), "a level is live in Play, as the old fader was under the lock"
     for action in ("panel", "amp_model", "amp_on", "add_amp"):
         assert rows[action][0]["text"] == "Edit first" and rows[action][1] is None, action
-    assert all(in_lock and rule["play"] == "held" for _, in_lock, rule in out["ops"]), out["ops"]
+    assert all(rule["play"] == "held" for _, rule in out["ops"]), out["ops"]
     held, edit, opened, held_open = out["more"]
     assert held["held"]["text"] == "Edit first" and held["title"].startswith("The amp's model and levels.\nHeld in Play")
     assert edit["held"] is None and edit["open"] is False and edit["label"] == "More"
@@ -644,6 +645,7 @@ def test_the_master_tab_is_its_plugins_then_the_limiters_line_at_its_foot(browse
         assert s.rig.chains["master"][-1] == "master_limiter", "added in front of the limiter, as the old tab adds"
         # Bypassed: said, and its light dark.
         s.rig.bypassed["master_limiter"] = True
+        s.push()  # as a pedal's bypass is pushed (A3)
         expect(limiter(p).locator(".desk-pinned-line")).to_have_text("Bypassed · restart the rig")
         expect(limiter(p).locator(".desk-pinned-line")).to_have_class(re.compile(r"\bwarn\b"))
         expect(limiter(p).locator(".desk-light")).not_to_have_class(re.compile(r"\bon\b"))
@@ -1072,10 +1074,12 @@ def test_nothing_moves_on_the_master_tab_in_any_state(browser):
 
         def bypassed_enter(p):
             s.rig.bypassed["master_limiter"] = True
+            s.push()  # as a pedal's bypass is pushed
             expect(limiter(p).locator(".desk-pinned-line")).to_have_text("Bypassed · restart the rig")
 
         def bypassed_leave(p):
             s.rig.bypassed["master_limiter"] = False
+            s.push()
             expect(limiter(p).locator(".desk-pinned-line")).to_have_text("−1.0 dBFS ceiling · not set from here")
 
         states = {"the limiter bypassed": (bypassed_enter, bypassed_leave), **modes(),

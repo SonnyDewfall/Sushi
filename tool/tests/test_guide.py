@@ -274,12 +274,12 @@ def test_the_front_page_and_a_page_are_html_with_the_way_back_to_the_screen_they
     assert index == page == bare == odd == 200
     assert ih["Content-Type"].startswith("text/html") and ih["Cache-Control"] == "no-cache"
     assert b"<title>The guide \xc2\xb7 sushi-rig guide</title>" in ib
-    assert b'<a class="to-rig" href="/#stage">' in ib
+    assert b'<a class="to-rig" href="/">' in ib, "the old stage's from: back to the desk, at /"
     assert b'href="/help/recording?from=stage#record-a-take"' in ib
     assert b'aria-current="page">Guide contents' in ib, "the front page says it is the contents"
-    assert b'<a class="to-rig" href="/#rack">' in pb and b'<a href="/help/?from=rack">Guide contents</a>' in pb
+    assert b'<a class="to-rig" href="/">' in pb and b'<a href="/help/?from=rack">Guide contents</a>' in pb
     assert b'<img src="/help/img/bar.png"' in pb
-    assert b'<a class="to-rig" href="/">' in bb, "opened from nowhere: back to the page, which picks the screen"
+    assert b'<a class="to-rig" href="/">' in bb, "opened from nowhere: back to the page, the desk"
     assert b'<a class="to-rig" href="/">' in ob and b"from=x" not in ob
     assert b'<link rel="stylesheet" href="/ui/guide.css">' in pb
 
@@ -318,10 +318,22 @@ def test_a_picture_is_served_as_itself(small):
     assert headers["Cache-Control"] == "no-cache"
 
 
+def test_back_to_the_rig_is_the_desk_and_an_old_new_rig_from_opens_its_form():
+    """The desk is the page at `/`: the desk's own `from` and the old
+    screens' go back there, not to an old screen's address, and `new-rig`
+    to `#new-rig`, which opens the Rigs tab with New rig's form in Edit (the
+    tab alone in Play), the address put back to `/` (R.deskAddress).
+    Anything else is the page."""
+    assert [guide.back_href(b) for b in ("desk", "stage", "rack")] == ["/", "/", "/"]
+    assert guide.back_href("new-rig") == "/#new-rig"
+    assert guide.back_href(None) == guide.back_href("x") == "/"
+    assert guide.page_href("saving", "desk") == "/help/saving?from=desk"
+
+
 def test_a_page_the_guide_has_not_is_an_html_404_with_the_way_back(small):
     [(status, headers, body)] = fetch(agent(small), "/help/nothing-here?from=stage")
     assert status == 404 and headers["Content-Type"].startswith("text/html")
-    assert b"no page called <code>nothing-here</code>" in body and b'href="/#stage"' in body
+    assert b"no page called <code>nothing-here</code>" in body and b'href="/"' in body
 
 
 def test_a_guide_that_is_not_there_says_where_it_was_looked_for(tmp_path):
@@ -418,7 +430,7 @@ print(json.dumps(asyncio.run(go())))
     said = json.loads(done.stdout.strip().splitlines()[-1])
     assert said["file"] == str(site / "sushi_rig" / "guide.py"), "the copy ran, not the checkout"
     assert said["guide_dir"] == str(tmp_path / "venv" / "lib" / "docs" / "guide")
-    for path, back in (("/help/?from=stage", "/#stage"), ("/help/recording?from=rack", "/#rack")):
+    for path, back in (("/help/?from=stage", "/"), ("/help/recording?from=rack", "/")):
         status, body = said["pages"][path]
         assert status == 404, path
         assert "not beside this agent" in body and str(tmp_path / "venv" / "lib" / "docs" / "guide") in body
@@ -495,7 +507,7 @@ def test_every_link_inside_the_served_guide_resolves_and_keeps_the_screen(screen
                         if checked[parts.path] != 200:
                             problems.append(f"{path}: {href} answers {checked[parts.path]}")
                     else:
-                        assert href == {"stage": "/#stage", "rack": "/#rack"}[screen], href
+                        assert href == {"stage": "/", "rack": "/"}[screen], href
             # Anchors into other pages, now every page is read.
             for path, parsed in pages.items():
                 for tag, href in parsed.links:

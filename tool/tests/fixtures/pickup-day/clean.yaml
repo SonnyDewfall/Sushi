@@ -1,0 +1,78 @@
+kind: rig
+schema_version: 1
+name: clean
+description: Electric guitar — compressor, overdrive, EQ, chorus, delay, a clean room and a big hall
+meta:
+  status: stable
+  source: config/src/electric_board.yaml
+host:
+  samplerate: 48000
+amp:
+  plugin: nam
+  model: amp/models/Justin Chancellor Clean GK 2001RB.nam
+  parameters:
+    Input Lvl: 0.0
+    Output Lvl: 0.0
+    Quality: 1.0
+channels:
+- name: board
+  input: guitar-in
+  width: stereo
+  strip:
+    gain: 0.833333
+    pan: 0.5
+    mute: 0.0
+  chain:
+  - name: eq
+    uri: http://distrho.sf.net/plugins/3BandEQ
+    bypassed: false
+    parameters:
+      Low: 0.354167
+      Mid: 0.67
+      High: 0.416667
+      Master: 0.5
+      Low-Mid Freq: 0.58
+      Mid-High Freq: 0.035
+  - name: x42_comp_dynamic_compressor_stereo
+    uri: http://gareus.org/oss/lv2/darc#stereo
+    parameters:
+      Threshold: 0.775
+      Ratio: 0.18
+      Attack Time: 0
+      Release Time: 0.065646
+      Enable: 1
+      Hold: 0
+      Input Gain: 0.25
+  - name: gxzita_rev1_stereo
+    uri: http://guitarix.sourceforge.net/plugins/gx_zita_rev1_stereo#_zita_rev1_stereo
+    parameters:
+      LOW_RT60: 0.363636
+      MID_RT60: 0.236364
+      DRY_WET_MIX: 0.18375
+      LEVEL: 0.9375
+      EQ2_FREQ: 0.136179
+      EQ1_LEVEL: 0.5
+      EQ1_FREQ: 0.111789
+      IN_DELAY: 0.5
+      LF_X: 0.157895
+      HF_DAMPING: 0.20436
+      EQ2_LEVEL: 0.5
+  - name: mda_ambience
+    uri: http://drobilla.net/plugins/mda/Ambience
+    parameters:
+      Size: 0.7
+      HF Damp: 0.7
+      Mix: 0.41
+      Output: 0.5
+    bypassed: true
+  level: 0.0
+master:
+  output: monitor-out
+  chain: []
+midi:
+  controller: fbv
+  controls:
+  - control: b
+    bypass: board/mda_ambience
+  - control: a
+    bypass: board/gxzita_rev1_stereo

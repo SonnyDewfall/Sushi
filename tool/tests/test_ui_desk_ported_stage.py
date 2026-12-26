@@ -5,7 +5,7 @@ stage's Lock was, the Rigs tab's rows where its Rig dropdown was, the
 stacked desk where the phone's stage was, and the Rig plate's Stop and
 Save where the rig box's were.
 
-Each keeps the old test's name. tool/tests/REPLACED-TESTS.md lists each
+Each keeps the old test's name. REPLACED-TESTS.md listed each
 beside the one it came from, with what did not come across.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`); not a
@@ -110,10 +110,10 @@ def test_a_switch_from_the_dropdown_refused_for_plugins_missing_says_which_and_t
     from rig_fixtures import declaring, fake_lv2_system
     from sushi_rig.rig import plugins_refusal
 
-    detune = "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
-    declaring(fake_lv2_system(tmp_path, monkeypatch), "gx_detune", detune)
+    octave = "http://breakfastquay.com/rdf/lv2-rubberband#livemono"
+    declaring(fake_lv2_system(tmp_path, monkeypatch), "rubberband", octave)
     (tmp_path / "plugins").mkdir()
-    refusal, _ = plugins_refusal({"tracks": [{"name": "board", "plugins": [{"name": "octave", "uri": detune}]}]},
+    refusal, _ = plugins_refusal({"tracks": [{"name": "board", "plugins": [{"name": "octave", "uri": octave}]}]},
                                  tmp_path, "electric-delay", amp=False, switch_from="electric_board")
     served.lifecycle.refuse_switch = (" ".join(refusal.split()), "plugins_missing")
     page = lib_page(browser, served, edit=True)
@@ -123,7 +123,7 @@ def test_a_switch_from_the_dropdown_refused_for_plugins_missing_says_which_and_t
     expect(line(p)).to_have_text("Plugins missing · add them", timeout=8000)
     expect(msg(p)).to_have_attribute("data-tone", "bad")
     expect(msg(p)).to_have_attribute("title", re.compile(r"^Plugins missing · add them\nNot switched: electric-delay\."))
-    expect(msg(p)).to_have_attribute("title", re.compile(re.escape(f"{detune}: installed in ")))
+    expect(msg(p)).to_have_attribute("title", re.compile(re.escape(f"{octave}: installed in ")))
     expect(msg(p)).to_have_attribute("title", re.compile(re.escape("Nothing was changed: electric_board plays on.")))
     expect(msg(p)).to_have_attribute("title", re.compile(re.escape("then switch to it again: sushi-rig plugins add")))
     expect(p.locator(".desk-rig-name")).to_have_text("electric_board")

@@ -6,9 +6,9 @@ end of each channel, the master's return first on the master and its limiter
 last, #137). It changes as
 it is asked, so a browser driving the agent sees its own changes come back on
 the next poll. `Served` runs a real agent over it on a real port, for
-Playwright; run this file to serve it by hand (`python tests/ui_fake.py`),
-which is how the screenshots in docs/ui/ were taken (those in
-docs/guide/img/ are made by tests/guide_shots.py, over the same fake).
+Playwright; run this file to serve it by hand (`python tests/ui_fake.py`).
+The screenshots in docs/guide/img/ are made by tests/guide_shots.py, over the
+same fake.
 
 What is observed and what is invented (docs/design/principles.md, principle 1: a fixture is a
 captured artefact). Observed: every plugin parameter's name and range, read
@@ -106,14 +106,16 @@ live switch a load makes does (`UiLifecycle.switch_held` says "live", and
 file's chain, as `rig_of` lays it out, at its captured defaults).
 
 Pedals (#192, `Served(save=True, pedals=True)`): `UiSave`'s checkout with the
-FBV Express MkII described in its machine file (`FBV_CONTROLLERS`, as
-machines/example.yaml has it, every line of which is unverified), the running
-config written where the state file says so the agent's real `plan_for` reads
-it, and the agent's real MIDI listener reading `UiPedals`' ports, into which a
-test sends what a footswitch or the pedal would (`press`, `sweep`). Invented:
-everything a pedal sends (the CCs are machines/example.yaml's placeholders),
-and that a port opens at once, plugged in unless `plugged` says not. Nothing
-here is ALSA or a board.
+FBV Express MkII described in its machine file (`FBV_CONTROLLERS`, the entry
+of machines/example.yaml's frozen copy, checked against the board with
+aseqdump on 2026-11-22, #204), the running config written where the state
+file says so the agent's real `plan_for` reads it, and the agent's real MIDI
+listener reading `UiPedals`' ports, into which a test sends what the board
+sends (`press`, `sweep`): A to D a CC n = 0 and a CC 0 = 0, the toe one
+message a press, 127 then 0, the pedal CC 7, or CC 11 once the toe has put it
+in Wah. Invented: that the board starts in Vol, where the pedal rests until
+moved, and that a port opens at once, plugged in unless `plugged` says not.
+Nothing here is ALSA or a board.
 
 A rig file's own rig (`rig_of`, #135): `UiRig` holding the tracks the real
 compiler lays out for a rig file (`rigfile.compile_rig`: each channel's
@@ -140,6 +142,8 @@ import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import yaml
 
 from sushi_rig import midi_listener
 from sushi_rig import setlist as setlist_module
@@ -319,8 +323,9 @@ class UiRig:
         (`float32`), those already held included. Off by default: much of
         the suite compares the values it sent exactly with what the fake
         holds, and turned on for every test it failed eleven of them on
-        nothing but the rounding (review of PR #184). The stage's volume
-        steps are tested with it on (`test_ui_stage.py`)."""
+        nothing but the rounding (review of PR #184). The desk's volumes
+        ported from the stage are tested with it on
+        (`test_ui_desk_ported_stage.py`)."""
         with self.lock:
             self.f32 = True
             for params in self.info.values():
@@ -463,7 +468,7 @@ class UiRig:
                 for held in (self.info, self.bypassed, self.classes, self._id_of):
                     held.pop(name, None)
 
-    def remove_track(self, connection, track):
+    def remove_track(self, connection, track, settle_s=None):
         """A channel removed from the running rig (#190), as `Live.remove_track`
         takes it: the track and all on it. Here so the agent plans a removal
         live as it would on a Sushi that can (the switch itself is
@@ -596,11 +601,20 @@ class UiAmp:
     a compiled config in memory, invented models in a temporary amp/models,
     a `FakeCarla`, and the supervisor's part of a model change (`held`,
     `restart_amp`, `describe`). `restart_result`, when set, is what the next
-    restart answers instead of success. `delay` holds a restart that long."""
+    restart answers instead of success. `delay` holds a restart that long.
+
+    `channels` (#128, ADR-0003): a rig with an amp per channel instead, one
+    for each channel named, and no shared amp: the compiled config's `_amps`
+    as `rig._prepare_channel_amps` writes them (engine `Carla-<channel>`,
+    client `NAM-<channel>`, OSC port 22760 + 10 per place), the state file's
+    and `describe`'s children `amp-<channel>`, a `FakeCarla` per port, a
+    stand-in for the supervisor's `restart_channel_amp` (it records the call
+    and says the new model plays) and for the look at each one's links
+    (`channel_links`: made, unless `unwired` names its client)."""
 
     MODEL = "amp/models/Clean Room.nam"
 
-    def __init__(self, lifecycle: "UiLifecycle"):
+    def __init__(self, lifecycle: "UiLifecycle", channels=()):
         import tempfile
 
         from carla_fake import FakeCarla
@@ -622,6 +636,19 @@ class UiAmp:
         self.override = None
         self.config = {"tracks": [], "_amp": {"plugin": "nam", "model": self.MODEL,
                                               "parameters": {"Input Lvl": 0.0, "Output Lvl": -3.0, "Quality": 1.0}}}
+        self.channels = list(channels)
+        self.channel_carlas: dict[int, FakeCarla] = {}
+        self.channel_restarts: list = []
+        self.unwired: set = set()
+        if self.channels:
+            self.config = {
+                "tracks": [{"name": n} for n in ("board", "vocal", "master")],
+                "_amps": [{"channel": c, "plugin": "nam", "model": self.MODEL,
+                           "parameters": {"Input Lvl": 0.0, "Output Lvl": -3.0, "Quality": 1.0},
+                           "engine": f"Carla-{c}", "client": f"NAM-{c}", "osc_port": 22760 + 10 * i}
+                          for i, c in enumerate(self.channels)],
+                "_wiring": {"board": {"source": "guitar-in"}, "vocal": {"source": "vocal-in"}},
+            }
         self.alive = True
         # False: the rig was started with --no-amp, so no Carla runs (#246).
         self.requested = True
@@ -638,9 +665,10 @@ class UiAmp:
         return {
             "supervisor_pid": 4242, "pgid": 4242, "config_name": rig,
             "config": f"/fake/{rig}.json", "started_at": self.lifecycle.started.isoformat(),
-            "amp_model": self.model if self.requested else None, "amp_requested": self.requested,
-            "amp_model_requested": self.override,
-            "children": {"sushi": 4243, **({"amp": 4244} if self.requested else {})},
+            "amp_model": self.model if self.requested and not self.channels else None,
+            "amp_requested": self.requested, "amp_model_requested": self.override,
+            "children": {"sushi": 4243, **({"amp": 4244} if self.requested and not self.channels else {}),
+                         **({f"amp-{c}": 4250 + i for i, c in enumerate(self.channels)} if self.requested else {})},
         }
 
     def switching(self) -> Switching:
@@ -658,8 +686,35 @@ class UiAmp:
     def describe(self):
         if self.lifecycle.rig is None:
             return self.lifecycle.describe()
-        return describe_up(self.lifecycle.started, self.lifecycle.rig, self.model if self.requested else None,
-                           self.alive)()
+        if not self.channels:
+            return describe_up(self.lifecycle.started, self.lifecycle.rig, self.model if self.requested else None,
+                               self.alive)()
+        described = describe_up(self.lifecycle.started, self.lifecycle.rig)()
+        if self.requested:
+            described["children"] = {f"amp-{c}": {"pid": 4250 + i, "alive": self.alive}
+                                     for i, c in enumerate(self.channels)}
+        return described
+
+    def channel_carla(self, port):
+        """The agent's sender for the Carla on OSC port `port`: one `FakeCarla` each."""
+        from carla_fake import FakeCarla
+
+        return self.channel_carlas.setdefault(port, FakeCarla()).carla()
+
+    def channel_links(self, client):
+        """One look at a channel amp's links, by its client: made, unless `unwired` names it."""
+        if client in self.unwired:
+            return {"wired": False, "problems": [f"rig-amp.qpwgraph: no link to {client}:Input"]}
+        return {"wired": True, "problems": []}
+
+    async def restart_channel_amp(self, channel, values, *, project=None, model=None, override=None):
+        self.channel_restarts.append({"channel": channel, "model": model, "override": override,
+                                      "values": dict(values)})
+        await asyncio.sleep(self.delay)
+        if self.restart_result is not None:
+            result, self.restart_result = self.restart_result, None
+            return result
+        return AmpRestart(True, pid=6000 + len(self.channel_restarts))
 
     async def restart_amp(self, project, values, *, model, override):
         self.restarts.append({"model": model, "override": override, "values": dict(values)})
@@ -948,25 +1003,28 @@ roles:
 """
 
 
-# The FBV Express MkII as machines/example.yaml describes it (#191, #224): A
-# and B are footswitches for a rig to assign, C is Next and D Mute all on
-# every rig unless the rig's map takes them, the pedal sweeps. Its CCs are
-# that file's; the behaviours are momentary here, not what the board sends.
-FBV_PORT = "FBV Express Mk II:FBV Express Mk II MIDI 1"
-FBV_CONTROLLERS = f"""\
-controllers:
-  fbv:
-    type: pedal
-    port: "{FBV_PORT}"
-    channel: 0
-    controls:
-      a: {{cc: 20, kind: switch, behaviour: momentary}}
-      b: {{cc: 21, kind: switch, behaviour: momentary}}
-      c: {{cc: 22, kind: switch, behaviour: momentary, job: next}}
-      d: {{cc: 23, kind: switch, behaviour: momentary, job: mute-all}}
-      pedal: {{cc: 7, kind: expression, range: [0, 127]}}
-"""
-FBV_CC = {"a": 20, "b": 21, "c": 22, "d": 23, "pedal": 7}
+# The FBV Express MkII as the board is set up (#191, #204, #224), its
+# machine entry taken whole from the frozen copy of machines/example.yaml
+# (`rig_fixtures.FROZEN_EXAMPLE`), which aseqdump checked against the board
+# on 2026-11-22: A and B footswitches for a rig to assign, C Next and D Mute
+# all on every rig, the pedal (CC 7 in Vol, CC 11 in Wah) and the toe switch
+# that flips it. So the stand-in is the board, not a guess at it (#205).
+def _fbv_entry() -> str:
+    from rig_fixtures import frozen_controller_entry
+
+    return "controllers:\n" + frozen_controller_entry("fbv")
+
+
+FBV_CONTROLLERS = _fbv_entry()
+_FBV = yaml.safe_load(FBV_CONTROLLERS)["controllers"]["fbv"]
+FBV_PORT = _FBV["port"]
+FBV_CC = {name: control["cc"] for name, control in _FBV["controls"].items()}
+FBV_BEHAVIOUR = {name: control.get("behaviour") for name, control in _FBV["controls"].items()}
+# Where the heel rests: 8 to 13 on the board, never 0 (the entry's comment,
+# aseqdump on the laptop, 2026-11-22). Below 8 the board was never heard to
+# send, so `UiPedals.sweep` will not send it either (#414's review).
+FBV_HEEL = 12
+FBV_LOWEST = 8
 
 
 class PedalPort:
@@ -1037,15 +1095,19 @@ class PedalPort:
 class UiPedals:
     """The agent's MIDI world for the fake: its real `plan_for`, and a
     `PedalPort` for each port it opens. `send` puts bytes on the newest open
-    port; `press` and `sweep` are what the FBV would send for a footswitch or
-    the pedal (machines/example.yaml's CCs, channel 0). `links` is the
-    board's links to Sushi's inputs, by input, "agent" or "hand"."""
+    port; `press` and `sweep` are what the FBV sends for a footswitch or the
+    pedal, as #204's capture has it, on channel 0. `links` is the board's
+    links to Sushi's inputs, by input, "agent" or "hand"."""
 
     def __init__(self):
         self.ports: list[PedalPort] = []
         self.plugged = True
         self.sushi = True  # Sushi's MIDI input is listed, for a link (#210)
         self.links: dict[int, str] = {}
+        # Each latching switch's last value, and so the toe's: 0 until its
+        # first press. The board in Vol at the start is invented (which
+        # mode a board comes up in was not captured).
+        self.latched: dict[str, int] = {}
 
     def open_port(self, name, link=None):
         if name != FBV_PORT:
@@ -1064,11 +1126,35 @@ class UiPedals:
         open_ports[-1].inbox.put(bytes(data))
 
     def press(self, control):
-        self.send(0xB0, FBV_CC[control], 127)
-        self.send(0xB0, FBV_CC[control], 0)
+        """One press, as the board sends it (#204): A to D (`single`), CC n
+        = 0 on the press and CC 0 = 0 on the release; the toe (`latching`),
+        one message a press, 127 then 0 then 127; a `momentary` switch,
+        were one set so, 127 then 0."""
+        number, behaviour = FBV_CC[control], FBV_BEHAVIOUR[control]
+        if behaviour == "single":
+            self.send(0xB0, number, 0)
+            self.send(0xB0, 0, 0)
+        elif behaviour == "latching":
+            self.latched[control] = 0 if self.latched.get(control) == 127 else 127
+            self.send(0xB0, number, self.latched[control])
+        else:
+            self.send(0xB0, number, 127)
+            self.send(0xB0, number, 0)
+
+    @property
+    def pedal_mode(self) -> str:
+        """`pedal` (Vol, CC 7) or `wah` (CC 11): the toe switch flips it,
+        each press."""
+        return "wah" if self.latched.get("toe") == 127 else "pedal"
 
     def sweep(self, value):
-        self.send(0xB0, FBV_CC["pedal"], value)
+        """The pedal at `value`, on the CC of the mode the toe left it in:
+        `FBV_LOWEST` to 127, what the board was heard to send (its heel
+        rests at `FBV_HEEL`); anything else is refused, not sent."""
+        if not FBV_LOWEST <= value <= 127:
+            raise ValueError(f"the board sends {FBV_LOWEST} to 127 from its pedal, not {value}: "
+                             f"its heel is FBV_HEEL ({FBV_HEEL})")
+        self.send(0xB0, FBV_CC[self.pedal_mode], value)
 
 
 class FakeClock:
@@ -1118,7 +1204,10 @@ class Playing:
     the same place in `levels` (dBFS; None for silence; a column past the
     list's end at the last one). A test changes `levels` while it plays.
     Nothing here is PipeWire: the blocks are made up, the pace is the
-    thread's sleep."""
+    thread's clock. Each block is due a quantum's time after the one before
+    by the clock, as a device's are, and one late goes at once: a wait of a
+    quantum after each push drifted, and under load a second's take held
+    0.4 to 0.9 s of frames."""
 
     levels: "list[float | None]" = [-12.0]
 
@@ -1135,12 +1224,15 @@ class Playing:
         self._stop.clear()
 
         def play():
+            period = self.quantum / self.rate
+            due = time.monotonic()
             while not self._stop.is_set():
                 levels = list(Playing.levels) or [None]
                 row = [0.0 if level is None else 10 ** (level / 20)
                        for level in (levels[min(i, len(levels) - 1)] for i in range(columns))]
                 push(np.tile(np.array(row, dtype=np.float32), (self.quantum, 1)))
-                self._stop.wait(self.quantum / self.rate)
+                due += period
+                self._stop.wait(max(0.0, due - time.monotonic()))
 
         self._thread = threading.Thread(target=play, name="playing-engine", daemon=True)
         self._thread.start()
@@ -1281,14 +1373,18 @@ class UiLifecycle:
         return "".join(f"warning: {line}\n" for line in self.warnings)
 
     async def switch_held(self, origin, name, program, mark, discarded=None, remove_tracks=(), amp_on=False,
-                          setlist=KEEP_SETLIST):
+                          setlist=KEEP_SETLIST, add_tracks=()):
         # `discarded`: the unsaved work a revert or a load drops, which the
         # agent's real switch puts back (`agent.discard_plan`); this stand-in
         # changes no value, so it has nothing to put back. `remove_tracks`:
         # a channel removed (#190), which `UiSave.switched` takes out.
         # `amp_on`: an amp put on the file (#246), which the real switch
         # brings even into a run with none; said in the call, nothing more.
+        # `add_tracks`: a channel added live (#400), an add's own or a
+        # removal's Undo, which the file's chains bring as `remove_tracks`'
+        # take out; said in the call.
         self.calls.append(["switch", name] + ([{"remove_tracks": list(remove_tracks)}] if remove_tracks else [])
+                          + ([{"add_tracks": list(add_tracks)}] if add_tracks else [])
                           + ([{"amp_on": True}] if amp_on else []))
         await asyncio.sleep(self.delay)
         if self.refuse_switch:
@@ -1332,18 +1428,19 @@ class Served:
     def __init__(self, rig: UiRig | None = None, port: int = 0, describe=None, root: Path | None = None,
                  lifecycle: UiLifecycle | None = None, amp: bool = False, save: bool = False,
                  record: bool = False, library=None, rig_file: str | None = None, peer: str | None = None,
-                 pedals: bool = False):
+                 pedals: bool = False, channel_amps=()):
         self.peer = peer
         if pedals and not save:
             raise ValueError("the fake's pedals assign into a rig file: Served(save=True, pedals=True)")
-        if amp and (save or record):
+        if (amp or channel_amps) and (save or record):
             raise ValueError("the fake has an amp or a rig file to save (and record), not both yet")
         self.rig = rig or UiRig()
         self.lifecycle = lifecycle or UiLifecycle()
         # What GET /rig/load's pw-top prints; a test may change it.
         self.pw_top_output = (FIXTURES / "pw-top-b-n2.txt").read_text(encoding="utf-8")
         # The amp (`UiAmp`), when asked for: the rig then has a Carla.
-        self.amp = UiAmp(self.lifecycle) if amp else None
+        # `channel_amps`: an amp per channel instead, one for each named (#128).
+        self.amp = UiAmp(self.lifecycle, channels=channel_amps) if amp or channel_amps else None
         # A rig file to save into (`UiSave`), when asked for.
         # `rig_file`: the rig file a save writes into, when the test's rig is
         # not `UiRig`'s own (`RIG_FILE`).
@@ -1386,7 +1483,9 @@ class Served:
                            # lifecycle command, and this rig has no compiled config.
                            midi=self.pedals.world() if self.pedals else
                            midi_listener.World(plan=lambda described, root: midi_listener.Off("the fake rig has no pedals")),
-                           pw_top=lambda timeout: self.pw_top_output, **extra)
+                           pw_top=lambda timeout: self.pw_top_output, **extra,
+                           **({"channel_carla": self.amp.channel_carla, "channel_links": self.amp.channel_links}
+                              if self.amp else {}))
         if self.amp:
             # The amp's models are the invented ones; the profiles stay the checkout's.
             self.agent._amp_root = lambda: self.amp.root
@@ -1394,6 +1493,7 @@ class Served:
             # account of what it holds stays the real (empty) one.
             self.agent._amp_held = lambda: self.amp.held.ready
             self.agent.supervisor.restart_amp = self.amp.restart_amp
+            self.agent.supervisor.restart_channel_amp = self.amp.restart_channel_amp
         self.lifecycle.agent = self.agent
         self.agent._switch_held = self.lifecycle.switch_held
         self._loop = asyncio.new_event_loop()
@@ -1466,6 +1566,15 @@ class Served:
             self._frozen.cleanup()
         if self.save:
             self.save.close()
+
+    def push(self, what: str = "live"):
+        """Push `what` to the open pages, as the agent does for a change it
+        made or heard of (a pedal, a restart): call it after changing the
+        fake Sushi directly to stand in for such a change. A page reads /live
+        every 5 s while its push stream is open, and at once on a push; a
+        change at Sushi with no push at all (something outside the agent)
+        is test_ui_push.py's, and shows within those 5 s."""
+        self.agent.events.publish(what)
 
     def __enter__(self):
         return self

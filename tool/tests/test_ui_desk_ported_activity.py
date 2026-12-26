@@ -6,8 +6,8 @@ rig's name and state were.
 
 A change made elsewhere is said on the line in the desk's few words, its
 whole in the line's title, and marked "Elsewhere" in Messages, where the
-old zone marked it "elsewhere" on the line. tool/tests/REPLACED-TESTS.md
-lists each test beside the one it came from.
+old zone marked it "elsewhere" on the line. REPLACED-TESTS.md
+listed each test beside the one it came from.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`). Not here:
 a real phone, and Safari.
@@ -25,7 +25,7 @@ from test_ui import Page, browser, expect, post, served  # noqa: E402,F401
 from test_ui_desk import LONG_ARM_MS, desk_page, until  # noqa: E402
 from test_ui_desk_keys import ear, key, plugins, refuse  # noqa: E402
 from test_ui_desk_library import key as lib_key  # noqa: E402
-from test_ui_desk_library import open_tab, pumped_until  # noqa: E402
+from test_ui_desk_library import open_tab  # noqa: E402
 from test_ui_desk_phone import phone_page  # noqa: E402
 from ui_fake import Served  # noqa: E402
 
@@ -142,7 +142,9 @@ def test_the_pages_own_undo_is_never_said_as_made_elsewhere(browser):
 def test_a_write_whose_answer_never_came_is_not_said_as_made_elsewhere(browser, served):
     """Review finding 6: a write the agent made whose answer the page never
     had (the network dropped it) left the page not knowing its own entry.
-    For a few seconds after such a write, nothing new is said as elsewhere."""
+    For a few seconds after such a write, nothing new is said as elsewhere.
+    The move did land, and the page cannot know it: "Not confirmed", not
+    "Not moved" (#366's rule, which the desk's Move keeps)."""
     page = edit_desk(browser, served)
     p = page.page
 
@@ -153,16 +155,19 @@ def test_a_write_whose_answer_never_came_is_not_said_as_made_elsewhere(browser, 
     p.route("**/live/move", made_then_lost)
     ear(p, "delay").focus()
     p.keyboard.press("ArrowUp")
-    # The move reaches the agent only through `made_then_lost`, which runs
-    # only while Playwright is pumped: the press can return before the
-    # request reaches the route, and `until` only sleeps (#366's CI run).
-    pumped_until(p, lambda: served.rig.chains["board"].index("delay") == 1)
+    # The route's handler runs only while Playwright is waited on (the sync
+    # API dispatches its events then); `until`'s sleep never dispatches it,
+    # so a move sent after the press had returned never reached the agent
+    # (CI, 26 Dec). The line's "Not confirmed" is said only after the
+    # handler's fetch, so once it is, the agent has moved it.
+    expect(line(p)).to_have_text("Not confirmed: move delay up")
+    assert served.rig.chains["board"].index("delay") == 1, "the agent moved it"
     p.wait_for_timeout(2500)
-    expect(line(p)).to_have_text("Not moved: delay up")
+    expect(line(p)).to_have_text("Not confirmed: move delay up")
     messages(p)
     expect(p.locator("#desk-panel .desk-msg-from")).to_have_count(0)
     expect(rows(p).first).to_have_class(re.compile(r"\bbad\b"))
-    expect(rows(p).first.locator("strong")).to_have_text("Not moved: delay up")
+    expect(rows(p).first.locator("strong")).to_have_text("Not confirmed: move delay up")
     page.close()
 
 

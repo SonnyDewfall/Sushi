@@ -168,7 +168,8 @@ def test_a_volume_runs_from_off_to_plus_six_and_typed_as_db(blank):
                 R.volumeStepped(-3, 1, true).db, R.volumeStepped(6, 1).db],
         outside: [R.volumeStepped(10, 1).db, R.volumeStepped(10, -1).db, R.volumeStepped(-80, 1).db,
                   R.volumeStepped(-80, -1).db, R.volumeSlider(-80), R.volumeSlider(10)],
-        sticky: [R.volumeSticky(-2.9).db, R.volumeSticky(-2.7, -3).db, R.volumeSticky(-2.6, -3).db]};""")
+        sticky: [R.volumeSticky(-2.9).db, R.volumeSticky(-2.7, -3).db, R.volumeSticky(-2.6, -3).db],
+        step: R.VOLUME_STEP_DB, wheel: R.volumeStepped(-6.4, 1).db};""")
     assert out["range"] == [-60, 6, -61]
     assert out["db"][0] == pytest.approx(-6) and out["db"][1] is True and out["db"][2] == 0
     assert out["text"] == ["0.0 dB", "−6.0 dB", "−∞ dB", "—"]
@@ -176,6 +177,9 @@ def test_a_volume_runs_from_off_to_plus_six_and_typed_as_db(blank):
     assert out["slider"] == [-61, -60, 3, float("-inf"), -60], "only -∞ sits on the -∞ notch"
     assert out["steps"] == [-60, float("-inf"), -2.5, pytest.approx(-2.95), 6], "below -60 is off"
     assert out["sticky"] == [-3, -3, -2.6]
+    # Moved from the stage's step test when its buttons went: a step is half
+    # a dB, and a wheel's notch near a whole dB snaps to it.
+    assert out["step"] == 0.5 and out["wheel"] == -6
     # Outside the fader's range a step never moves against its direction
     # (review, 2026-11-07): up from +10 stays, down steps toward the range;
     # up from -80 steps toward it, down is -∞; the fader shows each at its end.

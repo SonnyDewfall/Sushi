@@ -251,15 +251,13 @@ RIGS = valid_committed()
 
 
 def _rendered(name, view, tmp_path, request):
-    """`view` rendered and fingerprinted, its retries listed at the end of the
-    run (conftest, spread_table.RETRIES), every time one happens."""
-    import spread_table
-
+    """`view` rendered once and fingerprinted: a NaN render fails (#423 took
+    out the one retry there was)."""
     from sushi_rig.render import measure
 
     source = tmp_path / f"{name}.json"
     source.write_text(json.dumps(view, indent=2))
-    return measure(source, ROOT, tmp_path / name, sushi_bin=str(SUSHI), retried=spread_table.retries(request.config))
+    return measure(source, ROOT, tmp_path / name, sushi_bin=str(SUSHI))
 
 
 @needs_sushi

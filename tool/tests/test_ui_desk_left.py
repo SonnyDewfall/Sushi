@@ -257,6 +257,57 @@ def test_the_record_lamp_is_red_whenever_the_recorder_cannot_record(blank):
                    ["off", "off"], ["bad", "can't record"], ["ok", "ready"], ["off", "not read"]]
 
 
+NO_ROOM = "OSError: [Errno 28] No space left on device"
+
+
+def test_a_take_that_stopped_writing_or_is_losing_audio_says_so_red_and_lights_the_record_lamp(blank):
+    """#344's page half: GET /record's recording answer carries the take's
+    `error` (null while its writer writes) and `lost_frames` so far. A take
+    that stopped writing says so in the well, red, where "Recording" was,
+    and that it loses what it captures until it is stopped; frames lost
+    while it still writes, with how long that is. The key stays Stop, and
+    the Record lamp is red."""
+    def running(**trouble):
+        return rec({"state": "recording", "name": SECOND, "stems": STEMS, "space": SPACE, "rate": 48000, **trouble})
+
+    full = record(blank, UP, running(error=NO_ROOM, lost_frames=96000))
+    assert (full["word"], full["tone"], full["recording"]) == ("Not writing · take 02", "bad", True)
+    assert full["title"].endswith(f"\n{SECOND} stopped writing: {NO_ROOM}. 96000 frames (2 s) lost so far. It is "
+                                  "still running and loses what it captures until it is stopped: press Stop."), full
+    assert (full["key"]["label"], full["key"]["op"], full["key"]["lit"]) == ("Stop", "stop", True)
+    behind = record(blank, UP, running(error=None, lost_frames=480))
+    assert (behind["word"], behind["tone"]) == ("Audio lost · take 02", "bad")
+    assert f"{SECOND} is losing audio: 480 frames (10 ms) lost so far." in behind["title"]
+    for fine in ({"error": None, "lost_frames": 0}, {"error": None, "lost_frames": None}, {}):
+        ok = record(blank, UP, running(**fine))
+        assert (ok["word"], ok["tone"]) == ("Recording · take 02", "rec"), fine
+    lamp = rigjs(blank, """return arg.answers.map((a) => R.deskLamps(arg.h, {ok: true, status: 200, body: {}}, a)
+        .find((l) => l.key === 'record')).map((l) => [l.state, l.word]);""",
+                 {"h": UP, "answers": [running(error=NO_ROOM, lost_frames=96000), running(error=None, lost_frames=480),
+                                       running(error=None, lost_frames=0)]})
+    assert lamp == [["bad", "not writing"], ["bad", "audio lost"], ["ok", "recording"]]
+
+
+SHORT = ("only 42 s of takes fit in /takes (100800000 bytes free, 2400000 bytes a second): a take needs room for at "
+         "least 60 s; free some space there first")
+
+
+def test_a_record_refused_for_want_of_room_says_disk_full_and_the_seconds_that_fit(blank):
+    """#344's page half: a RECORD with under a minute of room is refused,
+    409 `space`, with the seconds that would fit in the agent's words. The
+    line (a result's title alone) says the cause; the seconds that fit are
+    its text, the whole sentence the detail."""
+    out = rigjs(blank, """return [
+        R.recordOutcome('start', {ok: false, status: 409, code: 'space', reason: arg, body: {}}),
+        R.recordOutcome('start', {ok: false, status: 409, code: 'space', reason: 'room is short', body: {}}),
+        R.recordOutcome('start', {ok: false, status: 409, code: 'recording', reason: 'already recording x', body: {}})];""",
+                SHORT)
+    assert out == [{"ok": False, "title": "Disk full · not recording", "text": "Only 42 s of takes fit", "reason": SHORT,
+                    "code": "space"},
+                   {"ok": False, "title": "Disk full · not recording", "text": None, "reason": "room is short", "code": "space"},
+                   {"ok": False, "title": "Not recording", "reason": "already recording x", "code": "recording"}]
+
+
 # --------------------------------------------------------------------------- #
 # The column, in Chromium
 # --------------------------------------------------------------------------- #
@@ -737,6 +788,67 @@ def test_recording_lights_the_key_red_and_the_well_says_it_once(browser):
         key.click()
         expect(key).to_have_text("Record")
         expect(key).not_to_have_class(re.compile(r"\blit\b"))
+        page.close()
+    finally:
+        s.close()
+
+
+def test_a_take_that_stopped_writing_says_so_red_in_the_well_and_on_the_record_lamp(browser):
+    """#344's page half, in Chromium: a real take, its GET /record answer
+    given the `error` and `lost_frames` a filled disk gives it (this fake's
+    recorder has neither): the well says "Not writing", red, the key stays
+    Stop, and the Record lamp is red; once the answer is clean again, the
+    take is "Recording" as before."""
+    s = setlist_served(record=True)
+    try:
+        page = left_page(browser, s)
+        p = page.page
+        key = p.locator(".desk-rec")
+        key.click()
+        expect(p.locator(".desk-rec-state")).to_have_text("Recording · take 01")
+
+        def full(route):
+            if route.request.method != "GET":
+                route.continue_()
+                return
+            answer = route.fetch()
+            route.fulfill(response=answer, json={**answer.json(), "error": NO_ROOM, "lost_frames": 96000, "rate": 48000})
+
+        p.route("**/record", full)
+        expect(p.locator(".desk-rec-state")).to_have_text("Not writing · take 01")
+        expect(p.locator(".desk-rec-well")).to_have_attribute("data-tone", "bad")
+        assert f"stopped writing: {NO_ROOM}. 96000 frames (2 s) lost so far." in p.locator(".desk-rec-well").get_attribute("title")
+        expect(key).to_have_text("Stop")
+        expect(lamp(p, "record")).to_have_attribute("data-state", "bad")
+        expect(lamp(p, "record")).to_have_attribute("aria-label", "Record: not writing")
+        p.unroute_all(behavior="wait")
+        expect(p.locator(".desk-rec-state")).to_have_text("Recording · take 01")
+        expect(lamp(p, "record")).to_have_attribute("aria-label", "Record: recording")
+        key.click()
+        expect(key).to_have_text("Record")
+        assert page.errors == []
+        page.close()
+    finally:
+        s.close()
+
+
+def test_a_record_refused_for_want_of_room_says_disk_full_on_the_line(browser):
+    """#344's page half, in Chromium: POST /record/start answered 409
+    `space` (the recorder's refusal, stood in: this fake never runs short):
+    the line says the disk is full and nothing was recorded; the seconds
+    that fit and the agent's whole sentence are in its title."""
+    s = setlist_served(record=True)
+    try:
+        page = left_page(browser, s)
+        p = page.page
+        p.route("**/record/start", lambda route: route.fulfill(status=409, json={"ok": False, "code": "space", "reason": SHORT}))
+        p.locator(".desk-rec").click()
+        expect(p.locator(".desk-msg-text")).to_have_text("Disk full · not recording")
+        title = p.locator(".desk-msg").get_attribute("title")
+        assert "Only 42 s of takes fit" in title and SHORT in title, title
+        expect(p.locator(".desk-rec-state")).to_have_text("Ready · take 01")
+        assert page.errors == []
+        p.unroute_all(behavior="wait")
         page.close()
     finally:
         s.close()

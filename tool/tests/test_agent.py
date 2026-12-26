@@ -1509,6 +1509,18 @@ def test_the_load_is_the_running_rigs_nodes_from_one_pw_top_sample():
     assert timeouts == [agent_module.LOAD_TIMEOUT], "always with a deadline"
 
 
+def test_the_load_tile_counts_each_channel_amp_as_its_own_nodes():
+    """#128 part 3's review, M1: LOAD and XRUNS read each channel's own amp,
+    `NAM-<channel>` and `Carla-<channel>`, owned by its child."""
+    sample = PW_TOP_SAMPLE.replace(" Carla\n", " Carla-in1-amp\n").replace(" NAM\n", " NAM-in1-amp\n")
+    agent = load_agent(lambda timeout: sample, rig={**UP, "children": {"sushi": 1, "amp-in1-amp": 2}})
+    status, body = call(agent, "GET", "/rig/load")
+    assert status == 200 and body["ok"], body
+    assert [(n["name"], n["child"]) for n in body["nodes"]] == [
+        ("NAM-in1-amp", "amp-in1-amp"), ("Carla-in1-amp", "amp-in1-amp"), ("sushi", "sushi")]
+    assert body["total_load"] == pytest.approx(0.26) and body["missing"] == []
+
+
 def test_no_load_is_read_with_no_rig_up():
     asked = []
     status, body = call(load_agent(lambda t: asked.append(t), rig=DOWN), "GET", "/rig/load")
@@ -2307,7 +2319,7 @@ def test_a_call_to_sushi_that_never_returns_is_a_504_and_frees_the_lock(
     stops waiting. The stuck worker thread cannot be cancelled and is not
     stopped; that is stated in `LIVE_TIMEOUT`, and shown here by the call still
     being inside Sushi when the next request is answered."""
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.3)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     agent, fake = live_agent()
     fake.hang_on = hangs_in
 
@@ -2331,7 +2343,7 @@ def test_a_call_to_sushi_that_never_returns_is_a_504_and_frees_the_lock(
 
     (status, answer), inside, second, log, closed_meanwhile = asyncio.run(go())
     assert status == 504
-    assert "did not answer within 0.3s" in answer["reason"]
+    assert f"did not answer within {HUNG_TIMEOUT:g}s" in answer["reason"]
     assert ("may or may not have been applied" in answer["reason"]) is applied_unknown
     assert inside and second == 200
     assert log["log"] == [], "a change nobody saw confirmed is not logged"
@@ -2339,6 +2351,14 @@ def test_a_call_to_sushi_that_never_returns_is_a_504_and_frees_the_lock(
     assert len(fake.opened) == 2 and closed_meanwhile == [2], \
         "the abandoned request's connection is not closed from under its stuck call"
     assert _until(lambda: sorted(fake.closed) == [1, 2]), "but when the call returns, it is"
+
+
+# `LIVE_TIMEOUT` for a test whose one call is meant to hang. Every other call
+# the fake answers at once, but on a loaded runner one took over 0.3 s (CI,
+# fast-tests 3.13) and timed out in place of the hung one: this leaves the
+# answering calls room, and the hung call, held until the test lets it go,
+# is still the only one to reach it.
+HUNG_TIMEOUT = 1.5
 
 
 def _until(condition, seconds=3.0):
@@ -2382,12 +2402,13 @@ def test_a_connection_abandoned_after_a_504_is_closed_when_the_stuck_call_does_r
     the connection once the call came back. Where the call that timed out is the
     connect itself, the connection it returns late is nobody's and is closed
     too. What came back is said."""
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.2)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     agent, fake = live_agent()
     fake.hang_on = hangs_in
     status, _ = _timed_out(agent, fake, "POST", "/live/bypass", {"processor": "drive", "bypassed": False},
                            settled=lambda: fake.closed == fake.opened != [])
     assert status == 504
+    assert fake.reached.is_set(), "the 504 is the hung call's"
     assert _until(lambda: len(fake.opened) == 1 and fake.closed == fake.opened), \
         f"opened {fake.opened}, closed {fake.closed}"
     said = []
@@ -2396,7 +2417,7 @@ def test_a_connection_abandoned_after_a_504_is_closed_when_the_stuck_call_does_r
 
 
 def test_a_late_return_is_said_in_health(monkeypatch):
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.2)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     agent, fake = live_agent()
     fake.hang_on = "set_bypass"
     seen = []
@@ -2485,7 +2506,7 @@ def test_a_sushi_that_is_stuck_for_good_fills_a_bounded_pool_of_its_own_and_is_t
     request queued for a worker and was reported as Sushi not answering though
     its call never started. Now Sushi has its own, and a full one is a 503 that
     says so."""
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.2)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     monkeypatch.setattr(agent_module, "LIVE_WORKERS", 2)
     # A checkout of its own: /doctor reads machines/<this host>.yaml, the
     # machine's set-up, which the checkout holds on the rig's own laptop.
@@ -2899,7 +2920,7 @@ def test_an_undo_is_busy_while_a_lifecycle_command_runs():
 
 
 def test_an_undo_that_sushi_never_answers_is_a_504_and_frees_the_lock(monkeypatch):
-    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", 0.3)
+    monkeypatch.setattr(agent_module, "LIVE_TIMEOUT", HUNG_TIMEOUT)
     agent, fake = live_agent()
     call(agent, "POST", "/live/parameter", json={"processor": "reverb", "parameter": "Mix", "value": 0.6})
     fake.hang_on = "set_parameter"
@@ -3052,6 +3073,8 @@ def test_the_agent_runs_the_lifecycle_itself_through_its_supervisor():
         "holds": None, "crashed": [], "problems": [], "note": None,
         # The guitar linked dry after the amp exited (the rig review's B1): not.
         "amp_dry": None,
+        # The same for each channel's own amp (#128), by channel: none.
+        "amp_dry_channels": {},
         # The sleep lock's exit (B6), kept out of `crashed`: none.
         "sleep_lock_lost": None,
         # The power hold's exit, kept out of `crashed` too: none.
@@ -3116,6 +3139,7 @@ class RigLive(FakeLive):
 
     def __init__(self, config):
         super().__init__()
+        self.settled = []  # (op, settle_s) of each track added or removed
         self.tracks = [t["name"] for t in config["tracks"]]
         self.chains = {t["name"]: [p["name"] for p in t["plugins"]] for t in config["tracks"]}
         self.plugins = {p["name"]: {"uri": p.get("uri"), "uid": p.get("uid"), "type": p.get("type")}
@@ -3133,6 +3157,12 @@ class RigLive(FakeLive):
             self.values[entry["processor"]].update(entry.get("parameters") or {})
             if "bypassed" in entry:
                 self.bypassed[entry["processor"]] = entry["bypassed"]
+            if entry["processor"] in self.properties:
+                # A send's destination as the config points it: a recording
+                # group's return in a grouped rig (#400).
+                self.properties[entry["processor"]].update(entry.get("properties") or {})
+        # A synth channel's keyboard connections (#286), as Sushi holds them.
+        self.keyboard = [dict(c) for c in (config.get("midi") or {}).get("track_connections") or []]
         self.ignore = None  # (processor, parameter or "bypassed") whose set is confirmed and not applied
         self.drift = None  # called once, at the first reading, to change the rig under the agent
 
@@ -3245,9 +3275,11 @@ class RigLive(FakeLive):
             for table in (self.plugins, self.values, self.properties, self.bypassed, self.ids):
                 table.pop(name, None)
 
-    def remove_track(self, connection, track):
+    def remove_track(self, connection, track, settle_s=None):
         # A channel removed from the running rig (#190): the track and all
-        # on it, as `live.remove_live_track` deletes them.
+        # on it, as `live.remove_live_track` deletes them. `settle_s`, the
+        # sends' ramp's wait the agent gives (`ramp.settle`), is kept.
+        self.settled.append(("remove_track", settle_s))
         self._enter("remove_track", connection, track)
         for name in self.chains.pop(track):
             for table in (self.plugins, self.values, self.properties, self.bypassed, self.ids):
@@ -3255,10 +3287,48 @@ class RigLive(FakeLive):
         self.tracks.remove(track)
         self.values.pop(track, None)
         self.ids.pop(track, None)
+        self.keyboard = [k for k in self.keyboard if k.get("track") != track]
+
+    def add_track(self, connection, spec, settle_s=None):
+        # A channel added to the running rig (#400): the track and all on it,
+        # as `live.add_live_track` builds it, appended after the master as
+        # Sushi appends a track made live; its sends where the next rig
+        # points them, at its values, on unless it is muted.
+        self.settled.append(("add_track", settle_s))
+        self._enter("add_track", connection, spec["track"])
+        name = spec["track"]
+        assert name not in self.chains, f"there is already a track {name!r}"
+        self.tracks.append(name)
+        self.ids[name] = max(self.ids.values()) + 1
+        self.values[name] = dict(_rigfile.UNITY_STRIP)
+        self.chains[name] = []
+        for plugin in spec["plugins"]:
+            processor = plugin["name"]
+            self.chains[name].append(processor)
+            self.ids[processor] = max(self.ids.values()) + 1
+            self.plugins[processor] = {"uri": plugin.get("uri"), "uid": plugin.get("uid"), "type": plugin.get("type")}
+            self.values[processor] = self._defaults(self.plugins[processor])
+            self.properties[processor] = {}
+            self.bypassed[processor] = False
+        for processor, state in spec["state"].items():
+            self.values[processor].update(state.get("parameters") or {})
+            if processor in self.properties:
+                self.properties[processor].update(state.get("properties") or {})
+            if "bypassed" in state and processor in self.bypassed:
+                self.bypassed[processor] = state["bypassed"]
+        self.keyboard += [{**k, "track": name} for k in spec["keyboard"]]
+
+    def move_group(self, connection, sends, destination):
+        # A channel moved between recording groups (#400), as
+        # `live.move_live_sends` leaves it: each send pointed at the return,
+        # its bypass as it was (the bypass in between is Sushi's, not here).
+        self._enter("move_group", connection, list(sends), destination)
+        for send in sends:
+            self.properties[send]["destination_name"] = destination
 
     def writes(self):
         return [c for c in self.calls if c[0] in ("set_parameter", "set_bypass", "move", "add", "remove",
-                                                  "remove_track")]
+                                                  "remove_track", "add_track", "move_group")]
 
 
 HEADLESS = {"supervisor_pid": 4242, "pgid": 4242, "config_name": "electric-delay",
@@ -3353,6 +3423,101 @@ def test_a_switch_the_live_operations_can_make_is_made_live_and_verified():
     assert fake.one_connection_per_request_all_closed() and len(fake.opened) == 1
 
 
+def _counting_clears(monkeypatch):
+    from sushi_rig import midi_listener
+
+    cleared = []
+    real = midi_listener.clear_by_hand
+    monkeypatch.setattr(midi_listener, "clear_by_hand", lambda: (cleared.append(True), real())[1])
+    return cleared
+
+
+def test_a_switch_lifts_every_hold_on_a_link_taken_down_by_hand(monkeypatch):
+    """#424's review (M1): the switched-to rig links its pedal again, as the
+    link's reason says, so a switch lifts the holds before its listeners
+    stop (`midi_listener.clear_by_hand`)."""
+    cleared = _counting_clears(monkeypatch)
+    agent, *_ = switch_agent("electric-delay")
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "electric-octave-up"})
+    assert status == 200 and body["how"] == "live", body
+    assert cleared == [True]
+
+
+@pytest.mark.parametrize("command", ["up", "restart", "down"])
+def test_up_a_restart_and_a_down_lift_every_hold_on_a_link_taken_down_by_hand(monkeypatch, command):
+    cleared = _counting_clears(monkeypatch)
+    agent = Agent(describe=lambda: dict(UP if command != "up" else DOWN), run=FakeRunner())
+    status, body = call(agent, "POST", f"/rig/{command}", json={"config_name": "guitar_vocal"} if command == "up" else {})
+    assert status == 200, body
+    assert cleared == [True]
+
+
+@pytest.mark.parametrize("command", ["up", "restart"])
+def test_a_lifecycle_command_that_changed_nothing_keeps_the_holds(monkeypatch, command):
+    """#424's re-review (N-L1): an `up` refused for a rig already running,
+    or a restart that failed before taking the rig down, leaves the run as
+    it was, and a link taken down by hand down with it."""
+    cleared = _counting_clears(monkeypatch)
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner(Outcome(False, 1, "", "already running\n")))
+    status, body = call(agent, "POST", f"/rig/{command}", json={"config_name": "guitar_vocal"} if command == "up" else {})
+    assert cleared == [], (status, body)
+
+
+def test_every_stop_of_the_listeners_retires_their_ports(monkeypatch):
+    """A listener's thread left reading past its stop must only read
+    (`midi_listener.retire_ports`): the agent retires them at each stop."""
+    from sushi_rig import midi_listener
+
+    retired = []
+    real = midi_listener.retire_ports
+    monkeypatch.setattr(midi_listener, "retire_ports", lambda: (retired.append(True), real())[1])
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner())
+
+    async def go():
+        await agent._midi_stop("one")
+        await agent._midi_stop("two")
+
+    asyncio.run(go())
+    assert retired == [True, True]
+
+
+def test_a_port_left_reading_after_the_agents_stop_makes_no_link(monkeypatch):
+    """#441's review: what `retire_ports` is for, through the agent. A
+    listener's port still reading after `_midi_stop` (its thread not yet
+    gone) sees Sushi come up and makes no link; a port opened after the
+    stop, the next listener's, links the same Sushi."""
+    from sushi_rig import midi_listener
+    from test_midi_listener import FBV_NAME, SUSHI_IN, FakeAlsa, fake_alsa
+
+    alsa = fake_alsa(monkeypatch, sushi=False)
+    left = midi_listener.AlsaPort(FBV_NAME, sushi_port=0)  # opened before the stop, read after it
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner())
+    asyncio.run(agent._midi_stop("a test"))
+    alsa.inputs.append(SUSHI_IN)
+    alsa.events.put(FakeAlsa.PortStartEvent())
+    left.read(0.01)
+    assert alsa.subscribe_calls == [] and alsa.links == []
+    assert left.linked is False and "has stopped, so it makes no link" in left.link_reason, left.link_reason
+    left.close()
+    nxt = midi_listener.AlsaPort(FBV_NAME, sushi_port=0)
+    assert alsa.links == [((20, 0), (129, 0))] and nxt.linked is True, nxt.link_reason
+    nxt.close()
+
+
+def test_the_listener_following_the_rig_keeps_the_holds(monkeypatch):
+    """A refresh (`_midi_sync`: a re-plan, a listener restarted) keeps a
+    link taken down by hand down: it does not lift the holds."""
+    cleared = _counting_clears(monkeypatch)
+    agent = Agent(describe=lambda: dict(UP), run=FakeRunner())
+
+    async def go():
+        await agent._midi_sync()
+        await agent._midi_stop("the test is done")
+
+    asyncio.run(go())
+    assert cleared == []
+
+
 def test_a_switch_that_removes_adds_and_moves_reaches_the_next_rigs_chains():
     """electric-chorus to electric-delay: two removed, three added (the delay
     a different plugin under the same name), two moved."""
@@ -3404,6 +3569,106 @@ def test_a_switch_that_differs_in_the_amps_levels_is_made_live_through_carla():
     values = {p["name"]: (p["value"], p["source"]) for p in amp["parameters"]}
     assert values == {"Input Lvl": (0.0, "sent"), "Output Lvl": (6.0, "sent"), "Quality": (1.0, "replayed")}, \
         "what the steps sent carries over to the next rig's run"
+
+
+def _two_amps(monkeypatch, *, levels=None, model=None):
+    """two-amps.yaml (#128) compiled as `two-amps`, and as `two-amps-next`
+    with in2-amp's own amp's parameters (or model) changed, for a switch
+    between them; and the state of a run with both channel amps up."""
+    from rig_fixtures import FROZEN_TWO_AMPS
+
+    running = _rigfile.emit_rig(_rigfile.load_rig(FROZEN_TWO_AMPS))
+    upcoming = _copy.deepcopy(running)
+    (entry,) = [e for e in upcoming["_amps"] if e["channel"] == "in2-amp"]
+    if levels is not None:
+        entry["parameters"] = {**entry["parameters"], **levels}
+    if model is not None:
+        entry["model"] = model
+    monkeypatch.setitem(_COMPILED, "two-amps", running)
+    monkeypatch.setitem(_COMPILED, "two-amps-next", upcoming)
+    return {**NO_AMP, "children": {"sushi": 4243, "amp-in1-amp": 4245, "amp-in2-amp": 4246}}
+
+
+def test_a_switch_that_differs_in_a_channel_amps_levels_is_made_live_through_that_channels_carla(monkeypatch):
+    """#128 part 4: a channel's own amp in both rigs, its levels changed, is
+    a `channel_amp` step each, the call POST /channels/<name>/amp/parameter
+    makes, to that channel's Carla on its own port; the other channel's
+    Carla is sent nothing, and nothing is restarted."""
+    from carla_fake import FakeCarla
+
+    state = _two_amps(monkeypatch, levels={"Output Lvl": 4.0})
+    agent, fake, world, runner = switch_agent("two-amps", state=state)
+    carlas: dict = {}
+    agent._channel_carla = lambda port: carlas.setdefault(port, FakeCarla()).carla()
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "two-amps-next"})
+    assert status == 200 and body["how"] == "live", body
+    assert runner.calls == []
+    assert body["counts"] == {"channel_amp": 1}
+    assert body["plan"] == [{"op": "channel_amp", "channel": "in2-amp", "name": "Output Lvl", "value": 4.0}]
+    (port,) = carlas
+    assert port == next(e["osc_port"] for e in _COMPILED["two-amps"]["_amps"] if e["channel"] == "in2-amp")
+    assert carlas[port].sent == [("/Carla_in2_amp/0/set_parameter_value", [1, 4.0])]
+    assert world.carla.sent == [], "the shared amp's Carla, which this rig has none of, was sent nothing"
+    status, amp = call(agent, "GET", "/channels/in2-amp/amp")
+    assert status == 200, amp
+    assert {p["name"]: (p["value"], p["source"]) for p in amp["parameters"]}["Output Lvl"] == (4.0, "sent")
+
+
+def test_what_was_sent_a_channel_amp_before_a_live_switch_carries_into_the_next_rig(monkeypatch):
+    """#128 part 4's review, L2: the same Carlas play on through a live
+    switch, so what the agent sent a channel amp that the switch did not
+    touch is still what it plays (`_channel_amps_carry`), not reseeded from
+    the next rig's config as if `up` had replayed it."""
+    from carla_fake import FakeCarla
+
+    state = _two_amps(monkeypatch, levels={"Output Lvl": 4.0})
+    agent, fake, world, runner = switch_agent("two-amps", state=state)
+    carlas: dict = {}
+    agent._channel_carla = lambda port: carlas.setdefault(port, FakeCarla()).carla()
+    # Sent the value both rigs give it, so the switch has no step for it.
+    status, body = call(agent, "POST", "/channels/in1-amp/amp/parameter", json={"name": "Output Lvl", "value": -3.0})
+    assert status == 200, body
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "two-amps-next"})
+    assert status == 200 and body["how"] == "live", body
+    assert body["plan"] == [{"op": "channel_amp", "channel": "in2-amp", "name": "Output Lvl", "value": 4.0}]
+    status, amp = call(agent, "GET", "/channels/in1-amp/amp")
+    assert status == 200, amp
+    values = {p["name"]: (p["value"], p["source"]) for p in amp["parameters"]}
+    assert values["Output Lvl"] == (-3.0, "sent"), values
+    assert values["Input Lvl"] == (2.0, "replayed"), "what up replayed and nothing sent since stays so"
+
+
+def test_a_switch_puts_back_a_channel_amps_knob_sent_live_that_the_next_rigs_file_states_as_running(monkeypatch):
+    """#128 part 4's second review, L2: the plan is made against what the
+    agent last sent each channel amp (`_channel_amps_sent`), not the running
+    file. A knob moved live, then a switch to a rig whose file states the
+    running file's value: the step that puts it back is in the plan, and is
+    sent to that channel's Carla."""
+    from carla_fake import FakeCarla
+
+    state = _two_amps(monkeypatch)
+    agent, fake, world, runner = switch_agent("two-amps", state=state)
+    carlas: dict = {}
+    agent._channel_carla = lambda port: carlas.setdefault(port, FakeCarla()).carla()
+    running = next(e for e in _COMPILED["two-amps"]["_amps"] if e["channel"] == "in2-amp")
+    stated = running["parameters"]["Output Lvl"]
+    status, body = call(agent, "POST", "/channels/in2-amp/amp/parameter", json={"name": "Output Lvl",
+                                                                               "value": stated + 5.0})
+    assert status == 200, body
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "two-amps-next"})
+    assert status == 200 and body["how"] == "live", body
+    assert body["plan"] == [{"op": "channel_amp", "channel": "in2-amp", "name": "Output Lvl", "value": stated}]
+    (port,) = carlas
+    assert [payload for _, payload in carlas[port].sent] == [[1, stated + 5.0], [1, stated]]
+
+
+def test_a_switch_that_changes_a_channel_amps_model_restarts_and_says_which(monkeypatch):
+    state = _two_amps(monkeypatch, model="amp/models/Other.nam")
+    agent, fake, world, runner = switch_agent("two-amps", state=state)
+    status, body = call(agent, "POST", "/rig/switch", json={"config_name": "two-amps-next"})
+    assert status == 200 and body["how"] == "restart", body
+    assert [r["code"] for r in body["why"]] == ["amp"]
+    assert "channel in2-amp's own amp: the amp's model" in body["why"][0]["detail"], body["why"]
 
 
 def test_a_switch_whose_carla_does_not_answer_restarts_into_the_next_rig():
@@ -3718,22 +3983,22 @@ def test_a_switch_to_a_rig_whose_plugins_are_not_all_in_plugins_is_refused_with_
     takes the same `_switch`."""
     from rig_fixtures import declaring, fake_lv2_system, stand_in_plugins
 
-    detune = "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_"
-    declaring(fake_lv2_system(tmp_path, monkeypatch), "gx_detune", detune)
-    partial = stand_in_plugins(tmp_path / "plugins", leave_out=(detune,))
+    octave = "http://breakfastquay.com/rdf/lv2-rubberband#livemono"
+    declaring(fake_lv2_system(tmp_path, monkeypatch), "rubberband", octave)
+    partial = stand_in_plugins(tmp_path / "plugins", leave_out=(octave,))
     agent, fake, world, runner = switch_agent()
     agent.switching = dataclasses.replace(agent.switching, plugins=lambda root: partial)
     status, body = call(agent, "POST", "/rig/switch", json={"config_name": "electric-octave-up"})
     assert status == 409 and body["code"] == "plugins_missing", body
     reason = body["reason"]
     assert reason.startswith(f"Not switched to electric-octave-up: 1 plugin(s) it loads are not in {partial}")
-    assert f"{detune}: installed in {tmp_path / 'lv2-system' / 'usr' / 'lib' / 'x86_64-linux-gnu' / 'lv2'}" in reason
+    assert f"{octave}: installed in {tmp_path / 'lv2-system' / 'usr' / 'lib' / 'x86_64-linux-gnu' / 'lv2'}" in reason
     assert "Nothing was changed: electric-delay plays on." in reason
     assert reason.endswith("then switch to it again: sushi-rig plugins add")
     assert runner.calls == [] and fake.calls == [] and world.written_states == []
     assert call(agent, "GET", "/live/log")[1]["log"] == []
     error = call(agent, "GET", "/health")[1]["agent"]["last_error"]
-    assert error["kind"] == "lifecycle" and detune in error["message"]
+    assert error["kind"] == "lifecycle" and octave in error["message"]
 
 
 def test_a_switch_to_a_rig_that_does_not_compile_is_refused_with_the_rig_left_playing():
@@ -3957,3 +4222,67 @@ def test_the_cli_on_this_machine_can_name_a_model_by_path():
     status, _ = call(agent, "POST", "/rig/up", json={"config_name": "x", "amp_model": "/m/M.nam"})
     assert status == 200, "a TestClient is a loopback peer"
     assert runner.calls == [["up", "x", "--amp-model", "/m/M.nam"]]
+
+
+def _id14_after(agent, state, timeout=5.0):
+    """/health's agent half once its `id14` state is `state`, or the last after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while True:
+        health = call(agent, "GET", "/health")[1]["agent"]
+        if health["id14"]["state"] == state or time.monotonic() > deadline:
+            return health
+        time.sleep(0.01)
+
+
+def test_health_carries_the_id14_check_and_its_fault_as_a_warning():
+    """#136: doctor's `id14-volume` check on /health, looked at off the loop
+    as the power profile is, and a fault a line in `warnings` saying the
+    right side will be quiet, with the commands. A stand-in for the
+    interface; whether a rig is up does not matter, the fix is the laptop's."""
+    from sushi_rig import doctor
+
+    answers = [doctor.check_id14_volume(True, "iD14", [127] * 4, True, "/rule")]
+    agent = Agent(describe=lambda: {"running": False})
+    agent.id14_check = lambda: answers[-1]
+    agent.ID14_REFRESH = 0.0
+    health = _id14_after(agent, OK)
+    assert health["id14"]["name"] == "id14-volume" and health["id14"]["warning"] is None
+    assert health["warnings"] == []
+
+    answers.append(doctor.check_id14_volume(True, "iD14", [83] * 4, True, "/rule"))
+    health = _id14_after(agent, FAULT)
+    [line] = health["warnings"]
+    assert line.startswith("the iD14's right side will be quiet or silent: the control reads 83,83,83,83")
+    assert "amixer -c iD14 cset name='Speaker Playback Volume' 127,127,127,127" in line and "sudo alsactl store" in line
+    assert health["id14"]["warning"] == line
+
+    # No iD14 attached: unchecked, and nothing to warn of.
+    answers.append(doctor.check_id14_volume(True, None, None, None, None))
+    health = _id14_after(agent, UNCHECKED)
+    assert health["warnings"] == [] and "no iD14 is attached" in health["id14"]["message"]
+
+
+def test_a_failed_id14_look_is_unchecked_and_health_still_answers():
+    def broken():
+        raise RuntimeError("no amixer here")
+
+    agent = Agent(describe=lambda: {"running": False})
+    agent.id14_check = broken
+    deadline = time.monotonic() + 5
+    while "could not be looked at" not in (said := call(agent, "GET", "/health")[1]["agent"]["id14"])["message"]:
+        assert time.monotonic() < deadline, said
+        time.sleep(0.01)
+    assert said["state"] == UNCHECKED and "RuntimeError: no amixer here" in said["message"]
+
+
+def test_health_says_whether_the_elkpy_installed_is_the_one_the_tool_was_read_against(monkeypatch):
+    """#403's review: `agent.elkpy` is `live.elkpy_fit`, None before the
+    process's first connection, else what of elkpy the seam does not fit."""
+    from sushi_rig import live
+
+    agent = Agent(describe=lambda: {"running": False})
+    monkeypatch.setattr(live, "_elkpy_fit", None)
+    assert call(agent, "GET", "/health")[1]["agent"]["elkpy"] is None
+    monkeypatch.setattr(live, "_elkpy_fit", ["elkpy 9.9 is installed, and the tool was read against 1.3.0 only"])
+    assert call(agent, "GET", "/health")[1]["agent"]["elkpy"] == [
+        "elkpy 9.9 is installed, and the tool was read against 1.3.0 only"]

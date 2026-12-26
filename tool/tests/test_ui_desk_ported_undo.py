@@ -4,8 +4,8 @@ desk at the switch (the UI plan of 2 Dec 2026, its pull request 14).
 Each keeps its old name and makes its change through the desk where the
 desk has the control, then takes it back with the desk's Undo and reads
 what was put back where it lives (Sushi's value, the rig file's bytes,
-config/rigs/), not the page's words alone. tool/tests/REPLACED-TESTS.md
-lists each one beside the test it came from.
+config/rigs/), not the page's words alone. REPLACED-TESTS.md
+listed each one beside the test it came from.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`). NOT shown:
 any of it against a live Sushi.

@@ -13,7 +13,7 @@ A setlist is one file, `config/setlists/<name>.yaml`
         name: Encore
 
 Each song names a rig of config/rigs/ by its file name (`rig`, the stem), and
-may carry a `name` for the stage to show, which is the rig's name otherwise.
+may carry a `name` for the desk to show, which is the rig's name otherwise.
 Nothing else: the file is the order, and the rigs are the sound.
 
 **Missing.** A song whose rig has no file in config/rigs/ (deleted, renamed
@@ -57,7 +57,7 @@ STAMP = "%Y%m%dT%H%M%SZ"
 IGNORE = "# sushi-rig's own: setlists deleted through the agent (setlist.py). Never committed.\n*\n"
 _KEYS = ("kind", "schema_version", "songs")
 _SONG_KEYS = ("rig", "name")
-# A song's name is what the stage shows: one line, and short enough to.
+# A song's name is what the desk shows: one line, and short enough to.
 MAX_SONG_NAME = 200
 # More songs than any set: a list longer is a mistake (a paste gone wrong, a
 # loop in a script), refused rather than written and read on every poll.
@@ -109,7 +109,7 @@ class Song:
 
     @property
     def title(self) -> str:
-        """What the stage shows: the song's name, or its rig's."""
+        """What the desk shows: the song's name, or its rig's."""
         return self.name or self.rig
 
     def as_dict(self) -> dict[str, Any]:
@@ -393,7 +393,7 @@ def previous_song(name: str, songs: Sequence[Song], current: int, rigs: Sequence
     """Where Back goes from song `current`: the nearest earlier song whose
     rig is there. By default it stops at the first, never round: an older
     machine file's `previous-rig` pedal, and `POST /rig/setlist/back` with
-    no body. `wrap` (the stage's Back, #224's part 4) goes round from the
+    no body. `wrap` (the old stage's Back, #224's part 4) goes round from the
     first song to the last, as C's Next goes round the other way, and is
     refused `only` when the one song there is `current` itself.
     `SetlistRefused` `first` when there is none before it (not `wrap`),
@@ -490,11 +490,11 @@ def song_at(name: str, songs: Sequence[Song], index: int, rigs: Sequence[str]) -
 
 
 def band(name: str, songs: Sequence[Song], current: int, rigs: Sequence[str]) -> dict[str, Any]:
-    """What /health says of the playing setlist, for the stage's band ("3 /
-    12", the song, "C Next <rig>"): the song's index (from 0), the count,
+    """What /health says of the playing setlist, for the desk's Song plate
+    ("3 / 12", the song, what Next plays): the song's index (from 0), the count,
     the current song (`title`, `rig`, `missing`), `next`, where C would
     go (`{song, title, rig}`), or None with `next_why`, and `back`, where
-    the stage's Back would go (`previous_song` going round), or None with
+    a Back that goes round would go (`previous_song` going round), or None with
     `back_why`."""
     out: dict[str, Any] = {"name": name, "song": current, "count": len(songs)}
     if 0 <= current < len(songs):
