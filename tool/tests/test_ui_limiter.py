@@ -12,11 +12,11 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import blank, browser, expect, rigjs, served, until  # noqa: E402,F401
-from test_ui_tabs import rack_page, tab  # noqa: E402
-from ui_fake import Served  # noqa: E402
+from test_ui import blank, browser, rigjs, served  # noqa: E402,F401
+from test_ui_tabs import tab  # noqa: E402
 
-from sushi_rig.rigfile import MASTER_GAIN_MAX, level_to_gain  # noqa: E402
+# Read by test_ui_desk_ported_mix.py from here.
+from sushi_rig.rigfile import MASTER_GAIN_MAX, level_to_gain  # noqa: E402,F401
 
 
 def test_the_master_stops_at_unity_and_a_channel_still_reaches_plus_six(blank):
@@ -82,59 +82,3 @@ def test_the_limiter_is_its_own_line_never_a_unit(blank):
     assert out["bypassed"]["bypassed"] is True and "bypassed" in out["bypassed"]["text"]
 
 
-def test_the_master_tab_shows_the_limiter_and_the_master_fader_stops_at_unity(browser):
-    with Served() as served:
-        page = rack_page(browser, served)
-        p = page.page
-        tab(p, "Master").click()
-        line = p.locator(".track .limiter")
-        expect(line).to_contain_text("Limiter: mda Limiter at −1.0 dBFS")
-        expect(p.locator('.unit[data-unit="master_limiter"]')).to_have_count(0)
-        master = p.locator("header.bar").get_by_role("group", name="Master volume")
-        fader = master.get_by_role("slider", name="Master volume")
-        expect(fader).to_have_attribute("max", "0")
-        field = master.get_by_role("textbox", name="Master volume value")
-        field.click()
-        p.keyboard.type("+4")
-        p.keyboard.press("Enter")
-        # Typed over the top: held to it, and the agent sent unity, never more.
-        until(lambda: abs(served.rig.info["master"]["gain"]["value"] - MASTER_GAIN_MAX) < 1e-6)
-        expect(field).to_have_value("0.0 dB")
-        field.fill("-6")
-        p.keyboard.press("Enter")
-        until(lambda: abs(served.rig.info["master"]["gain"]["value"] - level_to_gain(-6.0)) < 1e-6)
-        fader.focus()
-        p.keyboard.press("End")
-        until(lambda: abs(served.rig.info["master"]["gain"]["value"] - MASTER_GAIN_MAX) < 1e-6)
-        page.close()
-
-
-def test_a_master_over_the_top_is_not_turned_down_by_a_step_up(browser):
-    hot = level_to_gain(6.0)
-    with Served() as served:
-        served.rig.info["master"]["gain"]["value"] = hot
-        page = rack_page(browser, served)
-        p = page.page
-        master = p.locator("header.bar").get_by_role("group", name="Master volume")
-        field = master.get_by_role("textbox", name="Master volume value")
-        expect(field).to_have_value("6.0 dB")
-        expect(master).to_contain_text("over the top")
-        assert "up does nothing" in master.get_attribute("title")
-        fader = master.get_by_role("slider", name="Master volume")
-        fader.focus()
-        for key in ("ArrowUp", "PageUp", "End"):
-            p.keyboard.press(key)
-        box = fader.bounding_box()
-        p.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-        p.wait_for_timeout(600)  # the wheel waits for a resting pointer
-        p.mouse.wheel(0, -100)
-        p.wait_for_timeout(800)
-        assert served.rig.info["master"]["gain"]["value"] == hot, "nothing was sent"
-        assert not [c for c in served.rig.calls if "set_parameter" in str(c[:1]) and "master" in str(c)], \
-            served.rig.calls
-        fader.focus()
-        p.keyboard.press("ArrowDown")
-        until(lambda: abs(served.rig.info["master"]["gain"]["value"] - MASTER_GAIN_MAX) < 1e-6)
-        expect(field).to_have_value("0.0 dB")
-        expect(master).not_to_contain_text("over the top")
-        page.close()

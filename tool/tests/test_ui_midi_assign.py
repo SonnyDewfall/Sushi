@@ -3,12 +3,11 @@ on/off and by a channel's name, each opening a panel of selects; the Pedals
 section under the strips, saying what each control does on this rig, with
 its "heard" light and the device's state.
 
-Two layers, as test_ui.py has them: rig.js's decisions imported into a bare
-page, then the rack driven in Chromium against a real agent over the fake of
-`ui_fake.py` with pedals (`Served(save=True, pedals=True)`): the agent's real
-POST /rig/midi/assign writes the fake checkout's rig file through the real
-compiler, and the agent's real MIDI listener reads `ui_fake.UiPedals`' fake
-port, into which a test sends what the FBV would.
+rig.js's decisions imported into a bare page. The rack's tests in Chromium
+went with the old screens at the switch (the UI plan's pull request 14):
+their ports to the desk are in test_ui_desk_ported.py, and
+REPLACED-TESTS.md listed each. The helpers here stay for the tests
+that import them.
 
 What stands in for what: Sushi is `ui_fake.UiRig`, the board is bytes put on
 a queue, and a restart is `UiLifecycle`'s (the running config compiled again
@@ -17,7 +16,6 @@ from the file). Nothing here is the rig machine, a phone or a pedal.
 
 from __future__ import annotations
 
-import re
 
 import pytest
 import yaml
@@ -68,14 +66,6 @@ def summary(p, control):
     return p.locator(f'section.pedals .pedal-row[data-control="{control}"] .does')
 
 
-# --------------------------------------------------------------------------- #
-# The decisions, pure (rig.js)
-# --------------------------------------------------------------------------- #
-
-# #224: A and B free, C Next and D Mute all, which take nothing (#266: a job
-# always wins), as GET /midi says them: the fake's own board (#205), asked of
-# an agent once, so a change to the frozen machine file (a range, a CC, a
-# control) is a change here too (#414's review).
 def _fbv_as_midi_says() -> dict:
     from sushi_rig import agent_client
 
@@ -86,6 +76,12 @@ def _fbv_as_midi_says() -> dict:
     return fbv
 
 
+# --------------------------------------------------------------------------- #
+# The decisions, pure (rig.js)
+# --------------------------------------------------------------------------- #
+
+# #224: A and B free, C Next and D Mute all, which take nothing (#266: a job
+# always wins), as GET /midi says them.
 FBV = _fbv_as_midi_says()
 MIDI = {"ok": True, "status": 200, "body": {"ok": True, "controllers": [FBV], "rig": "electric_board",
         "assignments": {"controller": "fbv", "port": 0, "programs": None, "controls": [
@@ -148,7 +144,6 @@ def test_the_lights_and_states(blank):
           R.pedalDeviceState(health({}, s, {problem: 'it broke'}), 'fbv').text),
         waiting: R.pedalDeviceState(health({}, 'waiting', {}), 'fbv').title,
         down: R.pedalDeviceState({ok: true, body: {agent: {midi: {state: 'off', reason: 'no rig is running', feeds: []}}}}, 'fbv').text,
-        locked: R.lockRefusal(true, 'pedal'), open: R.lockRefusal(false, 'pedal'),
       };""", MIDI)
     assert out["old"] is False, "a count first seen long after it was heard does not light"
     assert out["rows"] == [["A", "board/overdrive on/off", True, None], ["B", "nothing on this rig", False, None],
@@ -159,7 +154,6 @@ def test_the_lights_and_states(blank):
     assert out["states"] == ["listening", "not connected", "waiting", "it broke"]
     assert out["waiting"] == "Waiting: this rig needs it, and it is not plugged in"
     assert out["down"] == "not listened to: no rig is running"
-    assert "assigning a pedal" in out["locked"] and out["open"] is None
 
 
 def test_c_and_d_do_their_jobs_on_every_rig_and_a_files_line_on_one_is_not_used(blank):
@@ -213,6 +207,17 @@ def test_c_and_d_do_their_jobs_on_every_rig_and_a_files_line_on_one_is_not_used(
     assert out["words"] == ["Next", "Mute all", "Previous"]
 
 
+def test_an_assignment_that_may_have_been_made_is_said_not_confirmed(blank):
+    """#366's review: an assignment with no answer, a 504 or a 502
+    `not_held` may have been written, so it is "Not confirmed", as a
+    control's change is; a refusal is "Not assigned", as before."""
+    out = rigjs(blank, """
+      const a = (status, code) => ({ok: false, status, reason: 'r', body: {}, ...(code ? {code} : {})});
+      return [a(0), a(504), a(502, 'not_held'), a(502), a(409, 'rig_problem')]
+        .map((x) => R.pedalOutcome('A: board/overdrive on/off', x).title);""")
+    assert out == ["Not confirmed: A: board/overdrive on/off"] * 3 + ["Not assigned: A: board/overdrive on/off"] * 2
+
+
 def test_what_an_assignment_said(blank):
     out = rigjs(blank, """
       const ok = (body) => ({ok: true, status: 200, body: {ok: true, file: 'config/rigs/r.yaml', rig: 'r', ...body}});
@@ -231,294 +236,6 @@ def test_what_an_assignment_said(blank):
     assert out["no"] == {"ok": False, "title": "Not assigned: pedal: board/overdrive on/off", "reason": "not a bypass",
                          "code": "rig_problem", "controllers": None}
 
-
-# --------------------------------------------------------------------------- #
-# The rack, against the agent
-# --------------------------------------------------------------------------- #
-
-def test_a_switch_is_assigned_to_an_effects_on_off_from_its_row_and_plays_now(browser, pedals_served):
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    expect(summary(p, "a")).to_have_text("nothing on this rig")
-    unlock(p)
-    panel = open_panel(p, "overdrive")
-    onoff = panel.get_by_label("overdrive on/off")
-    expect(onoff.locator("option")).to_have_text(
-        ["none", "A", "B", "C · Next", "D · Mute all", "toe"])
-    onoff.select_option("a")
-    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
-    expect(badge(p, "overdrive")).to_have_text("A")
-    result = p.locator(".activity .pedal-result")
-    expect(result).to_contain_text("Assigned A: board/overdrive on/off")
-    expect(result).to_have_attribute("title", re.compile(re.escape("It plays now.")))
-    assert midi_of(s) == {"controller": "fbv", "controls": [{"control": "a", "bypass": "board/overdrive"}]}
-    s.pedals.press("a")
-    until(lambda: s.rig.bypassed["overdrive"] is True)
-    page.close()
-
-
-def test_a_control_in_use_says_where_it_is_and_moves_at_once_saying_where_it_came_off(browser, pedals_served):
-    """#209: no "Move A?" confirm: the one Undo takes a move back
-    (test_ui_undo.py). The option still names where the control is now, and
-    the result where it came off."""
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    unlock(p)
-    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("a")
-    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
-    panel = open_panel(p, "vocal")
-    mute = panel.get_by_label("vocal on/off")
-    expect(mute.locator("option")).to_have_text(
-        ["none", "A (now board/overdrive on/off)", "B", "C · Next", "D · Mute all", "toe"])
-    mute.select_option("a")
-    expect(summary(p, "a")).to_have_text("vocal on/off")
-    expect(p.locator(".pedal-panel .confirm")).to_have_count(0)
-    expect(p.locator(".activity .pedal-result")).to_have_attribute(
-        "title", re.compile(re.escape("A came off bypass board/overdrive.")))
-    expect(badge(p, "overdrive")).to_have_text("")
-    expect(badge(p, "vocal")).to_have_text("A")
-    assert midi_of(s)["controls"] == [{"control": "a", "mute": "vocal"}]
-    page.close()
-
-
-def test_none_takes_a_control_off_and_the_map_goes_with_the_last(browser, pedals_served):
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    unlock(p)
-    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("a")
-    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
-    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("")
-    expect(summary(p, "a")).to_have_text("nothing on this rig")
-    assert midi_of(s) is None
-    page.close()
-
-
-def test_locked_the_panel_shows_the_assignment_and_assigns_nothing(browser, pedals_served):
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    expect(p.locator("button.lock")).to_have_text("Locked")
-    panel = open_panel(p, "overdrive")
-    onoff = panel.get_by_label("overdrive on/off")
-    expect(onoff).to_be_disabled()
-    expect(panel.locator(".lock-says")).to_have_text("Locked")
-    expect(panel.locator(".lock-says")).to_have_attribute("title", re.compile("^Locked: assigning a pedal"))
-    assert midi_of(s) is None
-    unlock(p)
-    expect(onoff).to_be_enabled()
-    page.close()
-
-
-def test_a_pedal_on_a_parameter_from_the_effects_row_offers_the_restart(browser, pedals_served):
-    """A sweep is Sushi's own mapping, loaded with the config: written, and
-    the restart offered, which brings it in."""
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    unlock(p)
-    panel = open_panel(p, "overdrive")
-    sweep = panel.get_by_label("overdrive pedal sweeps")
-    # The profile's controls, in its order: not the plugin's own BYPASS, which it hides.
-    expect(sweep.locator("option")).to_have_text(["none", "Drive", "Tone", "Level"])
-    sweep.select_option("Drive")
-    result = p.locator(".activity .pedal-result")
-    expect(result).to_contain_text("Assigned pedal: board/overdrive/Drive")
-    expect(result).to_have_attribute("title", re.compile(re.escape("It plays when electric_board restarts")))
-    assert midi_of(s)["controls"] == [{"control": "pedal", "parameter": "board/overdrive/Drive"}]
-    expect(summary(p, "pedal")).to_have_text("board/overdrive/Drive")
-    result.get_by_role("button", name="Restart").click()
-    p.locator(".activity").get_by_role("group", name="Restart?").get_by_role("button", name="Yes").click()
-    until(lambda: ["restart"] in s.lifecycle.calls)
-    page.close()
-
-
-def test_a_pedal_on_a_channels_volume_from_its_strip(browser, pedals_served):
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    unlock(p)
-    panel = open_panel(p, "vocal")
-    volume = panel.get_by_label("vocal volume")
-    expect(volume.locator("option")).to_have_text(["none", "pedal", "wah"])
-    volume.select_option("pedal")
-    expect(summary(p, "pedal")).to_have_text("vocal volume")
-    assert midi_of(s)["controls"] == [{"control": "pedal", "volume": "vocal"}]
-    # The file says the pedal drives it: the strip's volume says so too.
-    expect(p.locator('.strip[data-channel="vocal"] .volume .driven')).to_have_text("driven by pedal")
-    page.close()
-
-
-def test_the_compilers_refusal_is_said_in_the_panel_and_nothing_is_written(browser, pedals_served):
-    """The page offers what `takes` allows; what it cannot know is the
-    compiler's to refuse, in its words. Here a plugin added live and not
-    saved (an echo, put on the fake rig as an add from the library leaves
-    it): the rig file's chain has no echo, so A cannot be bound to it."""
-    s = pedals_served
-    with s.rig.lock:
-        s.rig.chains["board"].insert(3, "echo")
-        s.rig.info["echo"] = dict(s.rig.info["delay"])
-        s.rig.bypassed["echo"] = False
-        s.rig.classes["echo"] = dict(s.rig.classes["delay"])
-    path = s.save.root / "config" / "rigs" / "electric_board.yaml"
-    before = path.read_text()
-    page = rack(browser, s)
-    p = page.page
-    unlock(p)
-    panel = open_panel(p, "echo")
-    panel.get_by_label("echo on/off").select_option("a")
-    refused = p.locator(".activity .pedal-refused")
-    expect(refused).to_have_attribute("role", "alert")
-    expect(refused.locator("strong")).to_have_text("Not assigned")
-    expect(refused).to_have_attribute("title", re.compile(
-        "^Not assigned: .*" + re.escape("bypass names 'echo', which is not in board's chain")))
-    assert path.read_text() == before
-    expect(summary(p, "a")).to_have_text("nothing on this rig")
-    page.close()
-
-
-def test_the_heard_light_and_the_pedals_value(browser, pedals_served):
-    """B is on nothing: its light still comes on when it is pressed, and the
-    pedal's row shows its last value. A check that the board sends, not a
-    learn: nothing is assigned by it."""
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    d = p.locator('section.pedals .pedal-row[data-control="b"]')
-    expect(d).not_to_have_class("pedal-row lit")
-    s.pedals.press("b")
-    expect(d).to_have_class("pedal-row lit heard-once")
-    s.pedals.sweep(90)
-    expect(p.locator('section.pedals .pedal-row[data-control="pedal"] .value')).to_have_text("90")
-    expect(d).to_have_class("pedal-row heard-once", timeout=6000)  # and out again
-    assert midi_of(s) is None
-    page.close()
-
-
-def test_the_device_state_is_said_plainly(browser, pedals_served):
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    device = p.locator("section.pedals .pedal-device")
-    expect(device).to_have_text("fbv · listening")
-    s.pedals.plugged = False
-    expect(device).to_have_text("fbv · not connected")
-    unlock(p)
-    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("a")
-    expect(device).to_have_text("fbv · waiting")
-    expect(device).to_have_attribute("title", "Waiting: this rig needs it, and it is not plugged in")
-    s.pedals.plugged = True
-    expect(device).to_have_text("fbv · listening")
-    page.close()
-
-
-def test_a_rig_with_no_device_shows_nothing_new(browser, served):
-    page = Page(browser, served.url + "/#rack")
-    p = page.page
-    p.wait_for_selector(".unit")
-    expect(p.locator("section.pedals")).to_be_hidden()
-    expect(p.locator(".pedal-badge")).to_have_count(0)
-    page.close()
-
-
-@pytest.mark.parametrize("font", ["", "* { font-family: 'DejaVu Sans', 'Liberation Sans', sans-serif !important; letter-spacing: .08em; }"],
-                         ids=["page fonts", "a wider fallback font"])
-def test_at_phone_width_the_badges_and_panels_fit(browser, pedals_served, font):
-    s = pedals_served
-    page = rack(browser, s, **PHONE)
-    p = page.page
-    if font:
-        p.add_style_tag(content=font)
-    unlock(p)
-    open_panel(p, "overdrive").get_by_label("overdrive on/off").select_option("a")
-    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
-    open_panel(p, "overdrive")
-    open_panel(p, "vocal")
-    for b in p.locator(".pedal-badge").all():
-        box = b.bounding_box()
-        assert box["height"] >= 44 and box["width"] >= 44, box
-    wide = p.evaluate("() => [...document.querySelectorAll('#app *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className)")
-    assert wide == [], wide
-    assert p.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
-    page.close()
-
-
-def test_the_badge_names_its_panel_and_has_the_focus_back_after_an_assignment(browser, pedals_served):
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    unlock(p)
-    button = badge(p, "overdrive")
-    button.click()
-    panel = p.get_by_role("group", name="Pedal for overdrive")
-    expect(panel).to_be_visible()
-    controls = button.get_attribute("aria-controls")
-    assert controls and p.locator(f"#{controls}").locator(".pedal-panel").count() == 1
-    onoff = panel.get_by_label("overdrive on/off")
-    onoff.focus()
-    onoff.select_option("a")
-    expect(summary(p, "a")).to_have_text("board/overdrive on/off")
-    expect(panel).to_have_count(0)
-    expect(badge(p, "overdrive")).to_be_focused()
-    page.close()
-
-
-def test_a_light_is_said_in_words_too(browser, pedals_served):
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    said = p.locator('section.pedals .pedal-row[data-control="b"] .heard-said')
-    expect(said).to_have_text("not heard yet")
-    s.pedals.press("b")
-    expect(said).to_have_text("heard just now")
-    expect(said).to_have_text("heard before", timeout=6000)
-    page.close()
-
-
-def test_the_panel_says_the_locks_own_words(browser, pedals_served):
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    words = rigjs(p, "return R.lockRefusal(true, 'pedal');")
-    assert "assigning a pedal" in words
-    panel = open_panel(p, "overdrive")
-    expect(panel.locator(".lock-says")).to_have_text("Locked")
-    expect(panel.locator(".lock-says")).to_have_attribute("title", words)
-    page.close()
-
-
-def test_a_save_as_whose_file_waits_for_a_restart_says_so_and_offers_it(browser, monkeypatch):
-    """The pedal assigned to a volume (for the restart), then Save as: the
-    page says the rig plays as it was loaded until it restarts, and offers
-    the restart, behind a confirm, as an edit of the file does."""
-    from pathlib import Path
-
-    import ui_fake
-    from sushi_rig import agent_client
-    from sushi_rig.rig import compile_named_rig
-
-    def compile_(self, name, root, machine):
-        self.compiled.append(name)
-        return compile_named_rig(name, Path(root), Path(machine) if machine else None)
-
-    monkeypatch.setattr(ui_fake.UiSave, "compile", compile_)
-    with Served(save=True, pedals=True) as s:
-        page = rack(browser, s)
-        p = page.page
-        status, answer = agent_client.ask(s.url, "POST", "/rig/midi/assign", {"control": "pedal", "volume": "board"})
-        assert status == 200 and answer["how"] == "restart", answer
-        p.get_by_role("button", name="Save as…").click()
-        p.get_by_label("Name", exact=True).fill("foo")
-        p.get_by_role("button", name="Save as foo").click()
-        result = p.locator(".activity .save-result.ok")
-        expect(result).to_contain_text("Saved as foo")
-        expect(result).to_have_attribute("title", re.compile(re.escape("It plays as it was loaded until it restarts (")))
-        result.get_by_role("button", name="Restart").click()
-        p.locator(".activity").get_by_role("group", name="Restart?").get_by_role("button", name="Yes").click()
-        until(lambda: ["restart"] in s.lifecycle.calls)
-        page.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -559,209 +276,3 @@ def test_the_link_and_the_maps_restart_as_rig_js_says_them(blank):
     assert out["behind"]["title"] == ("This file's pedal mappings are not playing yet: Sushi loads them when "
                                       "electric_board restarts.")
     assert out["level"] is None and out["unknown"] is None
-
-
-def test_the_pedals_line_says_not_linked_while_sushis_input_is_not_there(browser):
-    """A rig whose map has Sushi sweep the delay's mix: the board is to be
-    linked, and the line says when it is not."""
-    from ui_fake import RIG_FILE
-
-    mapped = RIG_FILE + "midi:\n  controller: fbv\n  controls:\n  - {control: pedal, parameter: board/delay/FX Mix}\n"
-    with Served(save=True, pedals=True, rig_file=mapped) as s:
-        _not_linked_line(browser, s)
-
-
-def _not_linked_line(browser, s):
-    page = rack(browser, s)
-    p = page.page
-    device = p.locator("section.pedals .pedal-device")
-    expect(device).to_have_text("fbv · listening")
-    s.pedals.sushi = False
-    expect(device).to_have_text("fbv · listening, not linked")
-    expect(device).to_have_attribute("title", "not linked: no ALSA MIDI input called 'Sushi' is listed")
-    s.pedals.sushi = True
-    expect(device).to_have_text("fbv · listening")
-    page.close()
-
-
-def test_a_sweep_refused_for_unsaved_work_is_saved_then_assigned_and_the_restart_offered(browser, pedals_served):
-    """The owner's run (#210): the pedal assigned to a volume while knobs were
-    turned and not saved. The agent refuses it (the restart that plays it
-    would drop them); the panel offers Save & assign, and once both are
-    done the restart that plays it is offered, and has the focus."""
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    unlock(p)
-    from sushi_rig import agent_client
-
-    assert agent_client.ask(s.url, "POST", "/live/parameter",
-                            {"processor": "overdrive", "parameter": "Drive", "value": 0.4})[0] == 200
-    panel = open_panel(p, "vocal")
-    panel.get_by_label("vocal volume").select_option("pedal")
-    refused = p.locator(".activity .pedal-refused")
-    expect(refused.locator("strong")).to_have_text("Not assigned")
-    expect(refused.locator(".what")).to_have_text("vocal")
-    expect(refused).to_have_attribute("title", re.compile(re.escape("save first"), re.IGNORECASE))
-    assert midi_of(s) is None, "nothing written yet"
-    p.locator(".activity").get_by_role("button", name="Save & assign").click()
-    offer = p.locator(".activity .pedal-result").get_by_role("button", name="Restart", exact=True)
-    expect(offer).to_be_visible()
-    expect(offer).to_be_focused()
-    assert midi_of(s)["controls"] == [{"control": "pedal", "volume": "vocal"}]
-    offer.click()
-    p.locator(".activity").get_by_role("group", name="Restart?").get_by_role("button", name="Yes").click()
-    until(lambda: ["restart"] in s.lifecycle.calls)
-    page.close()
-
-
-def test_save_then_assign_waits_for_its_own_save_and_is_off_while_one_runs(browser, pedals_served):
-    """#210's review: with a save already under way, Save & assign used
-    the last save's answer and assigned without saving. Now the button is
-    off while any save runs, and an assignment follows only the save it
-    made itself, once that save has answered ok."""
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    unlock(p)
-    from sushi_rig import agent_client
-
-    assert agent_client.ask(s.url, "POST", "/live/parameter",
-                            {"processor": "overdrive", "parameter": "Drive", "value": 0.4})[0] == 200
-    panel = open_panel(p, "vocal")
-    panel.get_by_label("vocal volume").select_option("pedal")
-    then = p.locator(".activity").get_by_role("button", name="Save & assign")
-    expect(then).to_be_enabled()
-    held = []
-    p.route("**/rig/save", lambda route: held.append(route))
-    p.get_by_role("button", name="Save to electric_board").click()
-    until(lambda: len(held) == 1)
-    expect(then).to_be_disabled()
-    held[0].continue_()
-    p.unroute("**/rig/save")
-    expect(p.locator(".activity .save-result.ok")).to_be_visible()
-    expect(then).to_be_enabled()
-    assert midi_of(s) is None, "a save the button did not make assigns nothing"
-    then.click()
-    offer = p.locator(".activity .pedal-result").get_by_role("button", name="Restart", exact=True)
-    expect(offer).to_be_visible()
-    assert midi_of(s)["controls"] == [{"control": "pedal", "volume": "vocal"}]
-    page.close()
-
-
-def test_save_then_assign_assigns_nothing_when_its_save_is_refused(browser, pedals_served):
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    unlock(p)
-    from sushi_rig import agent_client
-
-    assert agent_client.ask(s.url, "POST", "/live/parameter",
-                            {"processor": "overdrive", "parameter": "Drive", "value": 0.4})[0] == 200
-    panel = open_panel(p, "vocal")
-    panel.get_by_label("vocal volume").select_option("pedal")
-    p.route("**/rig/save", lambda route: route.fulfill(
-        status=409, content_type="application/json",
-        body='{"ok": false, "code": "not_saved", "reason": "the fake refuses this save"}'))
-    p.locator(".activity").get_by_role("button", name="Save & assign").click()
-    refused = p.locator(".activity .save-result:not(.rigfile-result)")
-    expect(refused).to_contain_text("the fake refuses this save")
-    expect(refused).to_have_attribute("title", "the fake refuses this save")
-    assert midi_of(s) is None, "nothing assigned after a save that did not happen"
-    expect(p.locator(".activity .pedal-result .offer")).to_have_count(0)
-    page.close()
-
-
-def test_a_file_whose_map_waits_for_a_restart_offers_it_in_pedals(browser, pedals_served):
-    """However the map got into the file (by hand here), GET /midi says the
-    running rig's mappings are behind it, and Pedals offers the restart."""
-    s = pedals_served
-    path = s.save.root / "config" / "rigs" / "electric_board.yaml"
-    path.write_text(path.read_text() + "midi:\n  controller: fbv\n  controls:\n  - {control: pedal, volume: vocal}\n")
-    page = rack(browser, s)
-    p = page.page
-    behind = p.locator(".activity .pedal-behind")
-    expect(behind.locator(".said")).to_have_text("Not playing yet")
-    expect(behind).to_have_attribute("title", re.compile(re.escape(
-        "not playing yet: Sushi loads them when electric_board restarts")))
-    unlock(p)
-    behind.get_by_role("button", name="Restart", exact=True).click()
-    p.locator(".activity").get_by_role("group", name="Restart?").get_by_role("button", name="Yes").click()
-    until(lambda: ["restart"] in s.lifecycle.calls)
-    expect(behind).to_have_count(0)
-    page.close()
-
-
-# --------------------------------------------------------------------------- #
-# The wah and the toe switch, the board as it is set up (#204, #205)
-# --------------------------------------------------------------------------- #
-
-def test_the_wah_sweeps_an_effects_parameter_from_its_row_and_offers_the_restart(browser, pedals_served):
-    """The wah, the pedal in the toe's other mode (CC 11), sweeps a
-    parameter as the pedal does, from its own select in the effect's panel."""
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    unlock(p)
-    panel = open_panel(p, "overdrive")
-    expect(panel.get_by_label("overdrive pedal sweeps")).to_be_visible()
-    sweep = panel.get_by_label("overdrive wah sweeps")
-    expect(sweep.locator("option")).to_have_text(["none", "Drive", "Tone", "Level"])
-    sweep.select_option("Tone")
-    result = p.locator(".activity .pedal-result")
-    expect(result).to_contain_text("Assigned wah: board/overdrive/Tone")
-    expect(result).to_have_attribute("title", re.compile(re.escape("It plays when electric_board restarts")))
-    assert midi_of(s)["controls"] == [{"control": "wah", "parameter": "board/overdrive/Tone"}]
-    expect(summary(p, "wah")).to_have_text("board/overdrive/Tone")
-    expect(summary(p, "pedal")).to_have_text("nothing on this rig")
-    page.close()
-
-
-def test_the_toe_on_an_effects_on_off_plays_now_and_each_press_of_it_flips_the_effect(browser, pedals_served):
-    """The toe switch, latching, is offered beside A to D for an effect's
-    on/off; assigned, it plays now. The effect is off (bypassed) first, so
-    each press changes it: the first sends 127, on; the second 0, off; the
-    third 127, on again (#414's review: an effect already on showed
-    nothing of the first)."""
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    unlock(p)
-    panel = open_panel(p, "overdrive")
-    onoff = panel.get_by_label("overdrive on/off")
-    expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all", "toe"])
-    onoff.select_option("toe")
-    expect(summary(p, "toe")).to_have_text("board/overdrive on/off")
-    expect(p.locator(".activity .pedal-result")).to_contain_text("Assigned toe: board/overdrive on/off")
-    assert midi_of(s) == {"controller": "fbv", "controls": [{"control": "toe", "bypass": "board/overdrive"}]}
-    toe = p.locator('section.pedals .pedal-row[data-control="toe"]')
-    calls = lambda: [c[2] for c in s.rig.calls if c[:2] == ("set_bypass", "overdrive")]  # noqa: E731
-    with s.rig.lock:
-        s.rig.bypassed["overdrive"] = True  # off, as a press of the page's light leaves it
-    assert calls() == []
-    s.pedals.press("toe")
-    expect(toe).to_have_class(re.compile(r"\bheard-once\b"))
-    until(lambda: calls() == [False] and s.rig.bypassed["overdrive"] is False)
-    s.pedals.press("toe")
-    until(lambda: calls() == [False, True] and s.rig.bypassed["overdrive"] is True)
-    s.pedals.press("toe")
-    until(lambda: calls() == [False, True, False] and s.rig.bypassed["overdrive"] is False)
-    page.close()
-
-
-def test_after_the_toe_the_pedals_sweep_is_heard_on_the_wahs_row(browser, pedals_served):
-    """The rack's Pedals rows say what the board sent: in Vol the pedal's
-    row has the sweep's value; after a press of the toe, the wah's does,
-    and the pedal's keeps its last."""
-    s = pedals_served
-    page = rack(browser, s)
-    p = page.page
-    value = lambda control: p.locator(f'section.pedals .pedal-row[data-control="{control}"] .value')  # noqa: E731
-    s.pedals.sweep(40)
-    expect(value("pedal")).to_have_text("40")
-    s.pedals.press("toe")
-    s.pedals.sweep(90)
-    expect(value("wah")).to_have_text("90")
-    expect(value("pedal")).to_have_text("40")
-    assert midi_of(s) is None, "heard, not assigned"
-    page.close()

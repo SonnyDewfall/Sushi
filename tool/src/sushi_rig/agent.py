@@ -12,8 +12,10 @@ its listener are retired (#139, #218); the page is the control surface.
                         Program Change selects which rig when the rig's map switches rigs
     GET  /doctor        `doctor`'s checks, as data
     POST /rig/up        {"config_name" (required), "rig", "amp", "amp_model",
-                        "visualiser_tap"}
-    POST /rig/down      {"force"}
+                        "visualiser_tap", "muted", "setlist", "song"} -- with no "setlist", plays on
+                        in the one the rig was playing when a down stopped it (`resumed`), unless that
+                        setlist changed under it (`not_resumed`, why); "setlist": null asks for none
+    POST /rig/down      {"force"} -- keeps the setlist playing, for the next up of that rig
     POST /rig/restart   {"discard"?} -- refused (409 unsaved) if it would drop changes no save wrote
     POST /rig/switch    {"config_name" (required)} -- to a rig of config/rigs, live where it can be (#93)
     GET  /midi          the machine's MIDI devices, what each control may take, the running rig's assignments (#191)
@@ -97,6 +99,10 @@ its listener are retired (#139, #218); the page is the control surface.
     POST /rigs/{name}/amps  {"form": "none"|"shared"|"per_channel", "rig"?, "model"?, "keep"?} -- the rig file, or
                         the draft `rig`, in that amp form, as `rigfile.with_amp_form` converts it, or why not;
                         writes nothing
+    GET  /rigs/{name}/layout    a rig file as data (`raw`), and the hashes its save sends back (`hash`, `amps_hash`) (#408)
+    POST /rigs/{name}/layout    {"layout", "hash", "amps_hash"} -- the set-up screen's (and the desk's) save of a rig's
+                        channels, amps and groups; refused (409 `stale`) if what it overwrites changed since read,
+                        amp knobs included when it would change them (`amps_hash`)
     GET  /rig/reload    whether the running rig's file differs from what plays, and what a reload would do (#142)
     POST /rig/reload    {"rig"?, "discard"?, "restart"?} -- play the running rig's file as it is now: live where
                         the switch can, by restart (asked first with `"restart": false`) where it cannot
@@ -545,15 +551,15 @@ in a block of their own at the end of the routes, before the MIDI section.
 `/rigs` lists config/rigs/ by name, as a Program Change counts them
 (`midi_listener.program_order`), because `/rig`'s `programs` exists only
 while a MIDI map switches rigs, and the page's picker needs the list always.
-`/rig/load` is `sushi-rig top`'s reading (`top.read_pw_top`, `load_report`)
-as data, for the stage screen's LOAD and XRUNS: one `pw-top -b -n 2` off the
-loop with a deadline (`LOAD_TIMEOUT`), killed past it, and shared: one run
-at a time, its output answering every request for `LOAD_SHARED` seconds, so
-pages polling do not keep pw-top running beside the rig. A pw-top that is
-missing (500), fails or prints fewer than two samples (502) or overruns (504) is
-refused with a `code` and the reason, and said once on stderr when it starts
-or its reason changes; it is not `last_error`, which a figure polled every
-two seconds would keep displacing. No rig up is 409 `no_rig`. Nothing
+`/rig/load` is `sushi-rig top`'s reading (`top.read_pw_top`, `load_report`) as
+data, for the desk's Load plate (the load and the xruns): one `pw-top -b -n 2`
+off the loop with a deadline (`LOAD_TIMEOUT`), killed past it, and shared: one
+run at a time, its output answering every request for `LOAD_SHARED` seconds,
+so pages polling do not keep pw-top running beside the rig. A pw-top that is
+missing (500), fails or prints fewer than two samples (502) or overruns (504)
+is refused with a `code` and the reason, and said once on stderr when it
+starts or its reason changes; it is not `last_error`, which a figure polled
+every two seconds would keep displacing. No rig up is 409 `no_rig`. Nothing
 measures sound, so it is not here.
 
 ## Pushed changes (#139): GET /events
@@ -643,7 +649,7 @@ from .rigfile import (  # the limiter, the top and the centred pan (#137)
     limiter_problem, master_gain, master_gain_problem, master_pan_problem,
 )
 from .rig import RigError, SOUNDING_CHILDREN, compile_named_rig, nothing_stopped, plugins_folder, plugins_refusal
-from .state import read_state, write_state
+from .state import read_kept_setlist, read_state, write_kept_setlist, write_state
 
 # The log entries the request being answered made (`_record`), for its
 # answer's `logged` (`_say_logged`): the page tells its own changes from
@@ -746,6 +752,11 @@ LOG_LIMIT = 500
 # "up" the chain is earlier in it, as the rack's move buttons are: the
 # direction `live.decide_move` takes is negative for earlier, positive for later.
 DIRECTIONS = {"up": -1, "down": 1}
+
+
+# `_keep_after`'s word for a `down` or restart run with no rig up: nothing
+# was stopped, so the setlist kept through an earlier stop stays kept.
+_NOTHING_UP = object()
 
 
 class AgentError(Exception):
@@ -985,7 +996,9 @@ def lifecycle_arguments(
     state file, or the song it switches to (`switch_steps`), and a request
     may ask for one with `"setlist": NAME` and `"song": N`, as `up
     --setlist` does. A name is a plain file name of config/setlists/, never
-    a path; whether that file is there is not `up`'s to refuse.
+    a path; whether that file is there is not `up`'s to refuse. `"setlist":
+    null` asks for none, which changes no argument: it tells the agent not
+    to play on in the setlist the rig was playing when it stopped.
 
     `quantum` is `up --quantum N`, the quantum the run asks PipeWire for,
     one of `rig.QUANTA`: a switch by restart passes the one the run asked
@@ -1053,7 +1066,12 @@ def lifecycle_arguments(
             args.append("--no-visualiser-tap")
         if muted or flag("muted", False):
             args.append("--muted")
-        if setlist is None and "setlist" in body:
+        if setlist is None and "setlist" in body and body["setlist"] is None:
+            # `"setlist": null`: explicitly none, so a setlist the rig was
+            # playing when it stopped is not played on in (`Agent.lifecycle`).
+            if "song" in body:
+                raise AgentError("'song' is the song of a 'setlist', and 'setlist' is null: none")
+        elif setlist is None and "setlist" in body:
             song = body.get("song", 0)
             if not isinstance(song, int) or isinstance(song, bool) or song < 0:
                 raise AgentError(f"'song' must be a song's number in the setlist, from 0, not {song!r}")
@@ -2570,6 +2588,9 @@ class Agent:
         self.run = run or self.supervisor.run
         self.live = live or Live.at()
         self.clock = clock
+        # The wall clock, for the age of the setlist kept through a stop
+        # (`setlist.KEPT_FOR_S`); a test sets its own.
+        self.wall_clock: Callable[[], float] = time.time
         self.started = clock()
         self.started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.last_error: dict[str, Any] | None = None
@@ -2796,7 +2817,7 @@ class Agent:
         rig = self.describe()
         if not rig.get("running"):
             self._unreachable_over()  # a rig that is down has no Sushi to miss (#111)
-        # The playing setlist for the stage's band (#224, `_setlist_band`):
+        # The playing setlist for the desk's Song plate (#224, `_setlist_band`):
         # the song, the count, the current song and where C goes next. Only
         # while one plays on a rig that is up, as `muted` is only while muted.
         rig.pop("setlist", None)
@@ -2814,6 +2835,14 @@ class Agent:
             look = await self._visualiser_of(rig)
             if look is not None:
                 rig["visualiser"] = look
+        else:
+            # The setlist a Start of `rig.kept_setlist.rig` plays on in.
+            try:
+                kept = await asyncio.to_thread(self._kept_shown)
+            except Exception:  # noqa: BLE001
+                kept = None
+            if kept is not None:
+                rig["kept_setlist"] = kept
         return web.json_response({
             "ok": True,
             "agent": {
@@ -3154,6 +3183,19 @@ class Agent:
             args = lifecycle_arguments(command, body, local=is_local(request.remote))
         except AgentError as exc:
             raise web.HTTPBadRequest(reason=str(exc))
+        # An `up` that asks for no setlist plays on in the one the rig was
+        # playing when it stopped (`_resume_kept`), decided under the
+        # lifecycle lock, so a Leave or another start cannot drop or replace
+        # the record between its reading and the `up` (the record's review).
+        said: dict[str, Any] = {"resumed": None, "not_resumed": None}
+        resolve = None
+        if command == "up" and "--setlist" not in args and not (isinstance(body, dict) and "setlist" in body):
+            async def resolve(steps: list[list[str]]) -> list[list[str]]:
+                resumed, said["not_resumed"] = await asyncio.to_thread(self._resume_kept, steps[0][1])
+                said["resumed"] = resumed
+                if resumed is None:
+                    return steps
+                return [steps[0] + ["--setlist", resumed[0], "--song", str(resumed[1])]]
         if command == "up" and "--setlist" in args:
             # A setlist asked for must be there (#224): a typo followed all
             # night would refuse every press of C. `lifecycle_arguments` has
@@ -3170,7 +3212,8 @@ class Agent:
         guard = None
         if command == "restart" and not (isinstance(body, dict) and body.get("discard") is True):
             guard = self._restart_guard
-        outcome, args, take = await self._run_lifecycle(command, [args], origin=request, guard=guard)
+        outcome, args, take = await self._run_lifecycle(command, [args], origin=request, guard=guard, resolve=resolve)
+        resumed, not_resumed = said["resumed"], said["not_resumed"]
         answer: dict[str, Any] = {
             "ok": outcome.ok,
             "command": args,
@@ -3179,6 +3222,12 @@ class Agent:
         }
         if take is not None:
             answer["take"] = take  # finished before the command ran (`_finish_take`)
+        if resumed is not None:
+            # Played on in the setlist the rig was playing when it stopped.
+            answer["resumed"] = {**setlist_module.record(resumed[0], resumed[1]), "title": resumed[2],
+                                 "said": f"plays on in setlist {resumed[0]}, song {resumed[1] + 1}"}
+        if not_resumed is not None:
+            answer["not_resumed"] = not_resumed
         if outcome.ok:
             # What `up` said on stderr as it came up -- a patchbay link not
             # made, an amp that died -- which the CLI printed and a phone
@@ -3197,6 +3246,7 @@ class Agent:
     async def _run_lifecycle(
         self, command: str, steps: list[list[str]], fallback: list[str] | None = None, *,
         origin: Any = None, guard: "Callable[[], Awaitable[tuple[str, str] | None]] | None" = None,
+        resolve: "Callable[[list[list[str]]], Awaitable[list[list[str]]]] | None" = None,
     ) -> tuple[Outcome, list[str], dict[str, Any] | None]:
         """Run lifecycle commands in order under the lifecycle lock, stopping
         at the first that fails: one for a route, `down` then `up` for a rig
@@ -3223,6 +3273,10 @@ class Agent:
         landed (the live lock, taken and let go): a `(reason, code)` it
         answers is a 409 with nothing run, the take and the listener left as
         they were. A restart's check for unsaved work (`restart_refusal`).
+
+        `resolve`, when given, is then handed the steps and answers the ones
+        to run: an `up` that plays on in the setlist kept through a stop
+        (`lifecycle`), decided where no Leave can come between.
         """
         self._refuse_while_busy()
         ran, outcome = None, None
@@ -3239,6 +3293,8 @@ class Agent:
                     refusal = await guard()
                     if refusal is not None:
                         raise _conflict(*refusal)
+                if resolve is not None:
+                    steps = await resolve(steps)
                 # Only a command that takes the rig down: `up` refuses a rig
                 # that is running, so finishing a take for it would end the
                 # take for nothing. A `down` or `restart` with no rig up has
@@ -3285,9 +3341,23 @@ class Agent:
                 began, was = time.monotonic(), self._playlog_rig_before(args)
                 if args[:1] == ["restart"]:
                     restarting = self._restarting_rig()
+                # What a `down` or a restart would keep, read before it runs: with
+                # no state file (`describe_rig`'s verdict `absent`) there is
+                # nothing to stop, and the record is left as it is (a second
+                # device's Stop, a `down` "to make sure", a stale page's Restart:
+                # the review of #318). An orphaned rig (its holder dead, Sushi
+                # still sounding) or a gone one (a stale state file) is not
+                # `running`, but its state file says what it was playing: kept.
+                stopping = (None if args[:1] not in (["down"], ["restart"])
+                            else _NOTHING_UP if self.describe().get("verdict") == "absent"
+                            else await asyncio.to_thread(self._kept_if_stopped))
                 self._plugins_changed()  # #178: another Sushi, or none
                 outcome = await self.run(args)
                 self._playlog_lifecycle(args, outcome, began, was)
+                # A restart that failed and left no rig up stopped the rig as a
+                # `down` does: what it was playing is kept for the next start.
+                left = args[:1] == ["restart"] and not outcome.ok and not self.describe().get("running")
+                await asyncio.to_thread(self._keep_after, args, outcome, stopping, left)
                 if not outcome.ok:
                     if fallback is not None and step > 0:
                         # The rig coming up is the one it was on now.
@@ -3295,6 +3365,8 @@ class Agent:
                         if self._silent is not None:
                             self._go_silent(self._silent_for[0])
                         back = await self.run(fallback)
+                        # The rig brought back is up: nothing is kept for a start.
+                        await asyncio.to_thread(self._keep_after, fallback, back, None)
                         restored = (f"; {fallback[1]} was brought back" if back.ok else
                                     f"; bringing {fallback[1]} back failed too: {back.reason}")
                     break
@@ -11077,14 +11149,26 @@ class Agent:
                 "channels": [{"name": c["name"], "input": c["input"], "width": c["width"], "from": source}
                              for c, source in zip(channels, done["sources"])]}
 
-    async def _write_edit(self, request, run: dict[str, Any], path: Path, edit) -> dict[str, Any]:
+    async def _write_edit(self, request, run: dict[str, Any], path: Path, edit, *,
+                          seen: str | None = None, seen_amps: str | None = None) -> dict[str, Any]:
         """An edit of rig file `path` (`edit(raw, run)` gives the file's
         contents after it and what changed), compiled before it is written,
         written in place with `write_rig`, and for the running rig's file,
         refused while the rig holds work the edit would strand
-        (`rigfile_refusal`), under the live lock so none lands meanwhile."""
+        (`rigfile_refusal`), under the live lock so none lands meanwhile.
+        `seen`: the layout hash of the file as the caller read it (`GET
+        /rigs/{name}/layout`'s, `iosetup.layout_hash`), refused `stale` when
+        what a layout save overwrites has changed since, as `POST /machine`
+        refuses its file; checked here, under the rig files' lock. A change
+        to what the save keeps (amp knobs, chains, comments) refuses nothing.
+        `seen_amps`: the amps hash read beside it (`iosetup.amps_hash`),
+        checked only when the edit would change an amp's plugin or knobs
+        (`iosetup.amps_parts` of the file before and after: an Amps
+        conversion, Remove amp, a model change), refused `stale` when any
+        changed since; an edit that keeps them all is not checked."""
         import yaml
 
+        from . import iosetup
         from .rigfile import RigFileError, write_rig
 
         running = run["running"] is not None and run["running"].resolve() == path.resolve()
@@ -11094,13 +11178,26 @@ class Agent:
             raw = yaml.safe_load(before.decode("utf-8"))
             if not isinstance(raw, dict):
                 raise RigFileRefused(f"{path.name} is not a rig file", "rig_problem")
+            if seen is not None and iosetup.layout_hash(raw) != seen:
+                raise RigFileRefused(f"{path.name}'s channels, inputs, amps or groups changed since it was read: "
+                                     "nothing was written. Read it again and make the change on that", "stale")
+            amps_before = iosetup.amps_parts(raw)
             edited, change = edit(raw, run)
+            # What the write does, not what the body carries (#473's second
+            # re-review, M1b): an amp with no knobs at the read, converted or
+            # kept, still drops knobs saved since.
+            if seen_amps is not None and iosetup.amps_parts(edited) != amps_before \
+                    and iosetup.amps_hash(raw) != seen_amps:
+                raise RigFileRefused(f"{path.name}'s amp plugins or knobs changed since it was read, and this "
+                                     "save would change them: nothing was written. Read it again and make the "
+                                     "change on that", "stale")
             compiled = self._rigfile_compile(edited, run)
             try:
                 write_rig(path, edited)
             except RigFileError as exc:
                 raise RigFileRefused("nothing was written: " + "; ".join(exc.problems), "rig_problem") from exc
-            return {"change": change, "compiled": compiled, "before": before, "after": path.read_bytes()}
+            return {"change": change, "compiled": compiled, "before": before, "after": path.read_bytes(),
+                    "hash": iosetup.layout_hash(edited), "amps_hash": iosetup.amps_hash(edited)}
 
         if running:
             async with self._live_lock:
@@ -11120,6 +11217,9 @@ class Agent:
                            act={"add_channel": "channel", "move_channel": "move_channel"}.get(op, "input"))
         answer = {"ok": True, "rig": path.stem, "file": self._save_shown(path), "how": "updated",
                   "committed": False, "change": done["change"], "running": running, "path": path}
+        if seen is not None:
+            # The hashes as written, for the caller's next save.
+            answer["hash"], answer["amps_hash"] = done["hash"], done["amps_hash"]
         shown = answer["file"]
         if not running:
             answer.update(takes_effect="next start", offer=None,
@@ -11202,6 +11302,8 @@ class Agent:
         app.router.add_get("/machine", self.machine_route)
         app.router.add_post("/layout/check", self.layout_check_route)
         app.router.add_post("/machine", self.machine_save_route)
+        app.router.add_get("/rigs/{name}/layout", self.rig_layout_route)
+        app.router.add_post("/rigs/{name}/layout", self.rig_layout_save_route)
 
     @staticmethod
     def _graph_directions() -> dict[str, str] | None:
@@ -11285,22 +11387,109 @@ class Agent:
             "problems": problems,
         })
 
+    async def rig_layout_route(self, request):
+        """`GET /rigs/{name}/layout`: a rig file as data (`raw`), for the
+        set-up screen to edit and send to `POST /layout/check`, and whether
+        it is the running rig. 409 `rig_problem` for a file that will not
+        read."""
+        import yaml
+
+        from . import iosetup
+
+        path = self._rigfile_path(request.match_info["name"])
+        try:
+            raw = await asyncio.to_thread(lambda: yaml.safe_load(path.read_text()))
+        except Exception as exc:  # noqa: BLE001 -- a file that will not read is said
+            raise _conflict(" ".join(f"{path.name} could not be read: {type(exc).__name__}: {exc}".split()),
+                            "rig_problem")
+        if not isinstance(raw, dict):
+            raise _conflict(f"{path.name} is not a rig file", "rig_problem")
+        run = await self._rigfile_run(look=False)
+        return web.json_response({
+            "ok": True, "rig": path.stem, "file": self._save_shown(path), "raw": raw,
+            "running": run["running"] is not None and run["running"].resolve() == path.resolve(),
+            # What a save sends back (`POST /rigs/{name}/layout`): the hash of
+            # what the save would overwrite (`iosetup.layout_hash`), so a
+            # change there since is refused, not written over.
+            "hash": iosetup.layout_hash(raw),
+            # And of every amp's plugin and knobs (`iosetup.amps_hash`), which
+            # a save that writes knobs (an Amps conversion) sends back too.
+            "amps_hash": iosetup.amps_hash(raw),
+        })
+
+    async def rig_layout_save_route(self, request):
+        """`POST /rigs/{name}/layout {"layout": {...}}`: the set-up screen's
+        Save of a rig (#408), through the rig files' own write
+        (`_write_edit`): each channel's input, amp and group, channels added,
+        removed and in order, the shared amp, the master's output and the
+        recording groups (`iosetup.with_layout`), compiled before it is
+        written and written in place with the file's comments. Refused and
+        answered as every rig file edit is; for the running rig, what a
+        reload would do (live, or a restart and why).
+
+        `hash` is the layout hash `GET /rigs/{name}/layout` answered
+        (`iosetup.layout_hash`: the channels, their inputs, amps and groups,
+        the shared amp's model and input, the master's output, the recording
+        groups), as `POST /machine` takes the machine file's: where another
+        writer (by hand, another page, the desk) changed any of those since,
+        it is refused 409 `stale` and nothing is written. What the save keeps
+        from the file, amp knobs among them (#445's review, M2), refuses
+        nothing. Every save also sends `amps_hash`, as read beside `hash`
+        (400 without), checked only when the write would change any amp's
+        plugin or knobs (`iosetup.amps_parts` before and after: an Amps
+        conversion, Remove amp, a model change): refused 409 `stale` when
+        they changed since. A save that keeps them all, a
+        plain one, is not checked. The answer has both hashes as written."""
+        from . import iosetup
+
+        body = await self._json_body(request)
+        seen = body.pop("hash", None) if isinstance(body, dict) else None
+        seen_amps = body.pop("amps_hash", None) if isinstance(body, dict) else None
+        try:
+            layout = iosetup.layout_request(body)
+        except iosetup.EditRequestError as exc:
+            raise web.HTTPBadRequest(reason=str(exc))
+        if not isinstance(seen, str) or not seen:
+            raise web.HTTPBadRequest(reason="give the hash GET /rigs/{name}/layout answered, so a file changed "
+                                            "since is not overwritten")
+        if not isinstance(seen_amps, str) or not seen_amps:
+            raise web.HTTPBadRequest(reason="give the amps_hash GET /rigs/{name}/layout answered, so amp knobs "
+                                            "changed since are not overwritten")
+        path = self._rigfile_path(request.match_info["name"])
+
+        def edit(raw: dict[str, Any], run: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+            edited = iosetup.with_layout(raw, layout)
+            return edited, {"op": "layout",
+                            "channels": [c.get("name") for c in edited.get("channels") or [] if isinstance(c, dict)]}
+
+        answer = await self._rigfile_locked(request, lambda run: self._write_edit(request, run, path, edit, seen=seen,
+                                                                                  seen_amps=seen_amps))
+        return web.json_response(await self._rigfile_answer(answer))
+
     async def layout_check_route(self, request):
         """`POST /layout/check {"machine"?: {"roles"?, "controllers"?},
-        "rig"?: <a rig file's data>}`: the machine file with that edit
+        "rig"?: <a rig file's data>, "name"?}`: the machine file with that edit
         (`iosetup.machine_edit`) and, given a rig, the rig on it
         (`iosetup.check_layout`): `ok`, `refused` (every reason, in the
         compiler's and `machine check`'s words), `machine_problems`,
         `rig_problems`, and `layout`, which of Sushi's inputs and outputs
-        each track takes and how many tracks there are. Writes nothing; the
-        page calls it on each change. 400 for a body of the wrong shape."""
+        each track takes and how many tracks there are. Given the rig's
+        `name`: `running`, whether it is the running rig, and for that rig
+        `restart`, why a reload of the file as edited would restart it ([]
+        for a live one), so the screen can say what Save will do before it
+        is pressed. Writes nothing; the page calls it on each change. 400
+        for a body of the wrong shape."""
         import tempfile
 
         from . import iosetup
 
         body = await self._json_body(request)
-        if not isinstance(body, dict) or any(k not in ("machine", "rig") for k in body):
-            raise web.HTTPBadRequest(reason="give {\"machine\"?: {\"roles\"?, \"controllers\"?}, \"rig\"?}")
+        if not isinstance(body, dict) or any(k not in ("machine", "rig", "name") for k in body):
+            raise web.HTTPBadRequest(reason="give {\"machine\"?: {\"roles\"?, \"controllers\"?}, \"rig\"?, "
+                                            "\"name\"?}")
+        name = body.get("name")
+        if name is not None and (not isinstance(name, str) or body.get("rig") is None):
+            raise web.HTTPBadRequest(reason="name is the rig's, given with its rig")
         try:
             edit = iosetup.edit_request(body.get("machine") or {})
         except iosetup.EditRequestError as exc:
@@ -11312,6 +11501,10 @@ class Agent:
             raise web.HTTPBadRequest(reason="rig must be a rig file's data, as an object")
         machine_file, text = await self._machine_text()
         root = self._midi_root()
+        run = await self._rigfile_run() if name is not None else None
+        path = self._rigfile_path(name) if name is not None else None
+        running = (run is not None and run["running"] is not None
+                   and run["running"].resolve() == path.resolve())
 
         def check() -> dict[str, Any]:
             with tempfile.TemporaryDirectory(prefix="sushi-rig-layout-") as scratch:
@@ -11322,9 +11515,13 @@ class Agent:
                 if rig is not None and done["text"] is not None:
                     laid = iosetup.check_layout(rig, done["text"], root, Path(scratch))
                     answer["rig_problems"], answer["layout"] = laid["refused"], laid["layout"]
+                    if running and laid["compiled"] is not None:
+                        answer["restart"] = self._would_restart(laid["compiled"], run)
             answer["refused"] = answer["machine_problems"] + answer["rig_problems"]
             if rig is not None:
                 answer["options"] = iosetup.rig_options(rig)
+            if name is not None:
+                answer["running"] = running
             return answer
 
         answer = await asyncio.to_thread(check)
@@ -11729,6 +11926,115 @@ class Agent:
         """The playing setlist, as the state file says, or None."""
         return setlist_module.playing(self.switching.read_state())
 
+    # The setlist a rig was playing when it stopped (the owner's evening of
+    # 8 Dec 2026, its play log): a Stop and a Start of the rig, the desk's
+    # only restart then, came up following no setlist, since `down` clears
+    # the state file and `up` writes it afresh, and C stepped through every
+    # rig. Kept by the agent (`state.KEPT_SETLIST`) whenever a `down` it runs
+    # stops a rig playing one, or a restart it runs fails and leaves no rig
+    # up, and played on in by the next `up` of that rig that asks for no
+    # setlist, from any page, phone or CLI (`lifecycle`, under the lifecycle
+    # lock). A `down` of a rig playing none drops it, as does any `up` that
+    # succeeds (the record is only kept while no rig is up), and Leave; a
+    # start that finds the setlist changed under it, or the record too old
+    # (`setlist.resume_refusal`), starts following none and says why.
+
+    def _kept_if_stopped(self) -> dict[str, Any] | None:
+        """What to keep if the `down` about to run stops the rig, or the
+        restart about to run fails and leaves none up: the rig up, its
+        setlist and song, the rig that song names now (the rig up may be off
+        it: a switch keeps the setlist where it was) and when; or None with
+        none playing, which drops any record. Off the loop."""
+        state = self.switching.read_state() or {}
+        held = setlist_module.playing(state)
+        rig = switching_from(state, {})
+        if held is None or not rig or not setlist_module.plain_rig(rig):
+            return None
+        name, song = held
+        song_rig = None
+        try:
+            songs = self._setlist_parsed(self._midi_root(), name)
+            song_rig = songs[song].rig if song < len(songs) else None
+        except (OSError, setlist_module.SetlistError):
+            pass
+        return setlist_module.kept_record(rig, name, song, song_rig, self.wall_clock())
+
+    def _keep_after(self, args: list[str], outcome: Outcome, stopping: "dict[str, Any] | None | object",
+                    left: bool = False) -> None:
+        """After a lifecycle step: a `down` that stopped the rig, or a
+        restart that failed and `left` no rig up, keeps the setlist it was
+        playing, or drops any record when it played none (a rig started
+        without the agent, then stopped through it, leaves no older record
+        behind); an `up` that brought a rig up drops what was kept,
+        whichever setlist it follows now, a record that will not read too.
+        A `down` or restart with no state file (`stopping` is
+        `_NOTHING_UP`) stopped nothing, and leaves the record as it is: the real `down`
+        answers 0, "No rig is running.", and the restart fails with no rig
+        left up, as one that took a rig down does. Off the loop; a failure
+        to keep is said on stderr, never the step's."""
+        if stopping is _NOTHING_UP:
+            return
+        try:
+            if (args[:1] == ["down"] and outcome.ok) or (args[:1] == ["restart"] and left):
+                self.switching.write_kept(stopping)
+            elif args[:1] == ["up"] and outcome.ok:
+                self.switching.write_kept(None)
+        except Exception as exc:  # noqa: BLE001 -- the rig is down or up all the same
+            print(f"sushi-rig agent: the setlist kept through a stop could not be written: {type(exc).__name__}: "
+                  f"{exc}", file=sys.stderr, flush=True)
+
+    def _kept_setlist(self) -> setlist_module.Kept | None:
+        try:
+            return setlist_module.kept(self.switching.read_kept())
+        except Exception:  # noqa: BLE001 -- a record that cannot be read is none
+            return None
+
+    def _kept_refusal(self, kept: setlist_module.Kept) -> tuple[str | None, tuple | None]:
+        """Why `kept` may not be played on in, or None, and its setlist's
+        songs where they read. Off the loop."""
+        try:
+            songs = self._setlist_parsed(self._midi_root(), kept.name)
+        except FileNotFoundError:
+            songs = None
+        except (OSError, setlist_module.SetlistError) as exc:
+            why = "; ".join(exc.problems) if isinstance(exc, setlist_module.SetlistError) else f"{type(exc).__name__}: {exc}"
+            return f"the setlist {kept.name} cannot be read: {why}", None
+        return setlist_module.resume_refusal(kept, songs, now=self.wall_clock()), songs
+
+    def _resume_kept(self, name: str) -> tuple[tuple[str, int, str] | None, str | None]:
+        """For an `up` of rig `name` that asks for no setlist: `((setlist,
+        song, title), None)` to play on in the setlist kept for it, or
+        `(None, why)` when one was kept and is not played on in (kept for
+        another rig, or a rig renamed since; the setlist gone or changed; kept
+        too long); `(None, None)` with none kept. Played on in, the rig comes
+        up as itself: off its song (`on_song` false) where it was when it
+        stopped. Under the lifecycle lock (`lifecycle`), off the loop; the
+        record is dropped by the `up` once it brings the rig up
+        (`_keep_after`), so one refused or failed leaves it for the next."""
+        kept = self._kept_setlist()
+        if kept is None:
+            return None, None
+        if kept.rig != name:
+            return None, (f"{name} started following no setlist: the setlist kept, {kept.name} at song "
+                          f"{kept.song + 1}, was {kept.rig}'s, which was playing it when it stopped")
+        refusal, songs = self._kept_refusal(kept)
+        if refusal is not None:
+            return None, (f"{name} started following no setlist: it was playing {kept.name} at song {kept.song + 1} "
+                          f"when it stopped, and {refusal}")
+        return (kept.name, kept.song, songs[kept.song].title), None
+
+    def _kept_shown(self) -> dict[str, Any] | None:
+        """/health's `rig.kept_setlist` while no rig is up: `{rig, name,
+        song, title, refusal}` of the setlist a Start of `rig` plays on in;
+        `refusal` why it will not (`resume_refusal`'s words, `title` null
+        then), else null; None with none kept. Off the loop."""
+        kept = self._kept_setlist()
+        if kept is None:
+            return None
+        refusal, songs = self._kept_refusal(kept)
+        title = songs[kept.song].title if refusal is None else None
+        return {"rig": kept.rig, "name": kept.name, "song": kept.song, "title": title, "refusal": refusal}
+
     async def setlists_route(self, request):
         """`GET /setlists`: config/setlists/*.yaml by name, each `{name, file,
         count, missing, problem}` (`missing` the number of its songs whose
@@ -11760,7 +12066,7 @@ class Agent:
     async def setlist_route(self, request):
         """`GET /setlists/{name}`: its songs, each `{index, rig, name, title,
         missing}` (`name` null where the file gives none, `title` what the
-        stage shows), `count`, and `playing` with `song`, the current song's
+        desk shows), `count`, and `playing` with `song`, the current song's
         index, while it is the setlist the agent follows (`song` null
         otherwise). 409 `invalid` for a file that will not read, with every
         problem; 404 for none of that name. A read: no lock."""
@@ -11778,9 +12084,9 @@ class Agent:
         return web.json_response({"ok": True, **(await asyncio.to_thread(read))})
 
     def _setlist_band(self) -> dict[str, Any] | None:
-        """/health's `rig.setlist`: the playing setlist for the stage's band
-        (`setlist_module.band`: the song, the count, the current song's
-        title and rig, where C goes next and where the stage's Back goes),
+        """/health's `rig.setlist`: the playing setlist for the desk's Song
+        plate (`setlist_module.band`: the song, the count, the current song's
+        title and rig, where C goes next and where Back goes),
         with `on_song` (whether the rig up is the current song's: a switch
         from the page or a Program Change leaves the setlist where it was),
         or None with none playing.
@@ -12165,9 +12471,10 @@ class Agent:
     async def setlist_back_route(self, request):
         """`POST /rig/setlist/back {"round"?}`: the song before, skipping
         missing ones, stopping at the first (409 `first`); with `"round":
-        true` (the stage's Back, #224's part 4), round from the first song
-        to the last, as C goes round the other way (409 `only` when no
-        other song is there). The page's: no pedal has it as a job."""
+        true` (the old stage's Back, #224's part 4), round from the first
+        song to the last, as C goes round the other way (409 `only` when no
+        other song is there). The page's: no pedal has it as a job. The
+        desk's Back (#317) sends no body, so it stops at the first."""
         body = await self._setlist_body(request, {"round": (bool,)})
         return await self._song_route(request, "back", wrap=body.get("round", False))
 
@@ -12333,8 +12640,10 @@ class Agent:
 
     async def setlist_leave_route(self, request):
         """`POST /rig/setlist/leave`: stop following the setlist, the rig left
-        as it is (no switch). `was` is the setlist and song it left, null
-        when none was playing (nothing to do, and not refused). Under the
+        as it is (no switch); with no rig up, drop the setlist kept for the
+        rig that stopped, so its next start follows none. `was` is the
+        setlist and song it left, null when none was playing or kept
+        (nothing to do, and not refused). Under the
         lifecycle lock, so refused (409 `busy`) while a switch or a song
         change runs, as a song change is."""
         await self._setlist_body(request, {})
@@ -12348,6 +12657,13 @@ class Agent:
                     if held is not None:
                         await asyncio.to_thread(self._keep_setlist, state, None)
                         self._keep_held(held=None)
+                    # And the setlist kept through a stop, while no rig is
+                    # up: the next Start of that rig follows none. Dropped
+                    # whatever is there, a record that will not read too.
+                    kept = await asyncio.to_thread(self._kept_setlist)
+                    await asyncio.to_thread(self.switching.write_kept, None)
+                    if kept is not None and held is None:
+                        held = (kept.name, kept.song)
             finally:
                 self.busy = None
         if held is not None:
@@ -16026,6 +16342,9 @@ class Switching:
     read_state: Callable[[], "dict[str, Any] | None"] = read_state
     write_state: Callable[[dict[str, Any]], None] = write_state
     plugins: Callable[[Path], Path] = plugins_folder
+    # The setlist a rig was playing when it stopped (`state.KEPT_SETLIST`).
+    read_kept: Callable[[], "dict[str, Any] | None"] = read_kept_setlist
+    write_kept: Callable[["dict[str, Any] | None"], None] = write_kept_setlist
 
 # =========================================================================== #
 # Saving the running rig (S4): the decisions, pure

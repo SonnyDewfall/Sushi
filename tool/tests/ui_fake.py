@@ -6,9 +6,9 @@ end of each channel, the master's return first on the master and its limiter
 last, #137). It changes as
 it is asked, so a browser driving the agent sees its own changes come back on
 the next poll. `Served` runs a real agent over it on a real port, for
-Playwright; run this file to serve it by hand (`python tests/ui_fake.py`),
-which is how the screenshots in docs/ui/ were taken (those in
-docs/guide/img/ are made by tests/guide_shots.py, over the same fake).
+Playwright; run this file to serve it by hand (`python tests/ui_fake.py`).
+The screenshots in docs/guide/img/ are made by tests/guide_shots.py, over the
+same fake.
 
 What is observed and what is invented (docs/design/principles.md, principle 1: a fixture is a
 captured artefact). Observed: every plugin parameter's name and range, read
@@ -48,7 +48,12 @@ the answer of a switch (`switch_held`), shaped as `Agent._switch_held`
 builds one -- `how`, `why` as `RestartReason.as_dict` gives it, `seconds` --
 but decided by the test, not by `rigfile.diff`; a song change's switch
 (#224) hands it the setlist, which `UiSave.keep_setlist` writes into the
-state file with the rig, as the real switch does. GET /rig/load answers with
+state file with the rig, as the real switch does; an `up` (a Start) writes
+the state file's setlist afresh from its `--setlist NAME --song N`, none
+without (`UiSave.came_up`), as `rig.state_record` does, and names the rig
+it brought up; a `down` drops the state file's setlist (`UiSave.went_down`),
+as `rig.down` clears the file. The setlist the agent keeps through a stop
+is held in memory (`kept`), not in the runtime dir. GET /rig/load answers with
 `fixtures/pw-top-b-n2.txt`, which is test_top.py's sample of `pw-top -b -n 2`
 (said there to be real output, trimmed) copied as it is.
 
@@ -318,8 +323,9 @@ class UiRig:
         (`float32`), those already held included. Off by default: much of
         the suite compares the values it sent exactly with what the fake
         holds, and turned on for every test it failed eleven of them on
-        nothing but the rounding (review of PR #184). The stage's volume
-        steps are tested with it on (`test_ui_stage.py`)."""
+        nothing but the rounding (review of PR #184). The desk's volumes
+        ported from the stage are tested with it on
+        (`test_ui_desk_ported_stage.py`)."""
         with self.lock:
             self.f32 = True
             for params in self.info.values():
@@ -595,11 +601,20 @@ class UiAmp:
     a compiled config in memory, invented models in a temporary amp/models,
     a `FakeCarla`, and the supervisor's part of a model change (`held`,
     `restart_amp`, `describe`). `restart_result`, when set, is what the next
-    restart answers instead of success. `delay` holds a restart that long."""
+    restart answers instead of success. `delay` holds a restart that long.
+
+    `channels` (#128, ADR-0003): a rig with an amp per channel instead, one
+    for each channel named, and no shared amp: the compiled config's `_amps`
+    as `rig._prepare_channel_amps` writes them (engine `Carla-<channel>`,
+    client `NAM-<channel>`, OSC port 22760 + 10 per place), the state file's
+    and `describe`'s children `amp-<channel>`, a `FakeCarla` per port, a
+    stand-in for the supervisor's `restart_channel_amp` (it records the call
+    and says the new model plays) and for the look at each one's links
+    (`channel_links`: made, unless `unwired` names its client)."""
 
     MODEL = "amp/models/Clean Room.nam"
 
-    def __init__(self, lifecycle: "UiLifecycle"):
+    def __init__(self, lifecycle: "UiLifecycle", channels=()):
         import tempfile
 
         from carla_fake import FakeCarla
@@ -621,6 +636,19 @@ class UiAmp:
         self.override = None
         self.config = {"tracks": [], "_amp": {"plugin": "nam", "model": self.MODEL,
                                               "parameters": {"Input Lvl": 0.0, "Output Lvl": -3.0, "Quality": 1.0}}}
+        self.channels = list(channels)
+        self.channel_carlas: dict[int, FakeCarla] = {}
+        self.channel_restarts: list = []
+        self.unwired: set = set()
+        if self.channels:
+            self.config = {
+                "tracks": [{"name": n} for n in ("board", "vocal", "master")],
+                "_amps": [{"channel": c, "plugin": "nam", "model": self.MODEL,
+                           "parameters": {"Input Lvl": 0.0, "Output Lvl": -3.0, "Quality": 1.0},
+                           "engine": f"Carla-{c}", "client": f"NAM-{c}", "osc_port": 22760 + 10 * i}
+                          for i, c in enumerate(self.channels)],
+                "_wiring": {"board": {"source": "guitar-in"}, "vocal": {"source": "vocal-in"}},
+            }
         self.alive = True
         # False: the rig was started with --no-amp, so no Carla runs (#246).
         self.requested = True
@@ -630,28 +658,63 @@ class UiAmp:
         self.delay = 0.0
         self.crashed: list = []
         self.problems: list = []
+        self.kept = None  # `write_kept`
 
     def state(self):
         rig = self.lifecycle.rig
         return {
             "supervisor_pid": 4242, "pgid": 4242, "config_name": rig,
             "config": f"/fake/{rig}.json", "started_at": self.lifecycle.started.isoformat(),
-            "amp_model": self.model if self.requested else None, "amp_requested": self.requested,
-            "amp_model_requested": self.override,
-            "children": {"sushi": 4243, **({"amp": 4244} if self.requested else {})},
+            "amp_model": self.model if self.requested and not self.channels else None,
+            "amp_requested": self.requested, "amp_model_requested": self.override,
+            "children": {"sushi": 4243, **({"amp": 4244} if self.requested and not self.channels else {}),
+                         **({f"amp-{c}": 4250 + i for i, c in enumerate(self.channels)} if self.requested else {})},
         }
 
     def switching(self) -> Switching:
         from rig_fixtures import whole_plugins
 
         return Switching(read_state=self.state, read_config=lambda path: copy.deepcopy(self.config),
-                         plugins=whole_plugins)
+                         plugins=whole_plugins, read_kept=lambda: copy.deepcopy(self.kept),
+                         write_kept=self.write_kept)
+
+    def write_kept(self, kept):
+        """The setlist kept through a stop, held here rather than in the
+        runtime dir (`state.KEPT_SETLIST`)."""
+        self.kept = copy.deepcopy(kept)
 
     def describe(self):
         if self.lifecycle.rig is None:
             return self.lifecycle.describe()
-        return describe_up(self.lifecycle.started, self.lifecycle.rig, self.model if self.requested else None,
-                           self.alive)()
+        if not self.channels:
+            return describe_up(self.lifecycle.started, self.lifecycle.rig, self.model if self.requested else None,
+                               self.alive)()
+        described = describe_up(self.lifecycle.started, self.lifecycle.rig)()
+        if self.requested:
+            described["children"] = {f"amp-{c}": {"pid": 4250 + i, "alive": self.alive}
+                                     for i, c in enumerate(self.channels)}
+        return described
+
+    def channel_carla(self, port):
+        """The agent's sender for the Carla on OSC port `port`: one `FakeCarla` each."""
+        from carla_fake import FakeCarla
+
+        return self.channel_carlas.setdefault(port, FakeCarla()).carla()
+
+    def channel_links(self, client):
+        """One look at a channel amp's links, by its client: made, unless `unwired` names it."""
+        if client in self.unwired:
+            return {"wired": False, "problems": [f"rig-amp.qpwgraph: no link to {client}:Input"]}
+        return {"wired": True, "problems": []}
+
+    async def restart_channel_amp(self, channel, values, *, project=None, model=None, override=None):
+        self.channel_restarts.append({"channel": channel, "model": model, "override": override,
+                                      "values": dict(values)})
+        await asyncio.sleep(self.delay)
+        if self.restart_result is not None:
+            result, self.restart_result = self.restart_result, None
+            return result
+        return AmpRestart(True, pid=6000 + len(self.channel_restarts))
 
     async def restart_amp(self, project, values, *, model, override):
         self.restarts.append({"model": model, "override": override, "values": dict(values)})
@@ -739,6 +802,7 @@ class UiSave:
             "children": {"sushi": 4243},
         }
         self.compiled: list = []
+        self.kept = None  # `write_kept`: the setlist kept through a stop
         self.refuse_compile: str | None = None
         # The machine file the run was compiled against, as the state file
         # records it, and the running config: the real compile of the file.
@@ -756,6 +820,8 @@ class UiSave:
         lifecycle.on_restart = self.restarted
         lifecycle.on_switch = self.switched
         lifecycle.on_setlist = self.keep_setlist
+        lifecycle.on_up = self.came_up
+        lifecycle.on_down = self.went_down
         # Recording (`UiRecorder`): a machine file and the config `up --rig`
         # compiles, at real paths the state file names, and a recorder.
         self.recorder = UiRecorder(self.root, self.state) if record else None
@@ -805,6 +871,31 @@ class UiSave:
     def keep_setlist(self, held):
         """The playing setlist a song change's switch leaves in the state
         file (#224): `(name, song)`, as `setlist.with_playing` writes it."""
+        self.state = setlist_module.with_playing(self.state, held)
+
+    def went_down(self):
+        """A `down`: `rig.down` clears the state file, the setlist playing
+        with it; the rest of the fake's state is kept for the next `up`
+        (invented)."""
+        self.state = setlist_module.with_playing(self.state, None)
+
+    def came_up(self, args):
+        """An `up` (a Start): the state file `up` writes afresh follows the
+        setlist its `--setlist NAME --song N` asks for, and none without
+        (`rig.state_record`), whatever the run before it followed; the rest
+        of the state is kept, as the fake's `up` keeps it (invented), but for
+        the rig, which is the one brought up, as a switch's is (`switched`)."""
+        name = args[1]
+        if name != self.state["config_name"] and (self.root / "config" / "rigs" / f"{name}.yaml").exists():
+            self.state.update(config_name=name, rig=f"config/rigs/{name}.yaml",
+                              config=(str(self.root / "run" / f"{name}.json") if self.pedals
+                                      else f"/fake/rigs/{name}.json"))
+            self.config = self.compile_running()
+        held = None
+        if "--setlist" in args:
+            at = args.index("--setlist")
+            song = int(args[args.index("--song") + 1]) if "--song" in args else 0
+            held = (args[at + 1], song)
         self.state = setlist_module.with_playing(self.state, held)
 
     def switched(self, name):
@@ -874,7 +965,13 @@ class UiSave:
         # load checks them before it writes (`Agent._rigfile_plugins`).
         return Switching(read_state=lambda: copy.deepcopy(self.state), write_state=self.write_state,
                          compile=self.compile, write_config=self.write_config,
-                         read_config=lambda path: copy.deepcopy(self.config), plugins=whole_plugins)
+                         read_config=lambda path: copy.deepcopy(self.config), plugins=whole_plugins,
+                         read_kept=lambda: copy.deepcopy(self.kept), write_kept=self.write_kept)
+
+    def write_kept(self, kept):
+        """The setlist kept through a stop (`state.KEPT_SETLIST`), held here
+        rather than in the runtime dir."""
+        self.kept = copy.deepcopy(kept)
 
     def describe(self):
         if self.lifecycle.rig is None:
@@ -1212,6 +1309,12 @@ class UiLifecycle:
         self.rig = up
         self.started = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=12)
         self.refuse_up: str | None = None
+        # A restart that fails after its `down`: the rig left down (the state
+        # file cleared, `on_down`), as `Supervisor.restart` leaves one whose
+        # `up` failed and that it did not bring back; or, `brought_back`, the
+        # rig up again as it was, and the failure still answered.
+        self.refuse_restart: str | None = None
+        self.brought_back = False
         self.refuse_switch: tuple[str, str] | None = None  # (reason, code), as `SwitchRefused` takes them
         self.how: dict = {}
         self.delay = 0.0
@@ -1220,6 +1323,8 @@ class UiLifecycle:
         self.on_restart = None  # `UiSave.restarted`, when there is a rig file
         self.on_switch = None  # `UiSave.switched`, likewise
         self.on_setlist = None  # `UiSave.keep_setlist`, likewise: a song change's setlist (#224)
+        self.on_up = None  # `UiSave.came_up`, likewise: the setlist an `up` asks for, or none
+        self.on_down = None  # `UiSave.went_down`, likewise: `down` clears the state file's setlist
         # What `up` warns of on stderr as an `up` or a restart brings a rig
         # up (#246), one line each, as `Supervisor._start` writes them.
         self.warnings: list[str] = []
@@ -1238,15 +1343,26 @@ class UiLifecycle:
             if self.rig is not None:
                 return Outcome(False, 1, "", f"error: a rig is already running ({self.rig}); 'sushi-rig down' first\n")
             self.rig, self.started = args[1], datetime.now(timezone.utc).replace(microsecond=0)
+            if self.on_up:
+                self.on_up(args)
             return Outcome(True, 0, f"Rig up: {self.rig}\n", self._warned())
         if args[0] == "down":
             if self.rig is None:
-                return Outcome(False, 1, "", "error: no rig is running\n")
+                # As `rig.down` answers with no rig up: 0, said on stdout.
+                return Outcome(True, 0, "No rig is running.\n", "")
             self.rig = None
+            if self.on_down:
+                self.on_down()
             return Outcome(True, 0, "down\n", "")
         if args[0] == "restart":
             if self.rig is None:
                 return Outcome(False, 1, "", "error: no rig to restart\n")
+            if self.refuse_restart:
+                if not self.brought_back:
+                    self.rig = None
+                    if self.on_down:
+                        self.on_down()
+                return Outcome(False, 1, "", f"error: {self.refuse_restart}\n")
             self.started = datetime.now(timezone.utc).replace(microsecond=0)
             if self.on_restart:
                 self.on_restart()
@@ -1312,18 +1428,19 @@ class Served:
     def __init__(self, rig: UiRig | None = None, port: int = 0, describe=None, root: Path | None = None,
                  lifecycle: UiLifecycle | None = None, amp: bool = False, save: bool = False,
                  record: bool = False, library=None, rig_file: str | None = None, peer: str | None = None,
-                 pedals: bool = False):
+                 pedals: bool = False, channel_amps=()):
         self.peer = peer
         if pedals and not save:
             raise ValueError("the fake's pedals assign into a rig file: Served(save=True, pedals=True)")
-        if amp and (save or record):
+        if (amp or channel_amps) and (save or record):
             raise ValueError("the fake has an amp or a rig file to save (and record), not both yet")
         self.rig = rig or UiRig()
         self.lifecycle = lifecycle or UiLifecycle()
         # What GET /rig/load's pw-top prints; a test may change it.
         self.pw_top_output = (FIXTURES / "pw-top-b-n2.txt").read_text(encoding="utf-8")
         # The amp (`UiAmp`), when asked for: the rig then has a Carla.
-        self.amp = UiAmp(self.lifecycle) if amp else None
+        # `channel_amps`: an amp per channel instead, one for each named (#128).
+        self.amp = UiAmp(self.lifecycle, channels=channel_amps) if amp or channel_amps else None
         # A rig file to save into (`UiSave`), when asked for.
         # `rig_file`: the rig file a save writes into, when the test's rig is
         # not `UiRig`'s own (`RIG_FILE`).
@@ -1366,7 +1483,9 @@ class Served:
                            # lifecycle command, and this rig has no compiled config.
                            midi=self.pedals.world() if self.pedals else
                            midi_listener.World(plan=lambda described, root: midi_listener.Off("the fake rig has no pedals")),
-                           pw_top=lambda timeout: self.pw_top_output, **extra)
+                           pw_top=lambda timeout: self.pw_top_output, **extra,
+                           **({"channel_carla": self.amp.channel_carla, "channel_links": self.amp.channel_links}
+                              if self.amp else {}))
         if self.amp:
             # The amp's models are the invented ones; the profiles stay the checkout's.
             self.agent._amp_root = lambda: self.amp.root
@@ -1374,6 +1493,7 @@ class Served:
             # account of what it holds stays the real (empty) one.
             self.agent._amp_held = lambda: self.amp.held.ready
             self.agent.supervisor.restart_amp = self.amp.restart_amp
+            self.agent.supervisor.restart_channel_amp = self.amp.restart_channel_amp
         self.lifecycle.agent = self.agent
         self.agent._switch_held = self.lifecycle.switch_held
         self._loop = asyncio.new_event_loop()
@@ -1446,6 +1566,15 @@ class Served:
             self._frozen.cleanup()
         if self.save:
             self.save.close()
+
+    def push(self, what: str = "live"):
+        """Push `what` to the open pages, as the agent does for a change it
+        made or heard of (a pedal, a restart): call it after changing the
+        fake Sushi directly to stand in for such a change. A page reads /live
+        every 5 s while its push stream is open, and at once on a push; a
+        change at Sushi with no push at all (something outside the agent)
+        is test_ui_push.py's, and shows within those 5 s."""
+        self.agent.events.publish(what)
 
     def __enter__(self):
         return self

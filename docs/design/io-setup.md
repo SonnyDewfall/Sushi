@@ -333,21 +333,30 @@ master:
     rig-level `amp:`, the role the shared amp sits on, `guitar-in` when
     absent; Sonny decided on 24 Dec that a channel on iD14 input 2 can use
     the shared amp. A channel on that role plays through it unless set to
-    No amp. The field that opts a channel out of the shared amp is **per
-    #128** (being chosen); the mock-up calls it `noShared`. A channel on
+    No amp, which is `amp: none` on the channel (#128; compiled to
+    `_amp_dry`, its input dry into its chain). A channel on
     another role is dry, and its "The shared amp" is greyed with the
     reason, "the shared amp is on <role>; use an amp per channel to amp a
     second input". Sonny decided on 24 Dec that the shared amp serves one
     input only: the compiler refuses two inputs through it (#128), and
     `POST /layout/check` returns that refusal as the compiler words it;
   - per channel: No amp is a channel without `amp:`, as ADR-0003 has it;
+  - the conversions are the agent's, `POST /rigs/{name}/amps {"form"}`
+    (`rigfile.with_amp_form`), not the screen's own, so the screen converts
+    as `rigfile.amp_per_channel` and `rigfile.shared_amp` do and is refused
+    where they refuse, the refusal shown on the Amps line (25 Dec: the
+    screen's own conversion dropped the knobs, and shared two inputs). The
+    layout save writes an amp's plugin and knobs where the screen gives
+    them, so a converted amp keeps its levels;
   - shared to per channel: each channel playing through the shared amp gets
-    an `amp:` of the shared model, the rig-level `amp:` goes, and every
-    other channel stays dry;
-  - per channel to shared: the first channel amp's model becomes the
-    rig-level `amp:`, every channel `amp:` goes, and a dry channel on the
-    guitar role is opted out (per #128), so no channel changes between
-    amped and dry;
+    an `amp:` that is a copy of the shared one, plugin, model and every
+    knob, the rig-level `amp:` goes, and every other channel stays dry;
+  - per channel to shared: the first channel amp (model and knobs) becomes
+    the rig-level `amp:`, every channel `amp:` goes, and a dry channel on
+    its role gets `amp: none`, so no channel changes between amped and dry.
+    Refused when the amped channels are on two inputs (Sonny, 24 Dec: two
+    channels on different inputs never share one amp), or play two models
+    and none is named to keep;
   - **the CPU warning**: per channel with more than one amp, the screen
     warns that each NAM is a process of its own and its load at the rig's
     quantum is not yet measured. A warning, never a refusal: the measurement
@@ -374,6 +383,17 @@ master:
     leaving its channels master only; removing the last group removes
     `recording:`, which turns channel stems back on, so the screen says so
     first; a channel's "records in" sets or removes its `group:`.
+  - "Records" is a dropdown: a stem per channel (no `recording:`), in
+    recording groups (once there is one), or the master alone with no
+    channel stems (`groups: []`, a different thing from no `recording:`,
+    so offered by name and never reached by taking the last group away).
+    Either of the first and last takes every group away, and every
+    channel's `group:` with it.
+  - The tracks plate lists each group after the channels, by the check's
+    track `kind`, with the channels in it from the draft; one with none is
+    greyed. Saving the running rig's groups restarts it at the reload (a
+    group's track added or taken away, or a channel moved between them),
+    and the line says so, with why, before Save.
 - **Tuner**: decided by Sonny on 24 Dec, **always on iD14 input 1**: the
   machine file's `guitar-in` role, before any amp. No rig key; the screen
   shows a fixed, read-only row at the top of Sushi's inputs. This answers

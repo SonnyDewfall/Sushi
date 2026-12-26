@@ -2,7 +2,7 @@
   "id": "/",
   "name": "sushi-rig",
   "short_name": "sushi-rig",
-  "start_url": "/#stage",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",

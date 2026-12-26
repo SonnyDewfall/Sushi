@@ -34,6 +34,7 @@ import yaml
 pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
+from old_rack_values import RECORDED, plain  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
 from test_ui_desk import LONG_ARM_MS, desk_page, until  # noqa: E402
 from test_ui_desk_rack import PROFILED, RACK, boxes, dial_names, held, rack_drawn, watched, who  # noqa: E402
@@ -106,10 +107,10 @@ def test_in_play_the_ears_remove_and_the_pedal_are_held_by_the_one_rule(blank):
     # still lit, so assigned and not are told apart in Play too.
     assert k["pedal"]["title"].startswith("A on octave.\nHeld in Play: assigning a pedal")
     assert k["pedal"]["lit"]
-    # The rule's rows for them, and the lock's: each is in both.
-    rule = rigjs(blank, """return ['move', 'remove', 'pedal'].map((op) =>
-        [R.playRule(op), R.playHeld(false, op), R.LOCK_OPS.includes(op), R.lockRefusal(true, op) !== null]);""")
-    assert rule == [["held", None, True, True]] * 3
+    # The rule's rows for them: held in Play, live in Edit. (Each was the
+    # old lock's too: test_ui_desk.py holds Play to every op it refused.)
+    rule = rigjs(blank, """return ['move', 'remove', 'pedal'].map((op) => [R.playRule(op), R.playHeld(false, op)]);""")
+    assert rule == [["held", None]] * 3
 
 
 def test_where_a_drop_lands(blank):
@@ -215,16 +216,6 @@ def desk(browser, s, edit=True):
     return page
 
 
-def rack(browser, s):
-    page = Page(browser, s.url + "/#rack", width=1280, height=800)
-    p = page.page
-    p.evaluate("() => localStorage.setItem('sushi-rig.locked', 'off')")
-    p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
-    p.reload()
-    p.wait_for_selector("article.unit")
-    return page
-
-
 def css(locator, prop):
     return locator.evaluate(f"(e) => getComputedStyle(e).{prop}")
 
@@ -319,31 +310,26 @@ def test_the_keys_and_ears_sit_where_they_are_kept_the_pedal_the_lights_size(bro
 
 def test_a_drag_sends_what_the_old_racks_move_sends_and_one_undo_puts_it_back(browser):
     """The delay dragged two places up by its ear, against the old rack's
-    Move pressed twice: the same POSTs and Sushi calls. The agent keeps the
-    run as one step: one Undo puts the chain back."""
+    Move pressed twice: the same POSTs and Sushi calls (the rack's, as
+    recorded before the switch: `old_rack_values`). The agent keeps the run
+    as one step: one Undo puts the chain back."""
     got = {}
-    for screen in ("rack", "desk"):
-        with Served() as s:
-            page = rack(browser, s) if screen == "rack" else desk(browser, s)
-            p = page.page
-            sent = calls(p)
-            if screen == "rack":
-                for after in (["overdrive", "delay", "octave"], ["delay", "overdrive", "octave"]):
-                    p.get_by_role("button", name="Move delay up", exact=True).click()
-                    until(lambda after=after: plugins(s) == after)
-            else:
-                drag(p, ear(p, "delay"), -2 * PITCH)
-                until(lambda: plugins(s) == ["delay", "overdrive", "octave"])
-                rack_drawn(p, ["delay", "overdrive", "octave"])
-                expect(p.locator(".desk-unit.lifted")).to_have_count(0)
-                assert p.locator(".desk-unit").evaluate_all("(us) => us.map((u) => u.style.transform)") == [""] * 8
-                expect(ear(p, "delay")).to_be_focused()
-                undo_on_desk(p, "move delay")
-                until(lambda: plugins(s) == ["overdrive", "octave", "delay"])
-                rack_drawn(p, ["overdrive", "octave", "delay"])
-            got[screen] = ([c for c in sent if c[0] == "live/move"], [w for w in chain_writes(s)][:2])
-            page.close()
-    assert got["desk"] == got["rack"]
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        sent = calls(p)
+        drag(p, ear(p, "delay"), -2 * PITCH)
+        until(lambda: plugins(s) == ["delay", "overdrive", "octave"])
+        rack_drawn(p, ["delay", "overdrive", "octave"])
+        expect(p.locator(".desk-unit.lifted")).to_have_count(0)
+        assert p.locator(".desk-unit").evaluate_all("(us) => us.map((u) => u.style.transform)") == [""] * 8
+        expect(ear(p, "delay")).to_be_focused()
+        undo_on_desk(p, "move delay")
+        until(lambda: plugins(s) == ["overdrive", "octave", "delay"])
+        rack_drawn(p, ["overdrive", "octave", "delay"])
+        got["desk"] = ([c for c in sent if c[0] == "live/move"], [w for w in chain_writes(s)][:2])
+        page.close()
+    assert plain(got["desk"]) == RECORDED["test_a_drag_sends_what_the_old_racks_move_sends_and_one_undo_puts_it_back"]
     assert got["desk"][0] == [("live/move", {"processor": "delay", "direction": "up"})] * 2
     assert got["desk"][1] == [("move", "delay", -1), ("move", "delay", -1)]
 
@@ -542,22 +528,17 @@ def test_past_eight_a_drag_near_the_frames_foot_scrolls_it(browser):
 
 
 def test_remove_sends_what_the_old_racks_remove_sends(browser):
+    """The old rack's, as recorded before the switch (`old_rack_values`)."""
     got = {}
-    for screen in ("rack", "desk"):
-        with Served() as s:
-            page = rack(browser, s) if screen == "rack" else desk(browser, s)
-            p = page.page
-            sent = calls(p)
-            if screen == "rack":
-                unit = p.locator('.unit[data-unit="delay"]')
-                unit.get_by_role("button", name="delay", exact=True).click()
-                unit.get_by_role("button", name="Remove delay", exact=True).click()
-            else:
-                key(p, "delay", "remove").click()
-            until(lambda: "delay" not in plugins(s))
-            got[screen] = (list(sent), chain_writes(s))
-            page.close()
-    assert got["desk"] == got["rack"]
+    with Served() as s:
+        page = desk(browser, s)
+        p = page.page
+        sent = calls(p)
+        key(p, "delay", "remove").click()
+        until(lambda: "delay" not in plugins(s))
+        got["desk"] = (list(sent), chain_writes(s))
+        page.close()
+    assert plain(got["desk"]) == RECORDED["test_remove_sends_what_the_old_racks_remove_sends"]
     assert got["desk"][0] == [("live/remove", {"processor": "delay"})]
     assert got["desk"][1] == [("remove", "delay")]
 
@@ -620,63 +601,54 @@ def test_the_pedal_key_opens_the_old_rows_panel_and_assigns_as_it_does(browser):
     """#280.2: unassigned, the gear is grey and unlit; assigned, lit in the
     light's colour, its control in the label and title. A press opens the old
     row's panel in a popover over the rack; a choice there sends what the old
-    row's select sends, writes the same rig file, and the popover closes
-    with the focus back on the key."""
+    row's select sent (as recorded before the switch: `old_rack_values`),
+    writes the same rig file, and the popover closes with the focus back on
+    the key."""
     got = {}
-    for screen in ("rack", "desk"):
-        with Served(save=True, pedals=True) as s:
-            page = rack(browser, s) if screen == "rack" else desk(browser, s)
-            p = page.page
-            sent = calls(p)
-            if screen == "rack":
-                p.locator('.pedal-badge[aria-label^="Pedal for overdrive:"]').click()
-                panel = p.get_by_role("group", name="Pedal for overdrive")
-                panel.get_by_label("overdrive on/off").select_option("a")
-                until(lambda: midi_of(s) is not None)
-                # The agent's answer, before the board is pressed: the file is
-                # written before the bindings follow it.
-                expect(p.locator(".activity .pedal-result")).to_contain_text("Assigned A: board/overdrive on/off")
-            else:
-                pedal = key(p, "overdrive", "pedal")
-                expect(pedal).to_have_attribute("aria-label", "Pedal for overdrive: none")
-                expect(pedal).to_have_attribute("title", "No pedal on overdrive. Press to assign one.")
-                expect(pedal).not_to_have_class(re.compile(r"\blit\b"))
-                expect(pedal).to_have_attribute("aria-expanded", "false")
-                unlit = css(pedal, "color")
-                assert unlit != pedal_lit_colour(p)
-                # The page's own rows do not move for it: the unit's box.
-                unit_box = p.locator('.desk-unit[data-unit="overdrive"]').bounding_box()
-                pedal.click()
-                pop = p.locator(".desk-pedal-pop")
-                expect(pop).to_be_visible()
-                expect(pedal).to_have_attribute("aria-expanded", "true")
-                panel = pop.get_by_role("group", name="Pedal for overdrive")
-                expect(panel).to_be_visible()
-                assert p.locator(f"#{pedal.get_attribute('aria-controls')} .pedal-panel").count() == 1
-                onoff = panel.get_by_label("overdrive on/off")
-                expect(onoff).to_be_focused()
-                expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all", "toe"])
-                # Anchored at the key: its right edge, under the unit.
-                b, k = pop.bounding_box(), pedal.bounding_box()
-                assert b["x"] + b["width"] == pytest.approx(k["x"] + k["width"], abs=0.5)
-                assert b["y"] == pytest.approx(unit_box["y"] + unit_box["height"] + 4, abs=0.5)
-                assert p.locator('.desk-unit[data-unit="overdrive"]').bounding_box() == unit_box
-                onoff.select_option("a")
-                until(lambda: midi_of(s) is not None)
-                expect(pop).to_be_hidden()
-                expect(pedal).to_have_class(re.compile(r"\blit\b"))
-                expect(pedal).to_have_attribute("aria-label", "Pedal for overdrive: A")
-                expect(pedal).to_have_attribute("title", "A on overdrive. Press to change it.")
-                expect(pedal).to_be_focused()
-                assert css(pedal, "color") == pedal_lit_colour(p)
-                expect(p.locator(".desk-msg-text")).to_have_text("Assigned A: board/overdrive on/off")
-                expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("It plays now.")))
-            got[screen] = ([c for c in sent if c[0] == "rig/midi/assign"], midi_of(s))
-            # It plays: the switch now turns the overdrive off.
-            s.pedals.press("a")
-            until(lambda: s.rig.bypassed["overdrive"] is True)
-            page.close()
-    assert got["desk"] == got["rack"]
+    with Served(save=True, pedals=True) as s:
+        page = desk(browser, s)
+        p = page.page
+        sent = calls(p)
+        pedal = key(p, "overdrive", "pedal")
+        expect(pedal).to_have_attribute("aria-label", "Pedal for overdrive: none")
+        expect(pedal).to_have_attribute("title", "No pedal on overdrive. Press to assign one.")
+        expect(pedal).not_to_have_class(re.compile(r"\blit\b"))
+        expect(pedal).to_have_attribute("aria-expanded", "false")
+        unlit = css(pedal, "color")
+        assert unlit != pedal_lit_colour(p)
+        # The page's own rows do not move for it: the unit's box.
+        unit_box = p.locator('.desk-unit[data-unit="overdrive"]').bounding_box()
+        pedal.click()
+        pop = p.locator(".desk-pedal-pop")
+        expect(pop).to_be_visible()
+        expect(pedal).to_have_attribute("aria-expanded", "true")
+        panel = pop.get_by_role("group", name="Pedal for overdrive")
+        expect(panel).to_be_visible()
+        assert p.locator(f"#{pedal.get_attribute('aria-controls')} .pedal-panel").count() == 1
+        onoff = panel.get_by_label("overdrive on/off")
+        expect(onoff).to_be_focused()
+        expect(onoff.locator("option")).to_have_text(["none", "A", "B", "C · Next", "D · Mute all", "toe"])
+        # Anchored at the key: its right edge, under the unit.
+        b, k = pop.bounding_box(), pedal.bounding_box()
+        assert b["x"] + b["width"] == pytest.approx(k["x"] + k["width"], abs=0.5)
+        assert b["y"] == pytest.approx(unit_box["y"] + unit_box["height"] + 4, abs=0.5)
+        assert p.locator('.desk-unit[data-unit="overdrive"]').bounding_box() == unit_box
+        onoff.select_option("a")
+        until(lambda: midi_of(s) is not None)
+        expect(pop).to_be_hidden()
+        expect(pedal).to_have_class(re.compile(r"\blit\b"))
+        expect(pedal).to_have_attribute("aria-label", "Pedal for overdrive: A")
+        expect(pedal).to_have_attribute("title", "A on overdrive. Press to change it.")
+        expect(pedal).to_be_focused()
+        assert css(pedal, "color") == pedal_lit_colour(p)
+        expect(p.locator(".desk-msg-text")).to_have_text("Assigned A: board/overdrive on/off")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(re.escape("It plays now.")))
+        got["desk"] = ([c for c in sent if c[0] == "rig/midi/assign"], midi_of(s))
+        # It plays: the switch now turns the overdrive off.
+        s.pedals.press("a")
+        until(lambda: s.rig.bypassed["overdrive"] is True)
+        page.close()
+    assert plain(got["desk"]) == RECORDED["test_the_pedal_key_opens_the_old_rows_panel_and_assigns_as_it_does"]
     assert got["desk"][1] == {"controller": "fbv", "controls": [{"control": "a", "bypass": "board/overdrive"}]}
     assert len(got["desk"][0]) == 1
 
@@ -755,32 +727,6 @@ def test_the_keyboard_never_leaves_the_popover_open_behind_it(browser):
         expect(pop).to_be_hidden()
         expect(pedal).to_have_attribute("aria-expanded", "false")
         assert midi_of(s) is None
-        page.close()
-
-
-def test_a_panel_opened_on_one_screen_does_not_open_on_the_next(browser):
-    """The review of #300: which panel is open is shared by the desk and the
-    rack, so one opened on the desk was open on the rack, and back."""
-    with Served(save=True, pedals=True) as s:
-        page = desk(browser, s)
-        p = page.page
-        key(p, "overdrive", "pedal").click()
-        expect(p.locator(".desk-pedal-pop")).to_be_visible()
-        p.evaluate("() => { location.hash = '#rack'; }")
-        p.wait_for_selector(".pedal-badge")
-        expect(p.locator(".pedal-panel")).to_have_count(0)
-        p.evaluate("() => { location.hash = '#desk'; }")
-        rack_drawn(p, ["overdrive", "octave", "delay"])
-        expect(p.locator(".desk-pedal-pop")).to_be_hidden()
-        expect(key(p, "overdrive", "pedal")).to_have_attribute("aria-expanded", "false")
-        # And the rack's own, the other way.
-        p.evaluate("() => { location.hash = '#rack'; }")
-        p.locator('.pedal-badge[aria-label^="Pedal for overdrive:"]').click()
-        expect(p.get_by_role("group", name="Pedal for overdrive")).to_be_visible()
-        p.evaluate("() => { location.hash = '#desk'; }")
-        rack_drawn(p, ["overdrive", "octave", "delay"])
-        p.wait_for_timeout(1200)
-        expect(p.locator(".desk-pedal-pop")).to_be_hidden()
         page.close()
 
 
@@ -875,6 +821,47 @@ def refuse(path, reason):
         else:
             route.continue_()
     return path, handler
+
+
+def test_a_failed_writes_line_says_not_confirmed_where_it_may_have_been_done(blank):
+    """#366's re-review: a move's or a remove's line takes the decision its
+    key's title takes, so the two agree: "Not confirmed: move delay up"
+    where the write may have landed, "Not moved: delay up" where refused."""
+    out = rigjs(blank, """
+      const a = (status, code) => ({ok: false, status, reason: 'r', ...(code ? {code} : {})});
+      return [a(0), a(504), a(502, 'not_held'), a(502), a(409, 'busy')].map((x) =>
+        [R.failedTitle('Not moved', 'delay up', x, 'move'), R.failedTitle('Not removed from rig', 'delay', x, 'remove')]);""")
+    assert out == [["Not confirmed: move delay up", "Not confirmed: remove delay"]] * 3 \
+        + [["Not moved: delay up", "Not removed from rig: delay"]] * 2
+
+
+@pytest.mark.parametrize("which", ["remove", "move"])
+def test_a_remove_or_move_sushi_did_not_confirm_says_not_confirmed_on_the_key_and_the_line(browser, which):
+    """#366's re-review: a unit's Remove or a move answered 502 `not_held`
+    (Sushi did not confirm it; it may land after) says "Not confirmed: " in
+    the key's title, not "Refused: ", and the line says the same, not "Not
+    removed" or "Not moved"."""
+    with Served(save=True, pedals=True) as s:
+        page = desk(browser, s)
+        p = page.page
+        p.route(f"**/live/{which}", lambda route: route.fulfill(
+            status=502, json={"ok": False, "code": "not_held", "reason": "Sushi did not confirm it (test)"})
+            if route.request.method == "POST" else route.continue_())
+        if which == "remove":
+            keys = [key(p, "delay", "remove")]
+            keys[0].click()
+            said = "Not confirmed: remove delay"
+        else:
+            keys = [ear(p, "octave", "left"), ear(p, "octave", "right")]
+            ear(p, "octave").focus()
+            p.keyboard.press("ArrowUp")
+            said = "Not confirmed: move octave up"
+        for k in keys:
+            expect(k).to_have_class(re.compile(r"\bfailed\b"))
+            expect(k).to_have_attribute("title", re.compile(r"\nNot confirmed: Sushi did not confirm it \(test\)$"))
+        expect(p.locator(".desk-msg-text")).to_have_text(said)
+        p.unroute_all(behavior="wait")
+        page.close()
 
 
 def test_a_refused_key_or_ear_is_marked_failed_with_the_reason_until_one_goes_through(browser):

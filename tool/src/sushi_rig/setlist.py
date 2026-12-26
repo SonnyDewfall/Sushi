@@ -13,7 +13,7 @@ A setlist is one file, `config/setlists/<name>.yaml`
         name: Encore
 
 Each song names a rig of config/rigs/ by its file name (`rig`, the stem), and
-may carry a `name` for the stage to show, which is the rig's name otherwise.
+may carry a `name` for the desk to show, which is the rig's name otherwise.
 Nothing else: the file is the order, and the rigs are the sound.
 
 **Missing.** A song whose rig has no file in config/rigs/ (deleted, renamed
@@ -38,6 +38,7 @@ The agent (`agent.py`'s setlists block) does the locking and the answers.
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -56,7 +57,7 @@ STAMP = "%Y%m%dT%H%M%SZ"
 IGNORE = "# sushi-rig's own: setlists deleted through the agent (setlist.py). Never committed.\n*\n"
 _KEYS = ("kind", "schema_version", "songs")
 _SONG_KEYS = ("rig", "name")
-# A song's name is what the stage shows: one line, and short enough to.
+# A song's name is what the desk shows: one line, and short enough to.
 MAX_SONG_NAME = 200
 # More songs than any set: a list longer is a mistake (a paste gone wrong, a
 # loop in a script), refused rather than written and read on every poll.
@@ -108,7 +109,7 @@ class Song:
 
     @property
     def title(self) -> str:
-        """What the stage shows: the song's name, or its rig's."""
+        """What the desk shows: the song's name, or its rig's."""
         return self.name or self.rig
 
     def as_dict(self) -> dict[str, Any]:
@@ -273,6 +274,86 @@ def with_playing(state: dict[str, Any], held: tuple[str, int] | None) -> dict[st
 
 
 # --------------------------------------------------------------------------- #
+# Kept through a stop: the setlist a rig was playing when it went down
+# --------------------------------------------------------------------------- #
+
+# How long a kept setlist is played on in: a Stop and a Start in an
+# evening, not a rig started the next day (the review of the record: a record
+# left from days before would be played on in). The runtime dir is cleared at
+# a reboot, but not where a session lingers, nor in ~/.cache's stand-in.
+KEPT_FOR_S = 12 * 3600
+# A record kept up to this far "ahead" of the clock is taken as kept now (a
+# clock corrected by a few seconds); further ahead, it is refused.
+KEPT_AHEAD_S = 60
+
+
+@dataclass(frozen=True)
+class Kept:
+    """A kept record (`kept`): rig `rig` stopped while setlist `name` played
+    at `song`, whose rig was `song_rig` then (None where the file would not
+    read, or a record from before it was kept); `at`, when, in seconds since
+    the epoch (None in a record from before it was kept). The rig up need not
+    be the song's: a switch from the picker or a Program Change keeps
+    following the setlist at its song, off it (`on_song` false)."""
+    rig: str
+    name: str
+    song: int
+    song_rig: str | None = None
+    at: float | None = None
+
+
+def kept_record(rig: str, name: str, song: int, song_rig: str | None = None,
+                at: float | None = None) -> dict[str, Any]:
+    """What the agent keeps when rig `rig` stops while setlist `name` plays
+    at `song`, which named rig `song_rig` then (`state.write_kept_setlist`),
+    for a later `up` of that rig to play on in it."""
+    return {"rig": rig, "name": name, "song": song, "song_rig": song_rig, "at": at}
+
+
+def kept(raw: Any) -> Kept | None:
+    """The kept record as a `Kept`, or None: none, or one that is not one (a
+    hand edit), which is no setlist to resume."""
+    if not isinstance(raw, dict):
+        return None
+    rig, name, song = raw.get("rig"), raw.get("name"), raw.get("song")
+    if not plain_rig(rig) or not plain_name(name) or not isinstance(song, int) or isinstance(song, bool) or song < 0:
+        return None
+    song_rig, at = raw.get("song_rig"), raw.get("at")
+    return Kept(rig, name, song, song_rig if plain_rig(song_rig) else None,
+                float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) else None)
+
+
+def resume_refusal(kept: Kept, songs: Sequence[Song] | None, now: float | None = None) -> str | None:
+    """Why the rig `kept` names may not play on in its setlist at its song,
+    or None when it may: kept too long (`KEPT_FOR_S`, from `now`), or kept
+    more than `KEPT_AHEAD_S` ahead of `now`, whose age is not known; the
+    setlist gone (`songs` None), or changed so that the song is no longer
+    there or no longer names the rig it named when the rig stopped
+    (`song_rig`; the rig itself for a record that did not say). Never a
+    resume into a song other than the one that was playing; never a refusal
+    of a rig that was off its song, since the setlist did not change. Pure."""
+    name, song = kept.name, kept.song
+    at = kept.at if kept.at is not None and math.isfinite(kept.at) else None
+    if now is not None and at is not None and now - at > KEPT_FOR_S:
+        hours = int((now - at) // 3600)
+        return f"it stopped {hours} h ago, and a setlist is played on in for {KEPT_FOR_S // 3600} h at most"
+    if now is not None and at is not None and at - now > KEPT_AHEAD_S:
+        # Kept "later" than now: a clock set back, or a hand edit. Its age
+        # cannot be known, and a record that never ages is the one the age
+        # is there to stop (the review of #318).
+        return "it was kept with a time ahead of this machine's clock, so how long ago it stopped is not known"
+    if songs is None:
+        return f"the setlist {name} is no longer in config/setlists/"
+    if song >= len(songs):
+        return (f"the setlist {name} has {len(songs)} song{'' if len(songs) == 1 else 's'} now, so song {song + 1}, "
+                "where it was, is not there")
+    was = kept.song_rig or kept.rig
+    if songs[song].rig != was:
+        return f"song {song + 1} of {name} is {songs[song].rig} now, not {was}"
+    return None
+
+
+# --------------------------------------------------------------------------- #
 # Stepping: Next (C), Back, Go to, Play
 # --------------------------------------------------------------------------- #
 
@@ -312,7 +393,7 @@ def previous_song(name: str, songs: Sequence[Song], current: int, rigs: Sequence
     """Where Back goes from song `current`: the nearest earlier song whose
     rig is there. By default it stops at the first, never round: an older
     machine file's `previous-rig` pedal, and `POST /rig/setlist/back` with
-    no body. `wrap` (the stage's Back, #224's part 4) goes round from the
+    no body. `wrap` (the old stage's Back, #224's part 4) goes round from the
     first song to the last, as C's Next goes round the other way, and is
     refused `only` when the one song there is `current` itself.
     `SetlistRefused` `first` when there is none before it (not `wrap`),
@@ -409,11 +490,11 @@ def song_at(name: str, songs: Sequence[Song], index: int, rigs: Sequence[str]) -
 
 
 def band(name: str, songs: Sequence[Song], current: int, rigs: Sequence[str]) -> dict[str, Any]:
-    """What /health says of the playing setlist, for the stage's band ("3 /
-    12", the song, "C Next <rig>"): the song's index (from 0), the count,
+    """What /health says of the playing setlist, for the desk's Song plate
+    ("3 / 12", the song, what Next plays): the song's index (from 0), the count,
     the current song (`title`, `rig`, `missing`), `next`, where C would
     go (`{song, title, rig}`), or None with `next_why`, and `back`, where
-    the stage's Back would go (`previous_song` going round), or None with
+    a Back that goes round would go (`previous_song` going round), or None with
     `back_why`."""
     out: dict[str, Any] = {"name": name, "song": current, "count": len(songs)}
     if 0 <= current < len(songs):

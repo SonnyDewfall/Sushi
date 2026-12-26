@@ -13,6 +13,7 @@ page (there is no page yet).
 from __future__ import annotations
 
 import copy
+import re
 import difflib
 import shutil
 from pathlib import Path
@@ -695,6 +696,25 @@ def test_an_output_of_one_engine_channel_takes_that_one_output():
     assert layout["counts"] == {"inputs": 1, "outputs": 3, "tracks": 2}
 
 
+def test_each_track_says_its_kind_the_groups_by_the_compilers_own_test(tmp_path):
+    """Lane 7's read of the screens: the tracks plate marks a group's track
+    and the tuner's by `rigfile.is_group_track` and `is_tuner_track`."""
+    raw = rig("guitar_vocal")
+    raw["recording"] = {"groups": ["band", "quiet"]}
+    raw["channels"][0]["group"] = "band"
+    raw["channels"][1]["group"] = "band"
+    laid = iosetup.check_layout(raw, LAPTOP, checkout_root(), tmp_path)
+    assert laid["ok"], laid["refused"]
+    kinds = {t["name"]: (t["kind"], t.get("group")) for t in laid["layout"]["tracks"]}
+    channels = [c["name"] for c in raw["channels"]]
+    assert {n: kinds[n] for n in channels} == {n: ("channel", None) for n in channels}
+    assert kinds["tuner"] == ("tuner", None) and kinds["master"] == ("master", None)
+    assert kinds["group_band"] == ("group", "band") and kinds["group_quiet"] == ("group", "quiet")
+    # A channel a rig happens to call group_x is a channel.
+    assert iosetup.layout_of({"tracks": [{"name": "group_x", "inputs": [{"engine_channel": 0}],
+                                          "plugins": []}]})["tracks"][0]["kind"] == "channel"
+
+
 # --------------------------------------------------------------------------- #
 # The dropdowns' option lists
 # --------------------------------------------------------------------------- #
@@ -773,3 +793,338 @@ def test_the_shared_amp_is_offered_on_its_own_role_and_greyed_with_why_elsewhere
     assert options["amp_input"] == "vocal-in"
     assert shared(options, "two")["disabled"] is False
     assert shared(options, "one") == {"value": "shared", "disabled": True, "reason": "the shared amp is on vocal-in; use an amp per channel to amp a second input"}
+
+
+# --------------------------------------------------------------------------- #
+# A rig's layout, as the set-up screen saves it
+# --------------------------------------------------------------------------- #
+
+LAID = {"name": "r", "description": "a rig", "amp": {"plugin": "nam", "model": "amp/models/a.nam", "input": "vocal-in",
+                                                     "parameters": {"Input Lvl": 1.5}},
+        "channels": [{"name": "one", "input": "vocal-in", "width": "mono", "chain": [{"name": "fx", "uri": "urn:fx"}],
+                      "group": "g"},
+                     {"name": "two", "input": "guitar-in", "width": "mono", "chain": [], "amp": "none", "level": -3.0},
+                     {"name": "own", "input": "keys-in", "width": "mono", "chain": [],
+                      "amp": {"plugin": "nam", "model": "amp/models/b.nam", "parameters": {"Output Lvl": -2.0}}}],
+        "master": {"output": "monitor-out", "chain": []}, "recording": {"groups": ["g"], "takes": "here"}}
+
+
+def _changed(change):
+    raw = copy.deepcopy(LAID)
+    change(raw)
+    return raw
+
+
+# What a layout save overwrites (`with_layout`): each refuses a save over it.
+LAYOUT_CHANGES = {
+    "a channel added": lambda r: r["channels"].append({"name": "new", "input": "vocal-in", "chain": []}),
+    "a channel removed": lambda r: r["channels"].pop(1),
+    "channels reordered": lambda r: r["channels"].reverse(),
+    "a channel renamed": lambda r: r["channels"][0].update(name="uno"),
+    "an input changed": lambda r: r["channels"][0].update(input="guitar-in"),
+    "a channel's group set": lambda r: r["channels"][1].update(group="g"),
+    "a channel's group taken off": lambda r: r["channels"][0].pop("group"),
+    "a channel set to no amp": lambda r: r["channels"][0].update(amp="none"),
+    "a channel's no amp taken off": lambda r: r["channels"][1].pop("amp"),
+    "a channel's own amp model": lambda r: r["channels"][2]["amp"].update(model="amp/models/c.nam"),
+    "a channel's own amp taken out": lambda r: r["channels"][2].pop("amp"),
+    "a blank amp on a channel": lambda r: r["channels"][0].update(amp=None),
+    "the shared amp's model": lambda r: r["amp"].update(model="amp/models/c.nam"),
+    "the shared amp's input": lambda r: r["amp"].update(input="guitar-in"),
+    "the shared amp taken out": lambda r: r.pop("amp"),
+    "the master's output": lambda r: r["master"].update(output="phones-out"),
+    "a recording group added": lambda r: r["recording"]["groups"].append("h"),
+    "recording taken out": lambda r: r.pop("recording"),
+}
+# What a save keeps from the file: none refuses it (#445's review, M2).
+KEPT_CHANGES = {
+    "the shared amp's knobs": lambda r: r["amp"]["parameters"].update({"Input Lvl": 5.0}),
+    "the shared amp's plugin": lambda r: r["amp"].update(plugin="other"),
+    "a channel's own amp's knobs": lambda r: r["channels"][2]["amp"]["parameters"].update({"Output Lvl": 4.0}),
+    "a channel's own amp's plugin": lambda r: r["channels"][2]["amp"].update(plugin="other"),
+    "a chain": lambda r: r["channels"][0]["chain"].append({"name": "fx2", "uri": "urn:fx2"}),
+    "a level": lambda r: r["channels"][1].update(level=-6.0),
+    "a width": lambda r: r["channels"][0].update(width="stereo"),
+    "the description": lambda r: r.update(description="edited"),
+    "the master's chain": lambda r: r["master"]["chain"].append({"name": "lim", "uri": "urn:lim"}),
+    "the recording's other keys": lambda r: r["recording"].update(takes="there"),
+}
+
+
+@pytest.mark.parametrize("what", list(LAYOUT_CHANGES))
+def test_the_layout_hash_catches_each_part_a_layout_save_overwrites(what):
+    assert iosetup.layout_hash(_changed(LAYOUT_CHANGES[what])) != iosetup.layout_hash(LAID)
+
+
+@pytest.mark.parametrize("what", list(KEPT_CHANGES))
+def test_the_layout_hash_ignores_what_a_layout_save_keeps(what):
+    changed = _changed(KEPT_CHANGES[what])
+    assert changed != LAID
+    assert iosetup.layout_hash(changed) == iosetup.layout_hash(LAID)
+
+
+@pytest.mark.parametrize("what", list(KEPT_CHANGES))
+def test_what_the_hash_ignores_a_layout_save_does_not_overwrite(what):
+    """The hash and `with_layout` read the same keys: a change the hash
+    ignores is still in the file after a save of every layout key, the
+    screen's whole body, so ignoring it overwrites nothing."""
+    body = {"channels": [{"name": "one", "input": "vocal-in", "amp": None, "group": "g"},
+                         {"name": "two", "input": "guitar-in", "amp": "none", "group": None},
+                         {"name": "own", "input": "keys-in", "amp": {"model": "amp/models/b.nam"}, "group": None}],
+            "amp": {"model": "amp/models/a.nam", "input": "vocal-in"}, "master_output": "monitor-out", "groups": ["g"]}
+    layout = iosetup.layout_request({"layout": body})
+    changed = _changed(KEPT_CHANGES[what])
+    assert iosetup.with_layout(changed, layout) == _changed_after(iosetup.with_layout(LAID, layout), what)
+
+
+def _changed_after(raw, what):
+    out = copy.deepcopy(raw)
+    KEPT_CHANGES[what](out)
+    return out
+
+
+AMP_REST_CHANGES = {k: v for k, v in KEPT_CHANGES.items() if "amp" in k}
+
+
+@pytest.mark.parametrize("what", list(AMP_REST_CHANGES))
+def test_the_amps_hash_catches_each_amps_plugin_and_knobs(what):
+    """#473's re-review, M1: the knobs and plugins the layout hash ignores
+    are what a conversion writes over, so the amps hash has them."""
+    assert iosetup.amps_hash(_changed(AMP_REST_CHANGES[what])) != iosetup.amps_hash(LAID)
+
+
+@pytest.mark.parametrize("what", [k for k in KEPT_CHANGES if k not in AMP_REST_CHANGES])
+def test_the_amps_hash_ignores_what_is_no_amps(what):
+    assert iosetup.amps_hash(_changed(KEPT_CHANGES[what])) == iosetup.amps_hash(LAID)
+
+
+CONVERSION = {"channels": [{"name": "one", "amp": {"model": "amp/models/a.nam", "plugin": "nam",
+                                                   "parameters": {"Input Lvl": 1.5}}},
+                           {"name": "two", "amp": "none"},
+                           {"name": "own", "amp": {"model": "amp/models/b.nam", "plugin": "nam",
+                                                   "parameters": {"Output Lvl": -2.0}}}],
+              "amp": None}
+
+
+KNOBLESS = {"channels": [{"name": "one", "amp": {"model": "amp/models/a.nam", "plugin": "nam"}},
+                         {"name": "two", "amp": "none"},
+                         {"name": "own", "amp": {"model": "amp/models/b.nam"}}],
+            "amp": None}
+
+# Layout saves that change an amp's rest (plugin, knobs), and so are checked
+# against the amps hash: a conversion with knobs or without, Remove amp, a
+# model change.
+REST_WRITES = {
+    "a conversion giving knobs": CONVERSION,
+    "a conversion giving none": KNOBLESS,
+    "the shared amp removed": {"channels": [{"name": "one"}, {"name": "two", "amp": "none"}, {"name": "own"}],
+                               "amp": None},
+    "a model change": {"channels": [{"name": "one"}, {"name": "two", "amp": "none"}, {"name": "own"}],
+                       "amp": {"model": "amp/models/c.nam", "input": "vocal-in"}},
+}
+PLAIN = {"channels": [{"name": "one", "group": None}, {"name": "two", "amp": "none"}, {"name": "own"}],
+         "amp": {"model": "amp/models/a.nam", "input": "vocal-in"}}
+
+
+@pytest.mark.parametrize("what", list(REST_WRITES))
+def test_a_save_that_changes_an_amps_rest_is_seen_by_amps_parts(what):
+    """#473's second re-review, M1b: the agent checks the amps hash when
+    `amps_parts` before and after the write differ, whatever the body
+    carries: a conversion from an amp with no knobs gives no `parameters`
+    and still drops knobs saved since."""
+    layout = iosetup.layout_request({"layout": REST_WRITES[what]})
+    for raw in [LAID] + [_changed(change) for change in AMP_REST_CHANGES.values()]:
+        assert iosetup.amps_parts(iosetup.with_layout(raw, layout)) != iosetup.amps_parts(raw)
+
+
+@pytest.mark.parametrize("what", [None] + list(AMP_REST_CHANGES))
+def test_a_plain_save_leaves_every_amps_rest_as_the_file_has_it(what):
+    """#445's review, M2: a plain save keeps each amp's plugin and knobs,
+    those saved since the read too, so it is not checked against them."""
+    raw = _changed(AMP_REST_CHANGES[what]) if what else LAID
+    layout = iosetup.layout_request({"layout": PLAIN})
+    assert iosetup.amps_parts(iosetup.with_layout(raw, layout)) == iosetup.amps_parts(raw)
+
+
+def test_a_reorder_leaves_every_amps_rest_as_the_file_has_it():
+    """#473's third re-review, L1: the channel amps are keyed by name, so a
+    reorder that keeps each amp is no change to `amps_parts`."""
+    layout = iosetup.layout_request({"layout": {**PLAIN, "channels": list(reversed(PLAIN["channels"]))}})
+
+    def two_own(raw):  # one and own, each with an amp of its own
+        raw["channels"][0]["amp"] = {"plugin": "nam", "model": "amp/models/c.nam", "parameters": {"Quality": 1.0}}
+
+    raws = [_changed(two_own)] + [_changed(lambda r, c=change: (two_own(r), c(r)))
+                                  for change in AMP_REST_CHANGES.values()]
+    for raw in raws:
+        assert iosetup.amps_parts(iosetup.with_layout(raw, layout)) == iosetup.amps_parts(raw)
+
+
+def test_a_plain_save_writing_a_shared_amps_plugin_in_is_no_change_to_its_amps():
+    """#473's third re-review, L2: a shared amp is always written with its
+    plugin, so a plain save over one naming none (a file written by hand,
+    or by `with_amp_form` before it stated the plugin) writes `plugin: nam` in. That is the plugin it played with,
+    so `amps_parts` reads it as no change: the save is not checked against
+    the amps hash, and knobs saved since are kept."""
+    raw = _changed(lambda r: r["amp"].pop("plugin"))
+    out = iosetup.with_layout(raw, iosetup.layout_request({"layout": PLAIN}))
+    assert out["amp"]["plugin"] == "nam"
+    assert iosetup.amps_parts(out) == iosetup.amps_parts(raw)
+
+
+def test_an_empty_and_a_blank_shared_amp_are_alike_to_the_amps_check():
+    """#478 (Sonny, 26 Dec) has `amp: {}` and a blank `amp:` alike: refused,
+    and no amp to `rigedit.has_amp`. `amps_parts` read `{}` as an amp of the
+    default plugin, so mending it with a model was no change, and taking it
+    away one, while a blank `amp:` was the reverse. Both read as no amp."""
+    channels = [{"name": "one", "input": "guitar-in", "width": "mono", "chain": []}]
+    empty, blank = {"amp": {}, "channels": channels}, {"amp": None, "channels": channels}
+    assert iosetup.amps_parts(empty) == iosetup.amps_parts(blank) == {"amp": None, "channels": {}}
+    mended = iosetup.layout_request({"layout": {"channels": [{"name": "one"}], "amp": {"model": "amp/models/a.nam"}}})
+    gone = iosetup.layout_request({"layout": {"channels": [{"name": "one"}], "amp": None}})
+    for raw in (empty, blank):
+        assert iosetup.amps_parts(iosetup.with_layout(raw, mended)) != iosetup.amps_parts(raw)
+        assert iosetup.amps_parts(iosetup.with_layout(raw, gone)) == iosetup.amps_parts(raw)
+    # The layout hash still tells the three apart: what a save overwrites.
+    hashes = {iosetup.layout_hash(empty), iosetup.layout_hash(blank), iosetup.layout_hash({"channels": channels})}
+    assert len(hashes) == 3
+
+
+def test_each_key_a_layout_sets_has_its_reader_in_the_hash():
+    """The hash's readers are checked against `layout_request`'s key lists
+    (`LAYOUT_KEYS`, the channel's): a key added to what a layout sets fails
+    at import until the hash reads it too."""
+    assert tuple(iosetup.layout_parts(LAID)) == iosetup.LAYOUT_KEYS
+    assert tuple(iosetup.layout_parts(LAID)["channels"][0]) == iosetup._LAYOUT_CHANNEL_KEYS
+    for key in iosetup.LAYOUT_KEYS:
+        before = iosetup.layout_parts(LAID)[key]
+        for change in LAYOUT_CHANGES.values():
+            after = iosetup.layout_parts(_changed(change))
+            if after[key] != before:
+                break
+        else:
+            raise AssertionError(f"no change in LAYOUT_CHANGES moves {key}")
+
+
+def test_a_layout_sets_only_what_the_screen_edits_of_each_channel():
+    raw = rig("guitar_vocal")
+    out = iosetup.with_layout(raw, {"channels": [
+        {"name": "vocal", "input": "guitar-in", "group": "voices"},
+        {"name": "guitar", "amp": {"model": "amp/models/a.nam"}}]})
+    assert raw == rig("guitar_vocal")  # not changed in place
+    guitar, vocal = rig("guitar_vocal")["channels"]
+    assert [c["name"] for c in out["channels"]] == ["vocal", "guitar"]
+    assert out["channels"][0] == {**vocal, "input": "guitar-in", "group": "voices"}
+    assert out["channels"][1] == {**guitar, "amp": {"model": "amp/models/a.nam"}}
+    assert {k: v for k, v in out.items() if k != "channels"} == {k: v for k, v in raw.items() if k != "channels"}
+
+
+def test_a_channel_added_is_mono_and_empty_and_one_left_out_goes():
+    out = iosetup.with_layout(rig("guitar_vocal"), {"channels": [{"name": "guitar"}, {"name": "mic",
+                                                                                     "input": "vocal-in"}]})
+    assert [c["name"] for c in out["channels"]] == ["guitar", "mic"]
+    assert out["channels"][1] == {"name": "mic", "width": "mono", "chain": [], "input": "vocal-in"}
+
+
+def test_a_channels_amp_and_group_set_to_none_go_and_no_amp_is_written_as_none():
+    raw = rig("guitar_vocal")
+    raw["channels"][0].update(amp={"model": "amp/models/a.nam", "parameters": {"Input Lvl": 1.0}}, group="g")
+    out = iosetup.with_layout(raw, {"channels": [{"name": "guitar", "amp": None, "group": None},
+                                                 {"name": "vocal", "amp": "none"}]})
+    assert "amp" not in out["channels"][0] and "group" not in out["channels"][0]
+    assert out["channels"][1]["amp"] == "none"
+    kept = iosetup.with_layout(raw, {"channels": [{"name": "guitar", "amp": {"model": "amp/models/a.nam"}},
+                                                  {"name": "vocal"}]})
+    assert kept["channels"][0]["amp"]["parameters"] == {"Input Lvl": 1.0}  # its own model kept: so are its levels
+    other = iosetup.with_layout(raw, {"channels": [{"name": "guitar", "amp": {"model": "amp/models/b.nam"}},
+                                                   {"name": "vocal"}]})
+    assert other["channels"][0]["amp"] == {"model": "amp/models/b.nam"}
+
+
+def test_the_shared_amp_keeps_its_levels_for_its_model_and_writes_its_input_only_off_the_guitar():
+    raw = rig("accustomed")
+    model = raw["amp"]["model"]
+    same = iosetup.with_layout(raw, {"amp": {"model": model, "input": "guitar-in"}})
+    assert same["amp"] == raw["amp"]
+    moved = iosetup.with_layout(raw, {"amp": {"model": model, "input": "vocal-in"}})
+    assert moved["amp"] == {**raw["amp"], "input": "vocal-in"}
+    other = iosetup.with_layout(raw, {"amp": {"model": "amp/models/b.nam"}})
+    assert other["amp"] == {"plugin": "nam", "model": "amp/models/b.nam"}
+    assert "amp" not in iosetup.with_layout(raw, {"amp": None})
+
+
+def test_an_amp_that_gives_its_knobs_is_written_with_them():
+    """A conversion between the amp forms (`rigfile.with_amp_form`) gives a
+    channel the shared amp's knobs, which the file does not have on that
+    channel yet: the save writes them, and the plugin, as given; an amp
+    given no knobs is as before."""
+    raw = rig("accustomed")
+    shared = raw["amp"]
+    assert shared.get("parameters"), shared
+    name = raw["channels"][0]["name"]
+    out = iosetup.with_layout(raw, {"amp": None, "channels": [{"name": name, "amp": copy.deepcopy(shared)}]})
+    assert "amp" not in out and out["channels"][0]["amp"] == shared
+    back = iosetup.with_layout(out, {"amp": {**shared, "input": "vocal-in"}, "channels": [{"name": name, "amp": None}]})
+    assert back["amp"] == {**shared, "input": "vocal-in"} and "amp" not in back["channels"][0]
+    knobs = {"model": shared["model"], "parameters": {"Output Lvl": 4.0}}
+    # As given, the file's knobs not merged in; with the plugin, which a
+    # shared amp is always written with (#473's third re-review, L2).
+    assert iosetup.with_layout(raw, {"amp": knobs})["amp"] == {**knobs, "plugin": "nam"}
+    out["channels"][0]["amp"] = {**shared, "parameters": {"Input Lvl": 1.0, "Quality": 0.0}}
+    given = iosetup.with_layout(out, {"channels": [{"name": name, "amp": knobs}]})
+    assert given["channels"][0]["amp"] == knobs  # a channel's too
+    assert iosetup.layout_request({"layout": {"amp": {**shared, "input": "vocal-in"},
+                                              "channels": [{"name": "a", "amp": shared}]}})
+
+
+def test_an_amp_given_no_knobs_keeps_the_files_knobs_and_plugin():
+    """#445's review, M2: `parameters: {}` dropped every knob and the
+    plugin; a draft read before another save put back the knobs it had.
+    An amp given by its model alone, or with no knobs, keeps the file's as
+    they are now, while its model stays."""
+    raw = rig("accustomed")
+    raw["amp"]["parameters"] = {**raw["amp"]["parameters"], "Input Lvl": 5.0}  # saved since the screen read it
+    model = raw["amp"]["model"]
+    for given in ({"model": model}, {"model": model, "parameters": {}}, {"model": model, "plugin": "nam", "parameters": {}}):
+        assert iosetup.with_layout(raw, {"amp": given})["amp"] == raw["amp"], given
+    name = raw["channels"][0]["name"]
+    raw["channels"][0]["amp"] = copy.deepcopy(raw.pop("amp"))
+    for given in ({"model": model}, {"model": model, "parameters": {}}):
+        out = iosetup.with_layout(raw, {"channels": [{"name": name, "amp": given}]})
+        assert out["channels"][0]["amp"] == raw["channels"][0]["amp"], given
+
+
+@pytest.mark.parametrize("parameters, said", [
+    ({"Input Lvl": "loud"}, "Input Lvl must be a number (got 'loud')"),
+    ({"Bogus": 1.0}, "unknown parameter 'Bogus'"),
+    ({"Input Lvl": 1e9}, "Input Lvl must be from"),
+    ({"Input Lvl": True}, "Input Lvl must be a number (got True)"),
+])
+def test_a_layout_whose_amp_has_a_knob_the_amp_cannot_take_is_refused(parameters, said):
+    """#445's review, M1: the layout save wrote such a knob as given."""
+    amp = {"model": "amp/models/a.nam", "parameters": parameters}
+    for layout in ({"amp": amp}, {"channels": [{"name": "a", "amp": amp}]}):
+        with pytest.raises(iosetup.EditRequestError, match=re.escape(said)):
+            iosetup.layout_request({"layout": layout})
+    assert iosetup.layout_request({"layout": {"amp": {"model": "amp/models/a.nam", "parameters": {"Input Lvl": 1.0}}}})
+
+
+def test_the_master_and_the_recording_groups():
+    out = iosetup.with_layout(rig("guitar_vocal"), {"master_output": "monitor-out", "groups": ["a", "b"]})
+    assert out["master"]["output"] == "monitor-out" and out["recording"] == {"groups": ["a", "b"]}
+    assert "recording" not in iosetup.with_layout(out, {"groups": None})
+
+
+@pytest.mark.parametrize("body", [None, {}, {"layout": None}, {"layout": {}, "more": 1}, {"layout": {"chain": 1}},
+                                  {"layout": {"channels": {}}}, {"layout": {"channels": [{"input": "x"}]}},
+                                  {"layout": {"channels": [{"name": "a"}, {"name": "a"}]}},
+                                  {"layout": {"channels": [{"name": "a", "width": "stereo"}]}},
+                                  {"layout": {"amp": {"input": "x"}}}, {"layout": {"amp": {"model": "m", "x": 1}}},
+                                  {"layout": {"master_output": 3}}, {"layout": {"groups": "a"}},
+                                  {"layout": {"amp": {"model": "m", "parameters": [1]}}},
+                                  {"layout": {"amp": {"model": "m", "plugin": 3}}},
+                                  {"layout": {"channels": [{"name": "a", "amp": {"model": "m", "input": "x"}}]}},
+                                  {"layout": {"channels": [{"name": "a", "amp": {"parameters": {}}}]}}])
+def test_a_layout_request_of_the_wrong_shape_is_refused(body):
+    with pytest.raises(iosetup.EditRequestError):
+        iosetup.layout_request(body)

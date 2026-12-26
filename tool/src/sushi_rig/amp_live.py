@@ -292,11 +292,11 @@ def declared_name(described: dict[str, Any], path: Path) -> str | None:
     is not its file's: shown as a description, never as the model's name.
 
     A model is named by its file everywhere (`name`): the file is what the rig
-    and POST /amp/model name, and what the stage shows. On the rig on
-    2026-11-02 the stage said "Neve 2" and the rack "Rupert Tape 1 Silk RED
-    Tape rupert Tape 1" of the same model, the second read from inside the
-    file, and a player glancing between the screens could not tell they were
-    one. A model's metadata says what was modelled, which is worth reading
+    and POST /amp/model name, and what the desk shows. On the rig on
+    2026-11-02 the old stage said "Neve 2" and the old rack "Rupert Tape 1
+    Silk RED Tape rupert Tape 1" of the same model, the second read from
+    inside the file, and a player glancing between the screens could not
+    tell they were one. A model's metadata says what was modelled, which is worth reading
     beside the name, not instead of it."""
     declared = described.get("declared")
     return declared if isinstance(declared, str) and declared and declared != path.stem else None

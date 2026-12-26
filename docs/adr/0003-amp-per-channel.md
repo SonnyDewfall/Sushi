@@ -467,3 +467,11 @@ Not built here; the desk is on the #318 stack.
   keep playing.
 - **Before a rig starts:** what it will cost, once the rig's CPU figures
   exist, and a warning when the amps would go over.
+
+Status, 26 Dec: the set-up screen's three are built (#408). On the desk,
+the card per amped channel is on the rack: the desk has no stage screen,
+so that half is gone with it. The strip's amp tag, Add amp and Remove amp
+(in the channel's panel, through the set-up screen's save) and the model
+change's words are built too. The CPU before a start is not, since no
+figure has been measured: Add amp's key says so instead. All of it is
+tested against the stand-in agent only, not on the rig.

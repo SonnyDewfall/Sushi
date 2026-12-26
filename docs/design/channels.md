@@ -54,7 +54,7 @@ guitar (#128), a pad on the top four strings and a bass on the low two
 ([The rig file](../reference/rig-file.md#what-emit-makes-of-it)).
 
 Adding or removing a channel also restarts the rig, and the sound stops for
-a few seconds ([Building a rig](../guide/building-a-rig.md#add-a-channel-to-the-rig-that-is-playing)).
+a few seconds ([Building a rig](../guide/building-a-rig.md#add-a-channel)).
 That's fine between songs, but not for bringing a layer in.
 
 ## The constraints

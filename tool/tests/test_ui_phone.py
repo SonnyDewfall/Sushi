@@ -1,26 +1,17 @@
-"""The rack's "Agent on …" line names the phone's URL (#181).
+"""The agent line names the phone's URL (#181), as rig.js says it.
 
-Two layers, as test_ui.py has them: rig.js's `agentLine` imported into a bare
-page, then the rack in Chromium against a real agent over `ui_fake.py`'s
-fake rig, its `/health` saying where it listens. What stands in: the agent's
-bind (`Agent.listening`, which `serve` sets) and the laptop's Wi-Fi and
-ethernet (`Agent.listen_interfaces`). Not a real phone or LAN.
+rig.js's `agentLine` imported into a bare page, as test_ui.py has it. The
+rack in Chromium went with the old screens: the desk names the phone's
+address in Help (test_ui_desk_adds.py; REPLACED-TESTS.md, PHONEURL).
 """
 
 from __future__ import annotations
-
-import re
 
 import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import Watched, blank, browser, expect, rigjs, served  # noqa: E402,F401
-from ui_fake import Served  # noqa: E402
-
-from sushi_rig.reach import Interface  # noqa: E402
-
-LAPTOP = [Interface("wlp0s20f3", "192.168.1.150", "Wi-Fi"), Interface("enx00e04c680001", "192.168.1.147", "ethernet")]
+from test_ui import blank, browser, expect, rigjs, served  # noqa: E402,F401
 
 
 def test_the_agent_line_names_the_phones_urls_or_says_it_is_this_machines_alone(blank):
@@ -50,32 +41,3 @@ def test_the_agent_line_names_the_phones_urls_or_says_it_is_this_machines_alone(
     assert out["junk"]["urls"] == [] and "no network address" in out["junk"]["title"]
 
 
-@pytest.fixture
-def phone_served():
-    with Served() as made:
-        made.agent.listening = ("0.0.0.0", 8029)
-        made.agent.listen_interfaces = lambda: (LAPTOP, [])
-        yield made
-
-
-def test_the_rack_shows_the_phones_url_when_the_agent_listens_on_the_network(browser, phone_served):
-    page = Watched(browser, phone_served, "/#rack")
-    p = page.page
-    line = p.locator("p.agent")
-    expect(line).to_have_text("Phone: http://192.168.1.150:8029/, http://192.168.1.147:8029/")
-    expect(line).to_have_attribute("title", re.compile("On a phone on the same network.*No password"))
-    wifi = line.get_by_role("link", name="http://192.168.1.150:8029/")
-    expect(wifi).to_have_attribute("href", "http://192.168.1.150:8029/")
-    expect(wifi).to_have_attribute("title", "Wi-Fi, wlp0s20f3")
-    expect(line.get_by_role("link", name="http://192.168.1.147:8029/")).to_have_attribute(
-        "title", "ethernet, enx00e04c680001")
-    page.close()
-
-
-def test_the_rack_says_localhost_only_when_it_is(browser, served):
-    served.agent.listening = ("127.0.0.1", 8029)
-    page = Watched(browser, served, "/#rack")
-    line = page.page.locator("p.agent")
-    expect(line).to_have_text("This machine only")
-    expect(line).to_have_attribute("title", re.compile("for this machine only: a phone cannot reach it"))
-    page.close()

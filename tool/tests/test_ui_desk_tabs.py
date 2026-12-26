@@ -228,13 +228,16 @@ def test_the_guides_pages_from_the_desk_come_back_to_it(blank):
     got = rigjs(blank, "return [R.deskHelpLinks(), Object.keys(R.HELP)];")
     links, known = got
     assert [l["label"] for l in links] == ["User guide", "Playing live", "Pedals", "Recording", "Takes", "Saving",
-                                           "Rigs", "Switching rigs", "New rig", "Load channel", "The amp"]
+                                           "Rigs", "Switching rigs", "New rig", "Load channel", "The amp", "Setlists"]
+    # The setlists' guide, last: its own page, from the desk.
+    assert links[-1] == {"which": "setlists", "label": "Setlists", "href": "/help/setlists?from=desk",
+                         "title": "About setlists, in the user guide. Its Back comes here."}
     for link in links:
         assert link["which"] in known
         assert re.match(r"^/help/[^?]*\?from=desk(#[\w-]+)?$", link["href"]), link
         assert 1 <= len(link["label"].split()) <= 2, link
         assert link["title"].endswith(". Its Back comes here."), link
-    assert guide.back_from("desk") == "desk" and guide.back_href("desk") == "/#desk"
+    assert guide.back_from("desk") == "desk" and guide.back_href("desk") == "/"
 
 
 # --------------------------------------------------------------------------- #
@@ -500,12 +503,8 @@ def test_a_problem_dismissed_in_messages_is_hidden_on_the_old_rack_too_until_it_
         expect(lamp(p, "record")).to_have_attribute("data-state", "bad")
         settled(p)
         assert sent == [] and s.lifecycle.calls == [], "hiding a message changes nothing on the rig"
-        # The old rack, in this browser, hides it too.
-        p.goto(s.url + "/#rack")
-        p.wait_for_selector(".unit")
-        expect(p.locator("header .problems-hidden")).to_have_text("Show 1 hidden")
-        expect(p.locator("header .problem.agent", has_text="The recorder exited")).to_have_count(0)
-        p.goto(s.url + "/#desk")
+        # Kept in this browser: the page loaded again hides it too.
+        p.reload()
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         p.locator(PARTS["msg"]).click()
         expect(row).to_have_count(0)
@@ -674,21 +673,31 @@ def test_help_opens_the_guide_and_its_back_comes_back_to_the_desk(browser):
         p.locator(PARTS["msg"]).click()
         tab(p, "help").click()
         links = p.locator("#desk-panel .desk-help-link")
-        expect(links).to_have_count(11)
+        expect(links).to_have_count(12)
         for href in links.evaluate_all("(ls) => ls.map((l) => l.getAttribute('href'))"):
             assert "from=desk" in href
             status = p.evaluate("(u) => fetch(u).then((r) => r.status)", href)
             assert status == 200, href
-        for i in range(11):
+        for i in range(12):
             b = links.nth(i).bounding_box()
             assert b["height"] >= 44 and b["width"] >= 44
         p.locator('#desk-panel [data-help="pedals"]').click()
         p.wait_for_url(re.compile(r"/help/[^?]+\?from=desk"))
         back = p.locator(".guide-bar").get_by_role("link", name="← Back to the rig")
-        expect(back).to_have_attribute("href", "/#desk")
+        expect(back).to_have_attribute("href", "/")
         back.click()
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
-        assert p.url.endswith("/#desk")
+        assert p.url == s.url + "/"
+        # Setlists, the last key: the setlists' guide, and Back to the desk.
+        p.locator(PARTS["msg"]).click()
+        tab(p, "help").click()
+        setlists = p.locator('#desk-panel [data-help="setlists"]')
+        expect(setlists).to_have_text("Setlists")
+        setlists.click()
+        p.wait_for_url(re.compile(r"/help/setlists\?from=desk$"))
+        expect(p.locator("main.guide h1")).to_have_text("Setlists")
+        p.locator(".guide-bar").get_by_role("link", name="← Back to the rig").click()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         page.close()
 
 
@@ -882,13 +891,7 @@ def test_dismissing_takes_not_read_takes_it_off_the_line_only_and_the_tab_still_
         expect(line(p)).not_to_have_text(re.compile(r"^Takes not read"))
         expect(row).to_have_count(1)
         expect(row.locator("[data-key]")).to_have_count(0)
-        # The failure is still the old player's: the rack says it.
-        p.evaluate("() => { location.hash = '#rack'; }")
-        p.wait_for_selector(".unit")
-        expect(p.locator(".activity .problem.refused")).to_contain_text("Takes not read")
-        # Back on the desk, over polls, it is not said again.
-        p.evaluate("() => { location.hash = '#desk'; }")
-        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        # Over polls, it is not said again.
         settled(p)
         settled(p)
         expect(line(p)).not_to_have_text(re.compile(r"^Takes not read"))
@@ -919,9 +922,8 @@ def play_first_stem(p):
 
 
 def test_a_stem_playing_stops_when_its_tab_stops_showing(browser):
-    """The old player stops on close; the Takes tab does too: closed by
-    Escape, by Close, by the Record well again, left for another tab, and
-    the screen changed."""
+    """The old player stopped on close; the Takes tab does too: closed by
+    Escape, by Close, by the Record well again, and left for another tab."""
     s = playing_served()
     try:
         page = tabs_page(browser, s)
@@ -935,7 +937,7 @@ def test_a_stem_playing_stops_when_its_tab_stops_showing(browser):
         p.locator(".desk-rec").click()
         expect(p.locator('#desk-panel select[name="desk-take"]')).to_have_value(FIRST)
         paused = "() => window.stem.paused"
-        for how in ("Escape", "Close", "Record well", "Messages", "screen"):
+        for how in ("Escape", "Close", "Record well", "Messages"):
             play_first_stem(p)
             if how == "Escape":
                 p.keyboard.press("Escape")
@@ -943,14 +945,9 @@ def test_a_stem_playing_stops_when_its_tab_stops_showing(browser):
                 p.locator("#desk-panel .desk-panel-close").click()
             elif how == "Record well":
                 p.locator(PARTS["takes"]).click()
-            elif how == "Messages":
-                tab(p, "messages").click()
             else:
-                p.evaluate("() => { location.hash = '#rack'; }")
-                p.wait_for_selector(".unit")
+                tab(p, "messages").click()
             assert p.evaluate(paused), how
-            if how == "screen":
-                break
             if how == "Messages":
                 tab(p, "takes").click()
             else:

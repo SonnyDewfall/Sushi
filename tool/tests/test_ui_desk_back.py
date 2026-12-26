@@ -7,8 +7,8 @@ as Next and pedal C, by the agent's back route with no body (`POST
 /rig/setlist/back`, unused by the page since the step 14 switch), which
 stops at the first song rather than going round as the old stage's Back
 did (test_ui_song_band.py's `test_back_goes_to_the_song_before_and_round_from_the_first`
-and `test_back_and_leave_in_the_slim_row_keep_the_focus`, the two gap
-tests). Next's guards: held with no setlist, an unreadable one or the
+and `test_back_and_leave_in_the_slim_row_keep_the_focus`, the two old
+tests, removed: REPLACED-TESTS.md, BACK). Next's guards: held with no setlist, an unreadable one or the
 agent busy; busy while its own change runs. At the first song, or with no
 setlist, it is held in place, aria-disabled, why in its title, a press
 saying it on the message line and sending nothing.
@@ -354,7 +354,7 @@ def test_back_pressed_on_a_song_changed_elsewhere_is_refused_by_the_agent_and_no
 
 
 def test_the_focus_stays_on_back_while_it_redraws(browser):
-    """As the old stage's Back kept it (the second gap test): Enter, then
+    """As the old stage's Back kept it (the second old test): Enter, then
     Enter again, without leaving the key; at the first song it stays on the
     key, held."""
     s = setlist_served()

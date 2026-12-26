@@ -1,16 +1,16 @@
 // The web UI's DOM and network (#31). Every decision is rig.js's; this file
 // asks the agent, hands the answers to rig.js, and draws what comes back.
-// Two screens: the rack (S1, the default) and the stage screen (S5, #stage,
-// and the default at phone width).
+// One screen, the desk (step 14), at every width: `/`, and `#rack`,
+// `#stage` and `#new-rig` put back to `/` (`R.deskAddress`).
 
 import * as R from "./rig.js";
 
-// GET /live once a second, as the brief asks: often enough that a pedal's
-// bypass shows on the card within a second, rare enough for a Pi's browser.
-// The agent also pushes each change it makes or sees (GET /events, #139), and
-// the page polls at once on it; the poll stays at its second for what the
-// agent cannot see (the OSC panel talks to Sushi itself) and while the stream
-// is down. See `listen`.
+// The poll, once a second: /health, the log and Undo every time. /live, a
+// full read of Sushi, once a second only while the agent's push stream is
+// down or silent; with it open and heard on, every LIVE_STREAM_MS (5 s), since the agent pushes
+// each change it makes or sees (GET /events, #139), a CC Sushi maps
+// included, and the page reads /live at once on a push (the rig review of
+// 4 Dec 2026, A3; `R.pollReadsLive`). See `listen`.
 const POLL_MS = 1000;
 // The pushed changes' stream (#139): an EventSource reconnects by itself
 // after a dropped connection, at the agent's `retry`; one the agent refused
@@ -43,8 +43,6 @@ const RELOAD_MS = 3000;
 // How long "Stop now" stays offered after Stop: stopping cuts the sound, so
 // it takes two taps, and a first tap left alone is forgotten.
 const CONFIRM_MS = 8000;
-// Said wherever "sound not measured" is: what the figures are, and are not.
-const SOUND_NOTE = "Nothing measures the rig's sound yet (#49). Load and xruns say whether the rig keeps up with its blocks, not whether it sounds right.";
 // How long the first tap on "Locked" stays armed: unlocking takes two taps
 // inside this, so a pocket or a stray palm cannot do it (S6: deliberate).
 // A test may lengthen it, never shorten it, by setting
@@ -55,15 +53,10 @@ const UNLOCK_MS = Math.max(4000, Number(globalThis.SUSHI_TEST_UNLOCK_MS) || 0);
 const LOCK_KEY = "sushi-rig.locked";
 // The rack's open tab, kept in this browser (#135): `R.tabToRemember`'s record.
 const TAB_KEY = "sushi-rig.tab";
-// The rig column's side, Rigs or Setlists (#224), kept as the open tab is.
-const COLUMN_KEY = "sushi-rig.column";
 // The setlists (GET /setlists, and the one open) are read again this often
-// while their side or the Library's Rigs tab is shown, and at once when the
+// while the desk's Setlists tab is shown, and at once when the
 // playing song, the Undo's next step or the rigs change (`setlistsDue`).
 const SETLISTS_MS = 3000;
-// How far a press on a grip or a rig moves before it is a drag (px): less is
-// a tap.
-const DRAG_START_PX = 5;
 // amp/models is listed again this often while the page is open, so a model
 // copied in shows in the picker without a reload; a failed listing is asked
 // for again after RETRY_MS.
@@ -98,17 +91,6 @@ function readTab() {
 function writeTab(text) {
   try { localStorage.setItem(TAB_KEY, text); } catch { /* the page still works */ }
 }
-function readColumn() {
-  try { return localStorage.getItem(COLUMN_KEY) === "setlists" ? "setlists" : "rigs"; } catch { return "rigs"; }
-}
-function writeColumn(side) {
-  try { localStorage.setItem(COLUMN_KEY, side); } catch { /* the page still works */ }
-}
-
-// The last rig up in this browser, which the desk's Start starts (the plan's
-// pull request 11: the agent does not remember it, so the browser does).
-// Kept as the lock is, per browser, whatever screen saw the rig up; storage
-// absent or refusing keeps it for this page's life only.
 function readLastRig() {
   try { return R.deskLastRigRead(localStorage.getItem(R.DESK_LAST_RIG_KEY)); } catch { return null; }
 }
@@ -119,6 +101,10 @@ function noteLastRig(health) {
   lastRig = next;
   try { localStorage.setItem(R.DESK_LAST_RIG_KEY, next); } catch { /* kept for this page only */ }
 }
+// A copy of the playing setlist this page kept for a while, before the agent
+// kept it itself (/health's `rig.kept_setlist`): dropped, so nothing reads a
+// stale one.
+try { localStorage.removeItem("sushi-rig.last-setlist"); } catch { /* none to drop */ }
 
 // The problems dismissed in this browser (#261), as R.readDismissed reads
 // them: hidden until they happen again, kept across reloads, as the lock
@@ -154,19 +140,21 @@ const state = {
   load: null, loadView: null, xruns: null, xrunsFor: null, loadTimer: null,  // GET /rig/load, every LOAD_MS
   rigs: null, rigsAt: 0,     // GET /rigs: kept once it answers, read again after a lifecycle command
   amp: null,                 // GET /amp, with /live: what the agent last sent Carla
+  command: null,             // the agent's command, for the visualiser (R.visualiserCommand, #230)
   ampModels: null, ampModelsAt: 0,  // GET /amp/models: kept once it answers, read again after a model change
   ampChoice: null,           // the model picked in the amp card, awaiting its confirm
-  ampOnAsk: false,           // the amp card's Amp on pressed, awaiting its "Restart?" (#246)
   // The amp card's Add amp (#246), for a rig whose file has no amp: open
   // (the model picker shown), the model chosen (awaiting "Restart?"), and
   // the add in flight.
   ampAdd: { open: false, model: null, pending: false },
-  ampPicker: null,           // the amp card's picker, patched on its own key: see ampRegion
   ampPending: null,          // the model change in flight
+  // Each channel's own amp (#128, ADR-0003): GET /channels/<name>/amp, with
+  // /live, for every channel /health names one for (`R.deskChannelAmps`);
+  // and its model change in flight, `{channel, model}`.
+  channelAmps: {},
+  channelAmpPending: null,
   ampUpdaters: [],           // the amp region's own, emptied whenever it is rebuilt
   masterUpdaters: [],        // the master fader's, made once with each screen's header
-  levelUpdaters: [],         // the stage's channel levels', emptied whenever that region is rebuilt
-  stripUpdaters: [],         // the rack's channel strips' volumes, likewise
   chosen: null,              // the rig picked in the picker; null follows the running rig
   // Deleting a rig from the rack's picker (#129): the delete in flight, a
   // refusal (until dismissed), and where the focus goes after. No confirm
@@ -195,8 +183,6 @@ const state = {
   // Takes (#139): the player open, GET /takes's answer, the take chosen, a
   // read in flight. Read when it opens, never polled.
   player: { open: false, answer: null, chosen: null, pending: false, failed: null, again: false },
-  // Broken (S9, #139): the recovery asked ("restart" or "stop"), awaiting its second tap.
-  brokenAsk: null,
   // The New rig screen and the rack's channel edits (the rig files):
   roles: null, rolesAt: 0, rolesFor: null, rolesRun: null,  // GET /machine/roles; read again when the run changes
   rigChannels: {},           // GET /rigs/<rig>/channels, by rig: "start from", and the running rig's inputs
@@ -209,13 +195,12 @@ const state = {
   // a Blend row's half-picked choice (#222, `blendDraft`: `{key, other,
   // control}`), and each control's light (`R.pedalLights`).
   midi: null, midiAt: 0, midiFor: null,
-  pedalUi: { open: null, confirm: null, pending: null, result: null, restartConfirm: false, device: null, blendDraft: null,
+  pedalUi: { open: null, confirm: null, pending: null, result: null, device: null, blendDraft: null,
     lights: {}, refused: null, row: null },
   // A strip's Load… panel (#208): a channel of another rig onto this one.
   // `pending` and `result` name the channel and rig the load was for, so an
   // answer is shown in its own strip's panel only.
-  // `ampAsk`: Load with amp pressed (#246), awaiting its "Restart?".
-  loadUi: { channel: null, choice: null, pending: null, result: null, rig: null, ampAsk: false },
+  loadUi: { channel: null, choice: null, pending: null, result: null, rig: null },
   // A strip's Remove (#190): the ask open on `channel` of `rig`, the removal
   // in flight, what it said there (a refusal, its offer), and `done`, said
   // at the strips' foot once the channel has gone.
@@ -225,7 +210,6 @@ const state = {
   // what it said (`result`) and its "Restart?" (`ask`: what it will send),
   // each for the rig it was asked for.
   reloadUi: { look: null, lookAt: 0, pending: null, result: null, ask: null },
-  open: new Set(),           // units opened, by name
   all: new Set(),            // units whose All is on, showing what their profile hides (R.unitPanel's `hidden`), by name
   // The desk's panel over its rack (the plan's pull request 7): what it
   // shows (`open`, `{kind, name, tab, run}`: a plugin's controls, by its
@@ -247,7 +231,11 @@ const state = {
   // The amp in the panel (the plan's pull request 12): the model chosen in
   // its picker (`choice`), and, for a rig with no amp, the model chosen to
   // add in its channel's panel (`add`). Reset as the panels open.
-  deskAmp: { choice: null, add: null },
+  // And `own`, the model chosen for a channel's own Add amp (ADR-0003),
+  // with `file`, the running rig's file as GET /rigs/{rig}/layout read it
+  // (`{rig, answer}`), whose channels' amps the channel panel's Add amp
+  // and Remove amp change.
+  deskAmp: { choice: null, add: null, own: null, file: null },
   // The library in the panel (the plan's pull request 10): what is typed in
   // Save as's name, the Rigs tab's part open under its row of keys ("new",
   // "saveas", "revert" or null: `R.deskRigOpen`), the rig chosen to add
@@ -259,12 +247,9 @@ const state = {
   deskLib: { saveAs: "", rigOpen: null, addRig: "", place: null, query: "", revertAsk: null, pluginsRun: null },
   // The rack's tabs and rows (#135):
   tab: { rig: null, id: null },  // the tab the player chose (or the one remembered), and the rig it is for
-  peeked: new Set(),         // bypassed units opened without switching them on, by name (R.unitRow)
   rackParts: null,           // the centre column's parts, made with the rack's frame: see chainRegion
   unitUpdaters: new Map(),   // the rack's units' updaters, by unit: each row is rebuilt on its own
-  // The Library drawer and the chain edits (#130):
-  drawer: null,              // the drawer open: {track, slot (R.addSlots), opener, query}; null when closed
-  drawerParts: null,         // what the open drawer was built with: see drawerRegion
+  // The chain edits (#130):
   editsRun: null,            // the rig shown (`shownRun`) the three below belong to: see settleEdits
   unplaced: [],              // answers of adds and removes that came while /health did not answer: see placeAnswer
   adding: new Map(),         // "track\u0000slot" -> {shown, done?, at}: an add from that slot in flight, or confirmed and not drawn yet
@@ -272,6 +257,7 @@ const state = {
   removing: new Map(),       // unit -> {armed, timer} | {pending} | {reason}: its Remove, in place in its row
   failures: [],              // this page's refused changes, newest first
   failed: new Map(),         // control key -> the reason its last change was refused
+  unconfirmed: new Set(),    // the keys of those whose change may have been made (`R.writeUncertain`, #358)
   notice: null,
   // The one Undo (#209): GET /undo's answer, a press in flight, what the last
   // press said (`R.undoOutcome`, with its time), and the restart it offers
@@ -280,11 +266,11 @@ const state = {
   // the read put off until the writes pause, `reading` that read in flight,
   // and `waiting` the presses held for a fresh answer (`undoWritten`,
   // `readUndo`, `undoPressesGo`).
-  undo: { answer: null, pending: false, said: null, restartConfirm: false, ask: null,
+  undo: { answer: null, pending: false, said: null, ask: null,
     stale: false, writes: 0, timer: null, reading: false, waiting: [] },
   // Mute all (#224): a tap in flight, and what the last tap said (with its
   // time, gone after R.NOTICE_MS when it worked).
-  muteUi: { pending: false, said: null },
+  muteUi: { pending: false, asked: null, said: null },
   // Setlists (#224, part 3): the rig column's side ("rigs" or "setlists"),
   // GET /setlists (when, and for what it was read: `setlistsDue`), and the
   // panel: the setlist open and its GET /setlists/<name>, the song chosen
@@ -292,35 +278,42 @@ const state = {
   // said (with its time), the New setlist form, More…'s row, the drag under
   // way, the rig just added (the Rigs tab's "song 4"), the drawer's Place,
   // and where the focus goes after a rebuild.
-  column: readColumn(),
   setlists: null, setlistsAt: 0, setlistsKey: null,
   setlistUi: { open: null, answer: null, stale: false, chosen: null, pending: null, said: null, newOpen: false, newName: "",
     more: false, drag: null, added: null, place: "end", focus: null, version: 0, form: null },
-  // The stage's song band (#224, part 4): its list of songs open (unlocked
-  // only), the playing setlist's GET /setlists/<name> for it, the read asked
-  // for (`for`, a `bandSongsKey`) and the one the answer is (`answerFor`:
-  // only an answer for the band as it is now can be tapped), a read's
-  // version, and where the focus goes after a rebuild, in the band (`focus`)
-  // and in the slim row (`rowFocus`). Song changes share `setlistUi`'s
-  // pending and said.
-  songBand: { open: false, answer: null, for: null, answerFor: null, version: 0, focus: null, rowFocus: null },
   pollSeq: 0, seq: 0, timer: null, polling: false,
+  // When /live was last asked for, and whether the next poll must read it
+  // (a push or a gesture: `kick`). See `R.pollReadsLive`.
+  liveAt: null, liveAsked: true,
+  // The poll whose /live answer the page holds (`seq` is the newest poll's,
+  // which may have held an older answer): what a control's value is checked
+  // against, shown as sent until a read of the rig begun after it landed
+  // (`R.Sender`), not merely a poll. /amp is read every poll: `seq`.
+  liveSeq: 0,
   pollAgain: false,          // a push or a kick came while a poll was in flight: poll again when it ends
   stream: null, streamed: false,  // the EventSource (#139), and whether it has opened once
+  // The poll (`pollSeq`) at which the stream was made, and at which it last
+  // handed the page an event (its `hello`, a `changed`, a `heartbeat`):
+  // `R.streamHeard`.
+  streamSince: 0, streamHeardAt: null,
+  // When /health last had an answer of any kind, and when the poll still
+  // running began (null for none), by `performance.now()` (B2a,
+  // `R.deskHeard`). `heard`: the last answered poll's {health, live}, what
+  // Mute all and the Sender keep to while the agent is not heard (review of
+  // #345).
+  heardAt: null, pollAt: null, heard: { health: null, live: null },
   // This page's own writes in flight and when the last ended; a push waiting,
   // its timer, and when a push last read the rig: see `pushed`.
-  // `writesOut`: when each write in flight was sent (`performance.now()`),
-  // so a hung one stops holding Undo's read back (`undoHeld`).
+  // `writesOut`: when each write in flight was sent (`performance.now()`,
+  // which never steps back as the clock may), so a hung one stops holding
+  // Undo's read back (`undoHeld`).
   writing: 0, writesOut: new Set(), lastWriteEnd: -Infinity, pushWaiting: false, pushTimer: null, pushedAt: -Infinity,
   lightsReading: false, lightsAgain: false,  // a "midi" push's /health read in flight, and one more asked: see `readLights`
   screen: null, regions: null, updaters: [], keys: new WeakMap(),
   // The activity zone (#245): what the regions said at this draw (`items`,
-  // `asks`, gathered afresh each render), when each was first seen
-  // (`seen`, `times`, `counter`: R.activitySeen), the past for the "+n"
-  // list (`history`), whether that list is open, and the status's detail
-  // opened on a phone (`statusOpen`).
-  activity: { items: [], asks: [], seen: null, times: new Map(), counter: 0, history: [], open: false, wide: null },
-  statusOpen: false,
+  // gathered afresh each render), when each was first seen (`seen`,
+  // `times`, `counter`: R.activitySeen), the past for Messages (`history`).
+  activity: { items: [], seen: null, times: new Map(), counter: 0, history: [] },
   // Changes made elsewhere (#242, #245): the signatures of this page's own
   // logged writes (R.answerEntries), how far the log has been judged
   // (R.elsewhereSeen), and what was found, said in the activity zone.
@@ -347,14 +340,25 @@ async function request(method, path, body) {
     clearTimeout(state.undo.timer);
     state.undo.timer = null;
   }
+  // Never waits for ever (B2a, `R.requestTimeout`): /health 15 s (said
+  // slow from 4 s), /live 45 s, any other GET 30 s; Mute all's press 15 s;
+  // any other write as long as the agent takes. An AbortController and a timer, not `AbortSignal.timeout`,
+  // which Safari before iOS 16 does not have. The limit covers the body:
+  // one cut off by it is the agent not answering, not the status before it.
+  const limit = R.requestTimeout(method, path);
+  const control = limit ? new AbortController() : null;
+  let timedOut = false;
+  const timer = control ? setTimeout(() => { timedOut = true; control.abort(); }, limit) : null;
   try {
     const response = await fetch(path, {
       method, cache: "no-store",
       headers: { "x-sushi-rig-page": PAGE_ID, ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
+      signal: control ? control.signal : undefined,
     });
     let data = null;
-    try { data = await response.json(); } catch { /* not JSON: said below */ }
+    try { data = await response.json(); } catch (error) { if (timedOut) throw error; /* not JSON: said below */ }
+    if (path === "/health") state.heardAt = performance.now();
     // A write of this page's that the agent logged: kept, so the log's entry
     // for it is not said as made elsewhere (R.elsewhereSeen). Kept before the
     // write counts as ended, so no poll judges the log between the two.
@@ -369,8 +373,10 @@ async function request(method, path, body) {
     };
   } catch (error) {
     if (writes) state.elsewhereBlindUntil = Date.now() + ELSEWHERE_BLIND_MS;
-    return { ok: false, status: 0, body: null, reason: `the agent did not answer (${error.message})` };
+    const said = timedOut ? `no answer in ${limit / 1000} s` : error.message;
+    return { ok: false, status: 0, body: null, timedOut, reason: `the agent did not answer (${said})` };
   } finally {
+    clearTimeout(timer);
     if (writes) {
       state.writing -= 1;
       state.writesOut.delete(out);
@@ -388,14 +394,27 @@ async function request(method, path, body) {
 // the rig changes cannot be stopped here.
 const sender = new R.Sender((call) => request("POST", call.path, call.json), {
   pollSeq: () => state.pollSeq,
-  run: () => JSON.stringify(rigIdentity(state.health)),
+  // The rig last heard (`state.heard`): a /health not answered is not
+  // another rig, and drops no queued move (review of #345).
+  run: () => JSON.stringify(rigIdentity(state.heard.health)),
   onFailure: (key, result) => {
     state.failed.set(key, result.reason);
-    fail(`Not changed: ${key.split("\u0000").slice(1).join(" · ")}`, result);
+    // "Not confirmed" for no answer, a 504 or a 502 `not_held`: it may
+    // have landed (#358's review); "Not changed" for a refusal.
+    if (R.writeUncertain(result)) state.unconfirmed.add(key);
+    else state.unconfirmed.delete(key);
+    fail(`${R.writeFailedWord(result)}: ${key.split("\u0000").slice(1).join(" · ")}`, result);
     render();
   },
-  onSent: (key) => { state.failed.delete(key); },
+  onSent: (key) => { state.failed.delete(key); state.unconfirmed.delete(key); },
 });
+
+// A control's last change that failed, as its title says it
+// (`R.failedLine`): "Refused: " or "Not confirmed: " and the reason; null
+// for none.
+function failedSaid(key) {
+  return state.failed.has(key) ? R.failedLine(state.failed.get(key), state.unconfirmed.has(key)) : null;
+}
 
 // The signature of a logged write of this page's (R.logSignature), kept for
 // R.elsewhereSeen; the oldest go once there are more than the log keeps.
@@ -428,12 +447,14 @@ function noteElsewhere(log, agentStart) {
   armNotices();
 }
 
-function fail(title, result, action = null) {
-  state.failures.unshift({ title, reason: result.reason, code: result.code || null, action, at: new Date(), lock: !!result.lock,
+function fail(title, result) {
+  state.failures.unshift({ title, reason: result.reason, code: result.code || null, at: new Date(), lock: !!result.lock,
     // The desk's own few words for it, where it has them (`R.deskLifecycleWords`),
     // and a lifecycle refusal's op, for when it is over (`R.deskRefusalOver`);
     // a restart's words for when it is seen to have left no rig up (`downWords`).
-    words: result.words || null, op: result.op || null, downWords: result.downWords || null });
+    words: result.words || null, op: result.op || null, downWords: result.downWords || null,
+    // A press "Not confirmed" that the next poll's /health answers (`R.unconfirmedOver`).
+    settleAfter: Number.isInteger(result.settleAfter) ? result.settleAfter : null });
   state.failures.length = Math.min(state.failures.length, 4);
 }
 
@@ -441,8 +462,11 @@ function fail(title, result, action = null) {
 // after it (`R.deskRefusalOver`): no rig up, noted, and a restart's words
 // then say Start, as the agent's record of it does; a rig up since, over,
 // so it goes from the line to Messages' past, as the lamp's own item does.
-function noteRefusalsOver(health) {
+// A press said "Not confirmed" goes the same way once a poll begun after it
+// reads /health (`R.unconfirmedOver`, #345's review).
+function noteRefusalsOver(health, seq) {
   for (const f of [...state.failures]) {
+    if (R.unconfirmedOver(f, health, seq)) { state.failures.splice(state.failures.indexOf(f), 1); continue; }
     const over = R.deskRefusalOver(f, health);
     if (over === "down") {
       f.down = true;
@@ -610,6 +634,9 @@ async function refreshRigChannels(name, force = false) {
   if (!force && had && (had.ok || Date.now() - had.at < RETRY_MS)) return false;
   const answer = await request("GET", `/rigs/${encodeURIComponent(name)}/channels`);
   state.rigChannels[name] = { ...answer, at: Date.now() };
+  // After a write (an Undo among them), the file the channel panel's Add amp
+  // and Remove amp were drawn from is read again too, so they follow it.
+  if (force && state.deskAmp.file && state.deskAmp.file.rig === name) await refreshAmpFile();
   return true;
 }
 
@@ -706,14 +733,17 @@ function filesReady({ sources = true } = {}) {
 
 // The rack's channel edits, as they start and as a new run resets them:
 // which channel's input is being changed (and to what), the Add channel
-// draft, the write in flight, what the last one said, and the restart confirm.
+// draft, the write in flight, and what the last one said.
 function freshWiring() {
-  return { for: null, editing: null, change: null, adding: null, pending: false, result: null, restartConfirm: false };
+  return { for: null, editing: null, change: null, adding: null, pending: false, result: null };
 }
 
 async function poll() {
   if (state.polling) return;
   state.polling = true;
+  // Slow is the poll's, every question of it (`R.deskHeard`): only it sets
+  // and clears this, so a push's own /health ending meanwhile hides nothing.
+  state.pollAt = performance.now();
   clearTimeout(state.timer);
   const seq = ++state.pollSeq;
   try {
@@ -726,8 +756,23 @@ async function poll() {
     // while one is in flight, up to UNDO_WAIT_MS (`undoHeld`): `readUndo`
     // reads once they pause, and a read now would be stale.
     const readsUndo = health.ok && !state.undo.timer && !undoHeld();
-    const [live, log, amp, record, undoNext] = await Promise.all([
-      R.readsLive(health) ? request("GET", "/live") : null,
+    // /live less often while the push stream is open (A3): the answer held
+    // stands meanwhile, if it is a good one of this run.
+    const had = !!(state.live && state.live.ok && state.liveRun === R.runKeyOf(health));
+    const asked = state.liveAsked;
+    state.liveAsked = false;
+    // The stream counts while it is open and heard on; one open and silent
+    // for R.STREAM_QUIET_POLLS is gone without closing, and opened again.
+    const stream = R.streamHeard({ open: !!state.stream && state.stream.readyState === 1,
+      heardAt: state.streamHeardAt, since: state.streamSince, now: seq });
+    const now = Date.now();
+    if (stream.reopen) listenAgain();
+    const readLive = R.pollReadsLive(health, { streaming: stream.streaming,
+      asked, had, lastAt: state.liveAt, now, pollMs: POLL_MS });
+    if (readLive) state.liveAt = Date.now();
+    const own = R.readsLive(health) ? R.deskChannelAmps(health) : [];
+    const [fresh, log, amp, record, undoNext, ownAmps] = await Promise.all([
+      readLive ? request("GET", "/live") : null,
       health.ok ? request("GET", "/live/log") : null,
       // The amp is read when /live is, for the same reason: with no rig up
       // it can only be refused (#111).
@@ -736,7 +781,10 @@ async function poll() {
       R.readsLive(health) ? request("GET", "/record") : null,
       // What the one Undo would step back (#209): whatever the rig.
       readsUndo ? request("GET", R.UNDO_CALL.path) : null,
+      // Each channel's own amp (ADR-0003), as the shared amp is read.
+      Promise.all(own.map((c) => request("GET", `/channels/${encodeURIComponent(c)}/amp`))),
     ]);
+    const live = readLive ? fresh : R.readsLive(health) && had ? state.live : null;
     const logBody = log && log.ok ? log.body : null;
     // See `pluginsDue`. Another rig is shown at once, so that nothing of the
     // rig before stays on the page taking input (review of #135: a knob of
@@ -750,14 +798,16 @@ async function poll() {
     const due = live && live.ok ? pluginsDue(live.body, rigIdentity(health, switches)) : null;
     const another = !!due && due.rig !== state.pluginsRig;
     state.health = health;
+    if (health.ok) state.heard = { health, live };
     noteLastRig(health);
-    noteRefusalsOver(health);
+    noteRefusalsOver(health, seq);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
     state.live = live;
     // The run this /live answer is of, for what a dismissal may forget (#261).
     state.liveRun = live ? R.runKeyOf(health) : null;
     state.amp = amp;
+    state.channelAmps = Object.fromEntries(own.map((c, i) => [c, ownAmps[i]]));
     noteRecord(record);
     state.log = logBody;
     noteElsewhere(logBody, health.ok ? (health.body.agent || {}).started_at ?? null : null);
@@ -766,8 +816,12 @@ async function poll() {
     if (state.undo.writes === undoWrites && (readsUndo || !health.ok)) undoSettled(undoNext);
     state.switches = switches;
     state.seq = seq;
-    // The visualiser (screensaver.js, #176) runs only while a rig is up.
-    document.dispatchEvent(new CustomEvent("sushi-rig:health", { detail: { running: R.visualiserRigRunning(health) } }));
+    if (readLive || !live) state.liveSeq = seq;
+    // The visualiser (screensaver.js, #176) runs only while a rig is up, and
+    // shows while one is brought up (#230).
+    state.command = R.visualiserCommand(state.command, health);
+    document.dispatchEvent(new CustomEvent("sushi-rig:health", { detail: {
+      running: R.visualiserRigRunning(health), restarting: state.command.restarting } }));
     if (another) {
       Object.assign(state, { plugins: null, pluginsError: null, pluginsFor: null, pluginsRig: due.rig });
       state.reading = { rig: due.rig, since: Date.now() };
@@ -783,18 +837,7 @@ async function poll() {
     inBackground("names", refreshNames);
     inBackground("rigs", refreshRigs);
     // And for Add amp's picker (#246), on a rig whose file has no amp.
-    if (amp && (amp.ok || (amp.body || {}).add_amp === true)) inBackground("amp models", refreshAmpModels);
-    if (state.screen === "newrig") {
-      inBackground("roles", refreshRoles);
-      inBackground("rig channels", refreshAllRigChannels);
-    }
-    // The stage reads the running rig's file too: which channels a blend drives.
-    if (state.screen === "stage" && health.ok && (health.body.rig || {}).running && (health.body.rig || {}).rig) {
-      inBackground("running channels", refreshRunningChannels);
-    }
-    // And the pedals while a setlist plays (#224, part 4): which switch the
-    // band names as Next ("C"), once a run.
-    if (state.screen === "stage" && R.setlistPlaying(health)) inBackground("midi", refreshMidi);
+    if ((amp && (amp.ok || (amp.body || {}).add_amp === true)) || own.length) inBackground("amp models", refreshAmpModels);
     // The pedals on the desk: what each unit's pedal key shows and offers.
     if (state.screen === "desk" && health.ok && (health.body.rig || {}).running && (health.body.rig || {}).rig) {
       inBackground("midi", refreshMidi);
@@ -805,18 +848,9 @@ async function poll() {
       inBackground("running channels", refreshRunningChannels);
     }
     // Whether the running rig's file differs from what plays (#142).
-    if (state.screen !== "newrig") inBackground("reload", refreshReload);
-    if (state.screen === "rack" && health.ok && (health.body.rig || {}).running && (health.body.rig || {}).rig) {
-      inBackground("roles", refreshRoles);
-      inBackground("running channels", refreshRunningChannels);
-      inBackground("midi", refreshMidi);
-      // Every rig's channels only while Add channel is open: "start from".
-      if (state.wiring.adding) inBackground("rig channels", refreshAllRigChannels);
-    }
-    // The setlists (#224) while they are on screen, and every rig's channels
-    // for the Library's Rigs tab while it is open.
+    inBackground("reload", refreshReload);
+    // The setlists (#224) while they are on screen.
     if (setlistsShown()) inBackground("setlists", refreshSetlists);
-    if (state.screen === "rack" && state.drawer && state.drawer.tab === "rigs") inBackground("rig channels", refreshAllRigChannels);
     // The desk's Rigs tab: every rig's channels for its words, and while New
     // rig's form is open the roles too, as the New rig screen reads them.
     if (deskLibTab() === "rigs") {
@@ -826,6 +860,7 @@ async function poll() {
     }
   } finally {
     state.polling = false;
+    state.pollAt = null;
     state.timer = setTimeout(poll, POLL_MS);
     // A change pushed or kicked while this poll was reading may be newer than
     // what it read: read again now, not in a second. A microtask, not a
@@ -846,6 +881,8 @@ function noteRecord(record) {
 // have read before the change, so one more follows it (`pollAgain`); kicks
 // while it reads are one poll, not one each.
 function kick() {
+  // A kick reads the rig whatever the cadence (`R.pollReadsLive`'s `asked`).
+  state.liveAsked = true;
   if (state.polling) state.pollAgain = true;
   else poll();
 }
@@ -861,20 +898,38 @@ function kick() {
 // Only while the page is shown: a stream holds one of the six connections a
 // browser keeps to the agent over HTTP/1.1, which every tab of the page
 // shares, so a tab in the background gives its stream up and polls alone.
+//
+// A stream counts only once the agent has said something on it, and while
+// it goes on doing so (`R.streamHeard`): its hello, each change, and a
+// heartbeat every 15 s when there is none. One left open with nothing on it
+// (the far end gone without closing) is the poll's to notice, and to open
+// again (`listenAgain`). The first open reads the rig too, when a read of it
+// began before the stream was there to say what changed after (the review
+// of #356).
 function listen() {
   if (typeof EventSource === "undefined" || state.stream || document.visibilityState === "hidden") return;
   const source = new EventSource(EVENTS_PATH);
   state.stream = source;
+  state.streamSince = state.pollSeq;
+  state.streamHeardAt = null;
+  const heard = () => { if (state.stream === source) state.streamHeardAt = state.pollSeq; };
   source.addEventListener("open", () => {
-    if (state.streamed) kick();
+    if (state.streamed || state.liveAt !== null) kick();
     state.streamed = true;
   });
-  source.addEventListener("changed", pushed);
+  source.addEventListener("hello", heard);
+  source.addEventListener("heartbeat", heard);
+  source.addEventListener("changed", (event) => { heard(); pushed(event); });
   source.addEventListener("error", () => {
     if (source.readyState !== EventSource.CLOSED || state.stream !== source) return;
     state.stream = null;
     setTimeout(listen, RETRY_MS);
   });
+}
+
+function listenAgain() {
+  if (state.stream) { state.stream.close(); state.stream = null; }
+  listen();
 }
 
 // A push. One that names only "midi" reads /health alone (`readLights`): the
@@ -995,15 +1050,6 @@ function patch(el, key, build) {
   el.replaceChildren(...[build()].flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
   state.keys.set(el, key);
   return true;
-}
-
-// The plugin's name to show under a unit: the library's (its bundle's own
-// doap:name), else the profile's, else the URI's last part, else that Sushi's
-// session did not say (then the unit has no profile either).
-function pluginName(unit) {
-  if (!unit.uri) return "plugin not known";
-  const known = state.names && state.names[unit.uri];
-  return known || (unit.profile && unit.profile.name) || unit.uri.split("/").filter(Boolean).pop();
 }
 
 function swatch(unit) {
@@ -1257,7 +1303,7 @@ function parameterIo(unit, ctrl) {
   return {
     send: (v) => sender.change(key, v, (x) => ({ path: "/live/parameter", json: { processor: unit.name, parameter: ctrl.name, value: x } })),
     read: (ctx) => ({ v: sender.displayed(key, R.valueOf(ctx.live, unit.name, ctrl.name), ctx.seq), notes: [] }),
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -1294,7 +1340,7 @@ function mixIo(unit, ctrl) {
       const off = R.mixPath(ctrl, anchor, at).some((t, i) => Math.abs(t.value - R.mixTargets(ctrl, at)[i].value) > R.MIX_OFF_CURVE);
       return { v: at, notes: off ? ["off Mix's curve: turning moves each level from where it is"] : [] };
     },
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -1342,7 +1388,7 @@ function knob(unit, ctrl, size) {
     const notes = [...ctrl.notes, ...readNotes];
     if (ctrl.missing) notes.unshift("not on the running plugin");
     else if (ctrl.readOnly) notes.unshift("read-only");
-    if (failed) notes.unshift(`refused: ${failed}`);
+    if (failed) notes.unshift(failed.charAt(0).toLowerCase() + failed.slice(1));
     note.textContent = notes.join(" · ");
     note.title = note.textContent;
     el.classList.toggle("failed", !!failed);
@@ -1405,48 +1451,7 @@ function control(unit, ctrl, size) {
   return knob(unit, ctrl, size);
 }
 
-// A unit's on/off switch. `seen(bypassed)`, when given, is told what the
-// switch shows at every render (true, false, or null where Sushi did not
-// say): the rack's row minimises and opens by it.
-function bypassButton(unit, size, seen = null) {
-  const key = `b\u0000${unit.name}`;
-  const led = h("span", { class: "led" });
-  const el = h("button", { class: `bypass b-${size}`, "data-focus": "bypass" }, led);
-  let current = null;
-  el.addEventListener("click", () => {
-    if (current === null) return; // unknown: which way would be a guess
-    sender.change(key, !current, (x) => ({ path: "/live/bypass", json: { processor: unit.name, bypassed: x } }));
-    render();
-  });
-  state.updaters.push((ctx) => {
-    const live = ctx.live.processors[unit.name];
-    current = sender.displayed(key, live ? live.bypassed ?? null : null, ctx.seq);
-    el.disabled = current === null;
-    el.setAttribute("aria-pressed", String(current === false));
-    el.setAttribute("aria-label", current === null
-      ? `Sushi did not say whether ${unit.name} is bypassed`
-      : (current ? `Turn on ${unit.name}` : `Bypass ${unit.name}`));
-    el.classList.toggle("on", current === false);
-    el.classList.toggle("failed", state.failed.has(key));
-    const row = el.closest(".unit, .card");
-    if (row) row.classList.toggle("bypassed", current === true);
-    if (seen) seen(current);
-  });
-  return el;
-}
-
 // ---------------------------------------------------------------- shared regions
-
-function lockButton() {
-  const label = state.locked ? (state.armed ? "Tap again to unlock" : "Locked") : "Lock off · editing";
-  return h("button", {
-    class: `lock${state.locked ? " locked" : ""}${state.armed ? " armed" : ""}`,
-    "aria-label": state.locked
-      ? (state.armed ? "Tap again to unlock structural edits" : "Performance lock is on. Tap twice to unlock structural edits")
-      : "Performance lock is off. Tap to lock",
-    onclick: () => modeDo(R.modePress(state.locked, state.armed, "lock")),
-  }, lockIcon(), label);
-}
 
 // The lock, and the desk's Play and Edit, which are the same thing (locked
 // is Play): what a press decided (`R.modePress`) done to the one flag and
@@ -1477,21 +1482,6 @@ function modeDo(act) {
   render();
 }
 
-function statusLine(status) {
-  return h("span", { class: `status tone-${status.tone}`, title: status.tone === "muted" ? R.muteView(state.health, state.live).title
-    : status.tone === "up" ? SOUND_NOTE : null },
-    h("span", { class: "dot", "aria-hidden": "true" }), ...statusWords(status.detail));
-}
-
-// The status's words: what it is and for how long ("Up 12 min"), then the
-// rest (" · sound not measured"), which the rack's status zone keeps for
-// its title when room is short (#245).
-function statusWords(detail) {
-  const cut = detail.indexOf(" · ");
-  return cut < 0 ? [h("span", { class: "status-text" }, detail)]
-    : [h("span", { class: "status-text" }, detail.slice(0, cut), h("span", { class: "status-more" }, detail.slice(cut)))];
-}
-
 // Load and xruns from pw-top (GET /rig/load, `R.loadTiles`), and the amp.
 // What is not known is said as such rather than left off: a screen that
 // looked the same with these unknown would be lying by omission.
@@ -1499,20 +1489,6 @@ function tileViews(health) {
   const rig = health && health.ok ? health.body.rig || {} : {};
   const measured = state.loadView && R.readsLive(health) ? state.loadView : R.loadTiles(null, !!rig.running, null);
   return [...measured, { k: "AMP", v: rig.amp_model ? R.modelName(rig.amp_model) : "none", s: null, title: rig.amp_model || null, tone: "" }];
-}
-
-// The tiles in an element of their own, kept across the header's rebuilds:
-// they change with every load sample, and were in the header's key, so the
-// whole header, Lock button and Stage link included, was rebuilt every 2 s,
-// losing a click between press and release, and keyboard focus (found by
-// review).
-function tilesRegion(el) {
-  const views = tileViews(state.health);
-  // A tile's second words ("of 21.3 ms") are in its title too: the rack's
-  // status zone shows them only where there is room (#245's review).
-  patch(el, JSON.stringify(views), () => views.map((t) => h("span", { class: `tile${t.tone ? " " + t.tone : ""}`,
-    title: [t.s, t.title].filter(Boolean).join(" · ") || null },
-    h("span", { class: "k" }, t.k), h("span", { class: "v" }, t.v), t.s ? h("span", { class: "s" }, t.s) : null)));
 }
 
 // "File changed" (#142), from GET /rig/reload, for the rig drawn now only,
@@ -1542,9 +1518,6 @@ function problems() {
   return out;
 }
 
-// Dismissing (#261): `keys` hidden, or shown again, in this browser. `from`
-// is each key's source, one for all or {key: source}.
-const DISMISS_TITLE = "Hide this until it happens again";
 function dismissKeys(keys, from) {
   let dismissed = readDismissedNow() || state.dismissed;
   for (const key of keys) dismissed = R.dismiss(dismissed, [key], typeof from === "string" ? from : from[key]);
@@ -1589,45 +1562,6 @@ function settleDismissed() {
   if (Object.keys(kept).length !== Object.keys(state.dismissed).length) writeDismissed(kept);
 }
 
-// The rig's problems, in the status zone (#245): each a box of a word or two
-// (its title: "No amp", "Amp not wired", "The recorder exited"), the
-// whole of it on hover. They are states of the rig, not answers to a tap:
-// those are the activity zone's (`activityRegion`). Each has an × (#261)
-// that hides it in this browser until it happens again; with every one
-// hidden the zone shows nothing more, except while the rig is broken and
-// its band is hidden too: then "Show N hidden" says why the header is red
-// and brings the band's fix back after a stray tap.
-function problemsRegion(el) {
-  const all = problems();
-  const list = all.filter((p) => !R.isDismissed(state.dismissed, p));
-  const link = hiddenWhileBroken(all);
-  patch(el, JSON.stringify([list, link]), () => [
-    ...list.map((p) => h("span", { class: `problem ${p.kind}`, title: p.reason || null },
-      h("strong", {}, p.title), p.at ? h("span", { class: "at" }, clock(p.at)) : null,
-      h("button", { type: "button", class: "problem-dismiss", "aria-label": `Dismiss ${p.title}`, title: DISMISS_TITLE,
-        onclick: () => dismissKeys([R.problemKey(p)], p.from) }))),
-    link ? h("button", { type: "button", class: "problems-hidden", title: link.title, onclick: () => showAgain(link.keys) },
-      `Show ${link.keys.length} hidden`) : null,
-  ]);
-}
-
-// "Show N hidden": only while the rig is broken and every fault the band
-// would say is dismissed. N is what is hidden now, the boxes' and the
-// band's, each problem once; its detail is in the title.
-function hiddenWhileBroken(all) {
-  const broken = R.brokenView(state.health, state.live, state.dismissed);
-  if (!broken || broken.word) return null;
-  const keys = new Set();
-  const names = [];
-  for (const p of all) {
-    const key = R.problemKey(p);
-    if (R.keyDismissed(state.dismissed, key) && !keys.has(key)) { keys.add(key); names.push(p.title); }
-  }
-  for (const key of broken.keys) keys.add(key);
-  for (const word of broken.hidden) if (!names.includes(word)) names.push(word);
-  return { keys: [...keys], title: `The rig is still broken. Hidden: ${names.join("; ")}. Show them again` };
-}
-
 // ---------------------------------------------------------------- Mute all (#224)
 // The master out to the monitors, muted from D on the board or from here;
 // the takes keep recording. While it holds it is unmissable on both screens:
@@ -1641,6 +1575,7 @@ async function setMuted(muted) {
   const ui = state.muteUi;
   if (ui.pending) return;
   ui.pending = true;
+  ui.asked = muted;
   render();
   let answer;
   try {
@@ -1651,7 +1586,11 @@ async function setMuted(muted) {
   }
   const said = R.muteOutcome(muted, answer);
   if (!said.ok) {
-    fail(said.title, answer);
+    // Past its limit (`R.MUTE_TIMEOUT_MS`), or not held by Sushi, the press
+    // may have landed: said so, until a poll after it reads the agent's
+    // state, which the key then shows (`R.unconfirmedOver`).
+    const settles = said.title === "Not confirmed" ? { settleAfter: state.pollSeq } : {};
+    fail(said.title, { ...answer, reason: said.reason, ...settles });
     ui.said = null;
   } else {
     // A mute is said by the band while it holds; an Unmute, or a mute
@@ -1663,47 +1602,9 @@ async function setMuted(muted) {
   kick();
 }
 
-function speakerIcon(muted) {
-  return h("svg", { width: 16, height: 16, viewBox: "0 0 16 16", "aria-hidden": "true", class: "icon" },
-    h("path", { d: "M2 6h3l4-3v10l-4-3H2z" }),
-    muted ? h("path", { d: "M11 6l4 4M15 6l-4 4" }) : h("path", { d: "M11.5 5.5a3.5 3.5 0 0 1 0 5" }));
-}
-
-function muteRegion(regions) {
-  const view = R.muteView(state.health, state.live);
-  const ui = state.muteUi;
-  regions.frame.classList.toggle("is-muted", view.muted);
-  const tuning = state.tuner.shown;
-  patch(regions.band, JSON.stringify([view.muted, view.by, view.title, ui.pending, tuning]), () => (!view.muted ? null
-    : h("div", { class: "muted-band", role: "alert", "aria-label": "Muted", title: view.title },
-      view.by ? h("span", { class: "muted-by", title: `Muted by ${view.by} on the board` }, view.by) : null,
-      h("strong", { class: "muted-word" }, "MUTED"),
-      // The tuner grows big while muted (#58): this is the time to tune.
-      tuning ? h("span", { class: "muted-tuning", title: "Tune now: the monitors are off, the tuner is big, and takes keep recording" }, "Tuning") : null,
-      h("button", { type: "button", class: "unmute", disabled: ui.pending || !view.can,
-        title: "Unmute: the master back in the monitors. Works locked.", onclick: () => setMuted(false) }, "Unmute"))));
-  // A speaker and its word; on a phone's rack the speaker alone, so the
-  // rig's name keeps its room (the word stays its accessible name).
-  patch(regions.mute, JSON.stringify([view.muted, view.can, view.title, ui.pending]), () => h("button", {
-    type: "button", class: `mute-all${view.muted ? " on" : ""}`, "aria-pressed": String(view.muted),
-    "aria-label": view.label, disabled: ui.pending || !view.can, title: view.title, onclick: () => setMuted(!view.muted),
-  }, speakerIcon(view.muted), h("span", { class: "mute-word" }, view.label)));
-  // The activity zone says it in a word while it holds, with the pedal that
-  // did it; and what a tap said.
-  if (view.muted) {
-    actResult({ id: actId(`muted ${view.since || ""}`, "m"), cls: "muted-said", ok: true, what: view.by ? `${view.by} Mute all` : "Mute all",
-      title: "Muted", detail: view.title });
-  }
-  const said = ui.said;
-  if (said) {
-    actResult({ id: actId(said, "m"), cls: "mute-said", ok: said.ok, what: "Mute all", title: said.title, detail: said.detail,
-      dismiss: () => { ui.said = null; render(); } });
-  }
-}
-
 // The page's own refusals and notices, in the activity zone (#245): what a
-// tap here was refused (`fail`), with the second tap it offers, and what a
-// start, stop, switch or model change said (`state.notice`).
+// tap here was refused (`fail`), and what a start, stop, switch or model
+// change said (`state.notice`).
 function sayFailuresAndNotice() {
   const drop = (f) => { const i = state.failures.indexOf(f); if (i >= 0) state.failures.splice(i, 1); };
   for (const f of state.failures) {
@@ -1713,7 +1614,6 @@ function sayFailuresAndNotice() {
     const words = state.screen === "desk" ? f.words : null;
     actResult({ id: actId(f, "f"), cls: "problem refused", ok: false, title: words ? words.text : f.title,
       said: words ? null : R.shortSaid(f.reason, 40, f.title), detail: words ? words.title : f.reason, channel: f.channel || null,
-      offer: f.action ? { label: f.action.label, cls: "act", run: () => { drop(f); f.action.run(); } } : null,
       dismiss: () => { drop(f); render(); } });
   }
   // Changes this page did not make (#242's pushes), for R.NOTICE_MS each.
@@ -1731,12 +1631,23 @@ function sayFailuresAndNotice() {
 
 // ---------------------------------------------------------------- gestures
 
+// What Play holds of `action` (`R.playHeld`, the desk's one rule) as a
+// refusal's reason, or null. The guard under the desk's keys, which hold the
+// same before they call: a call that comes another way (an ask armed in
+// Edit and answered in Play, an answer's second press) is still refused in
+// Play. It stands where the old screens' lock stood, each for the same
+// action, which Play holds as the lock did.
+function playRefusal(action) {
+  const held = R.playHeld(state.locked, action);
+  return held ? held.title : null;
+}
+
 // The agent's answer is returned, for the desk's key to mark a refusal.
 async function move(unit, direction) {
-  const refusal = R.lockRefusal(state.locked, "move");
+  const refusal = playRefusal("move");
   if (refusal) { fail(`Not moved: ${unit.name}`, { reason: refusal, lock: true }); render(); return null; }
   const answer = await request("POST", "/live/move", { processor: unit.name, direction });
-  if (!answer.ok) fail(`Not moved: ${unit.name} ${direction}`, answer);
+  if (!answer.ok) fail(R.failedTitle("Not moved", `${unit.name} ${direction}`, answer, "move"), answer);
   render();
   kick();
   return answer;
@@ -1832,16 +1743,16 @@ async function readUndo() {
 // key when pressed (`shown`, its number) or the step is this page's own
 // (`mine`): another device's change, landed meanwhile, is drawn on the key
 // and asks for a second press, as a `changed` refusal does. Nothing to
-// undo, an answer that failed, and what the key would not send (locked, on
-// the stage a step of the rack's, or held in Play) say so.
-function undoPressStops(shown, screen, held) {
+// undo, an answer that failed, and what the key would not send (held in
+// Play) say so.
+function undoPressStops(shown, held) {
   const answer = state.undo.answer;
   if (!answer || !answer.ok) return { said: R.undoOutcome(answer || { ok: false, status: 0, reason: "" }) };
   const next = answer.body.next;
   if (!next) return { said: R.undoOutcome({ ok: false, code: "nothing_to_undo", body: {} }) };
   const refused = held ? held(answer) : null;
   if (refused) return { held: refused };
-  const view = R.undoButton(answer, { locked: state.locked, screen });
+  const view = R.undoButton(answer, { locked: state.locked });
   if (view.disabled) return { said: { ok: false, text: view.title, title: null, offer: null, ask: null } };
   if (next.seq !== shown && !next.mine) {
     return { said: R.undoOutcome({ ok: false, code: "changed", body: {},
@@ -1853,7 +1764,7 @@ function undoPressStops(shown, screen, held) {
 // The one Undo (#209): POST /undo, and what it said beside the button for
 // R.NOTICE_MS. Whatever it put back may be a rig file, the bin or the
 // pedals, so everything they show is read again.
-async function undo(opts = {}, step = null, { screen = "rack", held = null } = {}) {
+async function undo(opts = {}, step = null, { held = null } = {}) {
   const u = state.undo;
   if (u.pending) return;
   u.pending = true;
@@ -1872,7 +1783,7 @@ async function undo(opts = {}, step = null, { screen = "rack", held = null } = {
     const freshInTime = await Promise.race([fresh, late]);
     clearTimeout(timer);
     if (!freshInTime) u.waiting = u.waiting.filter((w) => w !== go);
-    const stop = freshInTime ? undoPressStops(shown, screen, held)
+    const stop = freshInTime ? undoPressStops(shown, held)
       : { said: { ok: false, text: "Busy: press again", offer: null, ask: null,
         title: "A change of this page's, or the agent's answer of what Undo would take back, is still on its way." } };
     if (stop) {
@@ -1900,7 +1811,6 @@ async function undo(opts = {}, step = null, { screen = "rack", held = null } = {
   // again with the answer, and what was answered before kept.
   u.ask = said.ask ? { what: said.ask, opts, seq: next && Number.isInteger(next.seq) ? next.seq : null } : null;
   u.said = said.ask ? null : { ...said, at: noticeClock() };
-  u.restartConfirm = false;
   if (answer.body && "next" in answer.body) u.answer = { ok: true, status: 200, body: { next: answer.body.next ?? null } };
   armNotices();
   render();
@@ -1922,46 +1832,6 @@ async function undo(opts = {}, step = null, { screen = "rack", held = null } = {
   }
 }
 
-async function restartForUndo() {
-  const u = state.undo;
-  u.restartConfirm = false;
-  const offer = u.said && u.said.offer;
-  if (!offer) return;
-  const ok = await lifecycle("restart", offer.name);
-  if (ok) u.said = null;
-  render();
-}
-
-// The button and what its last press said, in its own slot of each
-// screen's header. `screen` decides what it may undo (R.undoButton).
-function undoRegion(el, screen) {
-  const u = state.undo;
-  const view = R.undoButton(u.answer, { locked: state.locked, screen, pending: u.pending });
-  const said = u.said;
-  const ask = u.ask;
-  patch(el, JSON.stringify([view, !!ask]), () => [
-    h("button", { class: `undo${view.cant ? " cant" : ""}`, disabled: view.disabled || !!ask, title: view.title, "aria-label": view.title,
-      onclick: () => undo({}, null, { screen }) }, "Undo"),
-  ]);
-  // What a press was held for: dropping unsaved work, or a restart that
-  // cuts the sound. Yes presses again with it, keeping what was said before.
-  if (ask) {
-    actAsk({ key: `undo-ask ${ask.what}`, label: "Undo", q: ask.what === "drop" ? "Drop changes?" : "Restart?",
-      yes: () => undo({ ...ask.opts, ...(ask.what === "drop" ? { discard: true } : { restart: true }) }),
-      no: () => { u.ask = null; render(); }, pending: u.pending, cls: "undo-ask" });
-  }
-  // What the last press said, beside the Undo that would take it back.
-  if (said) {
-    actResult({ id: actId(said, "u"), cls: "undo-said", ok: said.ok, title: said.text, detail: said.title || null,
-      offer: said.offer && !u.restartConfirm ? { label: "Restart", cls: "rig-act small undo-restart", disabled: !!state.pending,
-        run: () => { u.restartConfirm = true; render(); } } : null });
-  }
-  if (said && said.offer && u.restartConfirm) {
-    actAsk({ key: "undo-restart", label: "Undo", q: "Restart?", yes: restartForUndo,
-      no: () => { u.restartConfirm = false; render(); }, cls: "undo-restart-ask" });
-  }
-}
-
 // A result's words for the activity zone: as `resultBox` says them, its
 // title, what is wrong in a few words, and the rest (the file written, what
 // git says, the agent's whole reason) for a hover.
@@ -1971,25 +1841,12 @@ function resultWords(result) {
     detail: [result.ok ? result.text : result.reason, result.ok ? result.commit : null].filter(Boolean).join(" ") || null };
 }
 
-// A confirm, where one is still asked (#209: what Undo cannot take back, or
-// what cuts the sound): one or two words, Yes and No.
-function confirmBox(question, yes, no, { pending = false, cls = "", title = null } = {}) {
-  return h("span", { class: `confirm${cls ? " " + cls : ""}`, role: "group", "aria-label": question },
-    h("span", { class: "q", title }, question),
-    h("button", { class: "rig-act danger small confirm-yes", disabled: pending, onclick: yes }, "Yes"),
-    h("button", { class: "rig-act small confirm-no", onclick: no }, "No"));
-}
-
 // ---------------------------------------------------------------- the activity zone (#245)
-// What happened and what waits for an answer, in one zone at the top of each
-// screen, pinned there once the header has scrolled away: the question open
-// (Restart?, Drop changes?, Stop?...), what is running, the last results
-// with their second taps (Restart, Load anyway, Remove anyway...), and Undo.
-// Each region says what it has to say as it draws (`actResult`, `actAsk`),
-// with the same buttons, running the same calls, it drew in place before;
-// the zone is drawn last (`activityRegion`) from what R.activityView picks.
-// A result or question about a channel carries its chip, which shows that
-// channel's strip; the strip a question came from is marked.
+// What happened, gathered as each region draws (`actResult`): the desk's
+// message line says the results (`R.deskMessage`) and Messages lists them
+// (`R.deskMessageRows`). What waits for an answer is asked on the desk's
+// own keys, armed (`deskArmSet`), not here. A result about a channel
+// carries its chip.
 
 const actIds = new WeakMap();
 let actNext = 0;
@@ -2010,170 +1867,8 @@ function keepActId(from, to) {
 }
 
 // What a region has to say at this draw: a result (`{id, cls, ok, title,
-// said, detail, channel, offer, dismiss, extra}`), or a question (`{key, q,
-// label, channel, yes, no, pending, cls, detail}`).
+// said, detail, channel, dismiss, extra}`).
 function actResult(item) { state.activity.items.push(item); }
-function actAsk(ask) { state.activity.asks.push(ask); }
-
-// A laptop's rack has room for the last few results side by side; a phone,
-// and the stage's narrow column, for the latest.
-const WIDE = "(min-width: 641px)";
-function actWide() {
-  return state.screen !== "stage" && matchMedia(WIDE).matches;
-}
-
-// What is running, from this page or another (R.activityBusy).
-function currentBusy() {
-  const agent = state.health && state.health.ok ? state.health.body.agent || {} : {};
-  return R.activityBusy({ pending: state.pending, agentBusy: agent.busy || null, saving: !!state.saving,
-    undoing: state.undo.pending, amp: state.ampPending, ampAdd: state.ampAdd.pending, loading: state.loadUi.pending ? state.loadUi.pending.channel : false,
-    removing: state.removeUi.pending ? state.removeUi.pending.channel : false, writing: !!state.wiring.pending, assigning: !!state.pedalUi.pending,
-    deleting: state.bin.pending, reloading: !!state.reloadUi.pending });
-}
-
-// A chip's tap: that channel's strip (and its tab) on the rack, its level and
-// cards on the stage. Allowed locked: it changes what is shown.
-function showChannel(channel) {
-  if (!channel) return;
-  if (state.screen === "rack") {
-    if (state.rackParts && state.rackParts.buttons.has(channel)) chooseTab(channel);
-    const strip = document.querySelector(`.strip[data-channel="${CSS.escape(channel)}"]`);
-    if (strip) strip.scrollIntoView({ block: "start" });
-  } else if (state.screen === "stage") {
-    const at = document.querySelector(`.cards .track[data-track="${CSS.escape(channel)}"]`)
-      || document.querySelector(`.levels .level[data-channel="${CSS.escape(channel)}"]`);
-    if (at) at.scrollIntoView({ block: "start" });
-  }
-}
-
-function actChip(channel) {
-  return channel ? h("button", { type: "button", class: "act-chan", title: `Show ${channel}`, "aria-label": `Show ${channel}`,
-    onclick: () => showChannel(channel) }, channel) : null;
-}
-
-// One result: its time (on a laptop), its channel's chip, its title, what
-// was wrong in a few words, its second tap and ×; the rest on hover.
-function actItem(item, { older = false } = {}) {
-  return h("div", { class: `act-item ${item.cls || ""} ${item.ok ? "ok" : "refused"}${older ? " older" : ""}`,
-    role: item.ok ? "status" : "alert", title: item.detail || null, "data-act": item.id },
-  h("span", { class: "t" }, clock(item.at)),
-  item.elsewhere ? h("span", { class: "from", title: "Not from this page" }, "elsewhere") : null,
-  actChip(item.channel),
-  item.what ? h("span", { class: "what" }, item.what) : null,
-  h("strong", {}, item.title),
-  item.said ? h("span", { class: "said" }, item.said) : null,
-  item.extra ? item.extra() : null,
-  item.offer ? h("button", { class: item.offer.cls || "rig-act small offer", disabled: !!item.offer.disabled,
-    title: item.offer.title || null, onclick: item.offer.run }, item.offer.label) : null,
-  item.dismiss ? h("button", { class: "dismiss", "aria-label": "Dismiss", onclick: item.dismiss }, "×") : null);
-}
-
-// One question: its channel's chip, what it is about (Undo, Amp...), and the
-// question with Yes and No.
-function actQuestion(ask) {
-  return h("div", { class: "act-ask", "data-ask": ask.key },
-    actChip(ask.channel),
-    ask.label ? h("span", { class: "what" }, ask.label) : null,
-    confirmBox(ask.q, ask.yes, ask.no, { pending: !!ask.pending, cls: ask.cls || "", title: ask.detail || null }));
-}
-
-// A past result, in the "+n" list: its words, never its buttons.
-function actPast(p) {
-  return h("div", { class: `act-item past ${p.ok ? "ok" : "refused"}`, title: p.detail || null },
-    h("span", { class: "t" }, clock(p.at)),
-    p.elsewhere ? h("span", { class: "from", title: "Not from this page" }, "elsewhere") : null,
-    p.channel ? h("span", { class: "rchan" }, p.channel) : null,
-    h("strong", {}, p.title), p.said ? h("span", { class: "said" }, p.said) : null);
-}
-
-const itemKey = (i) => [i.id, i.ok, !!i.elsewhere, i.what || null, i.title, i.said || null, i.detail || null, i.channel || null, i.cls || null,
-  i.offer ? [i.offer.label, !!i.offer.disabled, i.offer.title || null] : null, !!i.dismiss, i.sig ?? null, clock(i.at)];
-const askKey = (a) => a && [a.key, a.q, a.label || null, a.channel || null, !!a.pending, a.cls || null, a.detail || null, a.sig ?? null];
-
-// The zone, drawn after every region has said its part.
-function activityRegion(regions) {
-  const act = state.activity;
-  sayFailuresAndNotice();
-  const wide = actWide();
-  const tracked = R.activitySeen(act.seen, act.items, act.asks, Date.now(), act.counter, act.times);
-  Object.assign(act, { seen: tracked.seen, times: tracked.times, counter: tracked.counter });
-  // What has gone (dismissed, answered, expired, replaced) is kept for "+n".
-  if (tracked.gone.length) act.history = R.activityRemember(act.history, tracked.gone);
-  const items = act.items.map((i) => { const t = tracked.seen.items.get(i.id); return { ...i, n: t.n, at: t.at }; });
-  const asks = act.asks.map((a) => { const t = tracked.seen.asks.get(a.key); return { ...a, n: t.n, at: t.at }; });
-  const view = R.activityView(items, asks, act.history, { wide, busy: currentBusy() });
-  if (!view.count) act.open = false;
-  const key = JSON.stringify([wide, view.busy, askKey(view.ask), view.shown.map(itemKey), view.more.asks.map(askKey),
-    view.more.items.map(itemKey), view.more.past.map((p) => [p.id, p.title, clock(p.at)]), act.open]);
-  const el = regions.activity;
-  const held = actFocus(regions.actMsg);
-  const rebuilt = patch(regions.actMsg, key, () => {
-    const parts = [];
-    if (view.busy) parts.push(h("div", { class: "act-busy rig-busy", role: "status" }, h("span", { class: "pulse", "aria-hidden": "true" }), view.busy));
-    if (view.ask) parts.push(actQuestion(view.ask));
-    if (view.shown.length) parts.push(h("div", { class: "act-results" }, view.shown.map((i, n) => actItem(i, { older: n > 0 }))));
-    if (view.count) {
-      const titles = [...view.more.asks.map((a) => a.q), ...view.more.items.map((i) => i.title), ...view.more.past.map((p) => p.title)];
-      // More than one question waiting: said on the chip, so the newest
-      // never hides an older one unseen (#245's review).
-      const waiting = view.more.asks.length ? view.more.asks.length + 1 : 0;
-      parts.push(h("button", { type: "button", class: `act-more${waiting ? " asks" : ""}`, "aria-expanded": String(act.open),
-        "aria-controls": "act-list", "aria-label": waiting ? `${waiting} asks, ${view.count} more` : `${view.count} more`,
-        title: titles.join("\n"), onclick: () => { act.open = !act.open; render(); } },
-      waiting ? `${waiting} asks` : `+${view.count}`));
-    }
-    parts.push(h("div", { class: "act-list", id: "act-list", role: "group", "aria-label": "More activity", hidden: !act.open },
-      view.more.asks.map(actQuestion), view.more.items.map((i) => actItem(i)), view.more.past.map(actPast)));
-    return parts;
-  });
-  if (rebuilt && held) actRefocus(regions, held);
-  el.classList.toggle("idle", !view.ask && !view.busy && !view.shown.length);
-  el.classList.toggle("asking", !!view.ask);
-  el.classList.toggle("wide", wide);
-  // The strips questions came from, marked in place (#245's L-A2): every
-  // one still waiting, the newest's and the older ones' in "+n".
-  const marked = new Set([view.ask, ...view.more.asks].filter((a) => a && a.channel).map((a) => a.channel));
-  for (const strip of document.querySelectorAll(".strip")) strip.classList.toggle("asking", marked.has(strip.dataset.channel));
-}
-
-// The zone's element: the messages, then Undo, which acts on them. It takes
-// the focus itself (`tabindex -1`, never in the tab order) when what had it
-// has gone, so a key never lands on the page's body, nor on Undo.
-function activityFrame(undo) {
-  const actMsg = h("div", { class: "act-msg" });
-  const activity = h("div", { class: "activity", role: "region", "aria-label": "Activity", tabindex: "-1" }, actMsg, undo);
-  return { activity, actMsg };
-}
-
-// The control with the focus in the zone's messages, by what it is: the
-// result or question it is in (its id or key) and the button (its class and
-// words), never the element, which a redraw replaces (#245's review: a Yes
-// focused fell to the page's body when another message came in).
-function actFocus(msg) {
-  const active = document.activeElement;
-  if (!active || !msg.contains(active)) return null;
-  const home = active.closest("[data-act], [data-ask], .act-list");
-  return { home: home ? home.dataset.act || home.dataset.ask || "list" : null, cls: active.className,
-    text: active.textContent, more: active.classList.contains("act-more") };
-}
-
-function actRefocus(regions, held) {
-  const msg = regions.actMsg;
-  const homes = held.home === null ? [msg]
-    : [...msg.querySelectorAll("[data-act], [data-ask]")].filter((e) => (e.dataset.act || e.dataset.ask) === held.home);
-  for (const home of homes) {
-    const same = [...home.querySelectorAll("button")].find((b) => b.className === held.cls && b.textContent === held.text)
-      || (held.more ? msg.querySelector(".act-more") : null);
-    if (same && !same.disabled) { same.focus({ preventScroll: true }); return; }
-  }
-  // What had it has gone (answered, dismissed): the zone keeps it.
-  regions.activity.focus({ preventScroll: true });
-}
-
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && state.activity.open && !state.drawer) { state.activity.open = false; render(); }
-});
-matchMedia(WIDE).addEventListener("change", () => render());
 
 // Save (S4): the running rig into its own file, or as a new one (`name`),
 // which then is the running rig. The agent writes the file and does not
@@ -2261,7 +1956,6 @@ async function recordStop() {
 // The running take's elapsed time, redrawn in place between polls.
 function tickElapsed() {
   const shown = R.clockText(R.elapsedNow(state.recordBase, Date.now()));
-  for (const el of document.querySelectorAll(".record-elapsed")) el.textContent = shown || "";
   // The desk's clock: a box of its own, "0:00" while no take runs.
   const desk = state.screen === "desk" && state.regions ? state.regions.recTime : null;
   if (desk && desk.textContent !== (shown || "0:00")) desk.textContent = shown || "0:00";
@@ -2291,12 +1985,10 @@ async function lifecycle(op, name, opts = {}) {
     // starting it again is one tap.
     state.chosen = op === "stop" ? name : null;
   } else {
-    // A restart that would drop unsaved changes is refused by the agent;
-    // dropping them is a second, deliberate tap, never the default.
-    const discard = op === "restart" && answer.code === "unsaved"
-      ? { label: "Restart anyway", run: () => lifecycle("restart", name, { ...opts, discard: true }) } : null;
+    // A restart that would drop unsaved changes is refused by the agent, and
+    // said as refused: dropping them is never the default.
     fail(said.title, { reason: said.reason, code: answer.code, words: R.deskLifecycleWords(op, name, answer), op,
-      downWords: op === "restart" ? R.deskLifecycleWords(op, name, answer, { down: true }) : null }, discard);
+      downWords: op === "restart" ? R.deskLifecycleWords(op, name, answer, { down: true }) : null });
   }
   render();
   kick();
@@ -2304,23 +1996,12 @@ async function lifecycle(op, name, opts = {}) {
   return said.ok;
 }
 
-// Amp on (#246): the running rig restarted with its amp, for a rig started
-// with none. Asked first ("Restart?"), refused while locked, and through the
-// restart route (`R.lifecycleCall`'s `amp`), so unsaved work is refused as
-// any restart's is, with "Restart anyway" kept to the amp.
-async function ampOn(rig) {
-  state.ampOnAsk = false;
-  const refusal = R.lockRefusal(state.locked, "amp_on");
-  if (refusal) { fail("Amp not turned on", { reason: refusal }); render(); return; }
-  await lifecycle("restart", rig, { amp: true });
-}
-
 // Add amp (#246): `model` written into the running rig's file as its amp,
-// and the rig restarted with it, after "Restart?"; refused while locked. A
-// refusal for unsaved work offers "Add anyway", which drops it.
+// and the rig restarted with it, after "Restart?"; held in Play. A refusal
+// for unsaved work is asked again on the key (Add anyway, which drops it).
 async function addAmp(rig, model, opts = {}) {
   const ui = state.ampAdd;
-  const refusal = R.lockRefusal(state.locked, "add_amp");
+  const refusal = playRefusal("add_amp");
   if (refusal) { fail(`Amp not added: ${R.modelName(model)}`, { reason: refusal }); render(); return; }
   if (ui.pending || state.pending) return;
   Object.assign(ui, { pending: true, model: null });
@@ -2337,8 +2018,7 @@ async function addAmp(rig, model, opts = {}) {
     ui.open = false;
     state.notice = { text: said.title, title: said.text };
   } else {
-    const offer = said.offer ? { label: said.offer.label, run: () => addAmp(rig, model, { ...opts, discard: true }) } : null;
-    fail(said.title, { reason: said.reason, code: answer.code }, offer);
+    fail(said.title, { reason: said.reason, code: answer.code });
   }
   render();
   kick();
@@ -2348,20 +2028,26 @@ async function addAmp(rig, model, opts = {}) {
 
 // A model change restarts the amp, so it takes a confirm that says the
 // sound will cut out (R.MODEL_WARNING), and is refused while locked.
-async function changeAmpModel(model) {
-  const refusal = R.lockRefusal(state.locked, "amp_model");
-  if (refusal) { fail(`Amp model not changed: ${R.modelName(model)}`, { reason: refusal }); render(); return; }
-  if (state.ampPending) return;
-  state.ampPending = model;
+// `channel`: a channel's own amp (ADR-0003), its Carla alone restarted
+// (POST /channels/<name>/amp/model), the other channels playing on.
+async function changeAmpModel(model, channel = null) {
+  const refusal = playRefusal("amp_model");
+  const who = channel ? `${channel}'s amp` : "Amp";
+  if (refusal) { fail(`${who} model not changed: ${R.modelName(model)}`, { reason: refusal }); render(); return; }
+  if (state.ampPending || state.channelAmpPending) return;
+  if (channel) state.channelAmpPending = { channel, model };
+  else state.ampPending = model;
   state.ampChoice = null;
   render();
+  const call = channel ? R.channelAmpModelCall(channel, model) : R.ampModelCall(model);
   let answer;
   try {
-    answer = await request("POST", R.ampModelCall(model).path, R.ampModelCall(model).json);
+    answer = await request("POST", call.path, call.json);
   } finally {
     state.ampPending = null;
+    state.channelAmpPending = null;
   }
-  const said = R.ampModelOutcome(model, answer);
+  const said = R.ampModelOutcome(model, answer, channel);
   if (said.ok) state.notice = { text: said.title, title: said.text };
   else fail(said.title, { reason: said.reason, code: answer.code });
   render();
@@ -2369,153 +2055,9 @@ async function changeAmpModel(model) {
   refreshAmpModels(true).then(render);
 }
 
-function armStop() {
-  state.confirming = true;
-  clearTimeout(state.confirmTimer);
-  state.confirmTimer = setTimeout(() => { state.confirming = false; render(); }, CONFIRM_MS);
-  render();
-}
-
-// The picker: config/rigs/ as a list, the running rig marked, one chosen, and
-// what can be done with it (`R.rigPicker`). The rack's left column, as the
-// mockups' S1 has it. On the stage (`dropdown`, the element to draw it in,
-// #182), a native select in its header instead of the list: shown locked
-// but off, and choosing a rig switches to it through the same `lifecycle`
-// as the list's Switch to. On the rack (#257) Start, Switch, Stop and New
-// rig… are drawn in `box`, the rig box's first row at the top of RIGS, over
-// Save, Save as… and Revert… (`saveRegion`), as short words whose whole
-// label is the button's name and title; `el` is the list under it.
-function rigsRegion(el, { newRig = false, deletes = false, dropdown = null, title = null, box = null, song = null } = {}) {
-  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
-  const running = rig.running ? rig.config_name : null;
-  const view = R.rigPicker(state.health, state.rigs, state.chosen ?? running, state.pending);
-  const stop = view.actions.find((a) => a.op === "stop" && !a.disabled);
-  const confirming = state.confirming && !!stop;
-  // Stop takes a second tap, because it cuts the sound; the rest are one.
-  // The second is asked in the activity zone (#245), away from the first.
-  if (confirming && !(dropdown && state.locked)) {
-    actAsk({ key: "stop", q: "Stop?", yes: () => lifecycle("stop", stop.name), cls: "stop-confirm", sig: stop.name,
-      detail: `Stop ${stop.name}: the sound stops.`,
-      no: () => { clearTimeout(state.confirmTimer); state.confirming = false; render(); } });
-  }
-  const acts = (actions, short = false) => h("div", { class: "rig-actions" }, actions.map((a) => h("button", {
-    class: `rig-act${a.primary ? " primary" : ""}`, "data-focus": `act-${a.op}`, disabled: a.disabled || (a.op === "stop" && confirming),
-    "aria-label": short ? a.label : null,
-    title: short ? (a.op === "stop" ? `${a.label}: the sound stops.` : a.label) : null,
-    onclick: () => (a.op === "stop" ? armStop() : lifecycle(a.op, a.name)),
-  }, short ? a.short : a.label)));
-  if (dropdown) {
-    // The select in the header's first row, beside the Lock button, in the
-    // rig's name's place: what it shows is the screen's title (the running
-    // rig, else the state's title, `title`). The rest under the master.
-    const sel = R.rigSelect(view, state.health, state.locked, title);
-    const locked = state.locked;
-    patch(dropdown, JSON.stringify(["dropdown", sel]), () => h("select", {
-      id: "stage-rig", name: "stage-rig", class: "rig-select", "aria-label": "Rig", disabled: sel.disabled, title: sel.title,
-      onchange: (event) => {
-        const said = R.rigSelected(sel, event.target.value);
-        if (!said) return;
-        state.confirming = false;
-        if (said.op === "switch") lifecycle("switch", said.name);
-        else { state.chosen = said.name; render(); }
-      },
-    },
-    sel.prompt ? h("option", { value: "", disabled: true, selected: true }, sel.prompt) : null,
-    sel.options.map((o) => h("option", { value: o.value, selected: o.value === sel.value }, o.label))));
-    // A setlist playing (#224, part 4): Back and Leave before Stop, as the
-    // mock-up has them; the page's own, never a pedal's.
-    const songActs = song && !locked ? [song.back, song.leave] : null;
-    const active = document.activeElement;
-    const held = active && el.contains(active) ? active.dataset.focus || null : null;
-    const rowBuilt = patch(el, JSON.stringify(["dropdown", sel.actions, view.problem, confirming && !locked, locked, songActs]), () => [
-      view.problem ? h("p", { class: "rig-problem", title: view.problem }, R.shortSaid(view.problem)) : null,
-      // Start and Stop only unlocked, in one slim row with the guide's
-      // link: on stage a Stop within reach of a thumb is the mistake the
-      // lock is there to prevent.
-      locked ? null : h("div", { class: "rig-row-stage" },
-        songActs ? h("div", { class: "song-acts" },
-          h("button", { type: "button", class: "rig-act song-back", "data-focus": "song-back", disabled: song.back.disabled,
-            title: song.back.title, onclick: () => bandSong("back", null, { row: true }) }, song.back.label),
-          h("button", { type: "button", class: "rig-act song-leave", "data-focus": "song-leave", disabled: song.leave.disabled,
-            title: song.leave.title, onclick: () => bandSong("leave", null, { row: true }) }, song.leave.label)) : null,
-        acts(sel.actions), helpAnchor("stageRigs")),
-    ]);
-    rowFocus(el, rowBuilt, held);
-    return;
-  }
-  // The rack's picker (the files panel) has a Delete on each row (#129); the
-  // stage's does not: deleting a file is not a stage action.
-  const dels = deletes ? view.rows.map((r) => R.deleteAction(r.name, R.runningListed(state.rigs), state.bin.pending)) : null;
-  const bin = deletes ? binKey() : null;
-  const rigButton = (r) => h("button", {
-    class: `rig${r.up ? " up" : ""}${r.chosen ? " chosen" : ""}`, "aria-pressed": String(r.chosen),
-    onclick: () => { state.chosen = r.name; state.confirming = false; render(); },
-  }, h("span", { class: "n" }, r.name), r.up ? h("span", { class: "tag" }, "up now") : null);
-  // The rig box's first row (#257): Start or Switch, Stop, and New rig….
-  // The New rig screen is from the rack's picker only: making a rig is not
-  // a stage action, so the stage's picker does not offer it.
-  patch(box, JSON.stringify([view.actions, confirming, newRig]), () => h("div", { class: "rig-box-row" },
-    acts(view.actions, true),
-    newRig ? h("a", { class: "rig-act new-rig-open", href: "#new-rig", title: "Make a new rig" }, "New rig…") : null));
-  // The list, under the box; RIGS over both is the frame's.
-  const rebuilt = patch(el, JSON.stringify([view, confirming, dels, bin]), () => [
-    view.problem ? h("p", { class: "rig-problem", title: view.problem }, R.shortSaid(view.problem)) : null,
-    view.rows.length ? h("div", { class: "rig-list", role: "group", "aria-label": "Rigs in config/rigs" },
-      view.rows.map((r, i) => (dels ? h("div", { class: "rig-row", "data-rig": r.name }, rigButton(r),
-        h("button", { class: "rig-del", disabled: dels[i].disabled, "aria-label": dels[i].aria, title: dels[i].why,
-          onclick: () => deleteRig(r.name) }, dels[i].label))
-        : rigButton(r)))) : null,
-    helpAnchor("rigs"),
-  ]);
-  // A delete refused, in the activity zone (#245).
-  if (bin && bin.said && !bin.said.ok) {
-    const b = bin.said;
-    actResult({ id: actId(b, "d"), cls: "save-result rig-deleted", ok: false, title: b.title, detail: b.reason || null,
-      dismiss: () => { state.bin.said = null; render(); } });
-  }
-  if (bin && state.bin.note) {
-    const n = state.bin.note;
-    actResult({ id: actId(n, "d"), cls: "rig-in-setlists", ok: true, title: n.title, said: n.said, detail: n.detail,
-      dismiss: () => { state.bin.note = null; render(); } });
-  }
-  if (rebuilt && state.bin.focus) {
-    const target = el.querySelector(state.bin.focus);
-    if (target) { state.bin.focus = null; target.focus(); }
-  }
-}
-
-// The stage's slim row keeps the focus through being drawn again (#224's
-// part 4 review): the button that had it (`held`) has it again. Back or
-// Leave pressed there (`rowFocus`): the row is drawn while the song change
-// runs, its buttons off, which dropped the focus to the page; it goes back
-// to the button pressed once it can take it, or, after a Leave, which takes
-// Back and Leave away, to Stop. Given up once the focus is somewhere else on
-// the page (a tap elsewhere meanwhile) or the row is gone (locked).
-function rowFocus(el, rebuilt, held) {
-  const ui = state.songBand;
-  const want = ui.rowFocus || (rebuilt ? held : null);
-  if (!want) return;
-  const active = document.activeElement;
-  // Locked (no row), or the focus taken elsewhere: given up.
-  if (!el.querySelector(".rig-row-stage") || (active && active !== document.body && !el.contains(active))) {
-    ui.rowFocus = null;
-    return;
-  }
-  if (!rebuilt && active && el.contains(active)) return;
-  const to = el.querySelector(`[data-focus="${want}"]`) || (want === "song-leave" ? el.querySelector('[data-focus="act-stop"]') : null);
-  if (!to || to.disabled) return;
-  ui.rowFocus = null;
-  to.focus({ preventScroll: true });
-}
-
 // ---------------------------------------------------------------- deleting a rig (#129)
 // The rack's picker: Delete on a row moves the file into config/rigs/.deleted/
 // at once, with no confirm: the one Undo (#209) moves it back.
-
-function binKey() {
-  const b = state.bin;
-  return { said: b.said, pending: b.pending };
-}
 
 // The notices that go by themselves after R.NOTICE_MS (#189): the takes
 // folder's and the record bar's when they worked, and the one Undo's few
@@ -2530,7 +2072,7 @@ let noticeTimer = null;
 
 function undoNotice() {
   const u = state.undo.said;
-  return u && !state.undo.restartConfirm ? { ok: true, at: u.at } : null;
+  return u ? { ok: true, at: u.at } : null;
 }
 
 function armNotices() {
@@ -2539,20 +2081,6 @@ function armNotices() {
   const wait = R.nextNoticeIn([state.takesOpen.result, state.recordResult, undoNotice(), state.muteUi.said, state.setlistUi.said,
     state.bin.note, ...state.elsewhere], noticeClock());
   if (wait !== null) noticeTimer = setTimeout(expireNotices, wait);
-}
-
-// Where the focus goes when what held it leaves with its notice: from the
-// activity zone (#245), where every notice is now, to what made it: the
-// record bar's Record, the takes folder's Open folder, Undo for Undo's own
-// words, and the zone itself for the rest (#245's review: a lost focus sent
-// to Undo made the next Enter undo). Never left on the page's body.
-function focusAfterNotice(where) {
-  const tries = where === "record" ? ["button.record-act.rec", "button.record-act.stop"]
-    : where === "takes" ? ["button.open-takes"] : where === "undo" ? ["button.undo"] : [];
-  for (const selector of tries) {
-    const el = document.querySelector(selector);
-    if (el && !el.disabled) { el.focus(); if (document.activeElement === el) return; }
-  }
 }
 
 function expireNotices() {
@@ -2565,13 +2093,6 @@ function expireNotices() {
   const setlistDone = R.noticeDone(state.setlistUi.said, now);
   const binNoteDone = R.noticeDone(state.bin.note, now);
   if (openDone || recordDone || undoDone || elsewhereDone || muteDone || setlistDone || binNoteDone) {
-    const active = document.activeElement;
-    const held = active && active !== document.body ? active : null;
-    const item = held && held.closest(".act-item");
-    const where = held && (held.closest(".record-bar") || (item && item.classList.contains("record-result")) ? "record"
-      : held.closest("section.takes") || (item && item.classList.contains("open-result")) ? "takes"
-        : held.closest(".undo-slot") || (item && item.classList.contains("undo-said")) ? "undo"
-          : held.closest(".activity") ? "activity" : null);
     if (undoDone) state.undo.said = null;
     if (openDone) state.takesOpen.result = null;
     if (recordDone) state.recordResult = null;
@@ -2580,11 +2101,6 @@ function expireNotices() {
     if (binNoteDone) state.bin.note = null;
     state.elsewhere = state.elsewhere.filter((e) => !R.noticeDone(e, now));
     render();
-    if (held && !held.isConnected) {
-      focusAfterNotice(where);
-      const zone = state.regions && state.regions.activity;
-      if (where === "activity" && zone && document.activeElement === document.body) zone.focus({ preventScroll: true });
-    }
   }
   armNotices();
 }
@@ -2620,217 +2136,19 @@ async function deleteRig(rig) {
 
 // ---------------------------------------------------------------- the amp
 
-// One of the amp's parameters as a fader, in its own unit (dB), sent as it
-// moves through the same Sender as a knob: one request in flight, the
-// newest wins, a refusal shown beside it with the agent's reason. Its updater
-// goes in `state.ampUpdaters`, which the amp region empties as it rebuilds:
-// the amp region is rebuilt on its own (a model picked, the list arriving),
-// and an updater left in the rack's list for an input no longer on the page
-// was a list that grew with every rebuild (found by review).
-//
-// The value beside it is a text field and the wheel steps it, as a knob's
-// (2026-11-06); a drag holds whole dB as a knob's does. The amp takes real
-// values, so the control here (`R.makeControl` over the parameter's range)
-// is only for the decisions, and each value is sent as its real value.
-function ampFader(f) {
-  const key = `a\u0000${f.name}`;
-  const ctrl = R.makeControl(f.name, { automatable: true, value: null, min_domain_value: f.min, max_domain_value: f.max },
-    { label: f.label, unit: f.unit, scale: "linear" });
-  const input = h("input", {
-    type: "range", min: f.min, max: f.max, step: f.step, disabled: f.disabled,
-    "aria-label": `amp ${f.label}`,
-  });
-  const note = h("span", { class: "note" });
-  let current = null;  // the real value shown
-  const real = (v) => R.realOf(ctrl, v);
-  const set = (v) => {
-    // To a nanounit: a value round-tripped through the normalised domain
-    // carries float noise (-6.400000000000002) that Carla need not be sent.
-    const x = Number(Math.min(f.max, Math.max(f.min, real(v))).toFixed(9));
-    sender.change(key, x, (y) => R.ampParameterCall(f.name, y));
-    draw(x);
-  };
-  const field = valueField(`amp ${f.label} value`, (text) => {
-    if (f.disabled) return { ok: false, why: "The amp cannot be changed from here now." };
-    const said = R.parseTyped(ctrl, text);
-    if (!said.ok) return said;
-    set(said.v);
-    return { ok: true, text: R.ampText(f, real(said.v)) };
-  });
-  if (f.disabled) field.input.readOnly = true;
-  const draw = (v) => {
-    current = v;
-    if (document.activeElement !== input || !sender.busy(key)) input.value = String(v ?? (f.min + f.max) / 2);
-    const text = R.ampText(f, v);
-    field.show(text);
-    input.setAttribute("aria-valuetext", text);
-    const failed = state.failed.get(key);
-    const notes = [];
-    if (failed) notes.push(`refused: ${failed}`);
-    if (v === null) notes.push("never sent: at the plugin's own default, which is not known here");
-    note.textContent = notes.join(" · ");
-    note.title = note.textContent;
-    el.classList.toggle("failed", !!failed);
-  };
-  let held = null;
-  input.addEventListener("input", () => {
-    const snapped = R.sticky(ctrl, R.normalisedOf(ctrl, Number(input.value)), held);
-    held = snapped.held;
-    set(snapped.v);
-  });
-  input.addEventListener("change", () => { held = null; });
-  const el = h("label", { class: "fader" }, h("span", { class: "label" }, f.label), input, field.input, note);
-  const norm = () => (current === null ? null : R.normalisedOf(ctrl, current));
-  if (!f.disabled) bindGestures(input, ctrl, norm, set, { drag: false, field });
-  state.ampUpdaters.push((ctx) => {
-    const body = state.amp && state.amp.ok ? state.amp.body : null;
-    draw(sender.displayed(key, R.ampValueOf(body, f.name), ctx.seq));
-  });
-  return el;
-}
-
-// The rack's amp card: the model and what it declares, the panel's faders,
-// Quality shown and not on a fader, and the model picker with its warning.
-// The picker is patched on its own key, inside the card: the model list's
-// first answer comes a poll after the card is drawn, and a model chosen or
-// cancelled is the picker's alone, so neither rebuilds the faders under a
-// hand. Keyed whole, the list arriving replaced a fader just focused or
-// pressed, and the key or the drag went nowhere (CI on master 58dd382).
-function ampRegion(el) {
-  const view = R.ampCard(state.amp, state.ampModels, { locked: state.locked, pending: state.ampPending });
-  const { picker, listProblem, ...card } = view;
-  // Amp on's ask is the card's own when there is no amp up (#246); with one
-  // up it is not in the key, so nothing rebuilds the faders for it.
-  patch(el, JSON.stringify([card, view.state === "up" ? null : [state.ampOnAsk, !!state.pending, state.ampAdd]]), () => {
-    state.ampUpdaters = [];
-    state.ampPicker = null;
-    if (view.state === "hidden") return [];
-    if (view.state !== "up") {
-      // A rig started with no amp whose file has one (#246): Amp on, a
-      // restart with the amp, after "Restart?".
-      const on = view.ampOn;
-      return [h("h2", {}, "AMP"), h("p", { class: view.state === "failed" ? "missing" : "amp-none", title: view.why }, R.shortSaid(view.why)),
-        on ? h("button", { class: "rig-act small amp-on", disabled: !!on.why || !!state.pending || state.ampOnAsk,
-          title: on.why || `Restart ${on.rig} with its amp: the sound cuts out while it restarts.`,
-          onclick: () => { state.ampOnAsk = true; render(); } }, "Amp on") : null,
-        view.addAmp ? addAmpParts(view.addAmp) : null];
-    }
-    state.ampPicker = h("div", { class: "amp-picker" });
-    return [
-      h("div", { class: "amp-head" },
-        h("span", { class: "swatch", style: "background:#E07A73" }),
-        h("div", { class: "who" }, h("h2", {}, "AMP"), h("span", { class: "amp-model",
-          title: view.model ? [view.model.stored, view.model.declared ? `It calls itself ${view.model.declared}` : null].filter(Boolean).join(" · ") : null },
-          view.model ? view.model.name : "no model"),
-          view.panel ? h("span", { class: "sub", title: view.note }, "Started with the panel") : null)),
-      view.model && view.model.problem ? h("p", { class: "missing", title: view.model.problem }, R.shortSaid(view.model.problem)) : null,
-      view.model && view.model.warning ? h("p", { class: "warn", title: view.model.warning }, R.shortSaid(view.model.warning)) : null,
-      view.model && view.model.description ? h("details", { class: "amp-about" }, h("summary", {}, "Model notes"),
-        h("pre", {}, view.model.description)) : null,
-      view.down ? h("p", { class: "missing", title: "Carla is not running: restart the rig to bring the amp back." }, "Carla down") : null,
-      view.unwired ? h("p", { class: "missing amp-unwired", title: view.unwired.title }, view.unwired.text) : null,
-      h("div", { class: "faders" }, view.faders.map(ampFader),
-        view.shown.map((p) => h("div", { class: "shown", title: p.note }, h("span", { class: "label" }, p.name), h("span", { class: "value" }, p.text)))),
-      state.ampPicker,
-      helpAnchor("amp"),
-    ];
-  });
-  if (state.ampPicker) ampPickerRegion(state.ampPicker, picker);
-  // Its questions, in the activity zone (#245): Amp on's restart, Add amp's.
-  const on = view.state !== "up" && view.state !== "hidden" ? view.ampOn : null;
-  if (on && state.ampOnAsk) {
-    actAsk({ key: "amp-on", label: "Amp", q: "Restart?", yes: () => ampOn(on.rig), no: () => { state.ampOnAsk = false; render(); },
-      pending: !!state.pending || !!on.why, cls: "amp-on-ask", sig: on.rig,
-      detail: `Restart ${on.rig} with its amp: the sound cuts out while it restarts.` });
-  }
-  const add = view.state !== "up" && view.state !== "hidden" ? view.addAmp : null;
-  const ui = state.ampAdd;
-  if (add && ui.open && ui.model) {
-    actAsk({ key: "amp-add", label: "Add amp", q: "Restart?", yes: () => addAmp(add.rig, ui.model),
-      no: () => { Object.assign(ui, { open: false, model: null }); render(); },
-      pending: !!add.why || ui.pending || !!state.pending, cls: "amp-add-ask", sig: [add.rig, ui.model],
-      detail: `Add ${R.modelName(ui.model)} to ${add.rig}: its file gains the amp, and the rig restarts with it.` });
-  }
-}
-
-// Add amp (#246), for a rig whose file has no amp: the button, then the
-// models of amp/models (as the picker lists them), then "Restart?" for the
-// one chosen. Behind the lock; the detail is in the titles.
-function addAmpParts(offer) {
-  const ui = state.ampAdd;
-  const busy = ui.pending || !!state.pending;
-  if (!ui.open) {
-    return h("button", { class: "rig-act small amp-add", disabled: !!offer.why || busy,
-      title: offer.why || `Give ${offer.rig} an amp: its file gains one, and the rig restarts with it.`,
-      onclick: () => { Object.assign(ui, { open: true, model: null }); render(); } }, ui.pending ? "Adding…" : "Add amp");
-  }
-  const select = h("select", { "aria-label": "Amp to add", disabled: !!offer.why || busy, title: offer.why },
-    h("option", { value: "" }, "Choose a model…"),
-    offer.options.map((o) => h("option", { value: o.model, disabled: !o.usable,
-      title: o.why || (o.declared ? `It calls itself ${o.declared}` : null) }, o.label)));
-  select.value = ui.model || "";
-  select.addEventListener("change", () => { ui.model = select.value || null; render(); });
-  const close = () => { Object.assign(ui, { open: false, model: null }); render(); };
-  // The model chosen asks "Restart?" in the activity zone (`ampRegion`).
-  return h("div", { class: "amp-add-pick" },
-    h("label", { class: "selector" }, h("span", { class: "label" }, "Model"), select),
-    h("button", { class: "rig-act small amp-add-close", onclick: close }, "Cancel"));
-}
-
-function ampPickerRegion(el, picker) {
-  patch(el, JSON.stringify([picker, state.ampChoice]), () => {
-    const chosen = state.ampChoice && picker.options.find((o) => o.model === state.ampChoice);
-    const select = h("select", { "aria-label": "Amp model", disabled: !picker.canChange },
-      h("option", { value: "" }, "Choose another model…"),
-      picker.options.map((o) => h("option", { value: o.model, disabled: !o.usable, title: o.why || (o.declared ? `It calls itself ${o.declared}` : null) }, o.label)));
-    select.value = chosen ? chosen.model : "";
-    select.addEventListener("change", () => { state.ampChoice = select.value || null; render(); });
-    // The select says why it is off, on hover; a model chosen asks once,
-    // since loading it restarts the amp and cuts the sound.
-    if (picker.why) select.title = picker.why;
-    return [
-      h("label", { class: "selector" }, h("span", { class: "label" }, "Model"), select),
-    ];
-  });
-  // A model chosen asks once, in the activity zone (#245).
-  const chosen = state.ampChoice && picker.options.find((o) => o.model === state.ampChoice);
-  if (chosen && picker.canChange) {
-    actAsk({ key: "amp-model", label: "Amp", q: "Restart amp?", yes: () => changeAmpModel(chosen.model),
-      no: () => { state.ampChoice = null; render(); }, cls: "amp-confirm", sig: chosen.model,
-      detail: `Load ${chosen.label}: the amp restarts, and its sound cuts out meanwhile.` });
-  }
-}
-
-// The stage's amp: the model's name and the output level only, hidden
-// while the lock is on (as the rig picker is).
-function stageAmpRegion(el) {
-  if (state.locked) { patch(el, "locked", () => { state.ampUpdaters = []; return []; }); return; }
-  const view = R.stageAmp(state.amp);
-  patch(el, JSON.stringify(view), () => { state.ampUpdaters = []; return view ? [
-    h("h2", {}, "AMP"), h("span", { class: "amp-model" }, view.name),
-    view.output ? ampFader(view.output) : null,
-  ] : []; });
-}
-
 // ---------------------------------------------------------------- volume: the master's and each channel's (2026-11-06)
 
-// A volume fader: in dB from -∞ to +6, or to 0 for the master (#137:
-// `maxDb`, R.MASTER_VOLUME_MAX_DB), (R.volumeSlider), the value as a text
-// field, the wheel, the keys and a drag that holds whole dB, all on one
-// processor's `gain` through POST /live/parameter, so it is logged, undone
-// and saved as any knob is. The master's on both headers (`processor`
-// R.MASTER) and each channel's (its send) at the top of its row and on the
-// stage. Not behind the lock: volume is a performance control, and takes no
-// confirm. `updaters` is the list its updater goes in, for the region that
-// holds it; with no rig up it is there, off, and says so. `blended(ctx)` is
-// the MIDI control that drives this gain, or null: then the fader follows
-// the pedal and is not settable (R.blendedBy says why).
-// On the stage (#182) it is behind the lock (`R.lockRefusal`
-// "stage_volume"): locked, no drag, tap, wheel, key or typed value moves
-// it, and it shows the lock's icon. And it has −0.5 dB and +0.5 dB buttons
-// either side of the fader (`R.volumeNudged`), the value above them; `name`
-// is the channel's, put before its label. The rack's is as it was.
-function volumeFader({ where, processor, label, aria, control, updaters, blended = () => null, maxDb = R.VOLUME_MAX_DB, name = null, cuffs = null }) {
+// A volume fader: the desk's Master (`masterFader`), in dB from -∞ to its
+// top (#137: `maxDb`, R.MASTER_VOLUME_MAX_DB), (R.volumeSlider), the value
+// as a text field, the wheel, the keys and a drag that holds whole dB, all
+// on one processor's `gain` through POST /live/parameter, so it is logged,
+// undone and saved as any knob is. Live in Play: volume is a performance
+// control, and takes no confirm. `updaters` is the list its updater goes
+// in, for the region that holds it; with no rig up it is there, off, and
+// says so. `blended(ctx)` is the MIDI control that drives this gain, or
+// null: then the fader follows the pedal and is not settable (R.blendedBy
+// says why).
+function volumeFader({ where, processor, label, aria, control, updaters, blended = () => null, maxDb = R.VOLUME_MAX_DB }) {
   const key = `p\u0000${processor}\u0000gain`;
   const input = h("input", {
     type: "range", min: R.VOLUME_OFF_SLIDER, max: maxDb, step: 0.1, "aria-label": aria,
@@ -2841,8 +2159,7 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
   let held = null;
   let live = false;
   let driven = null;
-  const locked = () => (where === "stage" ? R.lockRefusal(state.locked, "stage_volume") : null);
-  const settable = () => live && !driven && !locked();
+  const settable = () => live && !driven;
   const dbNow = () => R.volumeDb(ctrl, current);
   const set = (db) => {
     if (!settable()) return;
@@ -2860,7 +2177,6 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
   };
   const field = valueField(`${aria} value`, (text) => {
     if (!live) return { ok: false, why: "No rig is up to set it on." };
-    if (locked()) return { ok: false, why: locked() };
     if (driven) return { ok: false, why: `Driven by ${driven}: the pedal sets it.` };
     const said = R.parseVolume(text, maxDb);
     if (!said.ok) return said;
@@ -2869,83 +2185,11 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
   }, `volume-${processor}-value`);
   const note = h("span", { class: "driven" });
   // The master's (#224): "Muted" beside its name while Mute all holds, the
-  // fader greyed; it still moves the master's level, which Unmute keeps.
+  // fader greyed; it still moves the master's level, kept for when Mute all
+  // is released.
   const mutedSaid = processor === R.MASTER ? h("span", { class: "vol-muted", hidden: true }, "Muted") : null;
-  const steps = where === "stage" ? [stepButton(-1), stepButton(1)] : null;
-  // A blended channel's cuffs (#222), on the rack's strip only: its track
-  // is the pedal's travel while it is blended (`cuffTrack`).
-  const cuffPart = cuffs && where !== "stage" ? cuffTrack(input, cuffs) : null;
-  // On the stage, one row a thumb high (review of PR #184: two rows pushed
-  // the channels off a small phone): the name over the value, the value
-  // field the whole cell so it is 44 px to tap, then −0.5, the fader, +0.5.
-  const el = steps
-    ? h("div", { class: `volume volume-${where}`, role: "group", "aria-label": aria, "data-control": key },
-      h("span", { class: "vol-cell" },
-        h("span", { class: "vol-label", "aria-hidden": "true" }, name ? h("span", { class: "n" }, name) : h("span", { class: "k" }, label),
-          h("span", { class: "vol-lock" }, lockIcon())),
-        mutedSaid, field.input),
-      steps[0], input, steps[1], note)
-    : h("div", { class: `volume volume-${where}`, role: "group", "aria-label": aria, "data-control": key },
-      h("span", { class: "k" }, label), mutedSaid, cuffPart ? cuffPart.track : input, field.input, note);
-  // A step button: a tap is one step; held, the step repeats at a steady
-  // rate (R.VOLUME_REPEAT_MS) once held R.VOLUME_HOLD_MS, at most
-  // R.VOLUME_REPEAT_MAX steps a hold. It stops when the press ends however
-  // it ends: let go anywhere, slid off the button, taken for a scroll
-  // (pointercancel), the window losing the focus or the page hidden, and
-  // when a step would not be sent (the lock on, the button drawn again and
-  // gone, the end reached). A scroll that starts on it moves nothing.
-  function stepButton(direction) {
-    const btn = h("button", { type: "button", class: `vol-step ${direction > 0 ? "up" : "down"}`,
-      "aria-label": `${aria} ${direction > 0 ? "up" : "down"} 0.5 dB` }, direction > 0 ? "+0.5" : "\u22120.5");
-    let hold = null, repeat = null, repeated = false, count = 0;
-    const nudge = () => {
-      if (!settable() || !btn.isConnected) return false;
-      const next = R.volumeNudged(dbNow(), direction, maxDb, maxDb < R.VOLUME_MAX_DB);
-      if (next.unchanged) return false;
-      set(next.db);
-      return true;
-    };
-    // The window's own blur only (not a control's, which does not bubble
-    // but a capturing listener would see), and the page hidden.
-    const ends = [[window, "pointerup", true], [window, "pointercancel", true], [window, "blur", false], [document, "visibilitychange", false]];
-    const ended = (event) => {
-      if (event.type === "blur" && event.target !== window) return;
-      if (event.type === "visibilitychange" && document.visibilityState !== "hidden") return;
-      stop();
-    };
-    function stop() {
-      clearTimeout(hold);
-      clearInterval(repeat);
-      hold = repeat = null;
-      for (const [target, type, capture] of ends) target.removeEventListener(type, ended, capture);
-    }
-    const tick = () => { count += 1; if (count > R.VOLUME_REPEAT_MAX || !nudge()) { stop(); return false; } return true; };
-    btn.addEventListener("pointerdown", (event) => {
-      if (event.button !== undefined && event.button > 0) return;
-      stop();
-      repeated = false;
-      count = 0;
-      field.release();
-      // A touch is captured by the button it lands on; let go of it, so
-      // sliding off the button is seen (pointerleave) and ends the hold.
-      try { if (btn.hasPointerCapture(event.pointerId)) btn.releasePointerCapture(event.pointerId); } catch { /* gone */ }
-      for (const [target, type, capture] of ends) target.addEventListener(type, ended, capture);
-      hold = setTimeout(() => {
-        hold = null;
-        repeated = true;
-        if (tick()) repeat = setInterval(tick, R.VOLUME_REPEAT_MS);
-      }, R.VOLUME_HOLD_MS);
-    });
-    for (const type of ["pointerup", "pointercancel", "pointerleave"]) btn.addEventListener(type, stop);
-    // A tap, Enter or Space: one step. After a hold its own steps were the
-    // press, and the click its release makes is not one more.
-    btn.addEventListener("click", (event) => {
-      if (repeated && event.detail !== 0) { repeated = false; return; }
-      nudge();
-    });
-    btn.addEventListener("contextmenu", (event) => event.preventDefault());  // a long press is a hold, not a menu
-    return btn;
-  }
+  const el = h("div", { class: `volume volume-${where}`, role: "group", "aria-label": aria, "data-control": key },
+    h("span", { class: "k" }, label), mutedSaid, input, field.input, note);
   const draw = (v) => {
     current = v;
     const db = dbNow();
@@ -2956,24 +2200,17 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     const failed = state.failed.get(key);
     el.classList.toggle("failed", !!failed);
     el.classList.toggle("is-driven", !!driven);
-    el.classList.toggle("is-locked", !!locked());
-    const muted = !!mutedSaid && R.muteView(state.health, state.live).muted;
+    const muted = !!mutedSaid && R.muteView(state.health, state.live, state.heard).muted;
     if (mutedSaid) {
       mutedSaid.hidden = !muted;
       el.classList.toggle("is-muted", muted);
     }
     const over = live && !driven ? R.overTopNote(db, maxDb) : null;
     note.textContent = driven ? `driven by ${driven}` : over ? "over the top" : "";
-    const cuffed = cuffPart && live ? cuffPart.draw() : null;
-    if (cuffPart) {
-      if (!live) cuffPart.draw(true);
-      el.classList.toggle("has-cuffs", !!cuffed);
-    }
-    el.title = failed ? `refused: ${failed}`
-      : muted ? `Muted: Mute all holds the master silent. Its level is kept for Unmute.`
-      : locked() ? locked()
+    const said = failed ? failedSaid(key) : null;
+    el.title = said ? said.charAt(0).toLowerCase() + said.slice(1)
+      : muted ? `Muted: Mute all holds the master silent. Its level comes back when Mute all is released.`
       : over ? `${over[0].toUpperCase()}${over.slice(1)}.`
-      : cuffed ? `${cuffed.title} Its volume follows the pedal, so it is not set from here (and a save does not write it).`
       : driven ? `Driven by ${driven}, a MIDI blend: it follows the pedal, so it is not set from here (and a save does not write it).`
         : live ? `-∞, then -60 to ${maxDb > 0 ? "+" + maxDb : maxDb} dB: drag, scroll or type. Saved as its level.${maxDb < R.VOLUME_MAX_DB ? " The master stops at 0 dB: its gain comes after the limiter." : ""}` : "No rig is up.";
   };
@@ -3005,7 +2242,6 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     driven = live ? blended(ctx) : null;
     input.disabled = !settable();
     field.input.readOnly = !settable();
-    if (steps) for (const b of steps) b.disabled = !settable();
     if (ctx.live) ctrl = control(ctx.live);
     draw(ctx.live ? sender.displayed(key, R.valueOf(ctx.live, processor, "gain"), ctx.seq) : null);
   });
@@ -3072,14 +2308,6 @@ function blendOf(channel) {
   return rig.running ? R.blendedBy(state.rigChannels[rig.config_name] || null, channel) : null;
 }
 
-// A channel's volume, its send's gain (the channel's `level:`), on the rack
-// at the top of its row and on the stage among the levels.
-function channelVolume(track, where, updaters) {
-  return volumeFader({ where, processor: track.send.name, label: "VOLUME", aria: `${track.name} volume`,
-    control: (live) => R.gainControl(live, track.send.name), updaters, blended: () => blendOf(track.name),
-    name: where === "stage" ? track.name : null, cuffs: where === "stage" ? null : () => cuffsOf(track.name) });
-}
-
 // A channel's blend and its cuffs (#222, R.blendCuffs), where the running
 // rig's file blends it; else null.
 function cuffsOf(channel) {
@@ -3088,276 +2316,9 @@ function cuffsOf(channel) {
   return board.ok ? R.blendCuffs(board, channel, state.pedalUi.lights) : null;
 }
 
-// A blended channel's cuffs on its volume fader's own track (#222): the
-// track is the pedal's travel, heel at the left, and the fader's thumb is
-// put away (CSS, `.has-cuffs`): the pedal's position is a line on it, where
-// /health last heard the pedal, and the fader's value stays the channel's
-// level now. Two cuffs, each a slider a thumb high: dragged (pointer, so a
-// touch too) or moved by the arrow keys, and sent once let go, one change
-// and one Undo step (R.cuffCall, through `sendPedal`). Off while locked.
-// While an assignment is on its way (busy) a cuff let go waits for it, and
-// only the latest of those is sent, so keys pressed faster than the agent
-// answers are not lost. `draw()` gives the cuffs drawn, or null when the
-// channel is not blended; `draw(true)` hides them. A move starts from the
-// file as read now, not as last drawn: while a command runs (an
-// assignment's own re-plan among them) the page reads no /live and draws
-// no strip, so an answer that comes then would leave the drawn cuffs a call
-// behind, and a key pressed next moved from there and was lost (#275). For
-// the same reason the track draws itself once its calls are done.
-function cuffTrack(input, cuffsNow) {
-  const span = h("span", { class: "cuff-span", "aria-hidden": "true" });
-  const pedal = h("span", { class: "cuff-pedal", "aria-hidden": "true" });
-  let draft = null;   // {which, fade, from, id}: a cuff being moved
-  let sent = null;    // the fade sent, shown until the answer is in
-  let queued = null;  // a fade let go while busy, sent once free
-  let flushing = false;
-  let shown = null;   // R.blendCuffs as last drawn
-  const stopped = () => pedalLockRefusal();
-  const handles = [0, 1].map((which) => {
-    const text = h("span", { class: "cuff-pct" });
-    const cuff = h("span", { class: `cuff cuff-${which ? "end" : "start"}`, role: "slider", tabindex: "0",
-      "aria-valuemin": "0", "aria-valuemax": "100", "aria-orientation": "horizontal" }, text);
-    // Named, as the fader is, so a strip rebuilt around it gives it the focus back (`giveBack`).
-    cuff.name = `${input.name}-cuff-${which ? "end" : "start"}`;
-    cuff.setAttribute("name", cuff.name);
-    // A drag is the pressed cuff's (it holds the pointer), or, where the
-    // two are stacked closer than a cuff's width, whichever the first move
-    // goes towards (`R.cuffPick`): the start leftwards, the end rightwards,
-    // so a pair at [99, 100] can always be pulled apart.
-    const finish = (send) => {
-      const d = draft;
-      if (!d || d.el !== cuff) return;
-      draft = null;
-      for (const x of handles) x.cuff.classList.remove("dragging");
-      if (send && (d.fade[0] !== d.from[0] || d.fade[1] !== d.from[1])) commit(d.fade);
-      draw();
-    };
-    cuff.addEventListener("pointerdown", (event) => {
-      if ((event.button !== undefined && event.button > 0) || stopped() || !draw()) return;
-      event.preventDefault();
-      try { cuff.setPointerCapture(event.pointerId); } catch { /* gone */ }
-      const fade = queued || sent || shown.fade;
-      const picked = R.cuffPick(fade, which, 0, input.getBoundingClientRect().width);
-      draft = { which: picked, fade: [...fade], from: [...fade], id: event.pointerId, el: cuff, x: event.clientX };
-      if (picked !== null) handles[picked].cuff.classList.add("dragging");
-      cuff.focus({ preventScroll: true });
-    });
-    cuff.addEventListener("pointermove", (event) => {
-      if (!draft || draft.el !== cuff || draft.id !== event.pointerId) return;
-      const rect = input.getBoundingClientRect();
-      if (draft.which === null) {
-        draft.which = R.cuffPick(draft.fade, which, event.clientX - draft.x, rect.width);
-        if (draft.which === null) return;
-        handles[draft.which].cuff.classList.add("dragging");
-        if (draft.which !== which) handles[draft.which].cuff.focus({ preventScroll: true });
-      }
-      draft.fade = R.cuffMoved(draft.fade, draft.which, R.cuffPercent(event.clientX, rect));
-      draw();
-    });
-    cuff.addEventListener("pointerup", () => finish(true));
-    for (const type of ["pointercancel", "lostpointercapture"]) {
-      cuff.addEventListener(type, () => { if (draft && draft.el === cuff && draft.id !== null) { draft.fade = draft.from; finish(false); } });
-    }
-    // The keys move it at once and send once let go, so a key held is one change.
-    cuff.addEventListener("keydown", (event) => {
-      if (stopped() || (draft && draft.id !== null) || !draw()) return;  // not while a drag holds it
-      const base = draft && draft.which === which ? draft.fade : queued || sent || shown.fade;
-      const next = R.cuffKey(base, which, event.key);
-      if (!next) return;
-      event.preventDefault();
-      draft = { which, fade: next, from: draft && draft.which === which ? draft.from : [...base], id: null, el: cuff };
-      cuff.classList.add("keyed");  // its percent shown, as while dragged, until the focus goes
-      draw();
-    });
-    cuff.addEventListener("keyup", () => { if (draft && draft.id === null) finish(true); });
-    cuff.addEventListener("blur", () => {
-      cuff.classList.remove("keyed");
-      if (draft && draft.id === null) finish(true);
-    });
-    return { cuff, text };
-  });
-  function commit(fade) {
-    queued = fade;
-    if (!flushing) flush(shown.channel);
-  }
-  async function flush(channel) {
-    flushing = true;
-    try {
-      while (queued) {
-        if (state.pedalUi.pending) { await new Promise((done) => setTimeout(done, 50)); continue; }
-        const fade = queued;
-        queued = null;
-        const board = pedalBoard();
-        const choice = R.cuffCall(board, channel, fade, board.ask ? board.controller : null);
-        if (!choice) continue;
-        sent = fade;
-        await sendPedal(stripPedalTarget(channel), choice, { keep: true });
-        sent = null;
-      }
-    } finally {
-      flushing = false;
-      sent = queued = null;
-      render();
-      draw();  // render draws no strip while a command runs (no /live)
-    }
-  }
-  function draw(hide = false) {
-    shown = hide ? null : cuffsNow();
-    track.classList.toggle("cuffed", !!shown);
-    for (const part of [span, pedal, ...handles.map((x) => x.cuff)]) part.hidden = !shown;
-    if (!shown) { draft = null; return null; }
-    const fade = (draft && draft.fade) || queued || sent || shown.fade;
-    const off = stopped();
-    track.classList.toggle("busy", !!state.pedalUi.pending);
-    span.className = `cuff-span ${shown.heelHere ? "heel" : "toe"}`;
-    span.style.left = `${fade[0]}%`;
-    span.style.width = `${fade[1] - fade[0]}%`;
-    pedal.hidden = shown.pedal === null;
-    if (shown.pedal !== null) pedal.style.left = `${shown.pedal}%`;
-    handles.forEach(({ cuff, text }, which) => {
-      const said = R.cuffSaid(shown, which, fade);
-      cuff.classList.toggle("heel", shown.heelHere);
-      cuff.style.left = `${fade[which]}%`;
-      cuff.setAttribute("aria-valuenow", String(fade[which]));
-      cuff.setAttribute("aria-valuetext", said.text);
-      cuff.setAttribute("aria-label", said.label);
-      cuff.setAttribute("aria-disabled", String(!!off));
-      cuff.title = off || said.title;
-      text.textContent = said.text;
-    });
-    return shown;
-  }
-  const track = h("span", { class: "vol-track" }, input, span, pedal, ...handles.map((x) => x.cuff));
-  return { track, draw };
-}
-
 // ---------------------------------------------------------------- the rack (S1)
 
-// A link into the user guide (#167): feature `which` of R.HELP, from this
-// screen, so the guide's way back returns here. Same tab: the guide's bar
-// says "Back to the rig", and the browser's own Back works as well.
-function helpAnchor(which, cls = "help-link") {
-  const link = R.helpLink(which, state.screen);
-  return link ? h("a", { class: cls, href: link.href, "aria-label": link.aria, "data-help": which }, link.label) : null;
-}
-
-function rackFrame() {
-  const regions = {
-    title: h("h1", { class: "rig-name" }),
-    // A plain line on a laptop; on a phone a tap (`statusRegion`).
-    status: h("span", { class: "status-slot",
-      onclick: () => { if (!matchMedia(WIDE).matches) { state.statusOpen = !state.statusOpen; render(); } },
-      onkeydown: (event) => {
-        if ((event.key === "Enter" || event.key === " ") && !matchMedia(WIDE).matches) {
-          event.preventDefault(); state.statusOpen = !state.statusOpen; render();
-        }
-      } }),
-    lock: h("span", { class: "lock-slot" }),
-    undo: h("span", { class: "undo-slot" }),
-    mute: h("span", { class: "mute-slot" }),
-    band: h("div", { class: "muted-band-slot" }),
-    // The guitar's tuner (#58): small beside MASTER on a laptop; on a phone
-    // a strip under the head, always; big under the MUTED band while muted.
-    tuner: h("span", { class: "tuner-slot" }),
-    tunerBand: h("div", { class: "tuner-band-slot rack-tuner" }),
-    problems: h("span", { class: "problems", "aria-live": "polite" }),
-    tiles: h("span", { class: "tile-row" }),
-    // RIGS (#257): the rig box, then the list. The box is Start or Switch,
-    // Stop and New rig… (`rigActs`, from `rigsRegion`) over Save, Save as…
-    // and Revert… (`save`, `saveRegion`), each region patched on its own.
-    rigActs: h("div", { class: "rig-box-acts" }),
-    rigList: h("div", { class: "rig-list-slot" }),
-    channels: h("div", { class: "channel-list" }),
-    wiring: h("section", { class: "wiring strips", "aria-label": "Channels and their inputs" }),
-    pedals: h("section", { class: "pedals", "aria-label": "Pedals", hidden: true }),
-    tabs: h("div", { class: "tabs", role: "tablist", "aria-label": "Chains", hidden: true }),
-    panel: h("div", { class: "tab-panel", id: "rack-panel" }),
-    amp: h("section", { class: "amp-card", "aria-label": "Amp" }),
-    rack: h("main", { class: "rack" }),
-    save: h("section", { class: "save", "aria-label": "Save" }),
-    takes: h("section", { class: "takes", "aria-label": "Takes" }),
-    // Takes (#139): the toggle, under the folder's section, its own region.
-    takesPlay: h("div", { class: "takes-acts" }),
-    player: h("section", { class: "take-player", id: "take-player", "aria-label": "Takes", hidden: true }),
-    broken: h("section", { class: "broken", role: "alert", "aria-label": "Broken", hidden: true }),
-    drawer: h("div", { class: "drawer", hidden: true }),
-  };
-  // The header is built once, its parts patched on their own: the master
-  // fader in it keeps its focus and a drag in progress whatever else in the
-  // bar changes (the status line moves on every minute of uptime). The
-  // master sits after the rig's name, before anything whose width changes.
-  //
-  // Three zones (#245): the status, read only (the rig's name, up or down
-  // and for how long, load, xruns, the amp, its problems in a word or two);
-  // the controls (the master, the Lock, the Stage and Help links); and under
-  // them the activity (`activityRegion`), with Undo. On a phone the status
-  // is the name and its dot, the rest a tap on the dot away, and Stage and
-  // Help are in a bar at the foot, as the stage's are.
-  regions.header = h("header", { class: "bar zones" },
-    h("div", { class: "zone-status", role: "group", "aria-label": "Status" },
-      h("svg", { width: 28, height: 28, viewBox: "0 0 28 28", "aria-hidden": "true", class: "mark" }, h("path", { d: "M5 18a9 9 0 0 1 18 0" }), h("path", { d: "M10 18a4 4 0 0 1 8 0" })),
-      regions.title, regions.status, regions.problems, regions.tiles),
-    h("div", { class: "zone-controls", role: "group", "aria-label": "Controls" },
-      regions.tuner, masterFader("rack"), regions.mute, regions.lock, h("a", { class: "go", href: "#stage" }, "Stage"),
-      helpAnchor("guide", "go help")));
-  Object.assign(regions, activityFrame(regions.undo));
-  // The SAVE heading that stood over Save is gone (#257): its buttons are in
-  // the rig box, and the count of unsaved changes is on Save, as it was.
-  // The head of the column is its switch, Rigs | Setlists (#224): the rig
-  // box and the list of rigs, or the setlists (`columnRegion`).
-  regions.columnSwitch = h("h2", { class: "column-switch" });
-  regions.rigBox = h("div", { class: "rig-box", role: "group", "aria-label": "Rig actions" }, regions.rigActs, regions.save);
-  regions.setlists = h("div", { class: "setlist-panel", role: "group", "aria-label": "Setlists", hidden: true });
-  regions.rigs = h("section", { class: "rigs", "aria-label": "Rigs" }, regions.columnSwitch, regions.rigBox,
-    regions.rigList, regions.setlists);
-  // The open tab's panel (#135): the amp first, in the tab of the channel it
-  // is in front of (between the guitar and the board), then that chain.
-  regions.panel.append(regions.amp, regions.rack);
-  const frame = h("div", { class: "screen rack-screen" }, regions.band, regions.header, regions.activity, regions.tunerBand,
-    // A mixing desk (2026-11-06): the channel strips on the left, the chains
-    // in the middle, one at a time behind a tab per channel (#135), the
-    // files (rigs, save, revert, takes) on the right, the master in the
-    // header. At phone width they stack in that order, the strips first:
-    // volume is what is reached for. The problem boxes are above all three,
-    // in the status zone, outside the tabs: nothing they say is behind a
-    // closed one.
-    h("div", { class: "rack-body" }, h("nav", { class: "channels", "aria-label": "Channel strips" }, regions.wiring, regions.pedals),
-      h("div", { class: "rack-main" }, regions.tabs, regions.panel),
-      h("div", { class: "side files", "aria-label": "Rigs and files" }, regions.rigs,
-        regions.takes, regions.takesPlay, regions.channels)),
-    // The Library drawer (#130): over the page, not in a column, so opening
-    // it moves nothing on the rack, and a chain changing under it moves
-    // nothing in it.
-    regions.drawer,
-    // On a phone, Stage and Help at the foot, as on the stage (#245).
-    h("nav", { class: "stage-nav rack-nav", "aria-label": "Screens" }, h("a", { href: "#stage" }, "Stage"),
-      h("a", { href: "#rack", class: "here", "aria-current": "page" }, "Rack"), helpAnchor("guide", "help")));
-  regions.frame = frame;
-  return { frame, regions };
-}
-
 // ---------------------------------------------------------------- the rack's tabs and rows (#135)
-
-// What the player opened, kept as two sets of unit names (R.unitRow says
-// what they mean): `state.open`, all of a unit's controls; `state.peeked`, a
-// bypassed unit opened without switching it on.
-function rowState(name) {
-  return { expanded: state.open.has(name), peeked: state.peeked.has(name) };
-}
-
-function setRow(name, { expanded, peeked }) {
-  if (expanded) state.open.add(name); else state.open.delete(name);
-  if (peeked) state.peeked.add(name); else state.peeked.delete(name);
-}
-
-// Whether the player is in the middle of a row: a knob of it being dragged
-// (`bindGestures` marks it), or a value half typed into one of its fields. A
-// focus left on a knob turned a while ago is not that: a pedal's bypass must
-// still minimise the row.
-function rowInUse(el) {
-  const active = document.activeElement;
-  return dragging(el) || !!(active && el.contains(active) && active.dataset.typed === "1");
-}
 
 // Whether a control in `el` is being dragged: marked by `bindGestures`, and
 // still holding its pointer (a mark whose capture is gone is no drag).
@@ -3365,118 +2326,6 @@ function dragging(el) {
   return [...el.querySelectorAll("[data-dragging]")].some((c) => {
     try { return c.hasPointerCapture(Number(c.dataset.dragging)); } catch { return false; }
   });
-}
-
-// The name's button, or a tap on a slim row: open or close it (R.unitTapped).
-// Allowed locked: it changes what is shown, not the rig.
-function tapUnit(name, slot) {
-  setRow(name, R.unitTapped(slot.bypass ?? null, rowState(name)));
-  render();
-}
-
-// The switch's state, at every render: the row minimises when its plugin is
-// bypassed and opens when it is switched on, whoever did it (this page,
-// another device, a pedal). Only classes and the button's state change here,
-// never the row's controls, so a bypass arriving rebuilds nothing: a knob
-// being dragged on the row above keeps its pointer, and a row in use stays
-// open (R.bypassSeen).
-function rowSeen(name, slot, bypassed) {
-  if (slot.bypass !== undefined && slot.bypass !== bypassed) setRow(name, R.bypassSeen(bypassed, rowState(name), rowInUse(slot.el)));
-  slot.bypass = bypassed;
-  const view = R.unitRow(bypassed, rowState(name));
-  // The focus on a part of the row a minimise hides (a knob, a value not
-  // typed into) would drop to the page's body, and a keyboard or a screen
-  // reader would lose its place (review of #135): it goes to the row's
-  // name, which is still there and opens the row again.
-  const active = document.activeElement;
-  const hiding = view.minimised && !slot.el.classList.contains("minimised") && active && slot.el.contains(active)
-    && active !== slot.name && !active.closest(".bypass");
-  slot.el.classList.toggle("minimised", view.minimised);
-  if (hiding) slot.name.focus({ preventScroll: true });
-  slot.el.classList.toggle("open", view.all && !view.minimised);
-  slot.name.setAttribute("aria-expanded", String(view.opened));
-  slot.name.title = view.minimised ? "Bypassed: open it to set it up without switching it on"
-    : bypassed === true ? "Bypassed, and open: tap to close it" : "";
-}
-
-// A unit's row, built into its slot (an <article> that stays while the unit
-// is on the open chain). Everything the row can show is built: bypassed, it
-// is only hidden (`rowSeen`).
-function unitParts(slot, unit, expanded) {
-  const panel = unit.panel;
-  const primary = R.primaryControls(panel);
-  // Closed, a row shows what fits beside its name; open, everything.
-  const shown = expanded ? [] : primary.slice(0, 6);
-  // The plugin's name under the unit's is written in place (`unitSlot`): it
-  // comes from the library, which may answer after the row is drawn, and
-  // a row rebuilt for its text alone took the control under a hand with it.
-  slot.sub = h("span", { class: "sub" });
-  slot.remove = null;  // built with the detail, when the row is open (`removeParts`)
-  // Whether a step is possible is drawn in place (`unitSlot`): a neighbour
-  // added or moved from elsewhere changes it, and must not rebuild the row.
-  const moveButton = (direction) => h("button", {
-    class: `step${state.locked ? " locked" : ""}`, "data-focus": direction,
-    "aria-label": `Move ${unit.name} ${direction}${state.locked ? " (locked)" : ""}`,
-    title: state.locked ? "Locked: reordering changes the rig's structure" : null,
-    onclick: () => move(unit, direction),
-  }, state.locked ? lockIcon() : (direction === "up" ? "▲" : "▼"));
-  slot.steps = { up: moveButton("up"), down: moveButton("down") };
-  slot.name = h("button", { class: "name", "aria-expanded": "false", "data-focus": "name", onclick: () => tapUnit(unit.name, slot) }, unit.name);
-  // The mono badge has a place of its own, drawn in place (`unitSlot`): it
-  // changes when a stereo plugin is moved past this one, from anywhere.
-  slot.badge = h("span", { class: "badge-slot" });
-  slot.profiled = !!unit.profile;
-  return [
-    h("div", { class: "steps" }, slot.steps.up, slot.steps.down),
-    h("span", { class: "swatch", style: `background:${swatch(unit)}` }),
-    h("div", { class: "who" },
-      h("span", { class: "name-line" }, slot.name, slot.badge),
-      slot.sub),
-    h("div", { class: "knobs" }, shown.map((c) => control(unit, c, "small")),
-      !expanded && primary.length > shown.length ? h("span", { class: "more" }, `+${primary.length - shown.length} more`) : null),
-    slot.pedal = h("span", { class: "pedal-slot" }),
-    bypassButton(unit, "small", (bypassed) => rowSeen(unit.name, slot, bypassed)),
-    expanded ? detail(unit, "big", removeParts(slot, unit)) : null,
-    slot.pedalPanel = h("div", { class: "pedal-panel-slot" }),
-  ];
-}
-
-// A unit's Remove (#130), at the foot of its open row: one tap, with no
-// confirm, since the one Undo puts the plugin back with its settings (#209).
-// Built with the row; what it shows is drawn in place (`drawRemove`), so a
-// refusal rebuilds nothing. Never offered on the compiler's send, return or
-// copy to stereo, which are not units here.
-function removeParts(slot, unit) {
-  if (!R.removable(unit)) return null;
-  const name = unit.name;
-  const parts = {
-    ask: h("button", { class: "row-act remove", "data-focus": "remove", onclick: () => removeUnit(name) }),
-  };
-  slot.remove = parts;
-  return h("div", { class: "row-acts" }, parts.ask);
-}
-
-// The Remove's state, in place: offered, or in flight. In flight its button
-// keeps the focus (`aria-disabled`, not `disabled`, which would drop it to
-// the page), until its row goes. Refused, locked or not, it is said in the
-// activity zone (#245), in a few words, the agent's reason on hover, with
-// the chip of the channel `track` the row is on.
-function drawRemove(slot, name, track) {
-  const parts = slot.remove;
-  if (!parts || !parts.ask.isConnected) return;
-  const now = removingNow(name);
-  const pending = !!now.pending;
-  const label = pending ? "Removing…" : state.locked ? "Remove (locked)" : "Remove";
-  if (parts.ask.textContent !== label) parts.ask.textContent = label;
-  parts.ask.setAttribute("aria-label", `Remove ${name}`);
-  parts.ask.title = state.locked ? R.lockRefusal(true, "remove") : "";
-  parts.ask.setAttribute("aria-disabled", String(pending));
-  if (now.reason) {
-    const held = now;
-    actResult({ id: actId(held, "x"), cls: "row-said", ok: false, what: name, title: held.lock ? "Locked" : "Not removed",
-      detail: held.reason, channel: track,
-      dismiss: () => { if (state.removing.get(name) === held) state.removing.delete(name); render(); } });
-  }
 }
 
 // A unit's Remove as it stands (`state.removing`'s, or {}): a remove that
@@ -3501,7 +2350,7 @@ function removeFocus(name, which) {
 async function removeUnit(name) {
   const was = state.removing.get(name);
   if (was && was.pending) return null;
-  const refusal = R.lockRefusal(state.locked, "remove");
+  const refusal = playRefusal("remove");
   if (refusal) { state.removing.set(name, { reason: refusal, lock: true }); render(); return null; }
   const run = state.editsRun, rig = shownRigName();
   state.removing.set(name, { pending: true });
@@ -3520,12 +2369,12 @@ async function removeUnit(name) {
       // Its row is not on the page now (another tab, the chain redrawn):
       // said where it is seen, and the row is free to try again.
       state.removing.delete(name);
-      fail(`Not removed: ${name}`, answer);
+      fail(R.failedTitle("Not removed", name, answer, "remove"), answer);
     }
   }, () => {
     state.removing.delete(name);
     if (answer.ok) state.notice = { text: `Removed ${name} from ${rig}` };
-    else fail(`Not removed from ${rig}: ${name}`, answer);
+    else fail(R.failedTitle(`Not removed from ${rig}`, name, answer, "remove"), answer);
   });
   render();
   kick();
@@ -3592,79 +2441,6 @@ function forgetLockRefusals() {
   state.failures = state.failures.filter((f) => !f.lock);
 }
 
-// One unit's slot, patched on its own key: what the plugin is and whether
-// all its controls show. Not its bypass, its place, its neighbours or its
-// mono badge (which is its neighbours' doing), so nothing that happens to
-// another row, or arrives from elsewhere, rebuilds this one under a drag or
-// a half-typed value. Its updaters are its own list
-// (`state.unitUpdaters`), replaced when it is rebuilt.
-function unitSlot(slot, track, unit, index) {
-  const expanded = state.open.has(unit.name);
-  const typing = typedIn(slot.el);
-  // The control of the row with the focus, by what it is in the row
-  // (`data-focus`, set as it is built: its kind and its parameter, never its
-  // state or a label an updater writes later): a row rebuilt (its profile
-  // arriving after the first draw) gave the focus to the page's body, and
-  // the next key turned nothing (CI on #135, a knob focused just before the
-  // profiles came).
-  const active = document.activeElement;
-  const focused = active && slot.el.contains(active) ? active.dataset.focus || null : null;
-  const key = JSON.stringify([unit.uri, unit.profile, unit.panel, expanded, state.locked, state.all.has(unit.name)]);
-  // A row with a knob being dragged is not rebuilt under the hand, as a
-  // bypass does not minimise it (review of #135: profiles arriving past the
-  // first draw's wait took the drag with the old row). What changed is drawn
-  // when the drag ends: the drag's end redraws the page (`bindGestures`).
-  const held = state.keys.has(slot.el) && state.keys.get(slot.el) !== key && dragging(slot.el);
-  const rebuilt = !held && patch(slot.el, key, () => {
-    const outer = state.updaters;
-    state.updaters = [];
-    try {
-      return unitParts(slot, unit, expanded);
-    } finally {
-      state.unitUpdaters.set(unit.name, state.updaters);
-      state.updaters = outer;
-    }
-  });
-  if (rebuilt) {
-    giveBack(slot.el, typing);  // a field typed in: its text too
-    const again = !typing && focused ? slot.el.querySelector(`[data-focus="${CSS.escape(focused)}"]`) : null;
-    if (again) again.focus({ preventScroll: true });
-  }
-  patch(slot.badge, JSON.stringify(unit.monoNote), () => monoBadge(unit));
-  // What the row as drawn shows: a row held under a drag keeps its old controls.
-  const sub = [pluginName(unit), slot.profiled ? "profile" : "no profile"].join(" · ");
-  if (slot.sub.textContent !== sub) slot.sub.textContent = sub;
-  slot.steps.up.disabled = !R.canMove(track, index, "up");
-  slot.steps.down.disabled = !R.canMove(track, index, "down");
-  pedalSlots(slot.pedal, slot.pedalPanel, unitPedalTarget(track, unit));
-}
-
-// Put `els` in `container`, in that order, never moving a row in use: one
-// that holds the focus (a field being typed in has it) or a drag (a knob
-// keeps its drag when the focus goes elsewhere, a second finger on a strip,
-// say). Taking a row out of the page to put it back, even where it was,
-// ends its drag and blurs its field, so the others are placed round the
-// rows in use. Two rows in use stay as they are towards each other, even
-// where the order has swapped them: the order is put right once one is let
-// go (the next render). A row already followed by the right row stays.
-function inOrder(container, els) {
-  const now = [...container.children];
-  if (now.length === els.length && els.every((el, i) => now[i] === el)) return;
-  for (const el of now) if (!els.includes(el)) el.remove();
-  const active = document.activeElement;
-  const held = new Set(els.filter((el) => el.parentNode === container && (el.contains(active) || dragging(el))));
-  // The rows in use, in the order they stand, take the places the order
-  // gives rows in use; every other row is placed round them.
-  const standing = [...container.children].filter((el) => held.has(el));
-  const want = els.map((el) => (held.has(el) ? standing.shift() : el));
-  let ref = null;
-  for (let i = want.length - 1; i >= 0; i--) {
-    const el = want[i];
-    if (!held.has(el) && (el.parentNode !== container || el.nextSibling !== ref)) container.insertBefore(el, ref);
-    ref = el;
-  }
-}
-
 // A tab chosen: by its tab, by the keys on the tablist (`focus`), or by its
 // channel's strip (`reveal`: on a phone the chain is below the strips, so
 // the page goes to it, as the strip's link did). Remembered in this browser
@@ -3680,92 +2456,6 @@ function chooseTab(id, { focus = false, reveal = false } = {}) {
     const box = parts.el.getBoundingClientRect();
     if (box.top < 0 || box.top > innerHeight - 2 * box.height) parts.el.scrollIntoView({ block: "start" });
   }
-}
-
-// The tabs (#135): one per channel in the rig's order, then Master, and
-// which is open. A real tablist: the open tab is the one in the tab order,
-// the arrows, Home and End move between them (R.tabKey), and the panel is
-// labelled by its tab. Keyed by the tabs alone and marked in place, so
-// choosing one keeps the focus on it. While the rig is up and /live is not
-// read (a command running) or fails, the rig's tabs stay as they were, so
-// nothing above the chain moves under a hand: the amp's card in particular,
-// whose faders are Carla's and work without Sushi (review of #135: one
-// failed poll hid the card under a fader drag). Returns the open tab, or
-// null.
-function tabsRegion(regions, model, ampView) {
-  let parts = state.rackParts;
-  if (!parts || parts.el !== regions.tabs) {
-    parts = { el: regions.tabs, model: null, modelRun: null, buttons: new Map(), open: null, ampOn: null, ampWaiting: false,
-      slots: new Map(), chain: null, hint: null };
-    state.rackParts = parts;
-  }
-  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
-  // A model held is held for its run only: tabs drawn from the run before
-  // must never stand for a run that has started since (a restart with a
-  // channel more, /live not answering yet), nor place its amp (review of
-  // #135).
-  const run = runKey();
-  if (model) { parts.model = model; parts.modelRun = run; }
-  else if (!rig.running || parts.modelRun !== run) { parts.model = null; parts.modelRun = null; }
-  const tabs = R.rackTabs(parts.model);
-  if (model) {
-    // Another rig: its own remembered tab, or its first channel.
-    const name = rig.config_name ?? null;
-    if (state.tab.rig !== name) state.tab = { rig: name, id: R.rememberedTab(readTab(), name) };
-  }
-  const open = R.openTab(tabs, state.tab.id);
-  // A tab that has gone (its channel left the rig) is not come back to.
-  if (open !== null && state.tab.id !== null && state.tab.id !== open) state.tab.id = open;
-  if (open !== parts.open) {
-    // The tab changed, however it did: what was peeked into closes.
-    const left = R.tabLeft([...state.open], [...state.peeked]);
-    state.open = new Set(left.expanded);
-    state.peeked = new Set(left.peeked);
-    parts.open = open;
-  }
-  const focused = regions.tabs.contains(document.activeElement) ? document.activeElement.dataset.tab : null;
-  const rebuilt = patch(regions.tabs, JSON.stringify(tabs), () => {
-    parts.buttons = new Map();
-    return tabs.map((t, i) => {
-      const button = h("button", {
-        class: `tab${t.master ? " tab-master" : ""}`, role: "tab", type: "button", id: `rack-tab-${i}`,
-        "data-tab": t.id, "aria-controls": "rack-panel",
-        onclick: () => chooseTab(t.id),
-        onkeydown: (event) => {
-          const to = R.tabKey(tabs, t.id, event.key);
-          if (to === null) return;
-          event.preventDefault();
-          chooseTab(to, { focus: true });
-        },
-      }, h("span", { class: "tab-label" }, t.label), h("span", { class: "tab-mark", "aria-hidden": "true" }));
-      parts.buttons.set(t.id, { button });
-      return button;
-    });
-  });
-  regions.tabs.hidden = !tabs.length;
-  if (rebuilt && focused && parts.buttons.has(focused)) parts.buttons.get(focused).button.focus();
-  placeAmp(parts, tabs, rig, ampView);
-  const marks = R.tabMarks(tabs, parts.model, { failed: state.failed.keys(), amp: ampView,
-    ampOn: parts.ampWaiting ? null : parts.ampOn });
-  for (const [id, { button }] of parts.buttons) {
-    button.setAttribute("aria-selected", String(id === open));
-    button.tabIndex = id === open ? 0 : -1;
-    // A mark of its own size that is always there, so one coming or going
-    // moves nothing; what it is about is the tab's title.
-    button.classList.toggle("marked", !!marks[id]);
-    button.title = marks[id] || "";
-  }
-  if (open !== null) {
-    regions.panel.setAttribute("role", "tabpanel");
-    regions.panel.setAttribute("aria-labelledby", parts.buttons.get(open).button.id);
-  } else {
-    regions.panel.removeAttribute("role");
-    regions.panel.removeAttribute("aria-labelledby");
-  }
-  // With no tabs (no chains read yet, or /live failing from the first) the
-  // card is shown on its own, as before #135; with tabs, in its tab alone.
-  regions.amp.hidden = tabs.length > 0 && (parts.ampWaiting || parts.ampOn !== open);
-  return open;
 }
 
 // How long the centre holds the open chain back while what is drawn there
@@ -3817,7 +2507,7 @@ function placeAmp(parts, tabs, rig, ampView) {
     else if (left <= 0) amp.on = first;
     else if (!amp.timer) amp.timer = setTimeout(() => { amp.timer = null; render(); }, left + 20);
     // What places it is asked for now, not on the next poll.
-    if (decided === null && filed && (state.screen === "rack" || state.screen === "desk")) {
+    if (decided === null && filed && state.screen === "desk") {
       inBackground("roles", refreshRoles);
       inBackground("running channels", refreshRunningChannels);
     }
@@ -3850,307 +2540,13 @@ function chainReading() {
   return !!state.reading && Date.now() - state.reading.since < HOLD_MS;
 }
 
-// The open tab's chain: a slot per plugin, in the chain's order. The chain
-// is rebuilt whole only when the tab changes; a plugin added, removed or
-// moved, here or from elsewhere, adds, drops or moves its slot and leaves
-// the others as they are (`inOrder`, `unitSlot`).
-function chainRegion(regions, model, status, open) {
-  const parts = state.rackParts;
-  // Held back, with the amp's card, until the card's tab is known
-  // (`placeAmp`); and while another rig's plugins are read (`poll`), so
-  // that its rows are drawn once, with them, not plain and then again.
-  const waiting = (parts.ampWaiting || chainReading() || profilesDue()) && !!model;
-  const track = model && open !== null && !waiting ? model.tracks.find((t) => t.name === open) || null : null;
-  // With no rig, the message depends on the tone (changing, or down), so
-  // the tone is in the key, or it would never be redrawn (found by review).
-  patch(regions.rack, JSON.stringify(track ? ["chain", track.name] : waiting ? ["waiting"] : ["none", !!model, status.tone]), () => {
-    state.unitUpdaters = new Map();
-    parts.slots = new Map();
-    parts.chain = parts.hint = parts.limiter = null;
-    parts.start = null;
-    parts.order = [];
-    // The rows they were drawn on are gone: a confirm left armed or a line
-    // said on them goes too, and only what is in flight is kept (review of
-    // #130: they outlived the chain they were said of).
-    for (const [name, held] of [...state.removing]) {
-      if (held.pending) continue;
-      if (held.timer) clearTimeout(held.timer);
-      state.removing.delete(name);
-    }
-    state.addRefused.clear();
-    if (waiting) return h("p", { class: "empty" }, "Reading…");
-    if (!track) {
-      // With no chain to add to, the library can still be looked through
-      // (#130: the drawer is there, its adds off with the reason).
-      const empty = model ? ["No tracks", "This rig has no tracks to show."]
-        : status.tone === "busy" ? ["Changing…", "The rig is changing; the rack comes back when it is up."]
-          : status.tone === "off" ? ["No rig", "Nothing is running in Sushi. Choose one under RIGS to start it."]
-            : ["No rig", "Nothing is running in Sushi."];
-      return [h("p", { class: "empty", title: empty[1] }, empty[0]),
-      h("p", { class: "browse" }, h("button", { class: "add browse-library", "data-focus": "browse",
-        onclick: () => openDrawer(null, null) }, "Browse the library…"))];
-    }
-    parts.hint = h("span", { class: "hint" });
-    parts.chain = h("div", { class: "chain" });
-    // The place at the start of the chain (#130): in front of the first
-    // plugin, which no "after" can say.
-    parts.start = addSlotParts(track.name, R.addSlots(track)[0]);
-    // The Master tab ends with the limiter's line (#137): read-only, after
-    // the last place to add, since nothing goes after it.
-    parts.limiter = track.isMaster ? h("p", { class: "limiter", role: "note" }) : null;
-    // A channel's volume is its strip's, in the left column, and its name is
-    // its tab's: the chain's own head is only what it holds.
-    return h("section", { class: "track", id: `t-${track.name}` }, h("div", { class: "track-head" }, parts.hint),
-      parts.start.el, parts.chain, parts.limiter);
-  });
-  if (!track) return;
-  if (parts.limiter) {
-    const line = R.limiterLine(track, liveBody());
-    const text = line ? line.text : "";
-    if (parts.limiter.textContent !== text) parts.limiter.textContent = text;
-    parts.limiter.classList.toggle("warn", !!line && (!line.present || line.bypassed));
-  }
-  const slots = R.addSlots(track);
-  drawAddSlot(parts.start, track, slots[0]);
-  const count = track.units.length;
-  const hint = count ? `${count} plugin${count === 1 ? "" : "s"}` : "no plugins";
-  if (parts.hint.textContent !== hint) parts.hint.textContent = hint;
-  const names = new Set(track.units.map((u) => u.name));
-  // A row taken away with the focus in it (its "Removing…", most often): the
-  // focus goes to the row that takes its place, or the place to add there,
-  // not to the page (review of #130).
-  let focusAt = null;
-  for (const [name, slot] of [...parts.slots]) {
-    if (names.has(name)) continue;
-    if (slot.place.contains(document.activeElement)) focusAt = Math.max(0, (parts.order || []).indexOf(name));
-    parts.slots.delete(name);
-    state.unitUpdaters.delete(name);
-    state.peeked.delete(name);
-    state.removing.delete(name);
-    slot.place.remove();
-  }
-  for (const unit of track.units) {
-    if (parts.slots.has(unit.name)) continue;
-    const slot = { el: h("article", { class: "unit", "data-unit": unit.name }), bypass: undefined, name: null, steps: null };
-    // The unit's row and, under it, the place to add a plugin after it
-    // (#130), which goes where the unit goes: "after" names the unit, so
-    // the place is the unit's, whatever moves round it.
-    slot.add = addSlotParts(track.name, slots.find((x) => x.after === unit.name));
-    slot.place = h("div", { class: "unit-place", "data-place": unit.name }, slot.el, slot.add.el);
-    // A slim row is opened by a tap anywhere on it that is not its switch;
-    // the name's button is the same gesture for the keys and a screen reader.
-    slot.el.addEventListener("click", (event) => {
-      if (!slot.el.classList.contains("minimised") || event.target.closest("button, a, input, select, label")) return;
-      tapUnit(unit.name, slot);
-    });
-    parts.slots.set(unit.name, slot);
-  }
-  inOrder(parts.chain, track.units.map((u) => parts.slots.get(u.name).place));
-  track.units.forEach((unit, index) => {
-    const slot = parts.slots.get(unit.name);
-    unitSlot(slot, track, unit, index);
-    drawRemove(slot, unit.name, track.isMaster ? R.MASTER : track.name);
-    drawAddSlot(slot.add, track, slots[index + 1]);
-  });
-  parts.order = track.units.map((u) => u.name);
-  if (focusAt !== null) {
-    const units = track.units;
-    const to = units[focusAt] ? parts.slots.get(units[focusAt].name).name
-      : focusAt === 0 || !units[focusAt - 1] ? parts.start.button : parts.slots.get(units[focusAt - 1].name).add.button;
-    if (to) to.focus({ preventScroll: true });
-  }
-}
-
-// ---------------------------------------------------------------- the Library drawer (#130)
-
-// A place on the chain to add a plugin: its button, which opens the drawer
-// for it, and a line under it for what an add from there is doing or why it
-// was refused. Built once with its place, drawn in place (`drawAddSlot`).
-function addSlotParts(track, slot) {
-  const key = `${track}\u0000${slot.key}`;
-  const parts = { key, slot };
-  parts.button = h("button", { class: "add", "data-focus": "add", "aria-haspopup": "dialog",
-    onclick: (event) => {
-      if (event.currentTarget.getAttribute("aria-disabled") === "true") return;
-      openDrawer(track, parts.slot);
-    } });
-  parts.el = h("div", { class: "add-slot", "data-slot": slot.key }, parts.button);
-  return parts;
-}
-
-// What a place shows: its label ("Add after overdrive…"), or that an add
-// from it is in flight ("Adding mda_delay…"), until its row is drawn; or the
-// agent's reason for refusing it, in place. `slot` is the place as the
-// chain stands now (its index moves as plugins come and go round it).
-function drawAddSlot(parts, track, slot) {
-  if (!parts || !slot) return;
-  parts.slot = slot;
-  const adding = state.adding.get(parts.key);
-  // Confirmed: kept "Adding…" until the poll draws its row, or a few
-  // seconds have passed whatever happened.
-  if (adding && adding.done && (track.units.some((u) => u.name === adding.done) || Date.now() - adding.at > 5000)) {
-    state.adding.delete(parts.key);
-  }
-  const now = state.adding.get(parts.key);
-  const label = now ? `Adding ${now.shown}…` : slot.label;
-  if (parts.button.textContent !== label) parts.button.textContent = label;
-  // Off while its add is in flight, and with no rig to add to; not
-  // `disabled`, which would drop the focus the drawer gave back to it.
-  const off = R.addBlocked({ health: state.health, track, slot: null, locked: false });
-  parts.button.setAttribute("aria-disabled", String(!!now || !!off));
-  parts.button.classList.toggle("working", !!now);
-  parts.button.setAttribute("aria-busy", String(!!now));
-  parts.button.title = off || (state.locked ? `${R.lockRefusal(true, "add")} The library can still be looked through.` : "");
-  // Refused: said in the activity zone (#245), the agent's reason on hover;
-  // its × gives the focus back to this place.
-  const refused = now ? null : state.addRefused.get(parts.key) || null;
-  if (refused) {
-    const key = parts.key;
-    // Each refusal its own (an object): one said again is new, with its own time.
-    actResult({ id: actId(refused, "a"), cls: "add-said", ok: false, what: "Add",
-      title: "Not added", detail: refused.reason, channel: track.isMaster ? R.MASTER : track.name,
-      dismiss: () => { state.addRefused.delete(key); render(); parts.button.focus({ preventScroll: true }); } });
-  }
-}
-
-// The drawer opened for a place (`slot` on `track`), or with neither, to
-// look through the library with nothing to add to. The rest of the page is
-// inert while it is open, so a tap or a key cannot reach the rack under it.
-// It is for the rig shown when it was opened (`run`): which rig is shown
-// needs a sign, and a drawer left open across a switch must not add to the
-// rig switched to (review of #130). Where it was opened from is kept by
-// what it is (`back`), not by the element, which may be gone when it closes.
-// The focus goes into it (`drawerRegion`, `drawerHome`).
-function openDrawer(track, slot) {
-  state.drawer = { track, slot, query: "", run: shownRun(), tab: "plugins", rigQuery: "",
-    back: slot ? { track, key: slot.key, index: slot.index } : { browse: true } };
-  inBackground("names", refreshNames);
-  render();
-}
-
-// The drawer on its Rigs tab (#224), from the setlist panel's Add rigs…: on
-// a laptop docked beside the rig column, which stays in reach for a rig to
-// be dragged into a gap between songs; on a phone the sheet, with Add and
-// Place. Every rig's channels are read for the entries' words.
-function openRigsDrawer() {
-  state.drawer = { track: null, slot: null, query: "", run: shownRun(), tab: "rigs", rigQuery: "", back: { setlist: true } };
-  inBackground("rig channels", refreshAllRigChannels);
-  render();
-}
-
-// The drawer's tab, Plugins or Rigs: the same drawer, opened for the same
-// place, showing the other list.
-function drawerTab(tab) {
-  const d = state.drawer;
-  if (!d || d.tab === tab) return;
-  d.tab = tab;
-  d.said = null;
-  if (tab === "rigs") {
-    inBackground("rig channels", refreshAllRigChannels);
-    // The setlist a rig goes into is the one open in the rig column: shown,
-    // so a drag has somewhere to land and an Add is seen to land.
-    if (state.column !== "setlists") { state.column = "setlists"; writeColumn("setlists"); }
-    inBackground("setlists", refreshSetlists);
-  }
-  render();
-  const parts = state.drawerParts;
-  const pressed = parts && parts.sheet.querySelector(`.drawer-tabs [data-tab="${tab}"]`);
-  if (pressed) pressed.focus({ preventScroll: true });
-}
-
-// Whether the drawer is docked beside the rig column (its Rigs tab, on a
-// laptop's width): the column and the activity zone stay in reach under it.
-function drawerDocked() {
-  return !!state.drawer && state.drawer.tab === "rigs" && matchMedia(WIDE).matches;
-}
-
-function closeDrawer() {
-  if (!state.drawer) return;
-  const { back } = state.drawer;
-  state.drawer = null;
-  render();
-  focusBack(back);
-}
-
-// The focus back where the drawer was opened from: that place on the chain,
-// found by its key; if it has gone (the plugin it followed was removed, from
-// anywhere), the place before where it was, then the start, then the open
-// tab; from "Browse the library…", that button, or the chain's first place
-// if a rig has come up meanwhile.
-function focusBack(back) {
-  const rack = state.regions && state.regions.rack;
-  if (!rack || !back) return;
-  const places = [...rack.querySelectorAll(".add-slot")];
-  const button = (place) => (place ? place.querySelector("button.add") : null);
-  let to = null;
-  if (back.setlist) to = document.querySelector("button.setlist-add") || document.querySelector(".column-switch button[aria-pressed=\"true\"]");
-  else if (back.browse) to = rack.querySelector("button.browse-library") || button(places[0]);
-  else if (rack.querySelector(`#t-${CSS.escape(back.track)}`) && places.length) {
-    to = button(places.find((p) => p.dataset.slot === back.key))
-      || button(places[Math.max(0, Math.min(back.index - 1, places.length - 1))]);
-  }
-  if (!to && state.regions.tabs) to = state.regions.tabs.querySelector('[role="tab"][aria-selected="true"]');
-  if (to) to.focus({ preventScroll: true });
-}
-
-// The control the focus goes to in the drawer: its search where there is a
-// keyboard to type with and a pointer to aim; on a touch screen its Close,
-// since focusing a field there brings up a keyboard over half the list (not
-// tried on a real phone: the tests' Chromium has a mouse).
-function drawerHome(parts) {
-  return matchMedia("(hover: hover) and (pointer: fine)").matches ? parts.search : parts.close;
-}
-
-// The drawer is modal (review of #130): Escape closes it wherever the focus
-// is, Tab and Shift+Tab go round its own controls, and the rest of the page
-// is inert meanwhile.
-document.addEventListener("keydown", (event) => {
-  if (!state.drawer || !state.drawerParts) return;
-  if (event.key === "Escape") {
-    // Taken already by what had the focus (the New setlist name closes its
-    // own form): not the drawer's too.
-    if (event.defaultPrevented) return;
-    event.preventDefault();
-    if (state.setlistUi.drag) { dragEnd(false); return; }
-    closeDrawer();
-    return;
-  }
-  if (event.key !== "Tab") return;
-  // Docked (#224), the rig column and the activity zone are in reach beside
-  // it: the Tab goes through them as through the drawer, the rest inert.
-  if (drawerDocked()) return;
-  const sheet = state.drawerParts.sheet;
-  const stops = [...sheet.querySelectorAll("button, input")].filter((e) => !e.disabled && e.offsetParent !== null);
-  if (!stops.length) return;
-  const first = stops[0], last = stops[stops.length - 1], at = document.activeElement;
-  const inside = sheet.contains(at);
-  if (event.shiftKey && (at === first || !inside)) { event.preventDefault(); last.focus(); }
-  else if (!event.shiftKey && (at === last || !inside)) { event.preventDefault(); first.focus(); }
-});
+// ---------------------------------------------------------------- adding a plugin
 
 // The names adds from this page have taken that /live may not show yet: in
 // flight, or confirmed and not drawn (review of #130: a second add of the
 // same plugin went with no name, and the agent refused the name it chose).
 function namesInFlight(except = null) {
   return [...state.adding].filter(([key]) => key !== except).map(([, a]) => a.done || a.shown);
-}
-
-// An entry tapped: added at the drawer's place, through the agent. The
-// drawer closes, the place says "Adding…" until the agent answers and the
-// row is drawn there, and a refusal comes back to the place with the
-// agent's reason. The name is one the agent will take (`R.addName`), with
-// this page's adds in flight counted; a name another device took since the
-// last read (409 `name_taken`) is chosen again, once, from /live read
-// again. The answer is about the rig it was sent to: if the page has come
-// to show another since, it is said as that rig's, in the boxes at the top.
-async function addFrom(entry) {
-  const drawer = state.drawer;
-  if (!drawer) return;
-  // Never quietly: whatever stops an add is said in the drawer (review of #130).
-  const refuse = (why) => { drawer.said = why; render(); };
-  if (drawer.run === null && shownRun() !== null) drawer.run = shownRun();
-  if (!drawer.slot) return refuse("To add a plugin, use an “Add after…” in a chain.");
-  return addPlugin(drawer, entry, refuse, closeDrawer);
 }
 
 // An add to `drawer.track` at `drawer.slot`, for the rig `drawer.run`: the
@@ -4228,174 +2624,13 @@ function knowAdded(track, entry, args) {
   }
 }
 
-// The drawer: the library by kind, searchable, over the page (a sheet at a
-// phone's width). Built once each time it is opened, and its list once the
-// library is read; everything that changes while it is open (whether adding
-// is possible and why not, what an entry would do to the chain's width,
-// what the search hides) is drawn in place, so a chain changed from another
-// device, or a poll, rebuilds nothing under the hand or the search.
-function drawerRegion(el, model) {
-  const frame = el.parentNode;
-  const open = !!state.drawer;
-  // The Rigs tab (#224) keeps the activity zone in reach (its Undo, what an
-  // Add said), and docked, the rig column too, for a rig dragged into it.
-  const rigsTab = open && state.drawer.tab === "rigs";
-  const docked = open && drawerDocked();
-  for (const child of frame ? frame.children : []) {
-    if (child === el) continue;
-    const body = child.classList.contains("rack-body");
-    child.inert = open && !((rigsTab && child === state.regions.activity) || (docked && body));
-    if (body) for (const c of child.children) c.inert = docked && !c.classList.contains("side");
-  }
-  el.classList.toggle("docked", docked);
-  if (frame) frame.classList.toggle("docking", docked);
-  el.hidden = !open;
-  if (!open) { patch(el, "closed", () => []); return; }
-  const d = state.drawer;
-  if (docked) {
-    const side = frame.querySelector(".side");
-    const zone = state.regions.activity;
-    // From the column's left edge to the window's right: the page is centred
-    // in a wide window, so the column is not at the window's edge.
-    const right = side ? document.documentElement.clientWidth - Math.round(side.getBoundingClientRect().left) : 320;
-    el.style.setProperty("--dock-right", `${Math.max(0, right)}px`);
-    el.style.setProperty("--dock-top", `${Math.max(8, zone ? Math.round(zone.getBoundingClientRect().bottom) + 8 : 56)}px`);
-  }
-  // Opened while /health did not answer: it is for the first rig it sees
-  // once it answers (review of #130: one opened then stayed on no rig, and
-  // an add from it did nothing). Until then it adds nothing, and says why.
-  if (d.run === null && shownRun() !== null) d.run = shownRun();
-  // Opened for another rig than the one shown now: nothing is added to this
-  // one from it, and it says so until it is opened again.
-  const moved = d.run !== null && shownRun() !== null && shownRun() !== d.run;
-  const track = model && d.track && !moved ? model.tracks.find((t) => t.name === d.track) || null : null;
-  const slot = d.slot ? (track ? R.addSlots(track).find((x) => x.key === d.slot.key) : null) || d.slot : null;
-  if (slot) d.slot = slot;
-  const where = !d.slot ? "Look through what can be added." : d.slot.first ? `Add at the start of ${d.track}` : `Add after ${d.slot.after} on ${d.track}`;
-  patch(el, JSON.stringify(["open", d.tab, d.track, d.slot && d.slot.key]), () => {
-    const parts = { tab: d.tab, list: h("div", { class: "drawer-list" }), why: h("p", { class: "drawer-why", role: "status" }) };
-    const rigs = d.tab === "rigs";
-    parts.search = h("input", { type: "search", name: rigs ? "rigs-search" : "library-search",
-      placeholder: rigs ? "Search rigs" : "Search by name or kind",
-      "aria-label": rigs ? "Search the rigs" : "Search the library", autocomplete: "off", spellcheck: "false",
-      oninput: (event) => {
-        if (rigs) { d.rigQuery = event.target.value; filterRigs(parts); } else { d.query = event.target.value; filterDrawer(parts); }
-      } });
-    parts.search.value = rigs ? d.rigQuery : d.query;
-    parts.close = h("button", { class: "drawer-close", "aria-label": "Close the library", onclick: closeDrawer }, "Close");
-    // Plugins | Rigs (#224), after Close in the order a Tab takes (Close is
-    // the sheet's first stop), shown before it.
-    parts.tabs = h("div", { class: "drawer-tabs", role: "tablist", "aria-label": "Library" },
-      [["plugins", "Plugins", "Plugins to add to a chain"], ["rigs", "Rigs", "Rigs of config/rigs/ to add to a setlist"]].map(([tab, label, title]) =>
-        h("button", { type: "button", role: "tab", class: "drawer-tab", "data-tab": tab, "aria-selected": String(d.tab === tab),
-          tabindex: d.tab === tab ? "0" : "-1", title, onclick: () => drawerTab(tab) }, label)));
-    parts.where = h("p", { class: "drawer-where" }, rigs ? "" : where);
-    if (rigs) {
-      parts.place = h("select", { name: "setlist-place", class: "drawer-place-pick", "aria-label": "Place",
-        title: "Where Add puts a rig in the setlist",
-        onchange: (event) => { state.setlistUi.place = event.target.value; render(); } });
-      parts.placeRow = h("label", { class: "drawer-place" }, h("span", {}, "Place"), parts.place);
-    }
-    const sheet = h("div", { class: `drawer-sheet${rigs ? " rigs-sheet" : ""}`, role: "dialog", "aria-modal": "true",
-      "aria-labelledby": "drawer-title", tabindex: "-1" },
-    h("div", { class: "drawer-head" },
-      h("div", { class: "drawer-title" },
-        h("h2", { id: "drawer-title" }, "LIBRARY"),
-        parts.close, parts.tabs),
-      parts.where, parts.placeRow || null,
-      parts.search, parts.why),
-    parts.list);
-    parts.sheet = sheet;
-    state.drawerParts = parts;
-    return [h("div", { class: "drawer-back", "aria-hidden": "true", onclick: closeDrawer }), sheet];
-  });
-  const parts = state.drawerParts;
-  if (d.tab === "rigs") { rigsDrawerRegion(parts, docked); return; }
-  patch(parts.list, JSON.stringify([state.library ? state.library.plugins.map((p) => p.uri) : null, state.libraryError]), () => {
-    parts.entries = [];
-    parts.groups = [];
-    if (!state.library) {
-      return state.libraryError
-        ? h("p", { class: "drawer-none", title: `The library could not be read: ${state.libraryError}. Asking again every ${RETRY_MS / 1000} s.` }, "Library unreadable")
-        : h("p", { class: "drawer-none" }, "Reading…");
-    }
-    const groups = R.libraryGroups(state.library);
-    return [...groups.map((g) => {
-      const items = g.entries.map((entry) => {
-        const view = R.libraryEntry(entry);
-        const item = { entry, view, group: g.label,
-          note: h("span", { class: "lib-note" }),
-          button: h("button", { class: "lib-entry", "data-uri": entry.uri, onclick: () => addFrom(entry) }) };
-        item.button.append(
-          h("span", { class: "lib-line" }, h("span", { class: "lib-name" }, entry.name),
-            view.mono ? h("span", { class: "mono-badge", title: R.MONO_TITLE, "aria-label": R.MONO_TITLE }, "mono") : null),
-          h("span", { class: "lib-bundle" }, view.bundle), item.note);
-        parts.entries.push(item);
-        return item.button;
-      });
-      const section = h("section", { class: "lib-group", "data-kind": g.id || "other" }, h("h3", {}, g.label), items);
-      parts.groups.push({ section, items: parts.entries.slice(-items.length) });
-      return section;
-    }), h("p", { class: "drawer-none lib-nothing", hidden: true }, "Nothing in the library matches that.")];
-  });
-  const blocked = moved
-    ? `The rig changed since the library was opened (it is now ${shownRigName()}): close this, and open it again from the chain.`
-    : R.addBlocked({ health: state.health, track, slot: d.slot, locked: state.locked });
-  // Opened to look through, with a rig up: where adding is done from.
-  const why = (!d.slot && !moved && R.readsLive(state.health) ? "To add a plugin, use an “Add after…” in a chain." : blocked)
-    || d.said || null;
-  const whyShort = R.shortSaid(why || "");
-  if (parts.why.textContent !== whyShort) parts.why.textContent = whyShort;
-  parts.why.title = why || "";
-  parts.why.hidden = !why;
-  const home = drawerHome(parts);
-  const flying = namesInFlight();
-  for (const item of parts.entries || []) {
-    const warning = !blocked && item.view.addable && track && d.slot
-      ? R.addWarning(track, d.slot, item.entry, R.addName(item.entry, liveBody(), flying).shown) : null;
-    const note = item.view.why ? "Can't add" : warning ? warning.text : "";
-    if (item.note.textContent !== note) item.note.textContent = note;
-    item.note.title = item.view.why ? `Cannot be added: ${item.view.why}` : warning ? warning.text : "";
-    item.note.classList.toggle("warn", !!warning);
-    const off = !!blocked || !item.view.addable || !d.slot || d.run === null;
-    // An entry turned off with the focus on it would drop the focus to the
-    // page, where no key reaches the drawer: it goes home first.
-    if (off && !item.button.disabled && document.activeElement === item.button) home.focus({ preventScroll: true });
-    item.button.disabled = off;
-  }
-  filterDrawer(parts);
-  // However the focus left the drawer (opened just now, a control under it
-  // hidden or gone), it comes back: the rest of the page is inert.
-  if (!parts.sheet.contains(document.activeElement)) home.focus({ preventScroll: true });
-}
-
-// The search, applied in place: an entry that does not match is hidden, a
-// group with none left too, and nothing is rebuilt.
-function filterDrawer(parts) {
-  if (!parts.groups) return;
-  const query = state.drawer ? state.drawer.query : "";
-  let any = false;
-  for (const g of parts.groups) {
-    let shown = 0;
-    for (const item of g.items) {
-      const match = R.libraryMatch(item.entry, item.group, query);
-      item.button.hidden = !match;
-      if (match) shown++;
-    }
-    g.section.hidden = !shown;
-    any = any || shown > 0;
-  }
-  const nothing = parts.list.querySelector(".lib-nothing");
-  if (nothing) nothing.hidden = any;
-}
-
 // ---------------------------------------------------------------- setlists (#224, part 3)
 // The rig column's Setlists side (Rigs | Setlists) and the Library drawer's
 // Rigs tab. What a setlist is, and every edit's Undo, is the agent's: each
 // edit here sends the whole list (`POST /setlists/<name>/songs`), one Undo
 // step through the one Undo (#209); Play and Leave are its song routes,
-// which are not. The decisions are rig.js's (`setlistEdit`, `setlistActs`,
-// `rigShelf`, `placeChoices`, `gapAt`...).
+// which are not. The decisions are rig.js's (`setlistEdit`, `rigShelf`,
+// `placeChoices`...).
 //
 // A rig goes into a setlist by a drag from the Library's Rigs tab into a gap
 // between songs (pointer events, a mouse or a pen: the drawer is docked
@@ -4404,11 +2639,9 @@ function filterDrawer(parts) {
 // ↓, and goes by ×. Every edit is behind the lock, Play and Leave are not
 // (the rack's picker switches rigs locked too).
 
-// Whether the setlists are on screen: their side of the rig column, or the
-// Library's Rigs tab, which adds to the setlist open there.
+// Whether the setlists are on screen: the desk's Setlists tab.
 function setlistsShown() {
-  return (state.screen === "rack" && (state.column === "setlists" || (!!state.drawer && state.drawer.tab === "rigs")))
-    || deskLibTab() === "setlists";
+  return deskLibTab() === "setlists";
 }
 
 // Whether the running rig's saves are on screen: the rack's Revert… open,
@@ -4477,175 +2710,17 @@ function openSetlistNamed(name, { read = true } = {}) {
   if (read) refreshSetlists(true).then(render);
 }
 
-// The Rigs | Setlists switch, and which side shows. Allowed locked: it
-// changes what is shown.
-function chooseColumn(side) {
-  if (state.column === side) return;
-  state.column = side;
-  writeColumn(side);
-  render();
-  if (side === "setlists") refreshSetlists(true).then(render);
-  const pressed = state.regions && state.regions.columnSwitch.querySelector(`[data-side="${side}"]`);
-  if (pressed) pressed.focus({ preventScroll: true });
-}
-
-function columnRegion(regions) {
-  const side = state.column;
-  patch(regions.columnSwitch, side, () => [
-    ["rigs", "Rigs", "The rigs of config/rigs/: start, switch, save"],
-    ["setlists", "Setlists", "The setlists of config/setlists/: the songs C steps through"],
-  ].map(([s, label, title]) => h("button", { type: "button", class: "column-side", "data-side": s, "aria-pressed": String(side === s),
-    title, onclick: () => chooseColumn(s) }, label)));
-  const setlists = side === "setlists";
-  regions.rigBox.hidden = setlists;
-  regions.rigList.hidden = setlists;
-  regions.setlists.hidden = !setlists;
-  setlistRegion(regions.setlists, setlists);
-}
-
 // What the last edit, Play or Leave said, in the activity zone (#245), the
 // rig it was about in its chip's place ("electric-clean · Added · song 4"),
 // beside the Undo that would take an edit back; gone after R.NOTICE_MS when
 // it worked, kept until dismissed when it did not.
-function setlistActivity(onDesk = false) {
+function setlistActivity() {
   const ui = state.setlistUi;
   const said = ui.said;
   if (!said) return;
   actResult({ id: actId(said, "s"), cls: `setlist-said${said.ok ? "" : " refused"}`, ok: said.ok, what: said.rig || null,
-    title: onDesk && said.desk ? said.desk : said.title, said: said.said || null, detail: said.detail || null,
+    title: said.desk ? said.desk : said.title, said: said.said || null, detail: said.detail || null,
     dismiss: () => { ui.said = null; render(); } });
-}
-
-// The Setlists side: the setlist open (a select of them all, the playing one
-// said), its songs, Add rigs…, Play or Leave (and Go), More… (Delete), and
-// New setlist…. Rebuilt only when what it shows changes, never under a drag,
-// and the focus is put back by what it was on (`data-focus`), or where an
-// edit asked it to go (the song moved's ↑, the place of a song removed).
-function setlistRegion(el, shown) {
-  const ui = state.setlistUi;
-  setlistActivity();
-  if (!shown || ui.drag) return;
-  const list = state.setlists;
-  const band = R.setlistPlaying(state.health);
-  const choices = R.setlistChoices(list, band || (list && list.ok ? list.body.playing : null));
-  const open = openSetlist();
-  const rows = open ? R.setlistRows(open.songs, open.current) : [];
-  const blocked = R.setlistEditBlocked({ locked: state.locked });
-  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
-  const playing = band || (open && open.current !== null ? { name: open.name, song: open.current, rig: rig.config_name } : null);
-  const acts = open ? R.setlistActs({ name: open.name, rows, playing, running: !!rig.running, chosen: ui.chosen,
-    pending: ui.pending === "song" || !!state.pending }) : null;
-  const added = ui.added && open && ui.added.setlist === open.name ? ui.added : null;
-  const answerState = !ui.answer ? "reading" : ui.answer.ok ? "ok" : ui.answer.reason;
-  const key = JSON.stringify([list ? (list.ok ? choices : list.reason) : null, ui.open, answerState, rows, acts, blocked,
-    ui.chosen, ui.newOpen, ui.newOpen ? null : ui.more, added, !!ui.pending]);
-  const active = document.activeElement;
-  const held = active && el.contains(active) ? active.dataset.focus || null : null;
-  const rebuilt = patch(el, key, () => (ui.newOpen ? newSetlistParts()
-    : setlistParts({ list, choices, open, rows, acts, blocked, playing, added })));
-  if (ui.newOpen) drawNewSetlist();
-  const want = ui.focus || (rebuilt ? held : null);
-  if (want) {
-    ui.focus = null;
-    const index = want.split(":")[1];
-    const tries = [want, ...(index !== undefined ? ["up", "down", "del", "name"].map((k) => `${k}:${index}`) : [])];
-    const to = tries.map((k) => el.querySelector(`[data-focus="${CSS.escape(k)}"]`)).find((e) => e && !e.disabled);
-    if (to) to.focus({ preventScroll: true });
-  }
-}
-
-function setlistParts({ list, choices, open, rows, acts, blocked, playing, added }) {
-  const ui = state.setlistUi;
-  const newButton = h("button", { type: "button", class: "rig-act setlist-new-open", "data-focus": "new",
-    title: state.locked ? R.SETLIST_LOCKED : "Make a new setlist: just a name, then add rigs to it",
-    disabled: state.locked, onclick: () => { ui.newOpen = true; ui.newName = ""; ui.focus = "new-name"; render(); } }, "New setlist…");
-  if (!list) return [h("p", { class: "setlist-none" }, "Reading…")];
-  if (!list.ok) {
-    return [h("p", { class: "setlist-none refused", title: `config/setlists/ could not be read: ${list.reason}` }, "Setlists unreadable"), newButton];
-  }
-  const out = [];
-  if (!choices.length) {
-    out.push(h("p", { class: "setlist-none", title: "A setlist is config/setlists/<name>.yaml: the songs of a set in order, each a rig of config/rigs/." },
-      "No setlists yet"));
-  } else {
-    const here = !!playing && playing.name === ui.open;
-    out.push(h("div", { class: "setlist-head" },
-      h("select", { name: "setlist", class: "setlist-pick", "aria-label": "Setlist", "data-focus": "pick",
-        onchange: (event) => { openSetlistNamed(event.target.value); render(); } },
-      choices.map((c) => h("option", { value: c.value, selected: c.value === ui.open, title: c.title }, c.label))),
-      here ? h("span", { class: "setlist-tag", title: `${ui.open} is playing: C steps through its songs` }, "playing") : null));
-  }
-  if (open) {
-    const songs = h("ol", { class: "setlist-songs", "aria-label": `Songs of ${open.name}`, "aria-busy": String(!!ui.pending) },
-      rows.map((r) => songRow(r, rows.length, blocked, added, open)));
-    out.push(songs);
-    if (!rows.length) out.push(h("p", { class: "setlist-none" }, "No songs yet"));
-    out.push(h("button", { type: "button", class: "setlist-add", "data-focus": "add-rigs", "aria-haspopup": "dialog",
-      title: blocked ? `${blocked} The rigs can still be looked through.`
-        : `The Library's rigs: drag one into a gap between songs, or Add it at the Place chosen there`,
-      onclick: openRigsDrawer }, "Add rigs…"));
-    const act = (a, cls, run) => (a ? h("button", { type: "button", class: `rig-act ${cls}`, "data-focus": cls, disabled: a.disabled,
-      title: a.title, "aria-label": a.title.split(":")[0], onclick: run }, a.label) : null);
-    out.push(h("div", { class: "setlist-acts" },
-      act(acts.play, "primary setlist-play", () => setlistSong("play", acts.play.song)),
-      act(acts.go, "setlist-go", () => setlistSong("play", acts.go.song)),
-      act(acts.leave, "setlist-leave", () => setlistSong("leave")),
-      h("button", { type: "button", class: "rig-act setlist-more", "data-focus": "more", "aria-expanded": String(ui.more),
-        title: "Delete this setlist", onclick: () => { ui.more = !ui.more; render(); } }, "More…")));
-    if (ui.more) {
-      const isPlaying = !!playing && playing.name === open.name;
-      const why = state.locked ? R.SETLIST_LOCKED : isPlaying ? `${open.name} is playing: Leave it first.` : null;
-      out.push(h("div", { class: "setlist-acts setlist-more-row" },
-        h("button", { type: "button", class: "rig-act setlist-delete", "data-focus": "delete", disabled: !!why || !!ui.pending,
-          "aria-label": `Delete ${open.name}`,
-          title: why || `Delete ${open.name}: config/setlists/${open.name}.yaml goes to the bin, and Undo puts it back`,
-          onclick: () => deleteSetlist(open.name) }, "Delete")));
-    }
-  } else if (ui.open && ui.answer && !ui.answer.ok) {
-    out.push(h("p", { class: "setlist-none refused", title: ui.answer.reason }, R.shortSaid(ui.answer.reason) || "Unreadable"));
-  } else if (ui.open) {
-    out.push(h("p", { class: "setlist-none" }, "Reading…"));
-  }
-  out.push(newButton);
-  return out;
-}
-
-// One song: its grip (a drag moves it), its number, its name (a tap chooses
-// it for Play or Go), what it is ("now", "missing", "added"), ↑ ↓ and ×.
-// Each edit is made on `open`, the setlist as read when the row was drawn,
-// and says so (`setlistApply`'s base).
-function songRow(r, count, blocked, added, open) {
-  const ui = state.setlistUi;
-  const chosen = ui.chosen === r.index;
-  const just = !!added && added.at === r.index && added.rig === r.rig;
-  const tag = r.current ? ["now", "The song playing"] : r.missing ? ["missing", r.why] : just ? ["added", "Just added"] : null;
-  const step = (dir) => {
-    const to = dir === "up" ? r.index - 1 : r.index + 1;
-    const end = to < 0 || to >= count;
-    return h("button", { type: "button", class: "song-step", "data-focus": `${dir}:${r.index}`,
-      "aria-label": `Move song ${r.n} ${dir}`, disabled: !!blocked || end,
-      title: blocked || (end ? null : `Move ${r.title} ${dir}, to song ${to + 1}`),
-      onclick: () => setlistApply({ op: "move", from: r.index, to, focus: dir }, open) }, dir === "up" ? "↑" : "↓");
-  };
-  const grip = h("span", { class: `song-grip${blocked ? " off" : ""}`, "aria-hidden": "true",
-    title: blocked || "Drag to move it; ↑ and ↓ do the same" }, "⠿");
-  const row = h("li", { class: `song-row${r.current ? " current" : ""}${r.missing ? " missing" : ""}${chosen ? " chosen" : ""}${just ? " just" : ""}`,
-    "data-index": r.index, "data-rig": r.rig },
-  grip,
-  h("span", { class: "song-n" }, String(r.n)),
-  h("button", { type: "button", class: "song-name", "data-focus": `name:${r.index}`, "aria-pressed": String(chosen),
-    title: r.missing ? r.why : `Song ${r.n}: ${r.rig}. Tap to choose it, for Play or Go to start from it.`,
-    onclick: () => { ui.chosen = chosen ? null : r.index; render(); } }, r.title),
-  tag ? h("span", { class: "song-tag", title: tag[1] }, tag[0]) : null,
-  step("up"), step("down"),
-  h("button", { type: "button", class: "song-del", "data-focus": `del:${r.index}`, "aria-label": `Remove song ${r.n}, ${r.title}`,
-    disabled: !!blocked, title: blocked || `Remove song ${r.n}, ${r.title}: Undo puts it back`,
-    onclick: () => setlistApply({ op: "remove", index: r.index }, open) }, "×"));
-  grip.addEventListener("pointerdown", (event) => {
-    if (R.setlistEditBlocked({ locked: state.locked })) return;
-    dragStart(event, row, { from: r.index, rig: r.rig, label: r.title, base: open });
-  });
-  return row;
 }
 
 // An edit of the setlist open (R.setlistEdit), sent as the whole list, with
@@ -4662,7 +2737,7 @@ async function setlistApply(edit, base = openSetlist()) {
   const verb = { add: "added", remove: "removed", move: "moved" }[edit.op];
   const refusal = R.setlistEditBlocked({ locked: state.locked });
   if (refusal) {
-    ui.said = { ok: false, title: `Not ${verb}`, said: "Locked", detail: refusal, rig: edit.rig || null };
+    ui.said = { ok: false, title: `Not ${verb}`, said: R.PLAY_HELD_WORDS, detail: refusal, rig: edit.rig || null };
     render();
     return;
   }
@@ -4703,19 +2778,23 @@ async function setlistApply(edit, base = openSetlist()) {
   refreshSetlists(true).then(render);
 }
 
-// Play (from song 1, or the song chosen), Go (to the song chosen, while it
-// plays) and Leave: the agent's song routes, not Undo steps.
-async function setlistSong(kind, song = null) {
-  const ui = state.setlistUi;
-  const open = openSetlist();
-  if (ui.pending || state.pending || (kind !== "leave" && !open)) return;
-  await songRequest(kind, kind === "leave" ? ["/rig/setlist/leave", {}]
-    : ["/rig/setlist/play", Number.isInteger(song) ? { setlist: open.name, song } : { setlist: open.name }]);
+// The setlist the agent kept for the rig that stopped, while none is up
+// (/health's `rig.kept_setlist`), or null.
+function deskKeptSetlist() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  return !rig.running && rig.kept_setlist && typeof rig.kept_setlist === "object" ? rig.kept_setlist : null;
 }
 
-// A song change or a Leave, from the rack's panel or the stage's band: one
-// at a time from either (`setlistUi.pending`), and what it said in the
-// activity zone of whichever screen is up.
+// Leave, the Setlists tab's: the agent's leave route, not an Undo step.
+// A song's Go is the tab's song keys' (`deskGo`, by `R.deskGoCall`).
+async function setlistLeave() {
+  if (state.setlistUi.pending || state.pending) return;
+  await songRequest("leave", ["/rig/setlist/leave", {}]);
+}
+
+// A song change or a Leave, from the Setlists tab or the Song plate's Next
+// and Back keys: one at a time (`setlistUi.pending`), and what it said on
+// the desk's message line.
 async function songRequest(kind, [path, json]) {
   const ui = state.setlistUi;
   ui.pending = "song";
@@ -4732,10 +2811,8 @@ async function songRequest(kind, [path, json]) {
     ui.chosen = null;
     if (kind === "leave") {
       const was = answer.body.was;
-      const rig = state.health && state.health.ok ? (state.health.body.rig || {}).config_name : null;
       ui.said = { ok: true, title: "Left", said: was ? was.name : null, rig: null, at: noticeClock(),
-        detail: was ? `${was.name} is no longer followed: ${rig || "the rig that is up"} stays up, and C steps through every rig again.`
-          : "No setlist was playing." };
+        detail: R.setlistLeftSays(was, state.health) };
     } else {
       // The desk's Next and Back: the song it went to, on its line. In its
       // own words, kept apart: the rack's zone says the old page's.
@@ -4757,50 +2834,19 @@ async function songRequest(kind, [path, json]) {
   return answer;
 }
 
-// New setlist…: just a name (the mock-up's 2c), checked as it is typed
-// (R.checkSetlistName), and POST /setlists/new. Behind the lock, as every
-// edit. The form is built once and drawn in place, so typing rebuilds nothing.
-function newSetlistParts() {
-  const ui = state.setlistUi;
-  const parts = {};
-  parts.input = h("input", { type: "text", name: "setlist-name", class: "setlist-name", "data-focus": "new-name",
-    autocomplete: "off", spellcheck: "false", maxlength: "64", "aria-label": "Name", placeholder: "friday-crown",
-    oninput: (event) => { ui.newName = event.target.value; drawNewSetlist(); },
-    onkeydown: (event) => {
-      if (event.key === "Enter") { event.preventDefault(); createSetlist(); }
-      if (event.key === "Escape") { event.preventDefault(); closeNewSetlist(); }
-    } });
-  parts.input.value = ui.newName;
-  parts.hint = h("p", { class: "setlist-hint", role: "status" });
-  parts.create = h("button", { type: "button", class: "rig-act primary setlist-create", onclick: createSetlist }, "Create");
-  ui.form = parts;
-  return h("div", { class: "setlist-new" },
-    h("label", { class: "setlist-new-name" }, h("span", {}, "Name"), parts.input), parts.hint,
-    h("div", { class: "setlist-acts" }, parts.create,
-      h("button", { type: "button", class: "rig-act setlist-cancel", onclick: closeNewSetlist }, "Cancel")));
-}
-
 function drawNewSetlist() {
   const ui = state.setlistUi;
   const parts = ui.form;
   if (!parts) return;
   const taken = state.setlists && state.setlists.ok ? state.setlists.body.setlists.map((s) => s.name) : [];
   const check = R.checkSetlistName(ui.newName, taken);
-  const why = state.locked ? R.SETLIST_LOCKED : ui.pending ? "Creating…" : check;
+  const why = state.locked ? playRefusal("setlist") : ui.pending ? "Creating…" : check;
   const hint = ui.newName && check ? R.shortSaid(check, 60) : `config/setlists/${ui.newName || "<name>"}.yaml · new`;
   if (parts.hint.textContent !== hint) parts.hint.textContent = hint;
   parts.hint.title = check || "";
   parts.hint.classList.toggle("refused", !!(ui.newName && check));
   parts.create.disabled = !!why;
   parts.create.title = why || `Make config/setlists/${ui.newName}.yaml, with no songs`;
-}
-
-function closeNewSetlist() {
-  const ui = state.setlistUi;
-  ui.newOpen = false;
-  ui.form = null;
-  ui.focus = "new";
-  render();
 }
 
 async function createSetlist() {
@@ -4841,7 +2887,7 @@ async function createSetlist() {
 async function deleteSetlist(name) {
   const ui = state.setlistUi;
   if (ui.pending) return;
-  if (state.locked) { ui.said = { ok: false, title: "Not deleted", said: "Locked", detail: R.SETLIST_LOCKED }; render(); return; }
+  if (state.locked) { ui.said = { ok: false, title: "Not deleted", said: R.PLAY_HELD_WORDS, detail: playRefusal("setlist") }; render(); return; }
   ui.pending = "edit";
   // As a new setlist's: a read from before would open the setlist deleted.
   ui.version += 1;
@@ -4863,197 +2909,6 @@ async function deleteSetlist(name) {
   render();
   kick();
   refreshSetlists(true).then(render);
-}
-
-// The Library's Rigs tab (#224): every rig of config/rigs/ with its channels
-// in a word and the detail on hover, where it already is in the setlist
-// open, and its Add, which puts it at the Place chosen. Built once the rigs
-// are read, and again only when they change, never under a drag; whether
-// Add is possible, and the "in" and "song 4" words, are drawn in place.
-function rigsDrawerRegion(parts, docked) {
-  const d = state.drawer;
-  const ui = state.setlistUi;
-  parts.sheet.setAttribute("aria-modal", String(!docked));
-  const open = openSetlist();
-  const songs = open ? open.songs : [];
-  const where = open ? `Add to ${open.name}` : "Rigs";
-  if (parts.where.textContent !== where) parts.where.textContent = where;
-  const choices = R.placeChoices(songs);
-  if (!choices.some((c) => c.value === ui.place)) ui.place = "end";
-  patch(parts.place, JSON.stringify(choices), () => choices.map((c) => h("option", { value: c.value }, c.label)));
-  if (parts.place.value !== ui.place) parts.place.value = ui.place;
-  parts.place.disabled = !open;
-  const none = state.setlists && state.setlists.ok && !state.setlists.body.setlists.length;
-  const blocked = !open ? (none ? "Make a setlist first, in the rig column's Setlists, to add rigs to it."
-    : "Open a setlist in the rig column's Setlists to add rigs to it.") : R.setlistEditBlocked({ locked: state.locked });
-  const why = blocked || d.said || null;
-  const whyShort = R.shortSaid(why || "", 60);
-  if (parts.why.textContent !== whyShort) parts.why.textContent = whyShort;
-  parts.why.title = why || "";
-  parts.why.hidden = !why;
-  const added = ui.added && open && ui.added.setlist === open.name ? ui.added : null;
-  const shelf = R.rigShelf(state.rigs, state.rigChannels, songs, added);
-  if (!ui.drag) {
-    patch(parts.list, JSON.stringify(["rigs", state.rigs ? (state.rigs.ok ? shelf.map((r) => [r.name, r.count, r.title]) : state.rigs.reason) : null]), () => {
-      parts.rigItems = [];
-      if (!state.rigs) return h("p", { class: "drawer-none" }, "Reading…");
-      if (!state.rigs.ok) return h("p", { class: "drawer-none", title: `config/rigs/ could not be read: ${state.rigs.reason}` }, "Rigs unreadable");
-      parts.rigItems = shelf.map((r) => rigItem(r));
-      return [h("section", { class: "lib-group rig-group" }, h("h3", {}, `RIGS · ${shelf.length}`), parts.rigItems.map((i) => i.el)),
-        h("p", { class: "drawer-none lib-nothing", hidden: true }, "No rig matches that.")];
-    });
-  }
-  const home = drawerHome(parts);
-  const place = choices.find((c) => c.value === ui.place);
-  for (const item of parts.rigItems || []) {
-    const row = shelf.find((r) => r.name === item.name);
-    if (!row) continue;
-    if (item.note.textContent !== row.note) item.note.textContent = row.note;
-    item.note.title = row.noteTitle;
-    item.el.classList.toggle("just", row.just);
-    item.el.classList.toggle("grab", !blocked && docked);
-    if (blocked && !item.add.disabled && document.activeElement === item.add) home.focus({ preventScroll: true });
-    item.add.disabled = !!blocked;
-    item.add.title = blocked || `Add ${row.name} to ${open.name}: ${place ? place.label.toLowerCase() : "at the end"}`;
-  }
-  filterRigs(parts);
-  const active = document.activeElement;
-  if (!parts.sheet.contains(active) && (!active || active === document.body || active.closest("[inert]"))) home.focus({ preventScroll: true });
-}
-
-// One rig of the Rigs tab: a card that a mouse or a pen drags (from
-// anywhere but its Add) into a gap of the setlist beside it; a finger
-// scrolls the list instead, and taps Add.
-function rigItem(r) {
-  const item = { name: r.name, note: h("span", { class: "lib-in" }),
-    add: h("button", { type: "button", class: "lib-add", "aria-label": `Add ${r.name}`, onclick: () => addRigFromShelf(r.name) }, "Add") };
-  item.el = h("div", { class: "lib-rig", "data-rig": r.name },
-    h("span", { class: "lib-grip", "aria-hidden": "true" }, "⠿"),
-    h("span", { class: "lib-rig-who", title: r.title }, h("span", { class: "lib-name" }, r.name), h("span", { class: "lib-count" }, r.count)),
-    item.note, item.add);
-  item.el.addEventListener("pointerdown", (event) => {
-    if (event.target.closest("button") || event.pointerType === "touch" || !drawerDocked()) return;
-    if (!openSetlist() || R.setlistEditBlocked({ locked: state.locked })) return;
-    dragStart(event, item.el, { from: null, rig: r.name, label: r.name, sub: r.count });
-  });
-  return item;
-}
-
-function addRigFromShelf(name) {
-  const open = openSetlist();
-  if (!open) return;
-  setlistApply({ op: "add", rig: name, at: R.placeIndex(state.setlistUi.place, open.songs.length) });
-}
-
-// The Rigs tab's search, applied in place.
-function filterRigs(parts) {
-  if (!parts.rigItems) return;
-  const query = state.drawer ? state.drawer.rigQuery : "";
-  let any = false;
-  for (const item of parts.rigItems) {
-    const match = R.rigMatch(item.name, query);
-    item.el.hidden = !match;
-    any = any || match;
-  }
-  const nothing = parts.list.querySelector(".lib-nothing");
-  if (nothing) nothing.hidden = any || !parts.rigItems.length;
-}
-
-// A drag into the setlist open (#224): a rig from the Library's Rigs tab
-// (`from` null), or a song by its grip (`from`, its index). Pointer events,
-// as a knob's drag (`bindGestures`): the press is captured, a move past
-// DRAG_START_PX starts it (less is a tap), and it ends however its pointer
-// goes (released, cancelled, its capture lost, Escape). While it moves, a
-// gap opens in the list where it would land (R.gapAt, over the rows'
-// middles, the song moved left out); dropped there, it is one edit. Nothing
-// it is over is rebuilt meanwhile (`setlistRegion`, `rigsDrawerRegion`).
-function dragStart(event, source, what) {
-  const ui = state.setlistUi;
-  if ((event.button !== undefined && event.button > 0) || ui.drag || ui.pending) return;
-  const handle = event.currentTarget;
-  // The setlist as it is now, which the drop is an edit of (not the list a
-  // poll may have read by the time it lands): `setlistApply`'s base.
-  const base = what.base || openSetlist();
-  if (!base) return;
-  try { handle.setPointerCapture(event.pointerId); } catch { return; }
-  const d = { id: event.pointerId, handle, source, ...what, base, x: event.clientX, y: event.clientY, started: false, gap: null,
-    ghost: null, gapEl: null };
-  const mine = (e) => ui.drag === d && e.pointerId === d.id;
-  const listeners = {
-    pointermove: (e) => { if (mine(e)) dragMove(e); },
-    pointerup: (e) => { if (mine(e)) dragEnd(true); },
-    pointercancel: (e) => { if (mine(e)) dragEnd(false); },
-    lostpointercapture: (e) => { if (mine(e)) dragEnd(false); },
-  };
-  for (const [type, fn] of Object.entries(listeners)) handle.addEventListener(type, fn);
-  d.off = () => { for (const [type, fn] of Object.entries(listeners)) handle.removeEventListener(type, fn); };
-  ui.drag = d;
-  event.preventDefault();
-}
-
-function dragMove(event) {
-  const d = state.setlistUi.drag;
-  if (!d.started) {
-    if (Math.hypot(event.clientX - d.x, event.clientY - d.y) < DRAG_START_PX) return;
-    d.started = true;
-    d.ghost = h("div", { class: "drag-ghost", "aria-hidden": "true" }, h("span", { class: "lib-name" }, d.label),
-      d.sub ? h("span", { class: "lib-count" }, d.sub) : null);
-    document.body.append(d.ghost);
-    d.source.classList.add(d.from === null ? "drag-source" : "drag-moving");
-    d.gapEl = h("li", { class: "song-gap", "aria-hidden": "true" });
-  }
-  d.ghost.style.transform = `translate(${Math.round(event.clientX + 12)}px, ${Math.round(event.clientY - 20)}px)`;
-  const panel = state.regions && state.regions.setlists;
-  const list = panel && !panel.hidden ? panel.querySelector(".setlist-songs") : null;
-  d.gapEl.remove();
-  let gap = null;
-  if (list) {
-    const box = list.getBoundingClientRect();
-    const near = 48;
-    if (event.clientX >= box.left - near && event.clientX <= box.right + near
-      && event.clientY >= box.top - near && event.clientY <= box.bottom + near) {
-      const rows = [...list.querySelectorAll(".song-row")].filter((row) => row !== d.source);
-      gap = R.gapAt(rows.map((row) => { const b = row.getBoundingClientRect(); return b.top + b.height / 2; }), event.clientY);
-      d.gapEl.textContent = `${gap + 1} ${d.label}`;
-      list.insertBefore(d.gapEl, rows[gap] || null);
-    }
-  }
-  d.gap = gap;
-  d.source.classList.toggle("drag-over", gap !== null);
-}
-
-function dragEnd(drop) {
-  const ui = state.setlistUi;
-  const d = ui.drag;
-  if (!d) return;
-  ui.drag = null;
-  d.off();
-  try { if (d.handle.hasPointerCapture(d.id)) d.handle.releasePointerCapture(d.id); } catch { /* gone with its element */ }
-  if (d.ghost) d.ghost.remove();
-  if (d.gapEl) d.gapEl.remove();
-  d.source.classList.remove("drag-source", "drag-moving", "drag-over");
-  const gap = drop && d.started ? d.gap : null;
-  if (gap !== null) {
-    if (d.from === null) setlistApply({ op: "add", rig: d.rig, at: gap }, d.base);
-    else if (gap !== d.from) setlistApply({ op: "move", from: d.from, to: gap, how: "drag" }, d.base);
-  }
-  // Outside the event that ended it, as a knob's drag is: what was held
-  // unchanged under it takes its changes then.
-  setTimeout(render, 0);
-}
-
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && state.setlistUi.drag) { event.preventDefault(); dragEnd(false); }
-});
-
-// The small "mono" mark on a plugin the compiler copies to stereo after
-// (R.monoNote), its reason in the title: a warning where it follows a stereo
-// plugin, whose width it collapses. Fixed in its line: it comes and goes
-// only with the chain, never with a value.
-function monoBadge(unit) {
-  const note = unit.monoNote;
-  if (!note) return null;
-  return h("span", { class: `mono-badge${note.warn ? " warn" : ""}`, title: note.title, "aria-label": note.title }, note.badge);
 }
 
 // All of a unit's controls, as its profile groups and labels them: the
@@ -5095,146 +2950,10 @@ function hiddenParts(unit, { draw = (c, s) => control(unit, c, s), all = state.a
       h("div", { class: "knobs" }, hidden.map((c) => draw(c, "small")))] : null);
 }
 
-function renderRack(regions, model, unsaved, status) {
-  patch(regions.title, status.title, () => status.title);
-  statusRegion(regions, status);
-  patch(regions.lock, JSON.stringify([state.locked, state.armed]), () => lockButton());
-  undoRegion(regions.undo, "rack");
-  tilesRegion(regions.tiles);
-  problemsRegion(regions.problems);
-  muteRegion(regions);
-  tunerRegion(regions);
-  const ampView = R.ampCard(state.amp, state.ampModels, { locked: state.locked, pending: state.ampPending });
-  const open = tabsRegion(regions, model, ampView);
-  chainRegion(regions, model, status, open);
-  drawerRegion(regions.drawer, model);
-  ampRegion(regions.amp);
-  rigsRegion(regions.rigList, { newRig: true, deletes: true, box: regions.rigActs });
-  columnRegion(regions);
-  stripsRegion(regions.wiring, model, unsaved);
-  pedalsRegion(regions.pedals);
-  agentRegion(regions.channels);
-  saveRegion(regions.save, unsaved);
-  takesRegion(regions.takes);
-  patch(regions.takesPlay, JSON.stringify(state.player.open), () => takesButton());
-  playerRegion(regions.player, regions.takesPlay);
-  brokenRegion(regions.broken, regions.frame);
-  activityRegion(regions);
-}
-
-// The status line in the status zone. On a phone it is the dot alone (the
-// words are its title), and a tap on it shows the words and the tiles.
-function statusRegion(regions, status) {
-  patch(regions.status, JSON.stringify(status), () => statusLine(status));
-  regions.status.title = status.detail;
-  // A button on a phone only, where it opens the rest; on a laptop all of it
-  // is in view, and the line is no control and not in the tab order.
-  const tap = !matchMedia(WIDE).matches;
-  for (const [k, v] of [["role", "button"], ["tabindex", "0"], ["aria-expanded", String(state.statusOpen)]]) {
-    if (tap) regions.status.setAttribute(k, v); else regions.status.removeAttribute(k);
-  }
-  regions.header.classList.toggle("status-open", state.statusOpen);
-}
-
-// "Agent on …" (#181): the phone's URL when the agent listens on the
-// network, and that it is this machine's alone when not (R.agentLine).
-function agentRegion(el) {
-  const agent = state.health && state.health.ok ? state.health.body.agent || {} : {};
-  const line = R.agentLine(agent.listen ?? null, location.host);
-  patch(el, JSON.stringify(line), () => h("p", { class: "agent", title: line.title || null }, line.text,
-    line.urls.flatMap((u, i) => [i ? ", " : " ", h("a", { href: u.url, class: "phone-url", title: u.label || null }, u.url)]),
-    line.after));
-}
-
 // A time of today as the page shows one (the log's are to the second).
 const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-// Save, Save as… and Revert… (S4), the rig box's second row (#257), under
-// Stop and New rig…. There is no SAVE heading over them since: its Undo
-// went to the header (#209), its itemised list of unsaved changes went
-// (2026-11-06), and what is unsaved is the count on Save, and history is
-// Revert. Its own region, keyed without
-// what is typed in the name and without the unsaved count, so neither a
-// poll nor a turned knob rebuilds it under the fingers: the count is drawn
-// into the dot in place (`drawSaveDot`), the name's check from the input's
-// own handler.
-function saveRegion(el, unsaved) {
-  const view = R.saveView(state.health, unsaved, state.saving, state.log, clock);
-  const last = R.lastSaveText(R.lastSave(state.log), clock);
-  const typing = document.activeElement && document.activeElement.name === "rig-name";
-  const { dot, ...keyed } = view;
-  const revert = state.revert.open ? revertKey(view) : null;
-  const busyNow = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
-  const rebuilt = patch(el, JSON.stringify([keyed, state.saveAsOpen, last, revert]), () => {
-    return [
-      // Save shows its word and the count; its name is its whole label
-      // with the count said (`drawSaveDot`), "Save to electric_board, 1
-      // unsaved change".
-      h("div", { class: "save-acts" },
-        h("button", { class: "save-act primary save-main", disabled: view.save.disabled, onclick: () => save(null) },
-          h("span", { class: "save-label" }, view.save.short),
-          h("span", { class: "save-dot", "aria-hidden": "true" })),
-        h("button", { class: "save-act save-as-open", disabled: view.saveAs.disabled, "aria-expanded": String(state.saveAsOpen),
-          title: view.saveAs.title, onclick: () => { state.saveAsOpen = !state.saveAsOpen; render(); } }, view.saveAs.label),
-        h("button", { class: "save-act revert-open", disabled: view.revert.disabled, "aria-expanded": String(state.revert.open),
-          title: view.revert.title, onclick: () => toggleRevert(view.running) }, view.revert.label)),
-      state.saveAsOpen ? saveAsForm(view) : null,
-      state.revert.open ? revertPanel(view) : null,
-      // Why Save is off, or what is under way, in a few words; the whole
-      // sentence on hover.
-      // With the last save's time and the guide's link, one line under the
-      // buttons (#257).
-      h("div", { class: "save-foot" },
-        view.blocked || state.saving ? h("p", { class: "sub save-note", title: view.note }, R.shortSaid(view.note)) : null,
-        last ? h("p", { class: "sub last-save", title: `${last.file}, ${last.then}` }, `Saved ${last.time}`) : null,
-        helpAnchor("save")),
-    ];
-  });
-  drawSaveDot(el, dot, view.save.label);
-  // What the last save or revert said, and the restart a save-as offers, in
-  // the activity zone (#245).
-  revertAsks();
-  const result = state.saveResult;
-  if (result) {
-    actResult({ id: actId(result, "s"), cls: "save-result", ...resultWords(result),
-      dismiss: () => { state.saveResult = null; state.saveRestartConfirm = false; render(); },
-      offer: result.ok && result.offer && !state.saveRestartConfirm
-        ? { label: "Restart", cls: "rig-act primary offer", disabled: !!state.pending,
-          run: () => { state.saveRestartConfirm = true; render(); } } : null });
-  }
-  if (result && result.ok && result.offer && state.saveRestartConfirm) {
-    actAsk({ key: "save-restart", label: "Save", q: "Restart?", yes: restartForSave, sig: result.offer.name,
-      no: () => { state.saveRestartConfirm = false; render(); }, pending: !!state.pending || !!busyNow,
-      detail: `Restart ${result.offer.name} to play what was saved: the sound cuts out while it restarts.` });
-  }
-  if (rebuilt && typing) {
-    const input = el.querySelector('input[name="rig-name"]');
-    if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
-  }
-}
-
-// The count on Save, in place: a box of its own width that is always there.
-// Save's name is its whole label and the count (`label`, `dot.spoken`).
-function drawSaveDot(el, dot, label) {
-  const box = el.querySelector(".save-dot");
-  if (!box) return;
-  box.textContent = dot.text;
-  box.classList.toggle("has", dot.count > 0);
-  const button = el.querySelector(".save-main");
-  button.setAttribute("aria-label", `${label}${dot.spoken}`);
-  button.title = dot.title;
-}
-
 // ---------------------------------------------------------------- revert to a previous save
-
-// What the revert panel shows, for its region's key: the list as of this
-// minute (its "5 min ago" moves on), the point being reverted to, and the
-// question asked when unsaved changes stand in the way.
-function revertKey(view) {
-  const r = state.revert;
-  const rows = R.revertRows(r.list, Date.now(), clockDay);
-  return { rig: r.rig, rows, choice: r.choice, drop: r.drop, restart: r.restart || null, pending: r.pending };
-}
 
 // A time with its day when it is not today's: a save of yesterday at 14:02
 // is not one of today's.
@@ -5252,53 +2971,6 @@ async function refreshSaves() {
   const answer = await request("GET", R.savesCall(rig).path);
   if (state.revert.rig === rig) state.revert.list = answer;
   render();
-}
-
-function toggleRevert(rig) {
-  const r = state.revert;
-  if (r.open) { Object.assign(r, { open: false, choice: null, drop: null, restart: null }); render(); return; }
-  Object.assign(r, { open: true, rig, list: null, choice: null, drop: null, restart: null });
-  render();
-  refreshSaves();
-}
-
-// A point, tapped, is reverted to at once: no confirm, since the one Undo
-// puts the file back (#209). Only unsaved changes the revert would drop,
-// which no Undo brings back, are asked about, "Drop changes?", and a revert
-// that would restart Sushi, which cuts the sound, "Restart?" (#235's review).
-function revertPanel(view) {
-  const key = revertKey(view);
-  const { rows } = key;
-  return h("div", { class: "revert", role: "group", "aria-label": `Revert ${key.rig} to a previous save` },
-    h("h3", {}, `Revert ${key.rig}`),
-    rows.loading ? h("p", { class: "sub" }, "Reading…") : null,
-    rows.problem ? h("p", { class: "rig-problem", title: rows.problem }, R.shortSaid(rows.problem)) : null,
-    rows.empty ? h("p", { class: "sub" }, "No saves") : null,
-    rows.rows.length ? h("ul", { class: "revert-list", title: rows.notes.join(" ") || null }, rows.rows.map((row) => h("li", {},
-      h("button", { class: `revert-point${row.id === key.choice ? " chosen" : ""}`, "data-point": row.id,
-        "aria-pressed": String(row.id === key.choice), disabled: !!key.pending, onclick: () => revertTo(key.rig, row, false) },
-      h("span", { class: "n" }, row.title, row.current ? h("span", { class: "tag" }, "now") : null),
-      h("span", { class: "s" }, row.sub))))) : null);
-}
-
-// The revert's questions (#235's review), in the activity zone (#245): the
-// unsaved work it would drop, and the restart it would make.
-function revertAsks() {
-  const r = state.revert;
-  if (!r.open) return;
-  const rig = r.rig;
-  if (r.drop) {
-    const row = r.drop;
-    actAsk({ key: "revert-drop", label: "Revert", q: "Drop changes?", yes: () => revertTo(rig, row, true),
-      no: () => { state.revert.drop = null; render(); }, pending: !!r.pending, cls: "revert-drop", sig: [rig, row.id],
-      detail: `Revert ${rig} to ${row.title}: what is unsaved is dropped.` });
-  }
-  if (r.restart) {
-    const { row, discard } = r.restart;
-    actAsk({ key: "revert-restart", label: "Revert", q: "Restart?", yes: () => revertTo(rig, row, discard, true),
-      no: () => { state.revert.restart = null; render(); }, pending: !!r.pending, cls: "revert-restart", sig: [rig, row.id, discard],
-      detail: `Revert ${rig} to ${row.title}: Sushi restarts, and the sound cuts out meanwhile.` });
-  }
 }
 
 // POST /rigs/<rig>/revert, then what it said, under the buttons. A refusal
@@ -5334,299 +3006,7 @@ async function revertTo(rig, row, discard, restart = false) {
   if (r.open) refreshSaves();
 }
 
-function saveAsForm(view) {
-  const check = h("p", { class: "save-check", "aria-live": "polite" });
-  const go = h("button", { class: "save-act primary", type: "submit" });
-  const input = h("input", { name: "rig-name", type: "text", autocomplete: "off", spellcheck: "false",
-    autocapitalize: "none", placeholder: "e.g. electric-board-2", "aria-describedby": "save-check" });
-  check.id = "save-check";
-  input.value = state.saveAsName;
-  const draw = () => {
-    const problem = R.checkRigName(input.value, view.running);
-    check.textContent = input.value && problem ? R.shortSaid(problem) : "";
-    check.title = problem || "";
-    check.classList.toggle("bad", !!problem && !!input.value);
-    go.disabled = !!problem || view.saveAs.disabled;
-    go.textContent = problem ? "Save as" : `Save as ${input.value}`;
-  };
-  input.addEventListener("input", () => { state.saveAsName = input.value; draw(); });
-  draw();
-  return h("form", { class: "save-as", onsubmit: (event) => {
-    event.preventDefault();
-    if (!R.checkRigName(input.value, view.running)) save(input.value);
-  } },
-    h("label", {}, h("span", {}, "Name"), input), check,
-    h("div", { class: "save-acts" }, go,
-      h("button", { class: "save-act", type: "button", onclick: () => { state.saveAsOpen = false; render(); } }, "Cancel")));
-}
-
 // ---------------------------------------------------------------- recording (S7, S8)
-
-// The stage's record bar: the take's name, Record and Stop, and while a take
-// runs its name and elapsed time. Keyed without what is typed and without
-// the elapsed time (redrawn by `tickElapsed`), so neither a poll nor the
-// clock rebuilds the field under the fingers.
-//
-// The name (#134). The field shows the agent's default for the next take
-// (`view.default`) until the player types; `state.takeName` holds only what
-// they typed (`R.takeTyped`), so Record on an untouched field sends no name
-// and the agent names the take, by its count at that moment. The key holds
-// the default, so a new one (a take finished, here or on another page; a rig
-// switch; midnight) rebuilds the field with it, and what the player typed
-// goes back in as it was: only clearing the field, or recording with it,
-// ends it.
-function recordBarView(typed = state.takeName) {
-  return R.recordBar(state.health, state.record, typed, state.recordPending);
-}
-
-// True while a rebuild hands the focus back to the name field: that focus is
-// not the player entering the field, so it selects nothing (`nameField`).
-let restoringTakeFocus = false;
-
-function recordRegion(el) {
-  const view = recordBarView();
-  const held = el.querySelector('input[name="take-name"]');
-  const typing = !!held && document.activeElement === held;
-  // Held open and emptied: the player is about to type, and a rebuild must
-  // not put a name back under the caret (the placeholder shows the default).
-  const cleared = typing && held.value === "";
-  // Where the caret or the selection was, for a rebuild to put back.
-  const caret = typing
-    ? { start: held.selectionStart, end: held.selectionEnd, way: held.selectionDirection, length: held.value.length }
-    : null;
-  const result = state.recordResult;
-  // What follows the typing (the check, Record's state) is drawn by the
-  // field's own handler (`drawNameCheck`), not by a rebuild.
-  const rebuilt = patch(el, JSON.stringify([recordBarView("")]), () => {
-    const recording = view.state === "recording";
-    el.className = `record-bar${recording ? " recording" : ""}${view.state === "unavailable" ? " off" : ""}`;
-    return [
-      h("div", { class: "record-head" },
-        h("span", { class: "rec-dot", "aria-hidden": "true" }),
-        h("h2", {}, view.title), h("span", { class: "spacer" }),
-        recording ? h("span", { class: "record-elapsed", role: "timer", "aria-label": "Elapsed" }) : helpAnchor("record")),
-      recording
-        ? h("div", { class: "take-now" }, h("span", { class: "k" }, "Take name"), h("span", { class: "v" }, view.name))
-        : view.state === "idle" ? nameField(view) : null,
-      // The meters (#139): one a stem, drawn in place (`drawMeters`).
-      recording ? h("div", { class: "meters", role: "group", "aria-label": "Levels" }) : null,
-      view.state === "idle" ? h("p", { class: "take-whole", "aria-hidden": "true" }) : null,
-      // The ruler a name is measured on (`nameCut`): never seen, and no part of the layout.
-      view.state === "idle" ? h("span", { class: "take-rule", "aria-hidden": "true" }, h("span", {})) : null,
-      view.reason ? h("p", { class: "record-note", title: view.reason }, R.shortSaid(view.reason)) : null,
-      view.state === "idle" ? h("p", { class: "record-note", id: "take-note", "aria-live": "polite" }) : null,
-
-      view.stems ? h("p", { class: "record-stems" }, view.stems) : null,
-      h("div", { class: "record-acts" },
-        h("button", { class: "record-act rec", disabled: view.record.disabled, onclick: () => recordStart() }, view.record.label),
-        h("button", { class: "record-act stop", disabled: view.stop.disabled, onclick: recordStop }, view.stop.label)),
-      // How long a take fits in the space left (#139), drawn in place
-      // (`drawSpace`), and Takes, to play or save one.
-      h("div", { class: "record-foot" }, h("span", { class: "record-space", hidden: true }), takesButton()),
-    ];
-  });
-  drawSpace(el);
-  if (rebuilt) drawMeters();
-  // A stop names the take, its folder and `take check`'s verdict (#189), a
-  // take with problems in the refusal colour and as an alert, with the
-  // stop's own reason too when it failed: in the activity zone (#245).
-  if (result) {
-    actResult({ id: actId(result, "k"), cls: "record-result", ok: !!result.ok, title: result.title,
-      // Not whole, or not stopped: what is wrong in a few words ("1 problem").
-      said: !result.ok && (result.text || result.reason) ? R.shortSaid(result.text || result.reason, 40, result.title) : null,
-      detail: [result.text, !result.ok ? result.reason : null, result.folder].filter(Boolean).join(" ") || null,
-      dismiss: () => { state.recordResult = null; render(); } });
-  }
-  if (rebuilt && typing) {
-    const input = el.querySelector('input[name="take-name"]');
-    if (input) {
-      if (cleared) input.value = "";
-      restoringTakeFocus = true;
-      try { input.focus(); } finally { restoringTakeFocus = false; }
-      // The field as the player left it: a caret they placed stays where it
-      // was (a new default once selected itself here, and the next key
-      // replaced the name they meant to add to), kept within the new text;
-      // a name selected whole stays selected whole, however long the new one.
-      const length = input.value.length;
-      const whole = caret.length > 0 && caret.start === 0 && caret.end === caret.length;
-      input.setSelectionRange(whole ? 0 : Math.min(caret.start, length), whole ? length : Math.min(caret.end, length),
-        caret.way || "none");
-    }
-  }
-  drawNameCheck(el);
-  tickElapsed();
-}
-
-// The free space and the hours of takes it holds (R.spaceView), from GET
-// /record's `space`: in place, as it moves with every poll while a take
-// writes, so the bar is not rebuilt for it. And whether Takes is open.
-function drawSpace(el) {
-  const body = state.record && state.record.ok ? state.record.body : null;
-  const view = body && (body.state === "idle" || body.state === "recording") ? R.spaceView(body.space) : null;
-  const span = el.querySelector(".record-space");
-  if (span) {
-    span.hidden = !view;
-    span.textContent = view ? view.text : "";
-    span.title = view ? view.title : "";
-    span.className = `record-space${view && view.tone ? " tone-" + view.tone : ""}`;
-  }
-  const open = el.querySelector(".takes-open");
-  if (open) open.setAttribute("aria-expanded", String(state.player.open));
-}
-
-function drawNameCheck(el) {
-  const view = recordBarView();
-  if (view.state !== "idle") return;
-  const note = el.querySelector("#take-note");
-  const button = el.querySelector("button.record-act.rec");
-  if (note) { note.textContent = view.note || ""; note.title = view.noteTitle || ""; note.classList.toggle("bad", !!view.bad); }
-  if (button) { button.disabled = view.record.disabled; button.textContent = view.record.label; }
-  drawNameWhole(el, view.default);
-}
-
-// The name in full on a line under the field, when the field is too narrow
-// to show all of it. A default name is the rig, the date and the take's
-// number, in that order, and a field cuts its text at the end: on a phone
-// the stage's field holds 31 characters, so every default but the shortest
-// rig's lost its number, the part the player most needs to read. The line
-// wraps, so a name of any length (64 characters at most) is all there and
-// the page never scrolls sideways for it.
-//
-// The field itself is left as it is, its type size too (under 16 px, a
-// phone's browser zooms the page when the field is entered), and nothing
-// here touches its text, caret or scroll. Drawn with the bar (every poll, so
-// a phone turned on its side is caught up with within one) and on each key.
-//
-// The line is of the name Record would use, not of the field's text: with
-// the field empty, or holding only spaces, that is the default (`fallback`),
-// which the placeholder shows cut and the field takes back when it is left.
-// So leaving the field changes nothing here, and Record does not move
-// between a press on it and the release. It did: an emptied field had no
-// line, the press on Record blurred the field, the default and its line came
-// back, and Record was 26 px lower when the finger came up, so the top of
-// the button started no take. The width is measured on a ruler in the page
-// (`nameCut`), not read from the field's `scrollWidth` alone, since a name
-// that is not in the field has none: one measure for the default whether it
-// is the field's text or its placeholder, so the two cannot disagree.
-function drawNameWhole(el, fallback) {
-  const input = el.querySelector('input[name="take-name"]');
-  const whole = el.querySelector(".take-whole");
-  if (!input || !whole) return;
-  const name = input.value.trim() ? input.value : fallback || "";
-  const text = name && nameCut(el, input, name) ? name : "";
-  if (whole.textContent !== text) whole.textContent = text;
-}
-
-// Whether `input` is too narrow to show `text` whole.
-//
-// Measured in the page's own layout: `.take-rule` is a hidden element in the
-// bar that carries the field's type (one rule in style.css gives both their
-// font), and its width with `text` in it is compared with the room inside
-// the field. So whatever the browser does to the field's text it does to the
-// ruler's. A canvas did this for a day and measured at the computed font
-// size, which is not always the size drawn: text-only zoom (Firefox's Zoom
-// Text Only, a phone's font scale) enlarges the text and leaves the computed
-// 16 px and a canvas's text as they were, so on a phone with large text the
-// name was cut, the canvas said it fitted, and the line was gone again.
-// Where the field holds `text` itself its own `scrollWidth` is asked as
-// well, and a cut that either sees shows the line.
-//
-// A measure that cannot be made says "cut", and never throws: the line shown
-// for a name that fits is the name said twice, and the line missing is the
-// take's number off the page. The canvas threw where there was no 2D
-// context, from inside the draw, and the whole stage went with it.
-function nameCut(el, input, text) {
-  try {
-    const rule = el.querySelector(".take-rule span");
-    const style = getComputedStyle(input);
-    const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    if (!rule || !(room > 0)) return true;
-    if (rule.textContent !== text) rule.textContent = text;
-    const width = rule.getBoundingClientRect().width;
-    if (!(width > 0) || width > room) return true;
-    return input.value === text && input.scrollWidth > input.clientWidth;
-  } catch {
-    return true;
-  }
-}
-
-function nameField(view) {
-  const input = h("input", { name: "take-name", type: "text", autocomplete: "off", spellcheck: "false",
-    autocapitalize: "none", placeholder: view.default || "e.g. riff-idea", "aria-describedby": "take-note",
-    enterkeyhint: "go" });
-  input.value = state.takeName || view.default || "";
-  // Redrawn through render(), whose key holds the view and not the text, so
-  // the check under the field follows the typing without a rebuild.
-  input.addEventListener("input", () => {
-    state.takeName = R.takeTyped(input.value, view.default);
-    drawNameCheck(input.closest(".record-bar"));
-  });
-  // A default is selected whole when the player enters the field, so that
-  // typing replaces it; what they typed is theirs to edit, and is left alone.
-  // Only on entering: a rebuild that hands the focus back selects nothing
-  // (`restoringTakeFocus`), and a second press places a caret as it would
-  // anywhere.
-  //
-  // Selected once the press or tap that gave the focus is over, not inside
-  // the focus event: WebKit places the caret after that event and undoes a
-  // selection made in it, and then the first key lands inside the default.
-  // So the focus defers it to the next task; the release of a press that
-  // gave the focus is kept from moving the caret, and selects then and once
-  // more in the task after. A deferred selection still waiting is dropped
-  // the moment the player does anything else in the field (a key, a second
-  // press, leaving it): a timer of 0 ms was seen to fire 11 ms late here,
-  // after an End pressed meanwhile, and took back the caret it had placed.
-  // UNTESTED on WebKit: only Chromium is here, where the test is a press, a
-  // release, and the whole default still selected (test_ui.py).
-  const selectDefault = () => {
-    if (document.activeElement === input && !state.takeName && input.value) {
-      input.setSelectionRange(0, input.value.length);
-    }
-  };
-  let later = null;
-  const selectLater = () => { clearTimeout(later); later = setTimeout(selectDefault, 0); };
-  const dropLater = () => { clearTimeout(later); later = null; };
-  let pressGaveFocus = false;
-  input.addEventListener("pointerdown", () => { pressGaveFocus = document.activeElement !== input; dropLater(); });
-  input.addEventListener("pointercancel", () => { pressGaveFocus = false; });
-  input.addEventListener("focus", () => { if (!restoringTakeFocus) selectLater(); });
-  input.addEventListener("mouseup", (event) => {
-    if (!pressGaveFocus) return;
-    pressGaveFocus = false;
-    if (state.takeName || !input.value) return;
-    event.preventDefault();
-    selectDefault();
-    selectLater();
-  });
-  input.addEventListener("keydown", dropLater);
-  input.addEventListener("blur", dropLater);
-  // Left empty, the field shows the default again: an empty name is the
-  // default. Nothing else is drawn for it: the line under the field already
-  // held the default (`drawNameWhole`), so this moves nothing on the page.
-  input.addEventListener("blur", () => { if (!input.value.trim()) input.value = view.default || ""; });
-  input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !recordBarView().record.disabled) recordStart(); });
-  return h("label", { class: "take-name" }, h("span", {}, "Take name"), input);
-}
-
-// The rack's takes (S8, #189): one line naming the takes folder, which is
-// where the takes are looked at, and on the laptop itself Open folder, which
-// asks the agent to open it in the desktop's file manager. No list, and
-// nothing polled: a take's verdict is said when it stops (`R.recordOutcome`).
-function takesRegion(el) {
-  const view = R.takesFolder(state.health, state.takesOpen);
-  const result = view.result;
-  patch(el, JSON.stringify(view), () => [
-    h("h2", {}, "TAKES"),
-    view.dir ? h("p", { class: "takes-dir", title: "Takes go in this folder" }, h("code", {}, view.dir)) : null,
-    view.button ? h("button", { class: "rig-act open-takes", disabled: view.button.disabled, onclick: openTakesFolder }, view.button.label) : null,
-    helpAnchor("takes"),
-  ]);
-  // What Open folder said, in the activity zone (#245).
-  if (result) {
-    actResult({ id: actId(state.takesOpen.result, "o"), cls: "save-result open-result", ...resultWords(result),
-      dismiss: () => { state.takesOpen.result = null; render(); } });
-  }
-}
 
 async function openTakesFolder() {
   const open = state.takesOpen;
@@ -5645,72 +3025,6 @@ async function openTakesFolder() {
 }
 
 // ---------------------------------------------------------------- Broken (S9, #139)
-// A band at the foot of the stage and the rack alike, held there over the
-// page (sticky, just above the screens' bar where there is one), with the
-// header turned red: what is wrong in a word or two (R.brokenView), the
-// whole of it in its title, the log's path, and the one thing that recovers
-// it. At the foot, not the top, so nothing on the page moves when the rig
-// breaks (a fader under a finger stays where it is), and the fix is where a
-// thumb is. Restart and Stop each ask
-// first, in the activity zone, since each cuts the sound; neither is behind
-// the lock, which keeps a working rig from stray taps, not a broken one from
-// its fix. Start again is one tap: there is no sound to cut.
-// `el` in the page after `anchor` while it is shown, and out of it while it
-// is not: a band or a panel that is not there adds nothing to the page's
-// order, its layout or a screen reader's walk through it.
-function placeShown(el, shown, anchor) {
-  if (!shown) { el.remove(); return; }
-  if (el.previousElementSibling !== anchor) anchor.after(el);
-}
-
-function brokenRegion(el, frame) {
-  // Dismissed (#261), the band is hidden and the header keeps its red: a
-  // dismissal hides what is said, never that the rig is broken.
-  const broken = R.brokenView(state.health, state.live, state.dismissed);
-  frame.classList.toggle("is-broken", !!broken);
-  const view = broken && broken.word ? broken : null;
-  const nav = frame.querySelector(":scope > .stage-nav");
-  if (!view) el.remove();
-  else {
-    if (el.nextElementSibling !== nav) nav.before(el);
-    // Over the screens' bar where it is shown (a phone's, and the stage's).
-    const above = `${nav.offsetHeight}px`;
-    if (el.style.bottom !== above) el.style.bottom = above;
-  }
-  if (!view) state.brokenAsk = null;
-  const busy = !!state.pending;
-  patch(el, JSON.stringify([view, busy]), () => {
-    el.hidden = !view;
-    if (!view) return [];
-    return [
-      h("span", { class: "broken-dot", "aria-hidden": "true" }),
-      h("div", { class: "broken-what" },
-        h("strong", { class: "broken-word", title: view.title }, view.word,
-          view.more ? h("span", { class: "broken-more", title: view.title }, ` +${view.more}`) : null),
-        view.log ? h("code", { class: "broken-log", title: view.log }, view.log) : null),
-      view.actions.length ? h("div", { class: "broken-acts" }, view.actions.map((a) => h("button", {
-        class: `broken-act ${a.op}${a.primary ? " primary" : ""}`, disabled: busy,
-        onclick: () => {
-          if (a.op === "start") { lifecycle("start", a.name); return; }
-          state.brokenAsk = { op: a.op, name: a.name };
-          render();
-        },
-      }, a.label))) : null,
-      // Its × (#261): the faults it says, hidden until they happen again.
-      h("button", { type: "button", class: "broken-dismiss", "aria-label": `Dismiss ${view.word}`, title: DISMISS_TITLE,
-        onclick: () => dismissKeys(view.shownKeys, view.from) }),
-    ];
-  });
-  const ask = state.brokenAsk;
-  if (view && ask) {
-    const restart = ask.op === "restart";
-    actAsk({ key: `broken-${ask.op}`, q: restart ? "Restart?" : "Stop?", cls: "broken-confirm", sig: ask.name,
-      detail: restart ? `Restart ${ask.name || "the rig"} from its file: the sound stops while it comes back.`
-        : `Stop ${ask.name || "the rig"}: the sound stops.`,
-      yes: () => { state.brokenAsk = null; lifecycle(ask.op, ask.name); },
-      no: () => { state.brokenAsk = null; render(); } });
-  }
-}
 
 // ---------------------------------------------------------------- the meters (#139)
 // Each stem a take records, its peak and hold as a bar, red at a clip. Read
@@ -5719,7 +3033,7 @@ function brokenRegion(el, frame) {
 // record bar is rebuilt for them.
 function metersWanted() {
   const body = state.record && state.record.ok ? state.record.body : null;
-  return (state.screen === "stage" || state.screen === "desk") && document.visibilityState !== "hidden" && !!body && body.state === "recording";
+  return state.screen === "desk" && document.visibilityState !== "hidden" && !!body && body.state === "recording";
 }
 
 function meterTick() {
@@ -5753,49 +3067,22 @@ function metersFollow() {
 
 function drawMeters() {
   drawDeskMeters();
-  const box = document.querySelector(".record-bar .meters");
-  if (!box) return;
-  const now = performance.now();
-  const views = (state.meter.steps || []).map((step) => R.meterView(step, now));
-  box.classList.toggle("stale", state.meter.stale);
-  // One meter a stem, made when the stems change, then moved in place.
-  const key = views.map((v) => v.label).join("\u0000");
-  if (box.dataset.key !== key) {
-    box.dataset.key = key;
-    box.replaceChildren(...views.map((v) => h("div", { class: "meter", role: "meter", "aria-label": v.label,
-      "aria-valuemin": String(R.METER.floorDb), "aria-valuemax": "0" },
-    h("span", { class: "meter-track" }, h("span", { class: "meter-fill" }), h("span", { class: "meter-hold" })),
-    h("span", { class: "meter-label" }, v.label))));
-  }
-  // Moved by transform and only where something changed, ten times a
-  // second: no layout, and nothing repainted for a meter that stands still.
-  const set = (el, name, value) => { if (el.getAttribute(name) !== value) el.setAttribute(name, value); };
-  views.forEach((v, i) => {
-    const el = box.children[i];
-    el.classList.toggle("clip", v.clip);
-    const step = state.meter.steps[i];
-    set(el, "title", v.title);
-    set(el, "aria-valuenow", String(Number.isFinite(step.db) ? Math.round(step.db * 10) / 10 : R.METER.floorDb));
-    set(el, "aria-valuetext", v.title);
-    set(el.querySelector(".meter-fill"), "style", `transform: scaleX(${v.fill / 100})`);
-    set(el.querySelector(".meter-hold"), "style", `transform: translateX(${v.hold}%)`);
-  });
 }
 document.addEventListener("visibilitychange", () => metersFollow());
 
 // ---------------------------------------------------------------- the tuner (#58)
 // GxTuner on the guitar's port, before the amp, always on. Read from GET
-// /tuner every R.tunerPollMs while a rig is up and the rack or the stage is
-// in view, never through /live or the poll (the agent reads it on a lease,
-// so a page that stops asking costs nothing). Drawn in place, ten times a
-// second, as the meters are: only the words, the needle and the tone change.
-// Where it is (R.tunerView says what): small beside MASTER on a laptop's
-// rack, a band the stage's width, a strip on a phone, always; big while
-// muted, under the MUTED band, on both screens.
+// /tuner every R.tunerPollMs while a rig is up and the desk is in view,
+// never through /live or the poll (the agent reads it on a lease, so a page
+// that stops asking costs nothing). Drawn in place, ten times a second, as
+// the meters are: only the words, the needle and the tone change. Where it
+// is (R.tunerView says what): the desk's Tuner plate, on the laptop and the
+// phone, the same size muted or not (the big tuner under the MUTED band went
+// with the stage and the rack).
 
 function tunerWanted() {
   const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
-  return (state.screen === "rack" || state.screen === "stage" || state.screen === "desk") && document.visibilityState !== "hidden" && !!rig.running;
+  return state.screen === "desk" && document.visibilityState !== "hidden" && !!rig.running;
 }
 
 function tunerTick() {
@@ -5839,45 +3126,8 @@ function tunerFollow() {
 }
 document.addEventListener("visibilitychange", () => tunerFollow());
 
-// One tuner's parts: `pill` beside MASTER, `band` the stage's and a strip's.
-function tunerElement(kind) {
-  const band = kind !== "pill";
-  const ticks = band ? [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50].map((c) =>
-    h("span", { class: `tuner-tick${c % 50 === 0 ? " major" : ""}`, style: `left:${50 + c}%` })) : [];
-  return h("section", { class: `tuner tuner-${kind} tone-none`, role: "group", "aria-label": "Tuner" },
-    h("span", { class: "tuner-note" }, h("span", { class: "tuner-name" }, "—"), h("span", { class: "tuner-octave" })),
-    h("div", { class: "tuner-dial" },
-      h("div", { class: "tuner-scale", "aria-hidden": "true" }, h("span", { class: "tuner-rail" }), h("span", { class: "tuner-zone" }),
-        ...ticks, h("span", { class: "tuner-centre" }), h("span", { class: "tuner-needle", hidden: true })),
-      band ? h("div", { class: "tuner-labels", "aria-hidden": "true" }, [-50, -25, 0, 25, 50].map((c) =>
-        h("span", { style: `left:${50 + c}%` }, c > 0 ? `+${c}` : c < 0 ? `−${-c}` : "0"))) : null),
-    h("span", { class: "tuner-read" }, h("span", { class: "tuner-cents" }, "—"), band ? h("span", { class: "tuner-verdict" }) : null));
-}
-
-function tunerRegion(regions) {
-  const { shown } = state.tuner;
-  if (regions.tuner) patch(regions.tuner, JSON.stringify(shown), () => (shown ? tunerElement("pill") : null));
-  patch(regions.tunerBand, JSON.stringify(shown), () => (shown ? tunerElement("band") : null));
-  drawTuner();
-  tunerFollow();
-}
-
 function drawTuner() {
   if (state.screen === "desk" && state.regions && state.regions.tunerWell) drawDeskTuner(state.regions);
-  const view = R.tunerView(state.tuner.answer, state.tuner.shown);
-  const set = (el, name, value) => { if (el && el.getAttribute(name) !== value) el.setAttribute(name, value); };
-  const text = (el, value) => { if (el && el.textContent !== value) el.textContent = value; };
-  for (const el of document.querySelectorAll(".tuner")) {
-    for (const tone of ["in", "off", "none"]) el.classList.toggle(`tone-${tone}`, view.tone === tone);
-    set(el, "title", view.title);
-    text(el.querySelector(".tuner-name"), view.note);
-    text(el.querySelector(".tuner-octave"), view.octave);
-    text(el.querySelector(".tuner-cents"), view.centsText);
-    text(el.querySelector(".tuner-verdict"), view.verdict);
-    const needle = el.querySelector(".tuner-needle");
-    needle.hidden = !view.has;
-    if (view.has) set(needle, "style", `left:${view.needle}%`);
-  }
 }
 
 // ---------------------------------------------------------------- takes (#139)
@@ -5913,324 +3163,7 @@ async function readTakes() {
   if (ui.again) readTakes();
 }
 
-function toggleTakes() {
-  const ui = state.player;
-  ui.open = !ui.open;
-  if (ui.open) readTakes();
-  render();
-}
-
-function takesButton() {
-  const ui = state.player;
-  return h("button", { type: "button", class: "rig-act takes-open", "aria-expanded": String(ui.open),
-    "aria-controls": "take-player", title: "Play or save a take's stems", onclick: toggleTakes }, "Takes");
-}
-
-function playerRegion(el, anchor) {
-  const ui = state.player;
-  placeShown(el, ui.open, anchor);
-  const body = state.record && state.record.ok ? state.record.body : null;
-  const recording = body && body.state === "recording" ? body.name : null;
-  const takes = ui.open ? R.takeChoices(ui.answer, recording) : [];
-  const take = takes.find((t) => t.name === ui.chosen) || null;
-  patch(el, JSON.stringify([ui.open, ui.pending, takes, ui.chosen]), () => {
-    el.hidden = !ui.open;
-    if (!ui.open) return [];
-    return [
-      h("div", { class: "player-head" },
-        takes.length ? h("select", { name: "take", "aria-label": "Take", class: "take-pick", title: take ? take.title : null,
-          onchange: (event) => { ui.chosen = event.target.value; render(); } },
-        takes.map((t) => h("option", { value: t.name, selected: t.name === ui.chosen }, t.text)))
-          : h("span", { class: "player-none" }, ui.pending ? "Reading…" : "No takes"),
-        h("button", { type: "button", class: "rig-act player-reread", title: "Read the takes again", disabled: ui.pending,
-          onclick: readTakes }, "↻")),
-      take ? h("ul", { class: "stems" }, take.stems.map((s) => h("li", { class: "stem", "data-file": s.file },
-        h("span", { class: "stem-label", title: s.file }, s.label),
-        h("audio", { controls: "", preload: "none", src: s.src, "aria-label": `${take.name}: ${s.label}` }),
-        h("a", { class: "stem-save", href: s.save, download: s.file, title: `Save ${s.file}` }, "Save")))) : null,
-    ];
-  });
-  if (ui.failed) {
-    actResult({ id: actId(ui.failed, "t"), cls: "problem refused", ok: false, title: ui.failed.title,
-      said: R.shortSaid(ui.failed.reason, 40), detail: ui.failed.reason,
-      dismiss: () => { ui.failed = null; render(); } });
-  }
-}
-
 // ---------------------------------------------------------------- the stage (S5)
-
-function stageFrame() {
-  const regions = {
-    row: h("div", { class: "row" }),
-    detail: h("div", { class: "detail-line" }),
-    problems: h("div", { class: "problems", "aria-live": "polite" }),
-    record: h("section", { class: "record-bar", "aria-label": "Record" }),
-    player: h("section", { class: "take-player", id: "take-player", "aria-label": "Takes", hidden: true }),
-    broken: h("section", { class: "broken", role: "alert", "aria-label": "Broken", hidden: true }),
-    levels: h("div", { class: "levels" }),
-    amp: h("section", { class: "stage-amp", "aria-label": "Amp" }),
-    cards: h("main", { class: "cards" }),
-    tiles: h("div", { class: "tiles" }),
-    rigs: h("section", { class: "rigs stage-rigs", "aria-label": "Rigs" }),
-    title: h("span", { class: "status-slot" }),
-    pick: h("span", { class: "pick-slot" }),
-    undo: h("span", { class: "undo-slot" }),
-    lock: h("span", { class: "lock-slot" }),
-    mute: h("span", { class: "mute-slot" }),
-    band: h("div", { class: "muted-band-slot" }),
-    // The song band (#224, part 4), while a setlist plays.
-    songBand: h("div", { class: "song-band-slot" }),
-    // The guitar's tuner (#58): a band the stage's width, big while muted.
-    tunerBand: h("div", { class: "tuner-band-slot" }),
-  };
-  // One row: the state's dot, the rig dropdown in the rig's name's place
-  // (the name itself kept for the screen readers' heading), Mute all (#224)
-  // and the Lock. Mute all is here rather than beside the master, as on the
-  // rack: on a phone the master's fader needs the row's width.
-  regions.row.append(regions.title, regions.pick, regions.mute, regions.lock);
-  // Built once, its parts patched on their own, as the rack's is: the master
-  // fader under the rig's state keeps a drag and its focus through a poll.
-  // Start and Stop (#182) under the master and the tiles, so the header is
-  // no taller locked than it was before the dropdown. The rig's problems
-  // under its tiles, in a word or two; and under the header the activity
-  // zone, with Undo (#245), as the rack's.
-  // Mute all (#224): the MUTED band over the head while it holds, with
-  // Unmute. The song band (#224, part 4) under the first row, where the
-  // mock-ups have it: what plays, then what C plays next.
-  regions.header = h("header", { class: "stage-head" }, regions.band, regions.row, regions.songBand, regions.detail,
-    masterFader("stage"), regions.tiles, regions.problems, regions.rigs);
-  Object.assign(regions, activityFrame(regions.undo));
-  // Takes (#139) after the record bar, put in only while shown
-  // (`placeShown`); Broken before the bar at the foot, only while broken.
-  const frame = h("div", { class: "screen stage-screen" }, regions.header, regions.activity, regions.tunerBand, regions.record,
-    regions.levels, regions.amp, regions.cards,
-    h("nav", { class: "stage-nav" }, h("a", { href: "#stage", class: "here", "aria-current": "page" }, "Stage"), h("a", { href: "#rack" }, "Rack"),
-      helpAnchor("stage", "help")));
-  regions.frame = frame;
-  return { frame, regions };
-}
-
-function card(unit) {
-  const open = state.open.has(unit.name);
-  const vals = h("span", { class: "vals" });
-  state.updaters.push((ctx) => { vals.textContent = R.summaryOf(unit, ctx.live) || (unit.profile ? "" : "no profile"); });
-  const el = h("article", { class: `card${open ? " open" : ""}`, "data-unit": unit.name },
-    h("span", { class: "swatch", style: `background:${swatch(unit)}` }),
-    h("button", { class: "open-card", "aria-expanded": String(open), onclick: () => { open ? state.open.delete(unit.name) : state.open.add(unit.name); render(); } },
-      h("span", { class: "name" }, unit.name, monoBadge(unit)), vals),
-    bypassButton(unit, "big"));
-  if (open) {
-    el.append(h("div", { class: "detail" }, h("div", { class: "knobs" }, R.primaryControls(unit.panel).map((c) => control(unit, c, "big")))));
-  }
-  return el;
-}
-
-function renderStage(regions, model, status) {
-  patch(regions.title, JSON.stringify([status.tone, status.title]), () => [
-    h("span", { class: `dot tone-${status.tone}`, "aria-hidden": "true" }), h("h1", { class: "rig-name sr-only" }, status.title)]);
-  patch(regions.lock, JSON.stringify([state.locked, state.armed]), () => lockButton());
-  undoRegion(regions.undo, "stage");
-  regions.detail.className = `detail-line tone-${status.tone}`;
-  regions.detail.title = status.tone === "muted" ? R.muteView(state.health, state.live).title : status.tone === "up" ? SOUND_NOTE : "";
-  patch(regions.detail, status.detail, () => status.detail);
-  tilesRegion(regions.tiles);
-  problemsRegion(regions.problems);
-  muteRegion(regions);
-  tunerRegion(regions);
-  const song = songBandRegion(regions);
-  brokenRegion(regions.broken, regions.frame);
-  recordRegion(regions.record);  // not behind the lock: recording is a stage action
-  playerRegion(regions.player, regions.record);
-  metersFollow();
-  const live = liveBody();
-  // Each channel's level, editable as the rack's send knob is (a text
-  // field and the wheel): keyed by the channels, never by their values.
-  const sends = model ? model.tracks.filter((t) => t.send) : [];
-  patch(regions.levels, JSON.stringify(sends.map((t) => [t.name, t.send.name, t.send.panel])), () => {
-    state.levelUpdaters = [];
-    return sends.length ? [h("span", { class: "k" }, "CHANNELS"), ...sends.map((t) => h("div", { class: "level", "data-channel": t.name },
-      channelVolume(t, "stage", state.levelUpdaters)))] : [];
-  });
-  const structure = model ? JSON.stringify([model.tracks.map((t) => [t.name, t.chain, t.units.map((u) => [u.uri, u.profile, u.panel, u.monoNote])]), state.locked, [...state.open]]) : JSON.stringify(["none", status.tone, state.locked]);
-  // What the lock holds is the Lock button's to say (its label and title)
-  // and the guide's: no paragraph about it here (#209).
-  patch(regions.cards, structure, () => {
-    state.updaters = [];
-    if (!model) {
-      return [status.tone === "busy" ? h("p", { class: "empty", title: "The rig is changing; the cards come back when it is up." }, "Changing…")
-        : h("p", { class: "empty", title: "Nothing is running in Sushi." }, "No rig")];
-    }
-    return model.tracks.filter((t) => t.units.length).map((t) => h("section", { class: "track", "data-track": t.name }, h("h2", {}, t.name), t.units.map(card)));
-  });
-  stageAmpRegion(regions.amp);
-  // The dropdown is shown off while locked; Start and Stop are not there,
-  // nor the song band's Back and Leave.
-  rigsRegion(regions.rigs, { dropdown: regions.pick, title: status.title, song });
-  activityRegion(regions);
-}
-
-// ---------------------------------------------------------------- the song band (#224, part 4)
-// While a setlist plays, a band under the stage's first row: "3 / 12" and
-// the song, then "C Next" and the song C goes to, all as /health's
-// `rig.setlist` says (R.songBand): where C goes is the agent's answer. With
-// none playing there is no band, and the stage is as it was. Unlocked, the
-// song opens the setlist's songs over the page (the mock-up's 3d): any one
-// is played by the play route, as the rack's Go, and Leave is at its foot;
-// Back and Leave are in the slim row with Stop (`rigsRegion`). Locked, the
-// band shows and nothing in it is a button. Muted, it stays, slimmer, with
-// the MUTED band over it and the big tuner under the activity zone.
-
-function songBandView() {
-  return R.songBand(state.health, { control: R.nextControl(pedalBoard()), locked: state.locked,
-    pending: !!state.setlistUi.pending || !!state.pending });
-}
-
-// What the list's read of the setlist is for: it is read again when the
-// song, the count or the Undo's next step moves (an edit from anywhere).
-function bandSongsKey(view) {
-  const next = state.undo.answer && state.undo.answer.ok ? state.undo.answer.body.next : null;
-  return JSON.stringify([view.name, view.song, view.count, next ? [next.seq ?? null, next.label ?? null] : null]);
-}
-
-async function readBandSongs(view) {
-  const ui = state.songBand;
-  const key = bandSongsKey(view);
-  if (ui.for === key) return false;
-  ui.for = key;
-  const version = ++ui.version;
-  const answer = await request("GET", `/setlists/${encodeURIComponent(view.name)}`);
-  if (ui.version !== version) return false;
-  ui.answer = answer;
-  ui.answerFor = key;
-  return true;
-}
-
-// The list read for the band as it is now, or null: an answer from before
-// a song change, an edit, or the list's reopening is never tapped.
-function freshBandSongs(view) {
-  const ui = state.songBand;
-  const a = ui.answer;
-  return a && a.ok && a.body.name === view.name && ui.answerFor === bandSongsKey(view) ? a.body.songs : null;
-}
-
-// The list's songs, as read for the band as it is now; "Reading…" until
-// then, so nothing stale can be tapped.
-function bandList(view) {
-  const ui = state.songBand;
-  const a = ui.answer;
-  if (a && !a.ok && ui.answerFor === bandSongsKey(view)) return { refused: a.reason || "not read" };
-  const songs = freshBandSongs(view);
-  if (!songs) return { reading: true };
-  const rows = R.setlistRows(songs, view.song);
-  return { items: R.bandSongs(rows, { name: view.name, pending: !!state.setlistUi.pending || !!state.pending }) };
-}
-
-function songBandRegion(regions) {
-  const ui = state.songBand;
-  const view = songBandView();
-  regions.frame.classList.toggle("has-song", !!view);
-  if (!view || !view.canOpen) ui.open = false;
-  if (ui.open) inBackground("band songs", () => readBandSongs(view));
-  const list = ui.open ? bandList(view) : null;
-  const active = document.activeElement;
-  const held = active && regions.songBand.contains(active) ? active.dataset.focus || null : null;
-  const rebuilt = patch(regions.songBand, JSON.stringify([view, ui.open, list]), () => (view ? bandParts(view, list) : null));
-  const want = ui.focus || (rebuilt ? held : null);
-  if (want) {
-    ui.focus = null;
-    const to = regions.songBand.querySelector(`[data-focus="${CSS.escape(want)}"]`);
-    if (to && !to.disabled) to.focus({ preventScroll: true });
-  }
-  setlistActivity();
-  return view;
-}
-
-function chevronIcon() {
-  return h("svg", { width: 12, height: 12, viewBox: "0 0 16 16", "aria-hidden": "true", class: "icon song-chevron" },
-    h("path", { d: "M3 6l5 5 5-5" }));
-}
-
-function bandParts(view, list) {
-  const ui = state.songBand;
-  const parts = [h("span", { class: "song-count" }, view.countText), h("span", { class: "song-title" }, view.title)];
-  const here = view.canOpen
-    ? h("button", { type: "button", class: "song-here", "data-focus": "here", "aria-expanded": String(ui.open),
-      "aria-controls": "song-list", title: view.hereTitle,
-      onclick: () => { ui.open = !ui.open; if (ui.open) { ui.for = null; ui.answerFor = null; } render(); } }, ...parts, chevronIcon())
-    : h("span", { class: "song-here", title: view.hereTitle }, ...parts);
-  const next = h("span", { class: `song-next${view.next.song === null ? " none" : ""}`, title: view.next.title },
-    view.next.key ? h("span", { class: "song-key" }, view.next.key) : null,
-    h("span", { class: "song-next-words" }, h("span", { class: "song-next-k" }, view.next.label),
-      h("span", { class: "song-next-v" }, view.next.value)));
-  const band = h("div", { class: `song-band${view.missing ? " missing" : ""}${view.problem ? " problem" : ""}`,
-    role: "group", "aria-label": `Setlist ${view.name}` }, here, next);
-  if (!list) return band;
-  let body;
-  if (list.reading) body = h("p", { class: "setlist-none" }, "Reading…");
-  else if (list.refused) body = h("p", { class: "setlist-none refused", title: list.refused }, R.shortSaid(list.refused) || "Unreadable");
-  else {
-    body = h("ol", { class: "song-list-songs" }, list.items.map((it) => h("li", {},
-      h("button", { type: "button", class: `song-go${it.current ? " current" : ""}${it.missing ? " missing" : ""}`,
-        "data-focus": `go:${it.index}`, "data-index": it.index, disabled: it.disabled, title: it.why,
-        onclick: () => bandSong("play", it.index) },
-      h("span", { class: "song-n" }, String(it.n)), h("span", { class: "song-t" }, it.title),
-      it.tag ? h("span", { class: "song-tag" }, it.tag) : null))));
-  }
-  return [band, h("div", { class: "song-list", id: "song-list", role: "group", "aria-label": `Songs of ${view.name}` }, body,
-    h("button", { type: "button", class: "rig-act song-list-leave", "data-focus": "leave", disabled: view.leave.disabled,
-      title: view.leave.title, onclick: () => bandSong("leave") }, `Leave ${view.name}`))];
-}
-
-// A song played from the list, Back or Leave: the agent's song routes, not
-// Undo steps, and only unlocked (the band offers none locked). Back goes
-// round from the first song to the last (`round`), as C goes round. A song
-// from the list goes with what the list showed (`R.jumpCall`): refused
-// `changed`, the list stays open and is read again, and the tap is never
-// sent again. `row`: pressed in the slim row, where the focus is put back.
-async function bandSong(kind, song = null, { row = false } = {}) {
-  const view = songBandView();
-  if (!view || state.locked || state.setlistUi.pending || state.pending) return;
-  const ui = state.songBand;
-  let call;
-  if (kind === "play") {
-    const songs = freshBandSongs(view);
-    if (!songs) return;
-    const jump = R.jumpCall(view, song, songs);
-    call = [jump.path, jump.json];
-  } else {
-    call = kind === "leave" ? ["/rig/setlist/leave", {}] : ["/rig/setlist/back", { round: true }];
-    if (ui.open) { ui.open = false; ui.focus = "here"; }
-  }
-  if (row) ui.rowFocus = `song-${kind}`;
-  const answer = await songRequest(kind, call);
-  if (kind !== "play") return;
-  if (answer.ok) {
-    ui.open = false;
-    ui.focus = "here";
-  } else if (answer.code === "changed") {
-    ui.for = null;
-    ui.answerFor = null;
-  }
-  render();
-}
-
-// The list closes with Escape, the focus back on the song, and with a tap
-// anywhere outside the band.
-document.addEventListener("keydown", (event) => {
-  const ui = state.songBand;
-  if (!ui.open || event.key !== "Escape" || event.defaultPrevented) return;
-  event.preventDefault();
-  ui.open = false;
-  ui.focus = "here";
-  render();
-});
-document.addEventListener("pointerdown", (event) => {
-  const ui = state.songBand;
-  const slot = state.regions && state.regions.songBand;
-  if (!ui.open || !slot || slot.contains(event.target)) return;
-  ui.open = false;
-  render();
-});
 
 // ---------------------------------------------------------------- pedals (#192)
 // A device control assigned to a target on the rack: beside an effect's on/off
@@ -6282,29 +3215,6 @@ function pedalOnTarget(board, t) {
   return [...new Set(on)];
 }
 
-// A target's badge and its panel, each on its own key, drawn in place: the
-// row they are in is never rebuilt for them, and the light is a class.
-function pedalSlots(badgeEl, panelEl, t) {
-  if (!badgeEl || !panelEl) return;
-  const board = pedalBoard();
-  const shown = pedalsShown(board);
-  const pu = state.pedalUi;
-  const on = shown ? pedalOnTarget(board, t) : [];
-  const open = shown && pu.open === t.key;
-  const panelId = pedalPanelId(t.key);
-  if (panelEl.id !== panelId) panelEl.id = panelId;
-  patch(badgeEl, JSON.stringify([shown, on, open, state.locked]), () => (!shown ? null : h("button", {
-    type: "button", class: `pedal-badge${on.length ? " assigned" : ""}`, "aria-expanded": String(open),
-    "aria-controls": panelId, "data-pedal": t.key,
-    "aria-label": `Pedal for ${t.what}: ${on.length ? on.map(R.pedalName).join(", ") : "none"}`,
-    title: on.length ? `${on.map(R.pedalName).join(", ")} on ${t.what}` : `Assign a pedal control to ${t.what}`,
-    onclick: () => pedalToggle(t.key, open),
-  }, pedalIcon(), on.length ? h("span", { class: "on" }, on.map(R.pedalName).join(" ")) : null)));
-  const button = badgeEl.querySelector(".pedal-badge");
-  if (button) button.classList.toggle("lit", on.some((c) => (pu.lights[c] || {}).until > Date.now()));
-  pedalPanelIn(panelEl, t, board, open);
-}
-
 // A target's panel opened or closed, from its badge (or the desk's pedal
 // key): whatever was half asked in the one before is let go.
 function pedalToggle(key, open) {
@@ -6327,25 +3237,13 @@ function pedalPanelIn(panelEl, t, board, open) {
     pu.pending, state.locked, t.blend || null, pu.blendDraft && pu.blendDraft.key === t.key ? pu.blendDraft : null] : null),
   () => (open ? pedalPanel(board, t) : null));
   if (rebuilt) refocus(panelEl, focus);
-  // An assignment refused, in the activity zone (#245): for unsaved work
-  // (#210) with the save, then the same assignment, in one tap.
+  // An assignment refused, in the activity zone (#245), as the agent said it.
   const refused = open && pu.refused && pu.refused.key === t.key ? pu.refused : null;
   if (refused) {
-    const locked = pedalLockRefusal();
     actResult({ id: actId(refused, "p"), cls: "pedal-refused", ok: false, what: t.what, title: R.shortSaid(refused.reason),
       said: R.pedalRefusedWords(refused.reason), detail: refused.reason, channel: t.path.split("/")[0],
-      dismiss: () => { if (pu.refused === refused) pu.refused = null; render(); },
-      offer: refused.saveThen ? { label: "Save & assign", cls: "rig-act primary small save-then",
-        disabled: !!pu.pending || !!locked || !!state.saving,
-        title: "Save, then assign: the restart that plays it is offered after the save",
-        run: () => saveThenAssign(t, refused.saveThen) } : null });
+      dismiss: () => { if (pu.refused === refused) pu.refused = null; render(); } });
   }
-}
-
-function pedalIcon() {
-  // A treadle on its hinge: the expression pedal, drawn small.
-  return h("svg", { width: 16, height: 16, viewBox: "0 0 16 16", "aria-hidden": "true", class: "icon" },
-    h("path", { d: "M2 13h12" }), h("path", { d: "M4 13 12 6" }), h("circle", { cx: 4, cy: 13, r: 1.2 }));
 }
 
 // The panel: a select a row (none, or each control that can take it), and
@@ -6353,7 +3251,7 @@ function pedalIcon() {
 // Locked, the selects are off and the lock's reason is said.
 function pedalPanel(board, t) {
   const pu = state.pedalUi;
-  const locked = pedalLockRefusal();
+  const locked = playRefusal("pedal");
   const busy = !!pu.pending;
   const rows = [];
   const confirm = pu.confirm && pu.confirm.key === t.key ? pu.confirm : null;
@@ -6418,10 +3316,6 @@ function blendPicks(board, t, pick, { locked, busy }) {
       title: locked || even.title, onclick: () => choosePedal(t, even.choice) }, even.label) : null);
 }
 
-function pedalLockRefusal() {
-  return R.lockRefusal(state.locked, "pedal");
-}
-
 // The id of a target's panel, for its badge's aria-controls: the key, with
 // every character an id should not hold written as its code.
 function pedalPanelId(key) {
@@ -6433,7 +3327,7 @@ function pedalPanelId(key) {
 function choosePedal(t, choice) {
   const pu = state.pedalUi;
   if (!choice) return;
-  const locked = pedalLockRefusal();
+  const locked = playRefusal("pedal");
   if (locked) { pu.refused = { key: t.key, reason: locked, lock: true }; render(); return; }
   pu.refused = null;
   // A control moved off what it did is not asked about (#209): the one Undo
@@ -6450,7 +3344,7 @@ async function sendPedal(t, choice, { keep = false } = {}) {
   const fromPanel = !!(document.activeElement && document.activeElement.closest(".pedal-panel-slot"));
   // The desk's panel stays open after an assignment: the focus stays in it.
   const fromDesk = fromPanel && document.activeElement.closest(".desk-panel") ? document.activeElement.name || null : null;
-  const locked = pedalLockRefusal();
+  const locked = playRefusal("pedal");
   if (locked) { pu.refused = { key: t.key, reason: locked, lock: true }; pu.confirm = null; render(); return; }
   pu.pending = choice.what;
   pu.confirm = null;
@@ -6462,7 +3356,6 @@ async function sendPedal(t, choice, { keep = false } = {}) {
     pu.pending = null;
   }
   pu.result = R.pedalOutcome(choice.what, answer);
-  pu.restartConfirm = false;
   if (answer.ok) {
     if (!keep) pu.open = null;
     pu.blendDraft = null;
@@ -6471,19 +3364,17 @@ async function sendPedal(t, choice, { keep = false } = {}) {
     if (rig.config_name) refreshRigChannels(rig.config_name, true).then(render);
   } else {
     // Refused for unsaved work (#210): the assignment plays only after a
-    // restart, which would drop it. Offered as one step, save then assign,
-    // so the restart that plays it is offered after the save.
-    pu.refused = { key: t.key, reason: `Not assigned: ${answer.reason}`, saveThen: answer.code === "unsaved" ? choice : null };
+    // restart, which would drop it; the player saves, then assigns again.
+    // One that may have landed (no answer, a 504, a 502 `not_held`) is
+    // said as not confirmed, as a control's change is (#366's review).
+    const uncertain = R.writeUncertain(answer);
+    pu.refused = { key: t.key, reason: `${uncertain ? "Not confirmed" : "Not assigned"}: ${answer.reason}`, raw: answer.reason,
+      uncertain };
     if (keep) pu.open = t.key;
   }
   render();
   if (answer.ok && !keep) {
-    const offer = document.querySelector(".activity .pedal-result .offer");
-    if (pu.result.offer && offer) {
-      // A restart plays it: the offer, in the activity zone, is where the
-      // focus goes, so it is not missed (#210).
-      offer.focus();
-    } else if (fromDesk) {
+    if (fromDesk) {
       const again = state.regions && state.regions.panelPedalSlot
         ? state.regions.panelPedalSlot.querySelector(`[name="${CSS.escape(fromDesk)}"]`) : null;
       if (again && !again.disabled) again.focus({ preventScroll: true });
@@ -6507,7 +3398,7 @@ async function sendPedal(t, choice, { keep = false } = {}) {
 async function dropPedalLine(drop) {
   const pu = state.pedalUi;
   if (pu.pending) return;
-  const locked = pedalLockRefusal();
+  const locked = playRefusal("pedal");
   if (locked) { pu.result = { ok: false, title: `Not dropped: ${drop.what}`, reason: locked }; render(); return; }
   pu.pending = drop.what;
   render();
@@ -6517,161 +3408,33 @@ async function dropPedalLine(drop) {
   } finally {
     pu.pending = null;
   }
-  // Refused for unsaved work (a Drop that needs a restart, which would drop
-  // that work): offered as Save, then Drop, as an assignment's is.
+  // Refused (for unsaved work too, a Drop that needs a restart): said with
+  // the agent's reason.
   pu.result = answer.ok ? { ...R.pedalOutcome(drop.what, answer), title: `Dropped ${drop.what}` }
-    : { ok: false, title: `Not dropped: ${drop.what}`, reason: answer.reason, saveThenDrop: answer.code === "unsaved" ? drop : null };
-  pu.restartConfirm = false;
+    : { ok: false, title: `Not dropped: ${drop.what}`, reason: answer.reason };
   if (answer.ok) await refreshMidi(true);
   render();
   kick();
 }
 
-// The unsaved refusal of a Drop: Save, then the same Drop.
-async function saveThenDrop(drop) {
-  if (state.saving) return;
-  state.pedalUi.result = null;
-  const saved = await save();
-  if (saved && saved.ok) await dropPedalLine(drop);
-  else render();
-}
-
-// The unsaved refusal's one step (#210): Save, then the same assignment
-// again, whose answer offers the restart that plays it.
-async function saveThenAssign(t, choice) {
-  if (state.saving) return; // the button is off meanwhile; a click that lands anyway waits for none
-  state.pedalUi.refused = null;
-  const saved = await save();
-  if (saved && saved.ok) await sendPedal(t, choice);
-  else render();
-}
-
-async function restartForSave() {
-  const result = state.saveResult;
-  state.saveRestartConfirm = false;
-  if (!result || !result.offer) return;
-  const ok = await lifecycle("restart", result.offer.name);
-  if (ok) state.saveResult = null;
-  render();
-}
-
-async function restartForPedals() {
-  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
-  state.pedalUi.restartConfirm = false;
-  const ok = await lifecycle("restart", rig.config_name);
-  if (ok) state.pedalUi.result = null;
-  render();
-}
-
-// The Pedals section: the device and its state, then each control and what
-// it does on this rig, with its light (and the pedal's value) drawn in place.
-function pedalsRegion(el) {
-  const board = pedalBoard();
-  const pu = state.pedalUi;
-  const shown = pedalsShown(board) || board.choose.length > 0;
-  el.hidden = !shown;
-  const device = board.controller ? R.pedalDeviceState(state.health, board.controller) : null;
-  const rows = shown ? R.pedalSummary(board, pu.lights, Date.now()) : [];
-  const busy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
-  // The file's mappings waiting for a restart (#210), offered while nothing
-  // an assignment said is shown in its place.
-  const behind = pu.result ? null : R.pedalBehind(board);
-  patch(el, JSON.stringify([shown, board.controller, board.choose, board.problem, device,
-    rows.map((r) => [r.control, r.name, r.does, r.assigned, r.job, r.fixed, r.stale, r.title]),
-    state.locked, !!pu.pending]),
-    () => (!shown ? [] : [
-    h("h2", {}, "PEDALS"),
-    board.choose.length ? h("label", { class: "selector pedal-pick" }, h("span", { class: "label", title: "The device this rig's pedal map is for" }, "Device"),
-      (() => {
-        const select = h("select", { name: "pedal-device", "aria-label": "Pedal device" }, board.choose.map((n) => h("option", { value: n }, n)));
-        select.value = board.controller || board.choose[0];
-        select.addEventListener("change", () => { pu.device = select.value; render(); });
-        return select;
-      })()) : null,
-    device ? h("p", { class: `pedal-device state-${device.state}`, title: device.title || device.link || null }, h("span", { class: "dot", "aria-hidden": "true" }),
-      h("strong", {}, board.controller), ` · ${device.text}`) : null,
-    board.problem ? h("p", { class: "rig-problem", title: board.problem }, R.shortSaid(board.problem)) : null,
-    h("ul", { class: "pedal-list" }, rows.map((r) => h("li", { class: `pedal-row${r.assigned ? " assigned" : ""}${r.job ? " job" : ""}${r.stale ? " stale" : ""}`, "data-control": r.control },
-      h("span", { class: "heard", "aria-hidden": "true" }),
-      h("strong", { class: "pedal-name" }, r.name),
-      // A switch's job (#224) is the same on every rig (#266).
-      h("span", { class: "does", title: r.title || null }, r.does,
-        r.fixed ? h("span", { class: "tag fixed" }, "every rig") : null),
-      h("span", { class: "value" }),
-      h("span", { class: "sr-only heard-said" }),
-      // A line the rig file still has on it, on a line of its own under the
-      // row (it is the line that is not used, not the job), with Drop.
-      r.stale ? (() => {
-        const locked = pedalLockRefusal();
-        return h("div", { class: "pedal-stale" },
-          h("span", { class: "stale-said", title: r.stale.title }, r.stale.text),
-          h("button", { type: "button", class: "rig-act small pedal-drop", disabled: !!pu.pending || !!locked,
-            title: locked || r.stale.drop.title, onclick: () => dropPedalLine(r.stale.drop) }, r.stale.drop.label));
-      })() : null))),
-    helpAnchor("pedals"),
-  ]));
-  // What an assignment said, the map waiting for a restart, and the restart
-  // that plays it, in the activity zone (#245).
-  if (shown && pu.result) {
-    actResult({ id: actId(pu.result, "q"), cls: "rigfile-result pedal-result", ...rigFileWords(pu.result),
-      dismiss: () => { pu.result = null; render(); }, extra: rigFileHint(pu.result),
-      offer: pu.result.ok && pu.result.offer && !pu.restartConfirm ? { label: pu.result.offer.op === "restart" ? "Restart" : pu.result.offer.label,
-        cls: "rig-act primary offer", disabled: !!state.pending, run: () => { pu.restartConfirm = true; render(); } }
-        : !pu.result.ok && pu.result.saveThenDrop ? { label: "Save & drop", cls: "rig-act primary small save-then",
-          disabled: !!pu.pending || !!pedalLockRefusal() || !!state.saving,
-          title: "Save, then drop the old line", run: () => saveThenDrop(pu.result.saveThenDrop) } : null });
-  }
-  // One object an appearance, so each time it comes back it is new.
-  const shownBehind = shown && behind ? behind : null;
-  if (!shownBehind) pu.behindSaid = null;
-  else if (!pu.behindSaid || pu.behindSaid.text !== behind.text || pu.behindSaid.title !== behind.title) {
-    pu.behindSaid = { text: behind.text, title: behind.title };
-  }
-  if (shownBehind) {
-    actResult({ id: actId(pu.behindSaid, "b"), cls: "rigfile-result pedal-behind", ok: true,
-      title: "Pedals", said: behind.text, detail: behind.title,
-      offer: pu.restartConfirm ? null : { label: behind.offer.label, cls: "rig-act primary offer", disabled: !!state.pending,
-        run: () => { pu.restartConfirm = true; render(); } } });
-  }
-  if (shown && pu.restartConfirm) {
-    actAsk({ key: "pedal-restart", label: "Pedals", q: "Restart?", yes: restartForPedals,
-      no: () => { pu.restartConfirm = false; render(); }, pending: !!state.pending || !!busy,
-      detail: "Restart the rig to play the pedal map: the sound cuts out while it restarts." });
-  }
-  // The lights and the pedal's value, in place.
-  for (const r of rows) {
-    const li = el.querySelector(`.pedal-row[data-control="${CSS.escape(r.control)}"]`);
-    if (!li) continue;
-    li.classList.toggle("lit", r.lit);
-    li.classList.toggle("heard-once", r.heard);
-    li.title = r.lit ? `${r.name}: heard just now` : r.heard ? `${r.name}: heard since the agent started` : `${r.name}: nothing heard from it yet`;
-    // What the light says, for a screen reader: in the row's own text.
-    const heardSaid = li.querySelector(".heard-said");
-    const words = r.lit ? "heard just now" : r.heard ? "heard before" : "not heard yet";
-    if (heardSaid.textContent !== words) heardSaid.textContent = words;
-    const value = li.querySelector(".value");
-    const text = r.value === null || r.value === undefined ? "" : String(r.value);
-    if (value.textContent !== text) value.textContent = text;
-  }
-}
-
 // ---------------------------------------------------------------- rig files
-// The New rig screen (#new-rig, from the rack's picker) and, on the rack, the
-// running rig's inputs: "Add channel" and a channel's input change. Each
-// writes a file of config/rigs through the agent, which compiles it first and
-// refuses with the compiler's reason, shown in place; what the page checks
-// before sending is a hint from the agent's own answers (R.newRigView).
-// Nothing here is on the stage screen.
+// New rig's form (the Rigs tab's, `#new-rig`) and a channel's input
+// change, in the channel's panel. Each writes a file of config/rigs through
+// the agent, which compiles it first and refuses with the compiler's
+// reason, shown in place; what the page checks before sending is a hint
+// from the agent's own answers (R.newRigView).
 
 // A text field whose typing updates `state` and redraws the checks in place
 // (`draw`), never through a rebuild, so a poll cannot take the field from
 // under the fingers; a rebuild for another reason puts the focus back.
-function textField(label, name, value, onInput, placeholder = null) {
+// `shown`: the word drawn beside it, where `label` (its accessible name) is
+// longer than a word or two (a channel's Name, under its Channel N legend).
+function textField(label, name, value, onInput, placeholder = null, shown = null) {
   const input = h("input", { name, type: "text", autocomplete: "off", spellcheck: "false", autocapitalize: "none",
     placeholder, "aria-label": label });
   input.value = value;
   input.addEventListener("input", () => onInput(input.value));
-  return h("label", { class: "text-field" }, h("span", {}, label), input);
+  return h("label", { class: "text-field" }, h("span", {}, shown || label), input);
 }
 
 function focusedName(el) {
@@ -6761,12 +3524,6 @@ function fitWidth(choices, draft) {
   }
 }
 
-// What a write said, in place: the agent's reason (and the lines to add to
-// the machine file, when it gave them), or the file, what git says of it and
-// the gesture that plays it.
-// What a rig file write said (#209: a few words, the rest on hover): its
-// title, the machine file's missing lines when a role is missing (a
-// control: they are to copy), and the offer to restart, start or switch.
 // A rig file write's words for the activity zone (#245), as `rigFileResult`
 // says them; and its machine lines, to copy, when a role is missing.
 function rigFileWords(result) {
@@ -6781,7 +3538,10 @@ function rigFileHint(result) {
     h("pre", { class: "machine-hint" }, result.hint)) : null;
 }
 
-function rigFileResult(result, dismiss, play) {
+// What a rig file write said, in place (#209: a few words, the rest on
+// hover): its title, the agent's reason, and the machine file's missing
+// lines when a role is missing (a control: they are to copy).
+function rigFileResult(result, dismiss) {
   const more = [result.ok ? result.text : result.reason, result.programs ? result.programs.note : null,
     ...(result.programs ? result.programs.rows.map((r) => `${r.rig}: program ${r.from} → ${r.to}`) : []),
     result.ok ? result.commit : null].filter(Boolean).join(" ");
@@ -6790,42 +3550,7 @@ function rigFileResult(result, dismiss, play) {
     h("strong", {}, result.title),
     !result.ok && result.reason ? h("span", { class: "said" }, R.shortSaid(result.reason, 40, result.title)) : null,
     result.hint ? h("details", { class: "machine-hint-box" }, h("summary", {}, "Machine lines"), h("pre", { class: "machine-hint" }, result.hint)) : null,
-    result.ok && result.offer ? h("button", { class: "rig-act primary offer", disabled: !!state.pending,
-      onclick: () => play(result.offer) }, result.offer.op === "restart" ? "Restart" : result.offer.label) : null,
     h("button", { class: "dismiss", "aria-label": "Dismiss", onclick: dismiss }, "×"));
-}
-
-function newRigFrame() {
-  const regions = {
-    header: h("header", { class: "bar" }),
-    problems: h("div", { class: "problems", "aria-live": "polite" }),
-    form: h("main", { class: "new-rig" }),
-  };
-  // The activity zone (#245), for what a start or a switch from here says;
-  // no Undo here: nothing on this screen is undone.
-  Object.assign(regions, activityFrame(null));
-  const frame = h("div", { class: "screen rack-screen new-rig-screen" }, regions.header, regions.problems, regions.activity, regions.form);
-  return { frame, regions };
-}
-
-function renderNewRig(regions, status) {
-  patch(regions.header, JSON.stringify([status]), () => [
-    h("svg", { width: 28, height: 28, viewBox: "0 0 28 28", "aria-hidden": "true", class: "mark" }, h("path", { d: "M5 18a9 9 0 0 1 18 0" }), h("path", { d: "M10 18a4 4 0 0 1 8 0" })),
-    h("h1", { class: "rig-name" }, "New rig"), statusLine(status),
-    h("span", { class: "spacer" }), helpAnchor("newRig", "go help"), h("a", { class: "go", href: "#rack" }, "Back to the rack"),
-  ]);
-  problemsRegion(regions.problems);
-  const nr = state.newRig;
-  const choices = R.roleChoices(state.roles);
-  // One channel to start from, once the roles are known, unless the player
-  // has been at the form (a form emptied on purpose stays empty).
-  if (!nr.touched && nr.channels.length === 0 && choices.inputs.length) nr.channels.push(R.newChannel(choices, []));
-  if (!filesReady()) {
-    patch(regions.form, "reading", () => h("p", { class: "empty" }, "Reading…"));
-  } else {
-    newRigRegion(regions.form);
-  }
-  activityRegion(regions);
 }
 
 function newRigView() {
@@ -6836,27 +3561,27 @@ function newRigView() {
 // On the desk (`desk`, the panel's Rigs tab), the same form: the width's
 // reasons in its title, not a paragraph (the review's observation 45), and
 // the result with no Start or Switch of its own, which the rigs' list has.
-function newRigRegion(el, { desk = false } = {}) {
+function newRigRegion(el) {
   const nr = state.newRig;
   const view = newRigView();
   const sources = R.sourceChoices(state.rigs, state.rigChannels);
   const focus = focusedName(el);
   // Keyed without what is typed: the names' checks are drawn by `drawNewRigChecks`.
   const key = JSON.stringify([nr.channels.map((c) => [c.input, c.width, c.from]), view.choices, view.channels.map((c) => c.widths),
-    sources, view.countText, nr.addRefused, nr.result, nr.pending, view.blocked, !!state.pending, desk]);
+    sources, view.countText, nr.addRefused, nr.result, nr.pending, view.blocked, !!state.pending]);
   const rebuilt = patch(el, key, () => [
     h("form", { class: "new-rig-form", onsubmit: (event) => { event.preventDefault(); createRig(); } },
       view.choices.problem ? h("p", { class: "rig-problem", title: view.choices.problem }, R.shortSaid(view.choices.problem)) : null,
       textField("Rig name", "new-rig-name", nr.name, (v) => { nr.name = v; drawNewRigChecks(el); }, "e.g. two-guitars"),
       h("p", { class: "save-check", "data-check": "new-rig-name" }),
       h("div", { class: "draft-head" }, h("h2", {}, "CHANNELS"), h("span", { class: "sub" }, view.countText)),
-      nr.channels.map((c, i) => channelDraft(el, c, i, view, sources, desk)),
+      nr.channels.map((c, i) => channelDraft(el, c, i, view, sources, true)),
       h("div", { class: "save-acts" },
         h("button", { type: "button", class: "save-act add-channel", onclick: addDraftChannel }, "Add channel"),
         h("button", { type: "submit", class: "save-act primary create" }, view.create.label)),
       nr.addRefused ? h("p", { class: "save-check bad add-refused", role: "alert", title: nr.addRefused }, R.shortSaid(nr.addRefused)) : null,
       view.blocked ? h("p", { class: "sub", title: view.blocked }, R.shortSaid(view.blocked)) : null),
-    nr.result ? rigFileResult(desk ? { ...nr.result, offer: null } : nr.result, () => { nr.result = null; render(); }, playNewRig) : null,
+    nr.result ? rigFileResult({ ...nr.result, offer: null }, () => { nr.result = null; render(); }) : null,
   ]);
   if (rebuilt) refocus(el, focus);
   drawNewRigChecks(el);
@@ -6867,7 +3592,7 @@ function channelDraft(el, c, i, view, sources, quiet = false) {
   const touch = () => { nr.touched = true; nr.addRefused = null; };
   return h("fieldset", { class: "channel-draft" },
     h("legend", {}, `Channel ${i + 1}`),
-    textField(`Channel ${i + 1} name`, `ch-name-${i}`, c.name, (v) => { c.name = v; touch(); drawNewRigChecks(el); }, "e.g. guitar"),
+    textField(`Channel ${i + 1} name`, `ch-name-${i}`, c.name, (v) => { c.name = v; touch(); drawNewRigChecks(el); }, "e.g. guitar", "Name"),
     inputPicker(view.choices, c.input, (v) => { c.input = v; fitWidth(view.choices, c); touch(); render(); }, `Channel ${i + 1} input`),
     ...pickersThenReasons(widthPicker(view.channels[i].widths, c.width, (v) => { c.width = v; touch(); render(); }, `Channel ${i + 1} width`, quiet),
       sourcePicker(sources, c.from, (from) => { c.from = from; touch(); render(); }, `Channel ${i + 1} starts from`)),
@@ -6924,325 +3649,27 @@ async function createRig() {
   }
 }
 
-// Start or switch to the rig just made, then show it on the rack.
-async function playNewRig(offer) {
-  const ok = await lifecycle(offer.op, offer.name);
-  if (ok) {
-    state.newRig.result = null;
-    if (state.screen === "newrig") location.hash = "#rack";
-  }
-}
-
-// The rack's left column: a channel strip per channel, as a mixing desk
-// has them (2026-11-06, the layout agreed with the player). Each strip is
-// the channel's name, a small, quiet input line (its role and width as the
-// running rig's file has them, and "Change input" behind a tap), and its
-// volume as the large part (`channelVolume`, the send's gain). Then a strip
-// for the master (its volume is the header's), and Add channel at the
-// bottom. A strip opens its channel's tab in the middle column, the
-// master's opens Master, and the open tab's strip is marked (#135); the
-// strips stay together whatever tab is open, because they are the mix. An
-// input edit writes the file;
-// the rig keeps playing as it was until the restart offered, which takes a
-// confirm.
-//
-// Three parts, each patched on its own key, so nothing that is not a
-// strip's own rebuilds it: the head (the file, and why nothing can be
-// edited when nothing can), the strips (keyed by the channels alone), and
-// the foot (Add channel, an edit's answer, the restart confirm). Each
-// strip's input line is patched on its own too. A volume fader is rebuilt
-// only when the channels change, so a save from another page, a lifecycle
-// command or an edit's answer never ends a drag or takes the focus (review,
-// 2026-11-07: one key for the whole column did both).
-//
-// The strips are the live rig's channels, so their volumes are there even
-// while the file is still being read; a channel the file has gained since
-// the rig came up is a strip with no volume until the restart plays it.
-// With no rig of channels up, the column still says CHANNELS AND INPUTS and
-// why nothing can be edited (a v1 run drew nothing at all on the rig).
-function stripsRegion(el, model, unsaved) {
-  let parts = state.stripParts;
-  if (!parts || parts.el !== el) {
-    parts = { el, head: h("div", { class: "strips-head" }), list: h("div", { class: "strip-list" }),
-      foot: h("div", { class: "strips-foot" }), slots: new Map() };
-    el.replaceChildren(parts.head, parts.list, parts.foot);
-    state.stripParts = parts;
-  }
+// What an edit of the file said (#142), in the activity zone (#245), with
+// the chip of the channel it was about: "Live" or "Restart?", as the
+// agent's diff says the reload that plays it would be. The desk's message
+// line says it; the reload itself is the channel panel's Reload key.
+function wiringActivity() {
   const w = state.wiring;
-  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
-  const view = R.wiringView(state.health, rig.running ? state.rigChannels[rig.config_name] || null : null, unsaved);
-  // While a command runs, /live is not read (R.readsLive) and there is no
-  // model; the rig is still up, so its strips stay as they were, faders and
-  // all, rather than be rebuilt empty and again a moment later.
-  const busyNow = !!(state.health && state.health.ok && (state.health.body.agent || {}).busy);
-  if (model) parts.model = model;
-  else if (!(busyNow && rig.running)) parts.model = null;
-  const shown = parts.model;
-  const live = shown ? shown.tracks.filter((t) => t.send) : [];
-  const master = shown ? shown.tracks.find((t) => t.isMaster) || null : null;
-  const names = live.map((t) => t.name);
-  const ready = !view.blocked && filesReady({ sources: false }) && !!state.rigChannels[view.rig];
-  const choices = R.roleChoices(state.roles);
-  const filed = ready ? view.channels : [];
-  const extra = filed.filter((c) => !names.includes(c.name));
-
-  patch(parts.head, JSON.stringify([view.blocked || null, view.file || null, view.problem || null, ready && choices.problem]), () => [
-    h("h2", { title: view.file || null }, "CHANNELS"),
-    view.blocked ? h("p", { class: "sub inputs-why", title: view.blocked }, R.shortSaid(view.blocked)) : null,
-    view.problem ? h("p", { class: "rig-problem", title: view.problem }, R.shortSaid(view.problem)) : null,
-    ready && choices.problem ? h("p", { class: "rig-problem", title: choices.problem }, R.shortSaid(choices.problem)) : null,
-  ]);
-
-  // Keyed by the channels alone: the master's plugin count is drawn in place
-  // below, so a plugin added to the master chain from another page does not
-  // rebuild every strip (review, 2026-11-07). A rebuild that must happen (a
-  // channel come or gone) gives the focus, and any text typed, back.
-  const typing = typedIn(parts.list);
-  const listRebuilt = patch(parts.list, JSON.stringify([live.map((t) => [t.name, t.send.name, t.send.panel]), extra.map((c) => c.name),
-    !!master]), () => {
-    state.stripUpdaters = [];
-    parts.slots = new Map();
-    parts.pedals = new Map();
-    // A strip that plays opens its tab (#135): its name is the button, and
-    // so is a tap on the strip that lands on nothing else (not its fader,
-    // its value or its input, which are their own gestures). One the file
-    // has gained since the rig came up has no chain to open yet.
-    const opens = (el, name) => {
-      el.addEventListener("click", (event) => {
-        if (!event.target.closest("button, a, input, select, label, form, .volume, .pedal-panel")) chooseTab(name, { reveal: true });
-      });
-      return el;
-    };
-    const opener = (name) => h("button", { class: "strip-name", type: "button", "aria-controls": "rack-panel",
-      title: `Show ${name}'s chain`, onclick: () => chooseTab(name, { reveal: true }) }, name);
-    const strip = (name, volume, plays = true) => {
-      const slot = h("div", { class: "strip-input-slot" });
-      parts.slots.set(name, slot);
-      // A channel's pedal (#192): its on/off and its volume, beside the volume.
-      const pedal = plays ? h("span", { class: "pedal-slot" }) : null;
-      const panel = plays ? h("div", { class: "pedal-panel-slot" }) : null;
-      if (plays) parts.pedals.set(name, [pedal, panel]);
-      const el = h("section", { class: "strip", "data-channel": name, "aria-label": `${name} channel` },
-        plays ? h("div", { class: "strip-top" }, opener(name), pedal) : h("span", { class: "strip-name" }, name),
-        slot, volume, panel);
-      return plays ? opens(el, name) : el;
-    };
-    return [
-      live.map((t) => strip(t.name, channelVolume(t, "strip", state.stripUpdaters))),
-      extra.map((c) => strip(c.name, h("p", { class: "sub", title: "Added to the file: Reload plays it (a restart), and its volume comes with it." }, "Needs reload"), false)),
-      master ? opens(h("section", { class: "strip strip-master", "data-channel": R.MASTER, "aria-label": "master" },
-        opener(R.MASTER),
-        h("p", { class: "sub master-says" })), R.MASTER) : null,
-    ];
-  });
-  // A list rebuilt with no live strip and then whole again (a /live read
-  // refused while /health said the agent was free, as an assignment's
-  // re-plan can make it) gives the focus back on the second rebuild. It is
-  // kept only across that: the first rebuild with live strips gives it back
-  // or drops it, and so does anything else taking the focus meanwhile, so a
-  // channel removed and brought back later is never handed a stale focus.
-  const nowhere = !document.activeElement || document.activeElement === document.body;
-  const held = typing || (nowhere ? parts.focusLost || null : null);
-  if (listRebuilt) {
-    giveBack(parts.list, held);
-    parts.focusLost = held && !live.length ? held : null;
-  } else if (!nowhere) parts.focusLost = null;
-  const playing = [...(parts.pedals || new Map()).keys()];
-  for (const [name, [pedal, panel]] of parts.pedals || []) pedalSlots(pedal, panel, stripPedalTarget(name, playing));
-  // The open tab's strip is marked, in place: choosing a tab rebuilds no strip.
-  const openTab = state.rackParts ? state.rackParts.open : null;
-  for (const el of parts.list.querySelectorAll(".strip")) {
-    const here = el.dataset.channel === openTab;
-    el.classList.toggle("open", here);
-    const button = el.querySelector("button.strip-name");
-    if (button && here) button.setAttribute("aria-current", "true");
-    else if (button) button.removeAttribute("aria-current");
-  }
-  const says = parts.list.querySelector(".master-says");
-  if (says && master) {
-    says.textContent = `${master.units.length} plugin${master.units.length === 1 ? "" : "s"}`;
-    says.title = "The mix. Its volume is the master's, in the header.";
-  }
-
-  // Each strip's input line, on its own key.
-  for (const [name, slot] of parts.slots) {
-    const c = ready ? filed.find((x) => x.name === name) || null : undefined;
-    const editing = w.editing === name;
-    const focus = focusedName(slot);
-    const lu = state.loadUi;
-    const loadOpen = lu.channel === name && lu.rig === view.rig;
-    const ru = state.removeUi;
-    const removeOpen = ru.channel === name && ru.rig === view.rig;
-    // The file's order too: a strip's move up and down (#142) are by it.
-    const rebuilt = patch(slot, JSON.stringify([view.blocked ? "blocked" : c === undefined ? "reading" : c, editing, filed.map((x) => x.name),
-      editing ? [w.change, choices] : null, !!w.pending, view.rig || null, !!lu.pending, !!ru.pending,
-      loadOpen ? [lu.choice, lu.pending, lu.result, R.sourceChoices(state.rigs, state.rigChannels, { rig: view.rig, channel: name }),
-        state.locked, !!state.pending, lu.ampAsk, R.loadWithAmp(state.rigChannels, lu.choice, view.rig)] : null,
-      removeOpen ? [ru.pending, ru.result, state.locked, !!state.pending, filed.length, midiControls()] : null]), () => (
-      view.blocked ? null
-        : c === undefined ? h("p", { class: "sub strip-input" }, "Reading…")
-          : c === null ? h("p", { class: "sub strip-input", title: "Not in the running rig's file." }, "Not in file")
-            : [wiringRow(view, c, choices), loadOpen ? loadPanel(view, c) : null,
-              removeOpen ? removePanel(view, c, filed.length) : null]));
-    if (rebuilt) refocus(slot, focus);
-  }
-
-  if (view.blocked) { patch(parts.foot, "blocked", () => []); return; }
-  const sources = w.adding && filesReady() ? R.sourceChoices(state.rigs, state.rigChannels) : null;
-  const focus = focusedName(parts.foot);
-  if (ready) {
-    loadActivity(view);
-    removeActivity(view, filed);
-  }
-  reloadActivity(view);
-  wiringActivity(view);
-  const rebuilt = patch(parts.foot, JSON.stringify([ready, view.rig, view.channels.map((c) => c.name), choices,
-    w.adding && [w.adding.input, w.adding.width, w.adding.from], sources, w.pending,
-    view.unsaved]), () => [
-    !ready ? null
-      : w.adding && !sources ? h("p", { class: "sub" }, "Reading…")
-        : w.adding ? addChannelForm(parts.foot, view, choices, sources)
-          : h("button", { class: "save-act add-channel", disabled: !!w.pending,
-            onclick: () => {
-              w.adding = R.newChannel(choices, view.channels); w.result = null; render();
-              inBackground("rig channels", refreshAllRigChannels);
-            } }, "Add channel"),
-  ]);
-  if (rebuilt) refocus(parts.foot, focus);
-  if (ready) drawAddCheck(parts.foot, view);
-}
-
-// What an edit of the file said and the reload that plays it (#142), in
-// the activity zone (#245), with the chip of the channel it was about:
-// "Live" or "Restart?", as the agent's diff says, and Reload. The desk's
-// message line says the same result (its offer and question are the rack's).
-function wiringActivity(view) {
-  const w = state.wiring;
-  const busy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
   if (w.result) {
     const result = w.result;
     const reloads = result.ok && result.offer && result.offer.op === "reload";
     const words = rigFileWords(result);
     actResult({ id: actId(result, "w"), cls: "rigfile-result wiring-result", channel: result.channel || null,
       ...words, said: reloads ? R.reloadWord(result.offer.how) : words.said,
-      extra: rigFileHint(result), dismiss: () => { w.result = null; render(); },
-      // While its "Restart?" is asked, the question is the one place for it.
-      offer: reloads ? (state.reloadUi.ask || state.reloadUi.pending ? null : { label: "Reload", cls: "rig-act primary offer reload-offer",
-        disabled: !!state.pending, run: () => startReload(view.rig, result.offer.how, result.offer.why, result.channel || null) })
-        : result.ok && result.offer && !w.restartConfirm ? { label: result.offer.op === "restart" ? "Restart" : result.offer.label,
-          cls: "rig-act primary offer", disabled: !!state.pending, run: () => { w.restartConfirm = true; render(); } } : null });
-  }
-  if (w.restartConfirm) {
-    actAsk({ key: "wiring-restart", label: "Channels", q: "Restart?", channel: w.result ? w.result.channel || null : null,
-      yes: restartForEdit, no: () => { w.restartConfirm = false; render(); }, pending: !!state.pending || !!busy,
-      detail: `Restart ${view.rig} to play the edit: the sound cuts out while it restarts.` });
+      extra: rigFileHint(result), dismiss: () => { w.result = null; render(); } });
   }
 }
 
-function wiringRow(view, c, choices) {
-  const w = state.wiring;
-  const editing = w.editing === c.name;
-  const row = h("div", { class: `wiring-row${editing ? " editing" : ""}`, "data-channel": c.name },
-    h("span", { class: "s", title: `${c.name}'s input, as the rig's file has it` }, `${c.input} · ${c.width}`));
-  if (!editing) {
-    row.append(h("button", { class: "rig-act small", disabled: !!w.pending, "aria-label": `Change ${c.name}'s input`,
-      onclick: () => { w.editing = c.name; w.change = { input: c.input, width: c.width }; w.result = null; render(); } }, "Change input"));
-    // Up and down in the file (#142): behind the lock, as a plugin's move
-    // is; a channel's place is its track's in Sushi, so its reload restarts.
-    for (const [direction, mark] of [["up", "↑"], ["down", "↓"]]) {
-      row.append(h("button", { class: `rig-act small channel-move move-${direction}`, "aria-label": `Move ${c.name} ${direction}`,
-        title: `Move ${c.name} ${direction} in ${view.rig}'s file`,
-        disabled: !!w.pending || !R.canMoveChannel(view.channels, c.name, direction),
-        onclick: () => moveChannel(view.rig, c.name, direction) }, mark));
-    }
-    const lu = state.loadUi;
-    const open = lu.channel === c.name && lu.rig === view.rig;
-    // While a load waits, its panel stays open and every other stays shut, so
-    // its answer lands where it was asked and is seen there (review and
-    // re-review of PR #234): no Load… opens or closes a panel meanwhile.
-    row.append(h("button", { class: "rig-act small load-toggle", "aria-expanded": open ? "true" : "false",
-      "aria-label": `Load a channel onto ${c.name}`, disabled: !!lu.pending || !!state.removeUi.pending,
-      onclick: () => {
-        Object.assign(state.loadUi, open ? { channel: null, ampAsk: false } : { channel: c.name, rig: view.rig, choice: null, result: null, ampAsk: false });
-        render();
-        if (!open) inBackground("rig channels", async () => [await refreshRigs(), await refreshAllRigChannels(true)].some(Boolean));
-      } }, "Load…"));
-    // Remove (#190): asked first, in its own panel below the row.
-    const ru = state.removeUi;
-    const asking = ru.channel === c.name && ru.rig === view.rig;
-    row.append(h("button", { class: "rig-act small remove-channel", "aria-expanded": asking ? "true" : "false",
-      "aria-label": `Remove ${c.name}`, disabled: !!ru.pending || !!state.loadUi.pending,
-      onclick: () => {
-        Object.assign(state.removeUi, asking ? { channel: null } : { channel: c.name, rig: view.rig, result: null, done: null });
-        render();
-      } }, "Remove"));
-    return row;
-  }
-  const change = {};
-  if (w.change.input !== c.input) change.input = w.change.input;
-  if (w.change.width !== c.width) change.width = w.change.width;
-  row.append(
-    inputPicker(choices, w.change.input, (v) => { w.change.input = v; fitWidth(choices, w.change); render(); }, `${c.name} input`),
-    ...widthPicker(R.widthOptions(choices, w.change.input), w.change.width, (v) => { w.change.width = v; render(); }, `${c.name} width`).flat(),
-    h("div", { class: "save-acts" },
-      h("button", { class: "save-act primary", disabled: !!w.pending || !Object.keys(change).length,
-        onclick: () => changeInput(view.rig, c.name, change) }, "Apply"),
-      h("button", { class: "save-act", onclick: () => { w.editing = null; render(); } }, "Cancel")));
-  return row;
-}
-
-// A strip's Load… panel (#208): a channel of any rig, `rig / channel`,
-// loaded onto this one. A load writes the rig's file and plays it (live
-// where it can be), so it is behind the lock, as a structural edit is. What
-// it said is shown in the panel, with the second tap a refusal offers: drop
-// unsaved changes, drop MIDI mappings the load would orphan.
-function loadPanel(view, c) {
-  const lu = state.loadUi;
-  const groups = R.sourceChoices(state.rigs, state.rigChannels, { rig: view.rig, channel: c.name });
-  const any = groups.some((g) => g.options.length);
-  const reading = !any && (!state.rigs || groups.some((g) => !state.rigChannels[g.rig]));
-  const locked = R.lockRefusal(state.locked, "load_channel");
-  const select = h("select", { "aria-label": `Channel to load onto ${c.name}`, disabled: !any,
-    title: lu.choice ? `${lu.choice.rig} / ${lu.choice.channel}` : null },
-    h("option", { value: "" }, reading ? "Reading…" : any ? "Choose…" : "None"),
-    groups.map((g) => h("optgroup", { label: g.label },
-      g.options.map((o) => h("option", { value: o.value, title: o.title }, o.label)))));
-  select.value = R.sourceValue(lu.choice);
-  select.addEventListener("change", () => { lu.choice = R.sourceFrom(select.value); lu.result = null; lu.ampAsk = false; render(); });
-  const off = !!lu.pending || !!state.removeUi.pending || !!state.pending || !!locked || !lu.choice;
-  // Load with amp (#246): from a rig with an amp onto this one, which has
-  // none, the source rig's amp comes too. It restarts the rig, so it asks.
-  const withAmp = R.loadWithAmp(state.rigChannels, lu.choice, view.rig);
-  return h("div", { class: "load-panel", role: "group", "aria-label": `Load onto ${c.name}` },
-    h("label", { class: "selector" }, h("span", { class: "label" }, "From"), select),
-    h("button", { type: "button", class: "save-act primary load-go", title: locked,
-      disabled: off, onclick: () => { lu.ampAsk = false; loadChannel(c.name, view.rig, lu.choice, {}); } },
-      lu.pending ? "Loading…" : "Load"),
-    withAmp ? h("button", { type: "button", class: "save-act load-amp", disabled: off || lu.ampAsk,
-      title: locked || `Load it with ${lu.choice.rig}'s amp: ${view.rig} gains that amp, and restarts with it.`,
-      onclick: () => { lu.ampAsk = true; render(); } }, "Load with amp") : null,
-    locked ? h("p", { class: "sub lock-says", title: locked }, lockIcon(), "Locked") : null,
-    h("button", { type: "button", class: "save-act load-close", disabled: !!lu.pending,
-      onclick: () => { lu.channel = null; render(); } }, "Close"),
-    helpAnchor("loadChannel"));
-}
-
-// A load's question and what it said, in the activity zone (#245), for the
-// strip and the rig it was asked for: Load with amp's "Restart?", and the
-// answer with the second tap a refusal offers (Load anyway, drop the MIDI
-// mappings), which sends the same load again to that strip of that rig.
+// What a load said, in the activity zone (#245), for the rig it was asked
+// for. The second press a refusal asks for (Load anyway, drop the MIDI
+// mappings) is the channel's key, armed again (`deskChannelPress`).
 function loadActivity(view) {
   const lu = state.loadUi;
-  const locked = R.lockRefusal(state.locked, "load_channel");
-  if (lu.ampAsk && lu.channel && lu.rig === view.rig && lu.choice && R.loadWithAmp(state.rigChannels, lu.choice, view.rig)) {
-    const { channel, choice } = lu;
-    const rig = view.rig;
-    const off = !!lu.pending || !!state.removeUi.pending || !!state.pending || !!locked;
-    actAsk({ key: `load-amp ${rig} ${channel}`, label: "Load", q: "Restart?", channel, pending: off, cls: "load-amp-ask", sig: [rig, channel, choice],
-      detail: `Load ${choice.rig} / ${choice.channel} onto ${channel} with ${choice.rig}'s amp: ${rig} gains that amp, and restarts with it.`,
-      yes: () => { lu.ampAsk = false; loadChannel(channel, rig, choice, { withAmp: true }); },
-      no: () => { lu.ampAsk = false; render(); } });
-  }
   // A few words (#209): the title, and for a refusal what is wrong; the rest
   // of what it said (its notes too) for a hover.
   const result = lu.result && lu.result.rig === view.rig ? lu.result : null;
@@ -7250,8 +3677,6 @@ function loadActivity(view) {
     actResult({ id: actId(result, "l"), cls: "save-result load-result", ok: !!result.ok, title: result.title, channel: result.channel,
       said: !result.ok && result.reason ? R.shortSaid(result.reason, 40, result.title) : null,
       detail: [result.ok ? result.text : result.reason, ...result.notes].filter(Boolean).join(" ") || null,
-      offer: result.offer ? { label: result.offer.label, cls: "rig-act offer", disabled: !!lu.pending || !!state.removeUi.pending || !!locked,
-        run: () => loadChannel(result.channel, result.rig, result.from, result.offer) } : null,
       dismiss: () => { if (lu.result === result) lu.result = null; render(); } });
   }
 }
@@ -7259,7 +3684,7 @@ function loadActivity(view) {
 async function loadChannel(channel, rig, from, asked) {
   const lu = state.loadUi;
   // One rack edit of a channel at a time: a load waits for a removal, and the other way round.
-  if (lu.pending || state.removeUi.pending || !from || R.lockRefusal(state.locked, "load_channel")) return;
+  if (lu.pending || state.removeUi.pending || !from || playRefusal("load_channel")) return;
   lu.pending = { channel, rig };
   render();
   const call = R.channelLoadCall(channel, from, asked, rig);
@@ -7269,7 +3694,7 @@ async function loadChannel(channel, rig, from, asked) {
   } finally {
     lu.pending = null;
   }
-  lu.result = { ...R.loadOutcome(channel, from, answer, asked), from, channel, rig };
+  lu.result = { ...R.loadOutcome(channel, from, answer, asked), from, channel, rig, uncertain: R.writeUncertain(answer) };
   render();
   if (answer.ok || (answer.body || {}).written) {
     const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
@@ -7285,68 +3710,22 @@ function midiControls() {
   return body && body.assignments ? body.assignments.controls || [] : null;
 }
 
-// A strip's Remove (#190): "Remove?" and what goes, in a word or two on the
-// page and in full in the title; behind the lock, as a load is. A refusal
-// is shown here with the second tap it offers, and a removal that would
-// restart Sushi asks "Restart?" first. The rig's last channel is not asked:
-// the agent refuses it, and the page says so.
-// The question ("Remove?", or the "Restart?" a removal asks first), what
-// was refused and the second tap it offers, are the activity zone's
-// (`removeActivity`); the panel says what goes, or why nothing can.
-function removePanel(view, c, count) {
-  const ru = state.removeUi;
-  const locked = R.lockRefusal(state.locked, "remove_channel");
-  const goes = R.channelGoes(c, midiControls());
-  const result = ru.result && ru.result.channel === c.name && ru.result.rig === view.rig ? ru.result : null;
-  const close = () => { ru.channel = null; ru.result = null; render(); };
-  let body;
-  if (count <= 1) {
-    body = h("p", { class: "sub said", title: "A rig needs one channel: add another first, or delete the rig." }, "Last channel");
-  } else if (!result) {
-    body = h("p", { class: "sub remove-goes", title: goes.title }, goes.words);
-  } else if (result.ask === "restart") {
-    body = h("p", { class: "sub said", title: result.reason || null }, R.shortSaid(result.reason || "", 40));
-  } else {
-    body = h("p", { class: "sub remove-goes", title: goes.title }, goes.words);
-  }
-  return h("div", { class: "load-panel remove-panel", role: "group", "aria-label": `Remove ${c.name}?` },
-    body,
-    locked ? h("p", { class: "sub lock-says", title: locked }, lockIcon(), "Locked") : null,
-    ru.pending ? h("p", { class: "sub" }, "Removing…") : null,
-    h("button", { type: "button", class: "save-act remove-close", disabled: !!ru.pending, onclick: close }, "Close"));
-}
-
 // A strip's Remove in the activity zone (#245), for the strip and the rig it
-// was asked for: "Remove?", the "Restart?" a removal asks before it
-// restarts Sushi, a refusal with its second tap (Remove anyway, drop the
-// MIDI mappings), each sending the same removal again to that strip of that
-// rig; and what a removal said once the channel has gone.
+// was asked for: what a removal still on the channel said (a refusal), and
+// what a removal said once the channel has gone. The questions a removal
+// asks ("Remove?", "Restart?", Remove anyway, drop the MIDI mappings) are
+// the channel's Remove key, armed (`deskChannelPress`).
 function removeActivity(view, filed) {
   const ru = state.removeUi;
-  const locked = R.lockRefusal(state.locked, "remove_channel");
-  const busy = !!ru.pending || !!state.loadUi.pending || !!state.pending;
   const close = () => { ru.channel = null; ru.result = null; render(); };
   const c = ru.channel && ru.rig === view.rig ? filed.find((x) => x.name === ru.channel) : null;
-  if (c && filed.length > 1) {
-    const rig = view.rig;
-    const ask = (asked) => removeChannel(c.name, rig, asked);
-    const result = ru.result && ru.result.channel === c.name && ru.result.rig === rig ? ru.result : null;
-    if (!result) {
-      const goes = R.channelGoes(c, midiControls());
-      actAsk({ key: `remove-channel ${rig} ${c.name}`, q: "Remove?", channel: c.name, pending: busy || !!locked, cls: "remove-ask", sig: [rig, c.name],
-        detail: goes.title || goes.words, yes: () => ask({}), no: close });
-    } else if (result.ask === "restart") {
-      actAsk({ key: `remove-restart ${rig} ${c.name}`, label: "Remove", q: "Restart?", channel: c.name, pending: busy || !!locked, cls: "remove-ask",
-        sig: [rig, c.name, result.offer], detail: result.reason || null, yes: () => ask(result.offer), no: close });
-    } else {
-      actResult({ id: actId(result, "m"), cls: "save-result remove-result", ok: !!result.ok, title: result.title, channel: c.name,
-        // What is wrong in a few words; for the MIDI map, the controls it names.
-        said: result.midi ? `MIDI: ${result.midi}` : !result.ok && result.reason ? R.shortSaid(result.reason, 40, result.title) : null,
-        detail: [result.ok ? result.text : result.reason, ...result.notes].filter(Boolean).join(" ") || null,
-        offer: result.offer ? { label: result.offer.label, cls: "rig-act offer", disabled: busy || !!locked,
-          run: () => ask(result.offer) } : null,
-        dismiss: close });
-    }
+  const result = c && filed.length > 1 && ru.result && ru.result.channel === c.name && ru.result.rig === view.rig ? ru.result : null;
+  if (result && result.ask !== "restart") {
+    actResult({ id: actId(result, "m"), cls: "save-result remove-result", ok: !!result.ok, title: result.title, channel: c.name,
+      // What is wrong in a few words; for the MIDI map, the controls it names.
+      said: result.midi ? `MIDI: ${result.midi}` : !result.ok && result.reason ? R.shortSaid(result.reason, 40, result.title) : null,
+      detail: [result.ok ? result.text : result.reason, ...result.notes].filter(Boolean).join(" ") || null,
+      dismiss: close });
   }
   // What a removal said, for the rig it was for only, and gone once another
   // rig is drawn, so it does not come back with its rig (a rig down for a
@@ -7361,7 +3740,7 @@ function removeActivity(view, filed) {
 
 async function removeChannel(channel, rig, asked) {
   const ru = state.removeUi;
-  if (ru.pending || state.loadUi.pending || R.lockRefusal(state.locked, "remove_channel")) return;
+  if (ru.pending || state.loadUi.pending || playRefusal("remove_channel")) return;
   ru.pending = { channel, rig };
   render();
   const call = R.channelRemoveCall(channel, asked, rig);
@@ -7371,7 +3750,7 @@ async function removeChannel(channel, rig, asked) {
   } finally {
     ru.pending = null;
   }
-  const said = { ...R.removeOutcome(channel, answer, asked), channel, rig };
+  const said = { ...R.removeOutcome(channel, answer, asked), channel, rig, uncertain: R.writeUncertain(answer) };
   if (answer.ok || (answer.body || {}).written) {
     // The channel is gone from the file, whether or not the rig was made to
     // play it ("Not switched"): its strip shows "Not in file", so what was
@@ -7387,35 +3766,6 @@ async function removeChannel(channel, rig, asked) {
     if (now.config_name) refreshRigChannels(now.config_name, true).then(render);
     refreshMidi(true).then(render);
     kick();
-  }
-}
-
-function addChannelForm(el, view, choices, sources) {
-  const w = state.wiring;
-  const draft = w.adding;
-  return h("form", { class: "add-channel-form", onsubmit: (event) => { event.preventDefault(); addChannel(view.rig, el, view); } },
-    h("h3", {}, `Add a channel to ${view.rig}`),
-    textField("New channel name", "add-channel-name", draft.name, (v) => { draft.name = v; drawAddCheck(el, view); }, "e.g. keys"),
-    h("p", { class: "save-check", "data-check": "add-channel-name" }),
-    inputPicker(choices, draft.input, (v) => { draft.input = v; fitWidth(choices, draft); render(); }, "New channel input"),
-    ...pickersThenReasons(widthPicker(R.widthOptions(choices, draft.input), draft.width, (v) => { draft.width = v; render(); }, "New channel width"),
-      sourcePicker(sources, draft.from, (from) => { draft.from = from; render(); }, "New channel starts from")),
-    h("div", { class: "save-acts" },
-      h("button", { type: "submit", class: "save-act primary add" }, "Add"),
-      h("button", { type: "button", class: "save-act", onclick: () => { w.adding = null; render(); } }, "Cancel")));
-}
-
-function drawAddCheck(el, view) {
-  const draft = state.wiring.adding;
-  const p = el.querySelector('[data-check="add-channel-name"]');
-  const add = el.querySelector("button.add");
-  if (!draft || !p) return;
-  const problem = draft.name ? R.checkChannelName(draft.name, view.channels.map((c) => c.name)) : null;
-  p.textContent = problem || "";
-  p.classList.toggle("bad", !!problem);
-  if (add) {
-    add.disabled = !!state.wiring.pending || !draft.name || !!problem || !draft.input;
-    add.textContent = draft.name && !problem ? `Add ${draft.name}` : "Add";
   }
 }
 
@@ -7440,11 +3790,38 @@ async function rigFileWrite(call, op, what, rig, channel = null) {
   return answer;
 }
 
-async function addChannel(rig, el, view) {
-  const draft = state.wiring.adding;
-  if (!draft || R.checkChannelName(draft.name, view.channels.map((c) => c.name)) || !draft.input) return;
-  const answer = await rigFileWrite(R.addChannelCall(rig, draft), "add", `${draft.name} to ${rig}`, rig, draft.name);
-  if (answer && answer.ok) { state.wiring.adding = null; render(); }
+// A channel's amp added or removed in the rig's file (ADR-0003): the file
+// read again now, the channel's amp set as the set-up screen sets it
+// (`R.setupWithChannelAmp`), and the file saved through the set-up
+// screen's save (POST /rigs/{rig}/layout, `R.setupLayoutBody`), as one
+// rig file write (`rigFileWrite`): the line says it, Undo takes it back,
+// Reload plays it. Where the file's amp for the channel is no longer what
+// the key was drawn from (another page, an edit by hand), nothing is
+// written and the line says so, the panel drawn again from the file as it is.
+async function changeChannelAmp(channel, offer) {
+  const refusal = playRefusal("channel_amp");
+  const what = `${channel}'s amp`;
+  if (refusal) { fail(`Not changed: ${what}`, { reason: refusal, lock: true }); render(); return; }
+  const rig = offer.rig;
+  const read = await request("GET", `/rigs/${encodeURIComponent(rig)}/layout`);
+  state.deskAmp.file = { rig, answer: read };
+  if (!read.ok) { fail(`Not changed: ${what}`, { reason: read.reason }); render(); return; }
+  const raw = read.body.raw;
+  const again = R.deskChannelAmpKey(channel, { raw, rig, choice: offer.model });
+  if (!again || again.value !== offer.value) {
+    fail(`Not changed: ${what}`, { reason: `${rig}'s file changed since it was read: look again, and press once more.` });
+    render();
+    return;
+  }
+  const draft = R.setupWithChannelAmp(raw, channel, offer.value, offer.model);
+  // With the hash of the file as just read: an edit landing between that
+  // read and this write is refused (409 `stale`), not written over.
+  const call = { path: `/rigs/${encodeURIComponent(rig)}/layout`,
+    json: { layout: R.setupLayoutBody(draft, raw), hash: read.body.hash, amps_hash: read.body.amps_hash } };
+  const answer = await rigFileWrite(call, "amp", what, rig, channel);
+  if (answer && answer.ok) state.deskAmp.own = null;
+  await refreshAmpFile();
+  render();
 }
 
 async function changeInput(rig, channel, change) {
@@ -7453,36 +3830,21 @@ async function changeInput(rig, channel, change) {
 }
 
 async function moveChannel(rig, channel, direction) {
-  const refusal = R.lockRefusal(state.locked, "move_channel");
+  const refusal = playRefusal("move_channel");
   if (refusal) { fail(`Not moved: ${channel}`, { reason: refusal, lock: true }); render(); return; }
   await rigFileWrite(R.moveChannelCall(rig, channel, direction), "move", `${channel} ${direction}`, rig, channel);
 }
 
-// A reload (#142): Reload pressed, from an edit's answer or "File changed".
-// One the agent's diff says restarts asks "Restart?" first; one it says is
-// live is sent at once, still asked to say first if it would restart
-// (`restart: false`), as a removal is.
-// `channel`: the strip whose edit offered it, whose chip the question and
-// the answer carry.
-function startReload(rig, how, why, channel = null) {
-  const refusal = R.lockRefusal(state.locked, "reload");
-  if (refusal) { fail("Not reloaded", { reason: refusal, lock: true }); render(); return; }
-  const ru = state.reloadUi;
-  ru.result = null;
-  if (how === "restart") {
-    ru.ask = { rig, offer: {}, why: why || [], reason: null, channel };
-    render();
-    return;
-  }
-  reload(rig, {}, channel);
-}
-
+// A reload (#142), from a channel's Reload key on the desk (`deskChannelPress`),
+// with what was asked on the key (`asked`: `restart`, `discard`). One the
+// agent still asks about comes back as `reloadUi.ask`. `channel`: the strip
+// whose key it was, whose chip the answer carries.
 async function reload(rig, asked, channel = null) {
   const ru = state.reloadUi;
   if (ru.pending) return;
   // Locked since it was asked (a Yes, Reload anyway): said, never a tap
   // that does nothing (#256's review).
-  const refusal = R.lockRefusal(state.locked, "reload");
+  const refusal = playRefusal("reload");
   if (refusal) { ru.ask = null; fail("Not reloaded", { reason: refusal, lock: true }); render(); return; }
   ru.ask = null;
   ru.pending = { rig };
@@ -7494,7 +3856,7 @@ async function reload(rig, asked, channel = null) {
   } finally {
     ru.pending = null;
   }
-  const said = { ...R.reloadOutcome(answer, asked), rig, channel };
+  const said = { ...R.reloadOutcome(answer, asked, rig), rig, channel, uncertain: R.writeUncertain(answer) };
   if (said.ask === "restart") {
     ru.ask = { rig, offer: said.offer, why: said.why || [], reason: said.reason, channel };
     ru.result = null;
@@ -7510,48 +3872,6 @@ async function reload(rig, asked, channel = null) {
   }
   refreshReload(true).then(render);
   kick();
-}
-
-// A reload's question, what it said, and "File changed" with its Reload, in
-// the activity zone, for the rig drawn now. "File changed" offers Reload
-// only where no edit's answer offers it already, and not while one is
-// asked or under way.
-function reloadActivity(view) {
-  const ru = state.reloadUi;
-  const rig = view.rig;
-  if (!rig) return;
-  const busy = !!ru.pending || !!state.pending || !!state.wiring.pending;
-  if (ru.ask && ru.ask.rig === rig) {
-    const why = (ru.ask.why || []).map((r) => r.detail).join("; ");
-    const { offer, channel } = ru.ask;
-    actAsk({ key: `reload-restart ${rig}`, label: "Reload", q: "Restart?", channel, pending: busy, cls: "reload-ask", sig: [rig, offer],
-      detail: ru.ask.reason || `Reload ${rig}: it restarts${why ? ` (${why})` : ""}, and the sound cuts out while it does.`,
-      yes: () => reload(rig, { ...offer, restart: true }, channel), no: () => { ru.ask = null; render(); } });
-  }
-  const result = ru.result && ru.result.rig === rig ? ru.result : null;
-  if (result) {
-    actResult({ id: actId(result, "z"), cls: "save-result reload-result", ok: !!result.ok, title: result.title, said: result.said,
-      channel: result.channel || null,
-      detail: [result.ok ? result.text : result.reason, ...result.notes].filter(Boolean).join(" ") || null,
-      offer: result.offer ? { label: result.offer.label, cls: "rig-act offer", disabled: busy, run: () => reload(rig, result.offer, result.channel) } : null,
-      dismiss: () => { if (ru.result === result) ru.result = null; render(); } });
-  }
-  const changed = fileChangedNow();
-  const w = state.wiring;
-  const offered = w.result && w.result.ok && w.result.offer && w.result.offer.op === "reload";
-  if (changed && !offered && !(ru.ask && ru.ask.rig === rig)) {
-    actResult({ id: `file-changed ${rig}`, cls: "file-changed-act", ok: true, title: changed.title, said: changed.word,
-      detail: changed.detail, offer: changed.problem ? null : { label: "Reload", cls: "rig-act primary offer reload-offer",
-        disabled: busy, run: () => startReload(rig, changed.how, changed.why) } });
-  }
-}
-
-async function restartForEdit() {
-  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
-  state.wiring.restartConfirm = false;
-  const ok = await lifecycle("restart", rig.config_name);
-  if (ok) state.wiring.result = null;
-  render();
 }
 
 // ---------------------------------------------------------------- the desk (#desk)
@@ -7601,6 +3921,19 @@ function deskPanelBack(open) {
   if (R.deskPanelKind(open) === "library") deskLibraryFocusTab();
 }
 
+// Every mouse press the page is given, the newest and the one before it,
+// seen at the window before anything can take it: added at load, so ahead
+// of the visualiser's own catching listener (screensaver.js adds that only
+// while it is up), which swallows the press that puts the page back. The
+// browser still counts that press, so a quick press after it comes as a
+// double click's second; `deskHitKey` reads `before` to know whether the
+// first was its own.
+const deskPresses = { last: null, before: null };
+window.addEventListener("mousedown", (event) => {
+  deskPresses.before = deskPresses.last;
+  deskPresses.last = { target: event.target, detail: event.detail };
+}, { capture: true, passive: true });
+
 function deskHitKey(host, from, label) {
   const key = h("button", { type: "button", class: "desk-hit", "data-opener": from, "aria-controls": "desk-panel",
     "aria-expanded": "false", "aria-label": label, onclick: () => deskLibraryPress(from) });
@@ -7610,19 +3943,23 @@ function deskHitKey(host, from, label) {
   // and the reader's (its own press is its own, not the part's again).
   // Not a press: a drag across the part, or a click that ended a selection
   // of its words; the second click of a double click puts the panel back
-  // as it was before the first (so a double click changes nothing).
+  // as it was before the first (so a double click changes nothing). Only
+  // when the part saw the first: a press whose first the visualiser
+  // swallowed is a press, whatever the browser counts (`deskPresses`).
   let down = null;
   // (mousedown, not pointerdown: its `detail` counts the clicks, and a
   // finger's tap sends one too.)
   host.addEventListener("mousedown", (event) => {
-    if (event.detail <= 1) down = { x: event.clientX, y: event.clientY, open: state.deskPanel.open };
+    const before = deskPresses.before;
+    const seen = event.detail > 1 && down && before && before.detail === event.detail - 1 && host.contains(before.target);
+    if (!seen) down = { x: event.clientX, y: event.clientY, open: state.deskPanel.open, first: event.detail };
   });
   host.addEventListener("click", (event) => {
     if (event.target === key) return;
     const moved = down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DESK_DRAG_PX;
     const sel = window.getSelection();
     const selected = !!sel && !sel.isCollapsed && host.contains(sel.anchorNode);
-    if (event.detail > 1) { if (down) deskPanelBack(down.open); return; }
+    if (down && event.detail > down.first) { deskPanelBack(down.open); return; }
     if (moved || selected) return;
     deskLibraryPress(from);
   });
@@ -7660,9 +3997,13 @@ function deskFrame() {
   // visualiser, and its load what the visualiser costs. A key over the
   // well, as over the Record well; nothing in the plate moves.
   regions.loadHit = deskHitKey(regions.loadWell, "load", "Help and visualiser");
+  // Beside the well, the Visualiser key: one press shows it now, as Help's
+  // Show now does (`R.deskVisualiserKey`). The laptop's alone; at its place
+  // and size whatever it can do, faded where it cannot.
+  regions.visKey = deskKey("desk-vis-key", "Visualiser", { onclick: deskVisKeyPress });
   // Mute all (#224), the rack's call: not behind the lock, one press either way.
   regions.mute = deskKey("desk-mute", "Mute", { "aria-pressed": "false",
-    onclick: () => setMuted(!R.muteView(state.health, state.live).muted) });
+    onclick: () => setMuted(!R.muteView(state.health, state.live, state.heard).muted) });
   // Play and Edit: the lock, on and off (R.modePress). Two presses of Edit
   // to edit, one of Play to play; each key at its final size whatever the mode.
   regions.play = deskKey("desk-play", "Play", { "aria-pressed": "false",
@@ -7698,7 +4039,7 @@ function deskFrame() {
   const top = h("div", { class: "desk-top" },
     deskPlate("desk-rig", "Rig", h("div", { class: "desk-row" }, regions.power, regions.rigWell, regions.save)),
     deskPlate("desk-status", "Status", h("div", { class: "desk-row desk-lamps", role: "list" }, lamps)),
-    deskPlate("desk-load", "Load", h("div", { class: "desk-row" }, regions.loadWell)),
+    deskPlate("desk-load", "Load", h("div", { class: "desk-row" }, regions.loadWell, regions.visKey)),
     deskPlate("desk-master", "Master", h("div", { class: "desk-row" }, masterFader("desk"))),
     deskPlate("desk-mute-plate", "Mute", h("div", { class: "desk-row" }, regions.mute)),
     deskPlate("desk-mode", "Mode", h("div", { class: "desk-row desk-mode-keys" }, regions.play, regions.edit)));
@@ -7708,6 +4049,9 @@ function deskFrame() {
   const body = h("div", { class: "desk-body" },
     h("div", { class: "desk-left" }, ...deskLeftPlates(regions)),
     deskRackPlate(regions), deskMixPlate(regions));
+  // The set-up screens (#408), over the body while open.
+  regions.setup = setupBuild();
+  body.append(regions.setup.el);
   // Stacked from the first, so the laptop's width is never laid out on a phone.
   const frame = h("div", { class: `desk-screen${deskIsStacked() ? " desk-stacked" : ""}` }, top, line, body);
   regions.frame = frame;
@@ -7731,6 +4075,16 @@ function deskIsStacked() {
   return deskPhone.matches;
 }
 deskPhone.addEventListener("change", () => { if (state.screen === "desk") render(); });
+// And at 641 px, where the old screens' activity zone changed its layout:
+// a phone turned crosses it, and the render it brought is what lays the
+// stacked desk's rack tabs out again for the new width
+// (test_ui_desk_phone.py's six channels turned). Kept as it was.
+matchMedia("(min-width: 641px)").addEventListener("change", () => render());
+// A phone turned that does not cross 641 px (320 by 568 turned is 568
+// across) brings no render that way: its turn does, so what the stacked
+// desk lays out by width (the rack's tabs, the Mix's strips) is laid out
+// again for the new width.
+matchMedia("(orientation: portrait)").addEventListener("change", () => { if (state.screen === "desk") render(); });
 
 // A grid's columns (and rows, where its last place is Close's), set on `el`
 // as `--desk-cols` and `--desk-rows` where they changed: the phone's rack
@@ -7738,6 +4092,17 @@ deskPhone.addEventListener("change", () => { if (state.screen === "desk") render
 function deskCols(el, cols, rows = 0) {
   deskVar(el, "--desk-cols", cols);
   deskVar(el, "--desk-rows", rows);
+}
+
+// The tabs in `row` that begin a row of its grid (`R.deskTabRowStarts`)
+// put at its first column, so the rows are shared out evenly; the others,
+// and every tab on the laptop (none given), placed in turn.
+function deskTabRows(row, starts) {
+  const begin = new Set(starts.filter((i) => i > 0));
+  [...row.children].forEach((el, i) => {
+    const want = begin.has(i) ? "1" : "";
+    if (el.style.gridColumnStart !== want) el.style.gridColumnStart = want;
+  });
 }
 
 // A count set on `el` as the custom property `name` where it changed; none
@@ -7892,17 +4257,20 @@ function deskLeftPlates(regions) {
   // Pressed, the well opens Takes in the panel (the plan's pull request 12),
   // a key laid over it, so its meters and clock keep their own roles.
   regions.recHit = deskHitKey(regions.recWell, "takes", "Takes");
+  const songPlate = deskPlate("desk-song", "Song", h("div", { class: "desk-left-row" }, regions.songWell,
+    h("div", { class: "desk-song-keys" }, regions.next, regions.back)));
+  // Its legend says "Setlist" while one plays (`R.deskSong`'s `legend`).
+  regions.songLegend = songPlate.querySelector(".desk-legend");
   return [
     deskPlate("desk-tuner", "Tuner", regions.tunerWell),
-    deskPlate("desk-song", "Song", h("div", { class: "desk-left-row" }, regions.songWell,
-      h("div", { class: "desk-song-keys" }, regions.next, regions.back))),
+    songPlate,
     deskPlate("desk-record", "Record", h("div", { class: "desk-left-row" }, regions.rec, regions.recWell)),
   ];
 }
 
 function deskSongView() {
   return R.deskSong(state.health, { control: R.nextControl(pedalBoard()), locked: state.locked,
-    pending: !!state.setlistUi.pending || !!state.pending });
+    pending: !!state.setlistUi.pending || !!state.pending, start: R.deskStartRig(state.health, lastRig, state.rigs).name });
 }
 
 function deskRecordView() {
@@ -7959,14 +4327,17 @@ function renderDeskLeft(regions) {
   deskText(regions.songCount, song.count);
   deskText(regions.songNow, song.now);
   deskText(regions.songNext, song.next);
-  regions.songWell.title = `${song.title}\n${R.deskOpener("song", { locked: state.locked, open: state.deskPanel.open }).title}`;
-  regions.songWell.dataset.playing = String(!!R.setlistPlaying(state.health));
+  regions.songWell.title = [song.title, song.leave, R.deskOpener("song", { locked: state.locked, open: state.deskPanel.open }).title]
+    .filter(Boolean).join("\n");
+  // A setlist playing: the well lit, the legend "Setlist" (the owner, 8 Dec 2026).
+  regions.songWell.dataset.playing = String(song.playing);
+  deskText(regions.songLegend, song.legend);
   regions.songNow.title = song.now;
   deskLeftKey(regions.next, song.key);
   deskLeftKey(regions.back, song.back);
   // What a song change said, as the stage's activity zone says it; the
   // desk's Next in its own words ("Song 4 · electric-delay").
-  setlistActivity(true);
+  setlistActivity();
 
   const rec = deskRecordView();
   deskText(regions.recState, rec.word);
@@ -8135,10 +4506,6 @@ const TABBABLE = "button, select, input, textarea, a[href], [tabindex]";
 // not hidden or inert, and drawn.
 function canTab(c) {
   return !c.disabled && c.tabIndex >= 0 && !c.closest("[hidden], [inert]") && c.getClientRects().length > 0;
-}
-// The controls in `el` Tab can land on, in the page's order.
-function deskTabbables(el) {
-  return [...el.querySelectorAll(TABBABLE)].filter(canTab);
 }
 
 // The pedal key of the open popover, or null.
@@ -8349,7 +4716,7 @@ function deskControl(unit, ctrl) {
     const failed = state.failed.get(key);
     el.classList.toggle("failed", !!failed);
     const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes];
-    el.title = [ctrl.label, ctrl.description, ...said.filter(Boolean), failed ? `Refused: ${failed}` : null].filter(Boolean).join("\n");
+    el.title = [ctrl.label, ctrl.description, ...said.filter(Boolean), failed ? failedSaid(key) : null].filter(Boolean).join("\n");
   });
   return el;
 }
@@ -8447,8 +4814,9 @@ function deskPanelDraw(regions, all, track) {
   if (amp) {
     const view = regions.amp.last;
     const name = view ? view.name : "Amp";
-    panel.setAttribute("aria-label", "Amp: model and levels");
-    deskText(regions.panelName, `Amp · ${name}`);
+    const who = regions.ampWhose ? `${regions.ampWhose}'s amp` : "Amp";
+    panel.setAttribute("aria-label", `${who}: model and levels`);
+    deskText(regions.panelName, `${who} · ${name}`);
     regions.panelName.title = view ? view.title : "Amp";
     regions.panelTape.style.background = AMP_SWATCH;
     deskChannelDraw(regions, null);
@@ -8610,7 +4978,7 @@ function renderDeskRack(regions) {
   // its plugin's. A dot of its own place, always there, so one coming or
   // going moves nothing; what it is about is in the tab's title.
   const place = kept.model ? deskAmpPlace(regions, tabs, kept.run) : null;
-  const marks = R.deskTabMarks(tabs, kept.model, { failed: state.failed.keys(), amp: deskAmpCard(),
+  const marks = R.deskTabMarks(tabs, kept.model, { failed: state.failed.keys(), unconfirmed: state.unconfirmed, amp: deskAmpCard(),
     ampOn: place && !place.waiting ? place.on : null });
   for (const el of regions.rackTabs.children) {
     const on = el.dataset.tab === open;
@@ -8643,11 +5011,13 @@ function renderDeskRack(regions) {
     regions.rackGrid = R.deskKeptGrid(tabs.length, regions.rackGrid,
       () => R.deskTabGrid(tabs.length, regions.rackTabs.clientWidth));
     deskCols(regions.rackTabs, regions.rackGrid.cols, regions.rackGrid.rows);
+    deskTabRows(regions.rackTabs, R.deskTabRowStarts(tabs.length, regions.rackGrid));
     regions.rackTabWidth = null;
     deskVar(regions.rackTabs, "--desk-tab-w", 0);
   } else {
     regions.rackGrid = null;
     deskCols(regions.rackTabs, 0);
+    deskTabRows(regions.rackTabs, []);
     regions.rackTabWidth = R.deskKeptGrid(tabs.length, regions.rackTabWidth,
       () => R.deskTabWidth(tabs.length, regions.rackTabs.clientWidth));
     deskVar(regions.rackTabs, "--desk-tab-w", regions.rackTabWidth === R.DESK_TAB_WIDE ? 0 : regions.rackTabWidth);
@@ -8684,7 +5054,7 @@ function renderDeskRack(regions) {
   // The amp going from the frame with the focus in it (alone until now,
   // its tab not the one open): the focus to its tab, not the page's foot.
   const ampFocus = !pins.amp && !regions.amp.el.hidden && regions.amp.el.contains(document.activeElement);
-  drawDeskAmp(regions, pins.amp);
+  drawDeskAmp(regions, pins.amp, pins.whose);
   if (ampFocus) {
     const to = place && place.on ? regions.rackTabs.querySelector(`.desk-tab[data-tab="${CSS.escape(place.on)}"]`) : null;
     if (to) to.focus({ preventScroll: true });
@@ -9325,7 +5695,7 @@ function deskDial(unit, ctrl, { typed = false, io: given = null, format = null, 
     const failed = io.failed();
     el.classList.toggle("failed", !!failed);
     const said = [ctrl.missing ? "not on the running plugin" : ctrl.readOnly ? "read-only" : null, ...ctrl.notes, ...readNotes];
-    el.title = [`${ctrl.label}: ${text}`, ctrl.description, ...said.filter(Boolean), failed ? `Refused: ${failed}` : null]
+    el.title = [`${ctrl.label}: ${text}`, ctrl.description, ...said.filter(Boolean), failed || null]
       .filter(Boolean).join("\n");
   };
   if (!inert) bindGestures(dial, ctrl, () => current, set, { field, across: deskIsStacked });
@@ -9376,7 +5746,7 @@ function deskLight(unit, slot = null) {
     el.classList.toggle("failed", state.failed.has(key));
     el.setAttribute("aria-pressed", String(view.on));
     el.setAttribute("aria-label", view.label);
-    el.title = state.failed.has(key) ? `${view.title}\nRefused: ${state.failed.get(key)}` : view.title;
+    el.title = state.failed.has(key) ? `${view.title}\n${failedSaid(key)}` : view.title;
     if (slot) slot.el.dataset.on = String(view.on || !view.known);
   });
   return el;
@@ -9450,7 +5820,8 @@ function gearIcon() {
 // How the unit's keys read now (`R.deskUnitKeys`): held in Play, at a
 // chain's end, removing, the pedal lit or not, and a refusal, marked
 // `failed` with "Refused: " and the agent's reason in the title, as a dial
-// is, until the next press of that key goes through.
+// is, or "Not confirmed: " where it may have landed (`R.failedLine`), until
+// the next press of that key goes through.
 function drawDeskKeys(slot, unit, track, index) {
   const keys = slot.keys;
   const t = unitPedalTarget(track, unit);
@@ -9461,10 +5832,14 @@ function drawDeskKeys(slot, unit, track, index) {
     removable: R.removable(unit), pedal: { shown, on: shown ? pedalOnTarget(board, t) : [] } });
   keys.view = view;
   keys.target = t;
+  // The key's title line for its last press that failed, or null.
   const refused = (which) => {
-    if (which === "pedal") return pu.refused && pu.refused.key === t.key ? pu.refused.reason : null;
+    if (which === "pedal") {
+      const r = pu.refused && pu.refused.key === t.key ? pu.refused : null;
+      return r ? R.failedLine(r.uncertain ? r.raw : r.reason, !!r.uncertain) : null;
+    }
     const failed = deskKeyFailed.get(`${which}\u0000${unit.name}`);
-    return failed && failed.run === runKey() ? failed.reason : null;
+    return failed && failed.run === runKey() ? R.failedLine(failed.reason, failed.uncertain) : null;
   };
   for (const which of ["remove", "pedal"]) {
     const el = keys[which], k = view[which];
@@ -9474,14 +5849,14 @@ function drawDeskKeys(slot, unit, track, index) {
     el.classList.toggle("end", !k.held && !!k.off);
     el.classList.toggle("failed", !!why);
     el.setAttribute("aria-label", k.label);
-    el.title = why ? `${k.title}\nRefused: ${why}` : k.title;
+    el.title = why ? `${k.title}\n${why}` : k.title;
   }
   const why = refused("ear");
   for (const ear of keys.ears) {
     deskHold(ear, view.ear.held);
     if (ear.dataset.focus) ear.setAttribute("aria-label", view.ear.label);
     ear.classList.toggle("failed", !!why);
-    ear.title = why ? `${view.ear.title}\nRefused: ${why}` : view.ear.title;
+    ear.title = why ? `${view.ear.title}\n${why}` : view.ear.title;
   }
   drawDeskMore(slot, unit.name);
   const open = pu.open === t.key && !view.pedal.held && !view.pedal.off;
@@ -9508,7 +5883,7 @@ function deskKeyAnswer(which, name, answer) {
   if (!answer) return;
   const key = `${which}\u0000${name}`;
   if (answer.ok) deskKeyFailed.delete(key);
-  else deskKeyFailed.set(key, { reason: answer.reason, run: runKey() });
+  else deskKeyFailed.set(key, { reason: answer.reason, uncertain: R.writeUncertain(answer), run: runKey() });
   render();
 }
 
@@ -9578,7 +5953,6 @@ function deskHold(el, held) {
   if (held) el.setAttribute("aria-disabled", "true");
   else el.removeAttribute("aria-disabled");
 }
-
 
 // ---------------------------------------------------------------- the desk's amp and limiter
 // The plan's pull request 12, its first part (the rack side). The amp,
@@ -9684,8 +6058,9 @@ function deskAmpPlace(regions, tabs, run) {
   const kept = regions.ampKept;
   const was = kept.get(run) || null;
   const known = !!(state.health && state.health.ok);
-  if (!known || run !== runKey()) return was || { run, on: null, waiting: false, has: false };
+  if (!known || run !== runKey()) return was || { run, on: null, waiting: false, has: false, own: [] };
   const has = R.deskHasAmp(state.health);
+  const own = R.deskChannelAmps(state.health);
   const decided = state.ampPlace && state.ampPlace.run === run ? state.ampPlace.on : null;
   let on = decided !== null && tabs.some((t) => t.id === decided) ? decided : null;
   let waiting = false;
@@ -9695,26 +6070,32 @@ function deskAmpPlace(regions, tabs, run) {
     on = parts.ampOn;
     waiting = parts.ampWaiting;
   }
-  const place = { run, on, waiting, has };
+  const place = { run, on, waiting, has, own };
   kept.delete(run);
   kept.set(run, place);
   while (kept.size > DESK_AMP_RUNS) kept.delete(kept.keys().next().value);
   return place;
 }
 
-// What the rack's open `tab` pins (`R.deskRackPins`), for the chain drawn.
+// What the rack's open `tab` pins (`R.deskRackPins`), for the chain drawn,
+// and `whose` amp the pinned unit is: a channel's own (ADR-0003,
+// `R.deskAmpWhose`), else null, the shared amp.
 function deskPins(regions, tab) {
-  if (regions.ampAlone) return R.deskRackPins(null, { alone: true });
+  if (regions.ampAlone) return { ...R.deskRackPins(null, { alone: true }), whose: null };
   const kept = regions.rackKept;
-  if (!kept.model || !tab) return R.deskRackPins(null);
+  if (!kept.model || !tab) return { ...R.deskRackPins(null), whose: null };
   const place = deskAmpPlace(regions, R.rackTabs(kept.model), kept.run);
-  return R.deskRackPins(tab, { ampOn: place.on, amp: place.has });
+  return { ...R.deskRackPins(tab, { ampOn: place.on, amp: place.has, own: place.own }), whose: R.deskAmpWhose(tab, place.own) };
 }
 
 // The amp's card as the desk reads it: the old card's view, with no lock
-// in it (Play is the rule's: `R.playHeld`).
-function deskAmpCard() {
-  return R.ampCard(state.amp, state.ampModels, { pending: state.ampPending });
+// in it (Play is the rule's: `R.playHeld`). `whose`: a channel's own amp
+// (GET /channels/<whose>/amp), else the shared amp's (GET /amp).
+function deskAmpCard(whose = null) {
+  if (!whose) return R.ampCard(state.amp, state.ampModels, { pending: state.ampPending });
+  const p = state.channelAmpPending;
+  return R.ampCard(state.channelAmps[whose] || null, state.ampModels,
+    { pending: p && p.channel === whose ? p.model : null, channel: whose });
 }
 
 // The keys the amp's dials' updaters are kept under: its unit's and its panel's.
@@ -9724,24 +6105,31 @@ const DESK_AMP_UPDATERS = ["desk amp", "desk amp panel"];
 // it can show (the agent busy), what it last showed stays. Its dials are
 // rebuilt only when the levels on them change (another model's, Carla
 // down), never under a drag.
-function drawDeskAmp(regions, show) {
+// `whose`: a channel's own amp (ADR-0003), else null, the shared amp; what
+// the unit last showed is another amp's once that changes, so it is not
+// kept over.
+function drawDeskAmp(regions, show, whose = null) {
   const a = regions.amp;
   if (a.el.hidden !== !show) a.el.hidden = !show;
   if (!show) return;
-  const view = R.deskAmpUnit(deskAmpCard()) || a.last || DESK_AMP_READING;
+  if (a.whose !== whose) { a.whose = whose; a.last = null; }
+  regions.ampWhose = whose;
+  const view = R.deskAmpUnit(deskAmpCard(whose)) || a.last || DESK_AMP_READING;
   a.last = view;
   deskText(a.name, view.name);
   if (a.label.title !== view.title) a.label.title = view.title;
-  a.el.setAttribute("aria-label", `Amp: ${view.name}`);
+  a.el.setAttribute("aria-label", view.aria || `Amp: ${view.name}`);
   a.el.dataset.state = view.state;
   a.el.dataset.on = String(view.light.on);
-  const key = JSON.stringify(view.dials);
+  if (whose) a.el.dataset.channel = whose;
+  else delete a.el.dataset.channel;
+  const key = JSON.stringify([whose, view.dials]);
   if (!(state.keys.has(a.dials) && state.keys.get(a.dials) !== key && dragging(a.dials))) {
-    patch(a.dials, key, () => deskUpdaters("desk amp", () => view.dials.map((f) => deskAmpDial(f))));
+    patch(a.dials, key, () => deskUpdaters("desk amp", () => view.dials.map((f) => deskAmpDial(f, false, whose))));
   }
   drawShownLight(a.light, view.light);
   const more = R.deskAmpMore({ locked: state.locked, open: R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP),
-    alone: !!regions.ampAlone });
+    alone: !!regions.ampAlone, channel: whose });
   deskHold(a.more, more.held);
   if (more.off) a.more.setAttribute("aria-disabled", "true");
   a.more.classList.toggle("open", more.open);
@@ -9770,33 +6158,36 @@ function drawDeskLimiter(regions, track) {
 // level's range (`R.makeControl`, its real values sent as they are), its
 // words the old fader's (`R.ampText`: "−3.0 dB", "not sent"). `typed` in
 // the panel, its value a field to type into.
-function deskAmpDial(f, typed = false) {
+function deskAmpDial(f, typed = false, whose = null) {
   const ctrl = R.makeControl(f.name, { automatable: !f.disabled, value: null, min_domain_value: f.min, max_domain_value: f.max },
     { label: f.label, unit: f.unit, scale: "linear" });
-  return deskDial({ name: R.DESK_AMP }, ctrl, { typed, io: ampIo(f, ctrl), shown: typed ? null : f.short || null,
+  return deskDial({ name: whose ? `${whose}'s amp` : R.DESK_AMP }, ctrl, { typed, io: ampIo(f, ctrl, whose), shown: typed ? null : f.short || null,
     format: (v) => R.ampText(f, v === null ? null : R.realOf(ctrl, v)) });
 }
 
 // An amp level's calls, as a dial's (`parameterIo`): sent as the old fader
 // sends it (POST /amp/parameter, its real value to a nanounit), shown as
 // GET /amp says it was last sent, or what a send in flight will leave.
-function ampIo(f, ctrl) {
-  const key = `a\u0000${f.name}`;
+// `whose`: a channel's own amp's, through its routes (POST and GET
+// /channels/<whose>/amp...), under a key of its own.
+function ampIo(f, ctrl, whose = null) {
+  const key = whose ? `a\u0000${whose}\u0000${f.name}` : `a\u0000${f.name}`;
   return {
     key,
     send: (v) => {
       const x = Number(Math.min(f.max, Math.max(f.min, R.realOf(ctrl, v))).toFixed(9));
-      sender.change(key, x, (y) => R.ampParameterCall(f.name, y));
+      sender.change(key, x, (y) => (whose ? R.channelAmpParameterCall(whose, f.name, y) : R.ampParameterCall(f.name, y)));
     },
     read: (ctx) => {
-      const body = state.amp && state.amp.ok ? state.amp.body : null;
-      const x = sender.displayed(key, R.ampValueOf(body, f.name), ctx.seq);
+      const answer = whose ? state.channelAmps[whose] : state.amp;
+      const body = answer && answer.ok ? answer.body : null;
+      const x = sender.displayed(key, R.ampValueOf(body, f.name), ctx.ampSeq);
       const notes = [];
       if (x === null) notes.push("never sent: at the plugin's own default, which is not known here");
       if (f.disabled) notes.push("the amp cannot be changed from here now");
       return { v: x === null ? null : R.normalisedOf(ctrl, x), notes };
     },
-    failed: () => state.failed.get(key),
+    failed: () => failedSaid(key),
   };
 }
 
@@ -9840,8 +6231,11 @@ function deskAmpArmed() {
 // does, the focus given back by its name.
 function deskAmpDraw(regions, show) {
   const a = regions.ampPanel;
-  const view = show ? R.deskAmpPanel(deskAmpCard(), { locked: state.locked, choice: state.deskAmp.choice,
-    pending: state.ampPending, arm: state.deskArm }) : null;
+  const whose = regions.ampWhose || null;
+  const card = deskAmpCard(whose);
+  const view = show ? R.deskAmpPanel(card, { locked: state.locked, choice: state.deskAmp.choice,
+    pending: whose ? (state.channelAmpPending && state.channelAmpPending.channel === whose ? state.channelAmpPending.model : null)
+      : state.ampPending, arm: state.deskArm }) : null;
   regions.ampView = view;
   if (!view) {
     patch(a.levels, "null", () => null);
@@ -9868,14 +6262,13 @@ function deskAmpDraw(regions, show) {
   if (unit) drawShownLight(a.light, unit.light);
   patch(a.notes, JSON.stringify(view.notes), () => view.notes.map((n) =>
     h("p", { class: `desk-amp-note${n.bad ? " bad" : ""}`, title: n.title }, n.text)));
-  const card = deskAmpCard();
   const about = card.model && card.model.description ? card.model.description : "";
   a.about.hidden = !about;
   if (a.aboutText.textContent !== about) a.aboutText.textContent = about;
   const key = JSON.stringify(view.faders);
   if (!(state.keys.has(a.levels) && state.keys.get(a.levels) !== key && dragging(a.levels))) {
     const typing = typedIn(a.levels);
-    if (patch(a.levels, key, () => deskUpdaters("desk amp panel", () => view.faders.map((f) => deskAmpDial(f, true))))) {
+    if (patch(a.levels, JSON.stringify([whose, key]), () => deskUpdaters("desk amp panel", () => view.faders.map((f) => deskAmpDial(f, true, whose))))) {
       giveBack(a.levels, typing);
     }
   }
@@ -9886,8 +6279,8 @@ function deskAmpDraw(regions, show) {
   // chosen (`R.deskAmpBar`); choosing the one playing chooses none.
   const bar = R.deskAmpBar(view, card);
   const focus = focusedName(a.pickSlot);
-  if (patch(a.pickSlot, JSON.stringify(["bar", bar.options, bar.value, bar.playing, bar.disabled]), () => {
-    const select = h("select", { name: "desk-amp-model", class: "desk-amp-bar", "aria-label": "Amp model",
+  if (patch(a.pickSlot, JSON.stringify(["bar", whose, bar.options, bar.value, bar.playing, bar.disabled]), () => {
+    const select = h("select", { name: "desk-amp-model", class: "desk-amp-bar", "aria-label": whose ? `${whose}'s amp model` : "Amp model",
       disabled: bar.disabled },
     bar.options.map((o) => h("option", { value: o.model, disabled: !o.usable,
       title: o.why || (o.declared ? `It calls itself ${o.declared}` : null) }, o.label)));
@@ -9932,7 +6325,7 @@ async function deskAmpLoadPress() {
   deskArmClear();
   const model = state.deskAmp.choice;
   state.deskAmp.choice = null;
-  await changeAmpModel(model);
+  await changeAmpModel(model, state.regions.ampWhose || null);
 }
 
 // A rig with no amp, in the panel of the channel the amp would play in
@@ -9959,15 +6352,68 @@ function deskAmpOfferArmed() {
   return !!v && !!v.amp && !!state.deskArm && state.deskArm.key === v.amp.key.armKey;
 }
 
+// The running rig's file as data (GET /rigs/{rig}/layout, the set-up
+// screen's read), for the channel panel's Add amp and Remove amp: read as a
+// channel's panel opens and after each of their writes.
+async function refreshAmpFile() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  const name = rig.running ? rig.config_name : null;
+  if (!name) { state.deskAmp.file = null; return true; }
+  const answer = await request("GET", `/rigs/${encodeURIComponent(name)}/layout`);
+  state.deskAmp.file = { rig: name, answer };
+  return true;
+}
+
+// The channel's amp in its panel (ADR-0003): what it has in the rig's
+// file, and Add amp or Remove amp (`R.deskChannelAmpKey`), where the rig
+// has an amp form; else null, and the offer stands in its place.
+function deskChannelAmpView(name, rig) {
+  const f = state.deskAmp.file;
+  const raw = f && f.rig === rig && f.answer && f.answer.ok ? f.answer.body.raw : null;
+  const plays = R.deskStripAmp(name, deskStripAmps());
+  return R.deskChannelAmpKey(name, { raw, rig, locked: state.locked, writing: !!state.wiring.pending,
+    choice: state.deskAmp.own, models: state.ampModels, plays: plays ? plays.kind : "none" });
+}
+
 // The offer for channel `name` (`filed`, the running rig's file's
-// channels), drawn; null where there is none.
-function deskAmpOfferDraw(regions, name, filed) {
+// channels), drawn; null where there is none. Where the rig has an amp
+// form, its place is the channel's own Add amp or Remove amp's.
+function deskAmpOfferDraw(regions, name, filed, rig = null) {
   const o = regions.chan.ampOffer;
-  const offer = filed && name === R.deskAmpChannel(filed, R.ampPlace(state.amp)) ? R.deskAmpOffer(R.ampCard(state.amp, state.ampModels), {
+  const own = name && rig ? deskChannelAmpView(name, rig) : null;
+  const offer = own || (filed && name === R.deskAmpChannel(filed, R.ampPlace(state.amp)) ? R.deskAmpOffer(R.ampCard(state.amp, state.ampModels), {
     locked: state.locked, choice: state.deskAmp.add, arm: state.deskArm, channel: name,
-    busy: !!state.ampAdd.pending || !!state.pending }) : null;
+    busy: !!state.ampAdd.pending || !!state.pending }) : null);
   o.el.hidden = !offer;
   if (!offer) { patch(o.pickSlot, "null", () => null); return null; }
+  if (own) {
+    deskText(o.says, own.words.text);
+    o.says.title = own.words.title;
+    o.pickSlot.hidden = !own.picker;
+    const focus = focusedName(o.pickSlot);
+    if (patch(o.pickSlot, JSON.stringify(["chanamp", name, own.picker, own.options, own.choice]), () => (!own.picker ? null : (() => {
+      const select = h("select", { name: "desk-amp-own", "aria-label": `${name}'s amp to add`,
+        title: own.choice ? own.options.find((x) => x.model === own.choice).label : null },
+      h("option", { value: "" }, "Choose…"),
+      own.options.map((x) => h("option", { value: x.model, disabled: !x.usable,
+        title: x.why || (x.declared ? `It calls itself ${x.declared}` : null) }, x.label)));
+      select.value = own.choice;
+      select.addEventListener("change", () => { state.deskAmp.own = select.value || null; render(); });
+      return h("label", { class: "selector" }, h("span", { class: "label" }, "Model"), select);
+    })()))) {
+      refocus(o.pickSlot, focus);
+    }
+  }
+  if (own) {
+    const k = own.key;
+    deskText(o.key, k.label);
+    deskHold(o.key, k.held);
+    if (!k.held && (k.off || k.busy)) o.key.setAttribute("aria-disabled", "true");
+    o.key.classList.toggle("armed", false);
+    o.key.setAttribute("aria-label", k.aria);
+    o.key.title = k.title;
+    return own;
+  }
   deskText(o.says, offer.words.text);
   o.says.title = offer.words.title;
   // A picker only for Add amp: for Amp on, the well takes its room.
@@ -10013,14 +6459,21 @@ async function deskAmpOfferPress() {
   if (k.held) { deskRefuse(k.held); return; }
   if (k.off) { deskRefuse(k.off); return; }
   if (k.busy) return;
+  if (offer.which === "chanamp") { await changeChannelAmp(v.name, offer); return; }
   const armed = state.deskArm && state.deskArm.key === k.armKey ? state.deskArm : null;
   if (!armed) { deskArmSet({ key: k.armKey, what: "restart" }); return; }
   deskArmClear();
   const discard = armed.what === "discard" ? { discard: true } : {};
   const channel = v.name;
   const before = state.failures[0];
-  if (offer.which === "ampon") await lifecycle("restart", offer.rig, { amp: true, ...discard });
-  else await addAmp(offer.rig, offer.value, discard);
+  if (offer.which === "ampon") {
+    // Play holds it (`amp_on`), as Add amp's own guard does in `addAmp`:
+    // the key is held in Play and Play closes the panel, so this is the
+    // backstop for a press that got past both.
+    const refusal = playRefusal("amp_on");
+    if (refusal) { fail(`Amp not on: ${offer.rig}`, { reason: refusal }); render(); return; }
+    await lifecycle("restart", offer.rig, { amp: true, ...discard });
+  } else await addAmp(offer.rig, offer.value, discard);
   const said = state.failures[0];
   if (said && said !== before && said.code === "unsaved" && !discard.discard
     && R.deskPanelShows(state.deskPanel.open, "channel", channel)) deskArmSet({ key: k.armKey, what: "discard" });
@@ -10111,8 +6564,11 @@ function deskStrip(ch) {
   s.db.dataset.focus = "db";
   s.more = deskKey("desk-strip-more", R.DESK_MORE_WORDS, { "data-focus": "more", "aria-controls": "desk-panel",
     onclick: () => deskMorePress(ch.name, "channel") });
+  // Whether it plays through an amp (ADR-0003): a tag in the room beside
+  // the fader, so nothing moves when it comes or goes (`drawDeskMixKeys`).
+  s.amp = h("span", { class: "desk-strip-amp", hidden: true });
   s.el = h("section", { class: "desk-strip", "data-channel": ch.name, "aria-label": `${ch.name} channel` },
-    s.label, h("div", { class: "desk-strip-fader" }, s.cuffs, s.fader), s.db, s.more);
+    s.label, h("div", { class: "desk-strip-fader" }, s.cuffs, s.fader, s.amp), s.db, s.more);
   // A press on the strip off its own controls opens its chain's tab
   // (STRIPTAB, `R.deskStripTab`): pressed and let go there, so a fader drag
   // let go over the strip, or a press on the level, its cuffs or More, does
@@ -10351,7 +6807,7 @@ function deskFaderBind(s) {
     if (!d.held && d.off) s.fader.setAttribute("aria-disabled", "true");
     s.fader.classList.toggle("off", !d.held && !!d.off);
     s.fader.classList.toggle("failed", !!failed);
-    s.fader.title = failed ? `${d.title}\nRefused: ${failed}` : d.title;
+    s.fader.title = failed ? `${d.title}\n${failedSaid(key)}` : d.title;
     // The field's own title while what was typed in it is not a level
     // (`valueField`'s why), the fader's otherwise.
     if (!s.db.hasAttribute("aria-invalid")) s.db.title = s.fader.title;
@@ -10515,14 +6971,21 @@ function renderDeskMix(regions) {
     state.unitUpdaters.set(`mix ${ch.name}`, [s.update]);
   }
   const blanks = regions.mixBlanks;
-  // On a phone, every channel in sight up to what fits (`R.deskMixColumns`),
-  // decided by the count and the frame's width; on the laptop, two.
+  // On a phone, every channel in sight up to what fits (`R.deskMixGrid`):
+  // one row, or on a phone too narrow for a row of six, rows; decided by
+  // the count and the frame's width. On the laptop, two.
   // Kept while no rig is loaded (`R.deskKeptGrid`), as the rack's tabs are.
-  regions.mixShown = deskIsStacked()
-    ? R.deskKeptGrid(channels.length, regions.mixShown, () => R.deskMixColumns(channels.length, frame.clientWidth))
+  regions.mixGrid = deskIsStacked()
+    ? R.deskKeptGrid(channels.length, regions.mixGrid, () => R.deskMixGrid(channels.length, frame.clientWidth))
     : null;
-  const shown = regions.mixShown ?? R.DESK_STRIPS;
-  deskCols(frame, regions.mixShown ?? 0);
+  const grid = regions.mixGrid;
+  const shown = grid ? grid.cols * grid.rows : R.DESK_STRIPS;
+  deskCols(frame, grid ? grid.cols : 0);
+  // Rows: the strips flow across them in order, and the plate is a row
+  // taller for each past the first (style.css `.desk-mix-rows`).
+  const rows = grid && grid.rows > 1 ? grid.rows : 0;
+  frame.classList.toggle("desk-mix-rows", rows > 0);
+  deskVar(regions.mixPlate, "--desk-rows", rows);
   const places = R.deskMixSlots(channels, shown);
   const want = places.filter((c) => c === null).length;
   while (blanks.length < want) blanks.push(deskBlankStrip());
@@ -10576,7 +7039,16 @@ function deskStripInSight(regions, el) {
 // the panel shows its channel (`R.deskChannelMore`).
 function drawDeskMixKeys(regions) {
   const tabs = R.rackTabs(regions.rackKept.model);
+  const amps = deskStripAmps();
   for (const s of regions.mixStrips.values()) {
+    const tag = R.deskStripAmp(s.name, amps);
+    if (s.amp.hidden !== !tag) s.amp.hidden = !tag;
+    deskText(s.amp, tag ? tag.text : "");
+    s.amp.title = tag ? tag.title : "";
+    if (tag) s.amp.dataset.amp = tag.kind;
+    else delete s.amp.dataset.amp;
+    const aria = tag ? `${s.name} channel, ${tag.kind === "none" ? "no amp" : tag.kind === "own" ? "its own amp" : "the shared amp"}` : `${s.name} channel`;
+    if (s.el.getAttribute("aria-label") !== aria) s.el.setAttribute("aria-label", aria);
     // The open tab's strip marked (STRIPTAB), its title saying a press opens it.
     const at = R.deskStripTab(s.name, tabs, regions.rackOpen);
     s.el.classList.toggle("chain-open", at.current);
@@ -10591,6 +7063,16 @@ function drawDeskMixKeys(regions) {
     s.more.setAttribute("aria-label", more.aria);
     s.more.title = more.title;
   }
+}
+
+// What the strips' amp tags are read from (`R.deskStripAmp`): the run's
+// own amps and shared amp (/health), the shared amp's place (GET /amp),
+// and the running rig's file's channels (their inputs).
+function deskStripAmps() {
+  const rig = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  const view = R.wiringView(state.health, rig.running ? state.rigChannels[rig.config_name] || null : null, null);
+  return { own: R.deskChannelAmps(state.health), shared: R.deskHasAmp(state.health), place: R.ampPlace(state.amp),
+    filed: !view.blocked && state.rigChannels[view.rig] ? view.channels : null };
 }
 
 // ---------------------------------------------------------------- a channel's panel
@@ -10652,6 +7134,10 @@ function deskChannelBody() {
 function deskChannelOpened(name) {
   deskArmClear();
   state.deskChannel = { name, draft: null, base: null, choice: null };
+  state.deskAmp.own = null;
+  inBackground("amp file", refreshAmpFile);
+  // And amp/models, for an own Add amp's picker (ADR-0003).
+  inBackground("amp models", refreshAmpModels);
   inBackground("roles", refreshRoles);
   inBackground("rig channels", async () => [await refreshRigs(), await refreshAllRigChannels(true)].some(Boolean));
 }
@@ -10694,7 +7180,7 @@ function deskChannelDraw(regions, name) {
   keys.reload = R.deskReloadKey(name, { locked: state.locked, rig: view.rig || null, look: state.reloadUi.look,
     pending: !!state.reloadUi.pending, arm: state.deskArm,
     busy: agentBusy ? R.busyWord(agentBusy) : state.pending || state.wiring.pending ? "Another change" : null });
-  const amp = deskAmpOfferDraw(regions, name, filed);
+  const amp = deskAmpOfferDraw(regions, name, filed, view.rig || null);
   regions.chanView = { name, rig: view.rig || null, keys, amp };
   // An armed key that can no longer act (held, off, busy) lets go, and the
   // line stops asking for its second press: the amp's offer among them, and
@@ -10740,8 +7226,11 @@ function deskChannelDraw(regions, name) {
   c.goes.title = keys.goes ? keys.goes.title : "";
 
   // The keys, in place: their words, held, off or busy, and armed.
-  const refused = { remove: ru.result && ru.result.channel === name && !ru.result.ok && !keys.ask.remove ? ru.result.reason : null,
-    load: lu.result && lu.result.channel === name && !lu.result.ok && !keys.ask.load ? lu.result.reason : null };
+  // A refusal's title line, or "Not confirmed: " where it may have been
+  // done (`R.failedLine`, #366's re-review).
+  const line = (r) => R.failedLine(r.reason, !!r.uncertain);
+  const refused = { remove: ru.result && ru.result.channel === name && !ru.result.ok && !keys.ask.remove ? line(ru.result) : null,
+    load: lu.result && lu.result.channel === name && !lu.result.ok && !keys.ask.load ? line(lu.result) : null };
   for (const which of R.DESK_KEY_IDS) {
     const el = c[which], k = keys[which];
     deskText(el, k.label);
@@ -10750,7 +7239,7 @@ function deskChannelDraw(regions, name) {
     el.classList.toggle("armed", k.armed);
     el.classList.toggle("failed", !k.armed && !!refused[which]);
     el.setAttribute("aria-label", k.armed ? `${k.label} ${k.aria}` : k.aria);
-    el.title = refused[which] && !k.armed ? `${k.title}\nRefused: ${refused[which]}` : k.title;
+    el.title = refused[which] && !k.armed ? `${k.title}\n${refused[which]}` : k.title;
     if (k.armed && state.deskArm) state.deskArm.tell = k.tell;
   }
   // Reload, and its well: what a reload of the file would do now.
@@ -10758,14 +7247,14 @@ function deskChannelDraw(regions, name) {
   deskText(c.reloadWell, rk.well.text);
   c.reloadWell.title = rk.well.title;
   const rr = state.reloadUi.result;
-  const reloadRefused = rr && rr.rig === view.rig && rr.channel === name && !rr.ok && !rk.armed ? rr.reason : null;
+  const reloadRefused = rr && rr.rig === view.rig && rr.channel === name && !rr.ok && !rk.armed ? line(rr) : null;
   deskText(c.reload, rk.label);
   deskHold(c.reload, rk.held);
   if (!rk.held && (rk.off || rk.busy)) c.reload.setAttribute("aria-disabled", "true");
   c.reload.classList.toggle("armed", rk.armed);
   c.reload.classList.toggle("failed", !!reloadRefused);
   c.reload.setAttribute("aria-label", rk.armed ? `${rk.label} ${rk.aria}` : rk.aria);
-  c.reload.title = reloadRefused ? `${rk.title}\nRefused: ${reloadRefused}` : rk.title;
+  c.reload.title = reloadRefused ? `${rk.title}\n${reloadRefused}` : rk.title;
   if (rk.armed && state.deskArm) state.deskArm.tell = rk.tell;
 }
 
@@ -10849,7 +7338,11 @@ function deskArmSet(arm) {
   clearTimeout(deskArmTimer);
   state.deskArm = { ...arm, at: Date.now(), tell: null };
   deskArmTimer = setTimeout(() => { deskArmTimer = null; deskArmLetGo(); }, DESK_ARM_MS);
-  render();
+  // Armed during a draw (an old address's Rigs tab opened in `openAddress`,
+  // with a revert question still kept for it): drawn once that draw ends,
+  // never by a draw inside it.
+  if (renderDepth > 0) queueMicrotask(render);
+  else render();
 }
 function deskArmClear() {
   clearTimeout(deskArmTimer);
@@ -10869,7 +7362,7 @@ function deskArmLetGo() {
 // plate's well (Setlists) and the rack's Add (Plugins). Each does what the
 // old page's rig column, setlist side and Library drawer do, by the same
 // functions and calls: `lifecycle`, `deleteRig`, `save`, `revertTo` and the
-// New rig form's own; `openSetlistNamed`, `setlistSong`, `setlistApply`,
+// New rig form's own; `openSetlistNamed`, `setlistLeave`, `setlistApply`,
 // `createSetlist`, `deleteSetlist`; `addPlugin`, the drawer's add. How each
 // key reads is rig.js's (`R.deskRigRows`, `R.deskRigFile`,
 // `R.deskRevertKey`, `R.deskSongKeys`, `R.deskSetlistKeys`,
@@ -11013,9 +7506,12 @@ function deskLibraryBody() {
   r.points = h("div", { class: "desk-lib-list", role: "list", "aria-label": "Saves" });
   r.revertBox = h("div", { class: "desk-lib-part desk-lib-revert", id: "desk-rig-revert", role: "group", "aria-label": "Revert",
     hidden: true }, r.points);
+  // Set up… (#408): the set-up screens, over the desk's body.
+  r.setup = key("r:setup", "desk-lib-wide desk-rig-setup");
+  r.setup.setAttribute("aria-controls", "desk-setup");
   r.el = h("div", { class: "desk-lib-tab", "data-tab": "rigs" },
     section("Rigs", "rigs", h("div", { class: "desk-rig-keys", role: "group", "aria-label": "Rig actions" },
-      r.newRig, r.openSaveAs, r.openRevert), r.form, r.saveBox, r.revertBox, r.list));
+      r.newRig, r.openSaveAs, r.openRevert), r.setup, r.form, r.saveBox, r.revertBox, r.list));
 
   const s = lib.setlists = {};
   s.pick = h("div", { class: "desk-lib-pick" });
@@ -11188,11 +7684,41 @@ document.addEventListener("sushi-rig:visualiser", (event) => {
   state.visualiser = event.detail || null;
   // Said in answer to Help's own ask (`deskVisualiserDraw`, before the first
   // word from screensaver.js), it arrives inside a render: drawn once that
-  // render is over, never one render inside another.
-  if (state.screen === "desk" && deskLibTab() === "help") {
+  // render is over, never one render inside another. Drawn for Help, or
+  // where the Load plate's key would change.
+  const key = JSON.stringify(R.deskVisualiserKey(state.visualiser, deskIsStacked()));
+  if (state.screen === "desk" && (deskLibTab() === "help" || key !== deskVisKeyDrawn)) {
     if (renderDepth > 0) queueMicrotask(render); else render();
   }
 });
+
+// Show now refused (by the desk's key or Help's): the reason on the line,
+// as a faded key's press says it, so the first press is never silent.
+document.addEventListener("sushi-rig:visualiser-refused", (event) => {
+  const why = event.detail && event.detail.why;
+  const view = why ? R.deskVisualiserKey({ why }, false) : null;
+  if (state.screen === "desk" && view && view.off) deskRefuse(view.off);
+});
+
+// The Load plate's Visualiser key, drawn (`view`, R.deskVisualiserKey's;
+// null on a phone, where there is none) and pressed: it shows the
+// visualiser now, through Help's Show now, or says on the line why not.
+let deskVisKeyDrawn = null;
+function deskVisKeyDraw(el, view) {
+  deskVisKeyDrawn = JSON.stringify(view);
+  el.hidden = !view;
+  if (!view) return;
+  deskText(el, view.label);
+  if (el.title !== view.title) el.title = view.title;
+  el.setAttribute("aria-label", view.aria);
+  el.setAttribute("aria-disabled", String(!!view.off));
+}
+function deskVisKeyPress() {
+  const view = R.deskVisualiserKey(state.visualiser, deskIsStacked());
+  if (!view) return;
+  if (view.off) deskRefuse(view.off);
+  else deskVisualiserSet({ show: true });
+}
 
 // The visualiser's settings in Help (the plan's pull request 12, its third
 // part; the review's observation 27): the old foot line's controls, one a
@@ -11325,10 +7851,11 @@ function deskRigsDraw(lib, views) {
     const choices = R.roleChoices(state.roles);
     if (!nr.touched && nr.channels.length === 0 && choices.inputs.length) nr.channels.push(R.newChannel(choices, []));
     if (!filesReady()) patch(r.form, "reading", () => h("p", { class: "desk-lib-says" }, "Reading…"));
-    else newRigRegion(r.form, { desk: true });
+    else newRigRegion(r.form);
   }
 
   views.set("r:saveas", { view: file.saveAs, run: () => deskSaveAs() });
+  views.set("r:setup", { view: R.deskSetupOpener(state.setup.open), run: () => (state.setup.open ? setupClose() : setupOpen()) });
   if (document.activeElement !== r.name && r.name.value !== dl.saveAs) r.name.value = dl.saveAs;
 
   deskSavesRead(false);
@@ -11428,9 +7955,9 @@ function deskSetlistsDraw(lib, views) {
 
   const taken = list && list.ok ? list.body.setlists.map((x) => x.name) : [];
   const keys = R.deskSetlistKeys({ open: open ? open.name : null, locked: state.locked, playing, pending, editing,
-    rig: dl.addRig || null, name: ui.newName, taken });
+    rig: dl.addRig || null, name: ui.newName, taken, kept: deskKeptSetlist() });
   if (document.activeElement !== s.name && s.name.value !== ui.newName) s.name.value = ui.newName;
-  views.set("s:leave", { view: keys.leave, run: () => setlistSong("leave") });
+  views.set("s:leave", { view: keys.leave, run: () => setlistLeave() });
   views.set("s:delete", { view: keys.del, run: async () => { await deleteSetlist(open.name); ui.focus = null; } });
   views.set("s:add", { view: keys.add, run: async () => {
     const at = R.placeIndex(ui.place, open.songs.length);
@@ -11678,19 +8205,29 @@ function deskMessagesDraw(regions, items) {
       h("span", { class: "desk-msg-words" }, h("strong", {}, r.title), r.text ? h("span", { class: "desk-msg-whole" }, r.text) : null),
       lib.key(`m:dis:${r.key}`, "desk-lib-mid")))));
   for (const r of pv.rows) views.set(`m:dis:${r.key}`, { view: r.dismiss, run: () => dismissKeys([r.key], r.from) });
-  const rows = R.deskMessageRows(items, state.activity.history);
+  const agentBusy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
+  const busy = state.pending ? R.busyWord({ start: "up", stop: "down" }[state.pending.op] || state.pending.op)
+    : agentBusy ? R.busyWord(agentBusy) : null;
+  const rows = R.deskMessageRows(items, state.activity.history, { locked: state.locked, arm: state.deskArm, busy });
   const byId = new Map(items.map((i) => [i.id, i]));
-  deskLibPatch(m.list, JSON.stringify(rows.map((r) => [r.id, r.title, r.text, r.tone, when(r.at), !!r.clear, r.standing])), () => (!rows.length
+  deskLibPatch(m.list, JSON.stringify(rows.map((r) => [r.id, r.title, r.text, r.tone, when(r.at), !!r.clear, !!r.restart,
+    r.standing])), () => (!rows.length
     ? h("li", { class: "desk-lib-says desk-msg-none", title: "Nothing has been said on the message line since this page opened." }, "Nothing yet")
     : rows.map((r) => h("li", { class: `desk-msg-row ${r.tone}${r.standing ? " standing" : ""}`, "data-msg": r.id },
       h("span", { class: "desk-msg-at" }, when(r.at)),
       h("span", { class: "desk-msg-words" }, h("strong", {}, r.title), r.text ? h("span", { class: "desk-msg-whole" }, r.text) : null,
         r.elsewhere ? h("span", { class: "desk-msg-from", title: "Not from this page: another page, the CLI or a pedal did it." }, "Elsewhere") : null),
-      r.clear ? lib.key(`m:clr:${r.id}`, "desk-lib-mid") : h("span", { class: "desk-msg-gap", "aria-hidden": "true" })))));
+      r.clear ? lib.key(`m:clr:${r.id}`, "desk-lib-mid") : r.restart ? lib.key(`m:rst:${r.id}`, "desk-lib-mid")
+        : h("span", { class: "desk-msg-gap", "aria-hidden": "true" })))));
   for (const r of rows) {
     const item = byId.get(r.id);
     if (r.clear && item && item.dismiss) views.set(`m:clr:${r.id}`, { view: r.clear, run: () => item.dismiss() });
+    if (r.restart && item) views.set(`m:rst:${r.id}`, { view: r.restart, run: (armed) => deskRestartNow(item.restart, armed) });
   }
+  // An arm for a key here that is no longer drawn armed (its row gone: the
+  // rig restarted elsewhere) is let go.
+  const arm = state.deskArm;
+  if (arm && arm.panel === "library" && arm.tab === "messages" && !rows.some((r) => r.restart && r.restart.armed)) deskArmClear();
   for (const el of m.el.querySelectorAll("[data-key]")) {
     const got = views.get(el.dataset.key);
     if (got) deskLibKeyDraw(el, got.view);
@@ -11728,6 +8265,20 @@ async function deskLibPress(id) {
   }
   deskArmClear();
   await got.run(armed);
+}
+
+// Restart (`R.deskMessageRows`), its second press: the agent's
+// restart of `rig`, said on the line as every restart is (`lifecycle`).
+// Refused over unsaved work, the key asks again ("Drop?"), and a press then
+// drops it, as the amp card's Amp on does.
+async function deskRestartNow(rig, armed) {
+  const discard = !!armed && armed.what === "discard";
+  const before = state.failures[0];
+  await lifecycle("restart", rig, discard ? { discard: true } : {});
+  const said = state.failures[0];
+  if (said && said !== before && said.code === "unsaved" && !discard && deskLibTab() === "messages") {
+    deskArmSet({ key: R.deskArmKey("restart", rig), what: "discard", panel: "library", tab: "messages" });
+  }
 }
 
 // Delete: the rack's (`deleteRig`), said on the line, Undo putting it back.
@@ -11917,6 +8468,17 @@ function deskPastItems(past) {
   return shown;
 }
 
+// When the agent was last heard (B2a), drawn again as each second passes
+// while it is not answering (looked at twice a second, so none is skipped):
+// the polls that fail come only every five.
+// And while a /health answer is slow (from 4 s), which no poll ends to draw.
+let deskHeardDrawn = null;
+setInterval(() => {
+  if (state.screen !== "desk" || !state.health) return;
+  const heard = R.deskHeard(state.health, state.heardAt, performance.now(), state.pollAt);
+  if ((heard ? heard.label : null) !== deskHeardDrawn) render();
+}, 500);
+
 function renderDesk(regions, model = null, unsaved = null) {
   const health = state.health;
   const live = state.live;
@@ -11946,7 +8508,10 @@ function renderDesk(regions, model = null, unsaved = null) {
   const arm = state.deskArm;
   if (arm && !(arm.panel === "plate" ? deskPowerView().armed
     : arm.panel === "amp" ? R.deskPanelShows(state.deskPanel.open, "amp", R.DESK_AMP) && !!regions.ampView && regions.ampView.load.armed
-    : arm.panel === "library" ? R.deskPanelShows(state.deskPanel.open, "library", arm.tab) && regions.libArmed
+    // Messages' keys are drawn at the end of the draw (`deskMessagesDraw`),
+    // which lets go of an arm none of them is drawn armed for.
+    : arm.panel === "library" ? R.deskPanelShows(state.deskPanel.open, "library", arm.tab)
+      && (regions.libArmed || arm.tab === "messages")
       : chan && arm.key.endsWith(`\u0000${chan.name}`))) deskArmClear();
   renderDeskLeft(regions);
   // The keys that open the library: lit while their tab shows; Add held in Play.
@@ -11965,18 +8530,24 @@ function renderDesk(regions, model = null, unsaved = null) {
 
   const record = R.readsLive(health) ? state.record : null;
   // With no rig up, the name the plate shows is the one Start starts.
-  const rig = R.deskRig(health, live, { last: deskLastName || lastRig, pending: state.pending, record });
+  const start = R.deskStartRig(health, null, state.rigs);
+  const rig = R.deskRig(health, live, { last: (start.kept ? start.name : null) || deskLastName || lastRig,
+    pending: state.pending, record });
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);
-  const measured = R.deskMeasured(health, live);
+  // While the agent is not answering, when it was last heard, in
+  // "Unmeasured"'s place (B2a): a stale page says how stale it is.
+  const heard = R.deskHeard(health, state.heardAt, performance.now(), state.pollAt);
+  deskHeardDrawn = heard ? heard.label : null;
+  const measured = heard || R.deskMeasured(health, live);
   deskText(regions.rigMeasured, measured.label);
   regions.rigMeasured.title = measured.title;
   regions.rigWell.title = [rig.title, measured.title, regions.rigWell.dataset.opens].filter(Boolean).join("\n");
   regions.rigWell.dataset.tone = rig.tone;
   renderDeskRigKeys(regions, unsaved);
 
-  const lamps = R.deskLamps(health, live, record);
+  const lamps = R.deskLamps(health, live, record, heard);
   for (const l of lamps) {
     const el = regions.lamps.get(l.key);
     el.dataset.state = l.state;
@@ -11990,8 +8561,9 @@ function renderDesk(regions, model = null, unsaved = null) {
   regions.loadValue.dataset.tone = load.loadTone;
   regions.xruns.dataset.tone = load.xrunsTone;
   regions.loadWell.title = load.title;
+  deskVisKeyDraw(regions.visKey, R.deskVisualiserKey(state.visualiser, stacked));
 
-  const mute = R.muteView(health, live);
+  const mute = R.muteView(health, live, state.heard);
   const ui = state.muteUi;
   regions.mute.disabled = ui.pending || !mute.can;
   regions.mute.setAttribute("aria-pressed", String(mute.muted));
@@ -12004,6 +8576,11 @@ function renderDesk(regions, model = null, unsaved = null) {
       title: mute.by ? `Muted by ${mute.by}` : "Muted", detail: mute.title });
   }
   if (ui.said) actResult({ id: actId(ui.said, "m"), ok: ui.said.ok, title: ui.said.title, detail: ui.said.detail });
+  // A press still waiting for the agent (up to `R.MUTE_TIMEOUT_MS`), said.
+  if (ui.pending) {
+    actResult({ id: actId(`mute sending ${ui.asked}`, "m"), ok: true, title: "Sending…",
+      detail: `${ui.asked ? "Mute all" : "Unmute"}: waiting for the agent's answer.` });
+  }
 
   const mode = R.deskMode(state.locked, state.armed);
   for (const [el, m] of [[regions.play, mode.play], [regions.edit, mode.edit]]) {
@@ -12019,7 +8596,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   const undoHeld = u.pending ? null : R.deskUndoHeld(u.answer, state.locked);
   // A held Undo stands only for the step it held, and while Undo can be
   // pressed at all (R.deskAskStands); else it is let go, not answered.
-  const pressable = R.undoButton(u.answer, { locked: state.locked, screen: "rack" });
+  const pressable = R.undoButton(u.answer, { locked: state.locked });
   if (u.ask && !u.pending && (deskDropping
     || !R.deskAskStands(u.ask, u.answer, undoHeld ? { ...pressable, disabled: true } : pressable))) {
     u.ask = null;
@@ -12027,7 +8604,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   // While a drop's steps go, held (`R.deskUndoMoving`): a press between
   // two steps would take part of the run back, and the rest land after it.
   const key = deskDropping ? R.deskUndoMoving(deskDropping)
-    : R.deskUndo(R.undoButton(u.answer, { locked: state.locked, screen: "rack", pending: u.pending }),
+    : R.deskUndo(R.undoButton(u.answer, { locked: state.locked, pending: u.pending }),
       u.ask ? u.ask.what : null);
   const heldNow = key.armed || deskDropping ? null : undoHeld;
   deskText(regions.undo, key.label);
@@ -12052,7 +8629,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   // changed, a channel moved, loaded or removed, or refused.
   const fileView = R.wiringView(health, rigBody.running ? state.rigChannels[rigBody.config_name] || null : null, null);
   if (!fileView.blocked) {
-    wiringActivity(fileView);
+    wiringActivity();
     // A reload's answer (the panel's Reload), as `reloadActivity` says it,
     // without its offer: a second press of the key is the desk's.
     const rr = state.reloadUi.result;
@@ -12109,7 +8686,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   for (const item of deskPastItems(R.deskPast(health, live, record))) actResult(item);
   sayFailuresAndNotice();
   const act = state.activity;
-  const tracked = R.activitySeen(act.seen, act.items, act.asks, Date.now(), act.counter, act.times);
+  const tracked = R.activitySeen(act.seen, act.items, [], Date.now(), act.counter, act.times);
   Object.assign(act, { seen: tracked.seen, times: tracked.times, counter: tracked.counter });
   // What has gone from the line is kept, as the old zone keeps it for "+n":
   // the Messages tab lists it.
@@ -12138,17 +8715,657 @@ function renderDesk(regions, model = null, unsaved = null) {
   deskHitsDraw(regions);
 }
 
+// ---------------------------------------------------------------- the set-up screens (#408)
+// Over the desk's body, opened from the Rigs tab's Set up… key: a rig's
+// inputs, tracks and outputs, and this machine's devices
+// (docs/design/io-setup.md; the mock-up is tool/spikes/io-setup/). Each
+// edits a draft, the rig file as data and an edit of the machine file;
+// every change is sent to POST /layout/check, and what it answers is what
+// the screen shows: what was refused (in the compiler's words), which of
+// Sushi's inputs, tracks and outputs each part takes, and the dropdowns'
+// options. Save writes the machine file (POST /machine, with the hash it
+// was read at) and the rig (POST /rigs/{name}/layout, the rig files' own
+// write, with the hash it was read at: `rigHash`), only on its press. Nothing else here writes. Decisions are
+// rig.js's (`R.setup*`).
+
+const setupBlank = () => ({
+  open: false, view: "io", rig: null, raw: null, rigHash: null, ampsHash: null, draft: null, running: false, machine: null,
+  edit: { roles: {}, controllers: {} }, devices: null, models: [], check: null, layout: null, checkSeq: 0, formSeq: 0,
+  checking: false, said: null, ampSaid: null, saving: false, channel: null, device: null, form: null, group: "", reading: false,
+  showAll: false, devicesAt: 0,
+});
+state.setup = setupBlank();
+
+function setupBuild() {
+  const s = {};
+  s.el = h("section", { class: "desk-setup", id: "desk-setup", role: "region", "aria-label": "Set up", hidden: true });
+  return s;
+}
+
+// Open on `rig` (else the rig up, else the first rig listed), reading it,
+// the machine file, the devices and the models afresh.
+async function setupOpen(rig = null) {
+  const run = state.health && state.health.ok ? state.health.body.rig || {} : {};
+  const up = run.running ? run.config_name || null : null;
+  const listed = state.rigs && state.rigs.ok ? state.rigs.body.rigs || [] : [];
+  const name = rig || (up && listed.includes(up) ? up : null) || listed[0] || up;
+  // The devices read once, when the screens open; again only on Refresh.
+  const devices = state.setup.open ? state.setup.devices : null;
+  state.setup = { ...setupBlank(), open: true, rig: name, reading: true, view: state.setup.view, devices };
+  render();
+  await setupRead({ devices: !devices });
+}
+
+async function setupRefreshDevices() {
+  const S = state.setup;
+  const answer = await request("GET", "/devices");
+  if (state.setup !== S) return;
+  S.devices = answer.ok ? answer.body : { devices: null, graph_error: answer.reason };
+  S.devicesAt = Date.now();
+  render();
+}
+
+function setupClose() {
+  state.setup = { ...setupBlank(), view: state.setup.view };
+  render();
+}
+
+// The rig, the machine file and the models, read afresh; the devices too
+// with `devices` (on open, and on Refresh: GET /devices runs pw-dump, so it
+// is never polled, and a save does not read it again).
+async function setupRead({ devices: readDevices = false } = {}) {
+  const S = state.setup;
+  S.reading = true;
+  const [layout, machine, devices, models] = await Promise.all([
+    S.rig ? request("GET", `/rigs/${encodeURIComponent(S.rig)}/layout`) : Promise.resolve(null),
+    request("GET", "/machine"), readDevices ? request("GET", "/devices") : Promise.resolve(null),
+    request("GET", "/amp/models")]);
+  if (state.setup !== S) return;
+  S.reading = false;
+  S.said = null;
+  if (layout && layout.ok) {
+    S.raw = layout.body.raw;
+    S.rigHash = layout.body.hash;
+    // And every amp's plugin and knobs: checked for a save that writes
+    // knobs over them, an Amps conversion's (#473's re-review, M1).
+    S.ampsHash = layout.body.amps_hash;
+    S.draft = JSON.parse(JSON.stringify(S.raw));
+    S.running = !!layout.body.running;
+  } else if (layout) S.said = { refused: true, lines: [`${S.rig} could not be read: ${layout.reason}`] };
+  if (machine.ok) S.machine = machine.body;
+  else S.said = { refused: true, lines: [`The machine file could not be read: ${machine.reason}`] };
+  if (devices) {
+    S.devices = devices.ok ? devices.body : { devices: null, graph_error: devices.reason };
+    S.devicesAt = Date.now();
+  }
+  S.models = models.ok ? models.body.models || [] : [];
+  S.edit = { roles: {}, controllers: {} };
+  S.form = null;
+  S.ampSaid = null;
+  render();
+  await setupCheck();
+}
+
+// The draft and the edit, checked: the answer kept if it is the newest.
+async function setupCheck() {
+  const S = state.setup;
+  if (!S.open || !S.machine) return;
+  const seq = (S.checkSeq += 1);
+  S.checking = true;
+  render();
+  const body = {};
+  const machine = R.setupMachineBody(S.edit, S.machine && S.machine.roles);
+  if (machine) body.machine = machine;
+  if (S.draft) { body.rig = S.draft; body.name = S.rig; }
+  const answer = await request("POST", "/layout/check", body);
+  if (state.setup !== S || seq !== S.checkSeq) return;
+  S.checking = false;
+  if (answer.ok || (answer.body && Array.isArray(answer.body.refused))) {
+    S.check = answer.body;
+    if (answer.body.layout) S.layout = answer.body.layout;
+  } else {
+    S.check = { ok: false, refused: [`The check was not answered: ${answer.reason}`], layout: null, options: S.check ? S.check.options : null };
+  }
+  render();
+}
+
+// A change to the draft (`draft`, a new one) or the machine edit (`edit`), then a check.
+function setupChange({ draft = undefined, edit = undefined } = {}) {
+  const S = state.setup;
+  if (draft !== undefined) S.draft = draft;
+  if (edit !== undefined) S.edit = edit;
+  S.said = null;
+  S.ampSaid = null;
+  render();
+  setupCheck();
+}
+
+function setupRevert() {
+  const S = state.setup;
+  setupChange({ draft: S.raw ? JSON.parse(JSON.stringify(S.raw)) : null, edit: { roles: {}, controllers: {} } });
+  S.form = null;
+  S.channel = null;
+}
+
+// Save: the machine file first (a rig may name a role the edit adds), then
+// the rig. A refusal stops there and is said, nothing after it written.
+async function setupSave() {
+  const S = state.setup;
+  const key = R.setupSaveKey(setupKeyArgs(S));
+  if (key.held) { deskRefuse(key.held); return; }
+  if (key.disabled) return;
+  S.saving = true;
+  render();
+  const lines = [];
+  const machine = R.setupMachineBody(S.edit, S.machine && S.machine.roles);
+  if (machine) {
+    const answer = await request("POST", "/machine", { ...machine, hash: S.machine.hash });
+    if (!answer.ok) {
+      S.saving = false;
+      S.said = { refused: true, stale: answer.code === "stale", lines: [`Not saved: ${answer.reason}`] };
+      render();
+      return;
+    }
+    lines.push(answer.body.changed ? `Saved ${answer.body.machine}.` : "The machine file was already so.");
+    if (Array.isArray(answer.body.warnings)) lines.push(...answer.body.warnings.map((w) => `${w}.`));
+    if (answer.body.note) lines.push(`${answer.body.note}.`);
+  }
+  if (S.draft && R.setupDirty(S.raw, S.draft)) {
+    const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/layout`,
+      { layout: R.setupLayoutBody(S.draft, S.raw), hash: S.rigHash, amps_hash: S.ampsHash });
+    if (!answer.ok) {
+      S.saving = false;
+      const stale = answer.code === "stale";
+      const refused = `${S.rig} not saved: ${answer.reason}`;
+      S.said = { refused: true, stale, lines: [...lines, refused] };
+      render();
+      // The machine file was written: read again for its new hash, the
+      // refusal (and a stale one's Read again) kept through it, since the
+      // read clears what was said (#473's re-review, M2). The read lets go
+      // of the rig changes, so the line says they need making again; a
+      // read that failed is said beside the refusal, not hidden by it.
+      if (machine) {
+        await setupRead();
+        if (state.setup !== S) return;
+        const failed = S.said ? S.said.lines : null;
+        const again = failed ? refused
+          : stale ? `${S.rig} not saved: its file changed elsewhere since this screen read it, so nothing was `
+            + `written to it. The machine file was saved, and both files have been read again as they are now: `
+            + `make your changes to ${S.rig} again.`
+            : `${refused}. The machine file was saved, and both files have been read again as they are now: `
+              + `make your changes to ${S.rig} again.`;
+        S.said = { refused: true, stale, lines: [...lines, again, ...(failed || [])] };
+        render();
+      }
+      return;
+    }
+    lines.push(answer.body.how_reload === "restart"
+      ? `Saved ${S.rig}. It plays as it was until it is reloaded, and the reload restarts it.`
+      : answer.body.how_reload === "live" ? `Saved ${S.rig}. It plays as it was until it is reloaded, live.`
+        : `Saved ${S.rig}. It plays as saved the next time it starts.`);
+  }
+  S.saving = false;
+  await setupRead();
+  if (state.setup === S) { S.said = { refused: false, lines }; render(); }
+  inBackground("rigs", () => refreshRigs(true));
+}
+
+function setupKeyArgs(S) {
+  const dirty = (S.draft && R.setupDirty(S.raw, S.draft)) || !!R.setupMachineBody(S.edit, S.machine && S.machine.roles);
+  return { locked: state.locked, dirty, checking: S.checking, check: S.check, saving: S.saving };
+}
+
+// The roles and controllers as the draft has them.
+function setupNames(S) {
+  const m = S.machine || {};
+  return { roles: R.setupRoles(m.roles, S.edit), controllers: R.setupControllers(m.controllers, S.edit) };
+}
+
+// A native select: `options` `[{value, label, disabled?, title?}]`, or
+// `groups` `[{label, options}]`; `id`, kept through a redraw so the focus stays.
+function setupSelect(id, label, { options = null, groups = null, value = null, onchange, disabled = false, title = null } = {}) {
+  const opt = (o) => h("option", { value: o.value === null ? "" : o.value, selected: o.value === value && !o.disabled,
+    disabled: !!o.disabled, title: o.title || null }, o.label);
+  const children = groups ? groups.map((g) => h("optgroup", { label: g.label }, g.options.map(opt))) : (options || []).map(opt);
+  return h("select", { class: "desk-lib-select", "data-setup": id, "aria-label": label, disabled, title,
+    onchange: (event) => onchange(event.target.value) }, children);
+}
+
+function setupDraw(s) {
+  const S = state.setup;
+  s.el.hidden = !S.open;
+  if (!S.open) { s.drawn = null; return; }
+  const key = JSON.stringify([S.view, S.rig, S.draft, S.edit, S.check, S.layout, S.checking, S.said, S.ampSaid, S.saving, S.channel,
+    S.device, S.form, S.reading, S.showAll, S.devicesAt, state.locked, S.machine && S.machine.hash, !!S.devices, S.models.length,
+    state.rigs && state.rigs.ok ? state.rigs.body.rigs : null]);
+  if (s.drawn === key) return;
+  s.drawn = key;
+  const focused = document.activeElement && s.el.contains(document.activeElement)
+    ? document.activeElement.getAttribute("data-setup") : null;
+  s.el.replaceChildren(setupHead(S), setupSaid(S), setupIo(S), setupDevicesScreen(S));
+  if (focused) {
+    const again = s.el.querySelector(`[data-setup="${CSS.escape(focused)}"]`);
+    if (again) again.focus({ preventScroll: true });
+  }
+}
+
+function setupHead(S) {
+  const views = R.SETUP_VIEWS.map((v) => deskKey(`setup-view${S.view === v.id ? " lit" : ""}`, v.label, {
+    "data-setup": `view:${v.id}`, "aria-pressed": String(S.view === v.id), onclick: () => { S.view = v.id; render(); } }));
+  const rigs = state.rigs && state.rigs.ok ? state.rigs.body.rigs || [] : [S.rig];
+  const rigPick = setupSelect("rig", "Rig", { options: rigs.map((r) => ({ value: r, label: r })), value: S.rig,
+    onchange: (v) => setupOpen(v) });
+  const fits = R.setupFits(S.check && S.check.layout ? S.check.layout : null);
+  const fitWells = ["inputs", "tracks", "outputs"].map((id) => {
+    const f = fits ? fits.find((x) => x.id === id) : null;
+    return h("span", { class: `desk-well setup-fit${f && f.over ? " over" : ""}`, "data-fit": id },
+      h("b", {}, `${f ? f.n : "—"} / ${f ? f.of : { inputs: 8, tracks: 32, outputs: 8 }[id]}`), id);
+  });
+  const k = R.setupSaveKey(setupKeyArgs(S));
+  const save = deskKey("setup-save", k.label, { "data-setup": "save", title: k.title, disabled: k.disabled && !k.held,
+    onclick: () => setupSave() });
+  deskHold(save, k.held);
+  const dirty = setupKeyArgs(S).dirty;
+  const revert = deskKey("setup-revert", "Revert", { "data-setup": "revert", disabled: !dirty || S.saving,
+    title: "Put back what was read: nothing is written.", onclick: () => setupRevert() });
+  const close = deskKey("setup-close", "Close", { "data-setup": "close", title: "Close the set-up screens.",
+    onclick: () => setupClose() });
+  // Live mode (Sonny, 24 Dec: a switch on the desk) is #400's and Lane 7's
+  // back end: its place is kept here, and nothing is built in it yet.
+  const live = h("span", { class: "desk-socket setup-live-slot", "data-slot": "live-mode", title: "Live mode: its switch comes with #400's back end." });
+  return h("div", { class: "setup-head" },
+    deskPlate("setup-views", "Set up", h("div", { class: "desk-row", role: "group", "aria-label": "Screens" }, views)),
+    deskPlate("setup-rig-plate", "Rig", h("div", { class: "desk-row" }, rigPick)),
+    deskPlate("setup-fits", "Fits Sushi", h("div", { class: "desk-row" }, fitWells)),
+    deskPlate("setup-live", "Live", h("div", { class: "desk-row" }, live)),
+    deskPlate("setup-file", "Files", h("div", { class: "desk-row" }, save, revert, close)));
+}
+
+function setupSaid(S) {
+  const k = setupKeyArgs(S);
+  let lines, refused = false;
+  if (S.reading) lines = ["Reading…"];
+  else if (S.said) { lines = S.said.lines; refused = S.said.refused; }
+  else if (S.check && S.check.ok === false && (S.check.refused || []).length) { lines = S.check.refused.map((r) => `Refused: ${r}`); refused = true; }
+  else {
+    const words = R.setupSaveWords(S.check, { rig: S.rig, rigDirty: !!(S.draft && R.setupDirty(S.raw, S.draft)),
+      machineDirty: !!R.setupMachineBody(S.edit, S.machine && S.machine.roles), running: S.running });
+    lines = [words ? words.words : k.dirty ? "" : "Nothing changed. Each change is checked as it is made, and written only on Save."];
+    // What the check could not check, refusing nothing: a kind with no
+    // graph to check it against, a rig that does not come up either way.
+    if (S.check && Array.isArray(S.check.warnings)) lines.push(...S.check.warnings.map((w) => `${w}.`));
+  }
+  const keys = S.said && S.said.stale
+    ? [deskKey("setup-reread", "Read again", { "data-setup": "reread", title: "Read the machine file and the rig's file as they are now; what you changed here is let go.",
+      onclick: () => setupRead() })] : [];
+  return h("div", { class: `setup-said${refused ? " refused" : ""}`, role: "status", "data-setup-said": refused ? "refused" : "ok" },
+    lines.map((l) => h("p", {}, l)), keys);
+}
+
+// ---- Inputs, tracks and outputs
+
+function setupIo(S) {
+  const el = h("div", { class: "setup-screen setup-io", hidden: S.view !== "io" });
+  if (!S.draft) return el;
+  const { roles } = setupNames(S);
+  const layout = S.check && S.check.layout ? S.check.layout : S.layout;
+  const stale = !(S.check && S.check.layout);
+  const label = (key) => (key === "midi" ? "MIDI (a synth channel)" : roles[key] ? R.setupLabel(roles[key], key) : key || "—");
+  const channels = (S.draft.channels || []).filter((c) => c && typeof c === "object");
+  const byName = new Map(channels.map((c) => [c.name, c]));
+  const form = R.setupAmpForm(S.draft, S.form);
+
+  // Sushi's inputs: eight rows, each with the tracks on it and where it comes from.
+  const inputRows = (layout ? layout.inputs : Array.from({ length: 8 }, (_, n) => ({ n, tracks: [] }))).map((row) => {
+    const names = row.tracks;
+    const channel = names.map((n) => byName.get(n)).find(Boolean);
+    const tuner = names.includes("tuner");
+    const source = layout ? (layout.tracks.find((t) => names.includes(t.name)) || {}).source : null;
+    if (!names.length) {
+      return h("button", { type: "button", class: "desk-well setup-row free", "data-setup": `in:${row.n}`, "data-input": row.n,
+        title: "A channel added here, on the first named input; pick its input after.",
+        onclick: () => setupAddChannel(S, roles) },
+      h("span", { class: "setup-n" }, `in ${row.n}`), h("span", { class: "setup-cell" }, "free"), h("span", { class: "setup-cell" }, "+ a channel here"));
+    }
+    const words = [h("span", { class: "setup-n" }, `in ${row.n}`),
+      h("span", { class: "setup-cell" }, names.join(", "),
+        tuner ? h("small", {}, "the tuner, fixed: before any amp") : channel ? h("small", {}, setupAmpWords(S, channel, form)) : null),
+      h("span", { class: "setup-cell" }, label(source), h("small", {}, tuner ? "always iD14 input 1" : ""))];
+    if (tuner || !channel) return h("div", { class: "desk-well setup-row", "data-input": row.n, "data-fixed": tuner ? "tuner" : null }, words);
+    return h("button", { type: "button", class: `desk-well setup-row${S.channel === channel.name ? " open" : ""}`, "data-setup": `in:${row.n}`,
+      "data-input": row.n, onclick: () => { S.channel = channel.name; render(); } }, words);
+  });
+  const inputs = deskPlate("setup-inputs", "Sushi's inputs",
+    h("div", { class: `setup-rows${stale ? " setup-stale" : ""}` }, inputRows), setupAmpFoot(S, roles, form));
+
+  // The tracks: each channel (and the tuner and the master), or one channel's settings.
+  const middle = S.channel && byName.has(S.channel) ? setupChannelPanel(S, byName.get(S.channel), roles, form)
+    : h("div", { class: "setup-rows" }, channels.map((c) => {
+      const track = layout ? layout.tracks.find((t) => t.name === c.name) : null;
+      return h("button", { type: "button", class: "desk-well setup-row", "data-setup": `track:${c.name}`, "data-track": c.name,
+        onclick: () => { S.channel = c.name; render(); } },
+      h("span", { class: "setup-n" }, track && track.inputs.length ? `in ${track.inputs.join(",")}` : c.input === "midi" ? "MIDI" : "—"),
+      h("span", { class: "setup-cell" }, c.name, h("small", {}, label(c.input))),
+      h("span", { class: "setup-cell" }, setupAmpWords(S, c, form),
+        h("small", {}, c.group ? `records in ${c.group}` : track && track.outputs.length ? `stem: out ${track.outputs.join(",")}` : "no stem of its own")));
+    }).concat(R.setupGroupRows(S.draft, layout).map((g) => h("div", {
+      class: `desk-well setup-row setup-group${g.empty ? " empty" : ""}`, "data-group": g.group, "data-kind": "group",
+      "aria-disabled": g.empty ? "true" : null,
+      title: g.empty ? `No channel records in ${g.group} yet: its stem would be silence. Pick it as a channel's group, or remove it.` : null },
+    h("span", { class: "setup-n" }, "group"),
+    h("span", { class: "setup-cell" }, g.group, h("small", {}, g.empty ? "no channel in it" : g.channels.join(", "))),
+    h("span", { class: "setup-cell" }, "a recording group",
+      h("small", {}, g.outputs && g.outputs.length ? `stem: out ${g.outputs.join(",")}` : ""))))));
+  const tracks = deskPlate("setup-tracks", "Sushi's tracks", middle,
+    h("div", { class: "setup-channel-keys" },
+      deskKey("setup-add", "+ Channel", { "data-setup": "add-channel", onclick: () => setupAddChannel(S, roles) })));
+
+  // Sushi's outputs: eight rows, then the master's output and the groups.
+  const outputRows = (layout ? layout.outputs : Array.from({ length: 8 }, (_, n) => ({ n, tracks: [] }))).map((row) =>
+    h("div", { class: `desk-well setup-row${row.tracks.length ? "" : " unused"}`, "data-output": row.n },
+      h("span", { class: "setup-n" }, `out ${row.n}`), h("span", { class: "setup-cell" }, row.tracks.join(", ") || "free"),
+      h("span", { class: "setup-cell" }, row.tracks.includes("master") ? label((S.draft.master || {}).output) : row.tracks.length ? "a stem in each take" : "")));
+  const groups = S.draft.recording && Array.isArray(S.draft.recording.groups) ? S.draft.recording.groups : null;
+  const outFoot = h("div", { class: "setup-foot" },
+    h("div", { class: "setup-line" }, h("label", {}, "Master goes to"),
+      setupSelect("master", "The master goes to", { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "to"),
+        value: (S.draft.master || {}).output, onchange: (v) => setupChange({ draft: R.setupWithMaster(S.draft, v) }) })),
+    h("div", { class: "setup-line" }, h("label", {}, "Records"),
+      setupSelect("recording", "How the rig records", {
+        options: [{ value: "each", label: "A stem per channel" },
+          { value: "groups", label: "In recording groups", disabled: !(groups && groups.length),
+            title: "Add a group to record in groups" },
+          { value: "master", label: "The master alone, no channel stems" }],
+        value: R.setupRecording(S.draft),
+        onchange: (v) => { if (v !== "groups") setupChange({ draft: R.setupWithRecording(S.draft, v) }); } })),
+    ...(groups || []).map((g) => h("div", { class: "setup-line", "data-group-line": g },
+      h("input", { class: "desk-lib-field", type: "text", "data-setup": `group:${g}`, "aria-label": `Recording group ${g}'s name`,
+        value: g, onchange: (e) => {
+          const done = R.setupRenamedGroup(S.draft, g, e.target.value);
+          if (done.refused) { S.said = { refused: true, lines: [done.refused] }; render(); return; }
+          setupChange({ draft: done.draft });
+        } }),
+      deskKey(`setup-remove-group-${g}`, "Remove", { "data-setup": `remove-group:${g}`,
+        title: `Take ${g} away: its channels go back to a stem each${groups.length === 1 ? "; with no group left, the rig records a stem per channel" : ""}`,
+        onclick: () => setupChange({ draft: R.setupWithoutGroup(S.draft, g) }) }))),
+    h("div", { class: "setup-line" }, h("label", {}, "New group"),
+      h("input", { class: "desk-lib-field", type: "text", "data-setup": "group-name", "aria-label": "A new recording group's name",
+        placeholder: "new group", value: S.group, oninput: (e) => { S.group = e.target.value; } }),
+      deskKey("setup-add-group", "+ Group", { "data-setup": "add-group", onclick: () => {
+        const name = S.group.trim();
+        if (!name) return;
+        S.group = "";
+        setupChange({ draft: R.setupWithGroup(S.draft, name) });
+      } })));
+  const outputs = deskPlate("setup-outputs", "Sushi's outputs", h("div", { class: `setup-rows${stale ? " setup-stale" : ""}` }, outputRows), outFoot);
+  el.append(inputs, tracks, outputs);
+  return el;
+}
+
+// The shared amp's model in the draft: none for an empty or blank `amp:`,
+// which reads as the shared amp's and is the compiler's to refuse (#478).
+function setupSharedModel(S) {
+  const amp = S.draft && S.draft.amp;
+  return amp && typeof amp === "object" && typeof amp.model === "string" ? amp.model : null;
+}
+
+function setupAmpWords(S, channel, form) {
+  if (channel.input === "midi") return "a synth channel";
+  const amp = R.setupChannelAmp(S.draft, channel, S.form);
+  if (amp === "shared") return setupSharedModel(S) ? `the shared amp: ${setupModelName(setupSharedModel(S))}` : "the shared amp: no model";
+  if (amp === "own") return `its own amp: ${setupModelName(channel.amp.model)}`;
+  return form === "none" ? "no amp" : "no amp (dry)";
+}
+
+function setupModelName(model) {
+  return String(model || "?").split("/").pop().replace(/\.nam$/, "");
+}
+
+// The amp models as a dropdown's options, by the path a rig file names; one
+// the file names that is not in amp/models/ is kept, said missing.
+function setupModelOptions(S, current) {
+  const list = S.models.map((m) => ({ value: `${R.SETUP_MODELS_DIR}${m.model}`, label: m.name, disabled: m.usable === false,
+    title: m.usable === false ? m.why : null }));
+  if (current && !list.some((o) => o.value === current)) list.unshift({ value: current, label: `${setupModelName(current)} (not in amp/models)` });
+  return list;
+}
+
+function setupFirstModel(S) {
+  const m = S.models.find((x) => x.usable !== false);
+  return m ? `${R.SETUP_MODELS_DIR}${m.model}` : null;
+}
+
+// Under the inputs: the Amps dropdown, and for one shared amp the input it
+// sits on and its model; for an amp per channel, how many NAMs and the CPU.
+function setupAmpFoot(S, roles, form) {
+  const forms = ["none", ...((S.check && S.check.options && S.check.options.amp_forms) || ["shared", "channel"])];
+  const lines = [h("div", { class: "setup-line" }, h("label", {}, "Amps"),
+    setupSelect("amp-form", "Amps", { options: forms.map((f) => ({ value: f, label: R.SETUP_FORM_WORDS[f] })), value: form,
+      onchange: (v) => setupToForm(S, v) }))];
+  if (S.ampSaid) {
+    lines.push(h("div", { class: `setup-line${S.ampSaid.refused ? " refused" : ""}`, role: S.ampSaid.refused ? "alert" : "status",
+      "data-setup-amp-said": S.ampSaid.refused ? "refused" : "ok" },
+      S.ampSaid.refused ? `Not converted: ${S.ampSaid.lines.join("; ")}.` : `${S.ampSaid.lines.join("; ")}.`));
+  }
+  if (form === "shared") {
+    lines.push(h("div", { class: "setup-line" }, h("label", {}, "On"),
+      setupSelect("shared-input", "The shared amp's input", { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "from"),
+        value: R.setupSharedInput(S.draft), onchange: (v) => setupChange({ draft: R.setupWithShared(S.draft, { input: v }) }) }),
+      setupSelect("shared-model", "The shared amp's model", {
+        options: setupSharedModel(S) ? setupModelOptions(S, setupSharedModel(S))
+          : [{ value: "", label: "No model: choose one" }, ...setupModelOptions(S, null)],
+        value: setupSharedModel(S) || "",
+        onchange: (v) => { if (v) setupChange({ draft: R.setupWithShared(S.draft, { model: v }) }); } })));
+  } else if (form === "channel") {
+    const n = (S.draft.channels || []).filter((c) => c && c.amp && typeof c.amp === "object").length;
+    lines.push(h("div", { class: `setup-line${n > 1 ? " warn" : ""}`, "data-setup-cpu": String(n) },
+      `${n} NAM${n === 1 ? "" : "s"}, a process each${n > 1 ? ": their CPU on the rig is not measured yet" : ""}`));
+  }
+  return h("div", { class: "setup-foot" }, lines);
+}
+
+// The Amps dropdown: the draft in amp form `v`, converted by the agent
+// (POST /rigs/{rig}/amps: the rig file's own conversion, not one of the
+// page's), its notes said on the Amps line; or its refusal said there, the
+// draft left as it was, so the dropdown shows the form the rig still has.
+// An answer is kept only if it is the newest asked for and the draft it
+// converted is still the draft (#445's review, L3): one that comes back
+// after another conversion, or after an edit, would put back the draft as
+// it was before them.
+async function setupToForm(S, v) {
+  const seq = (S.formSeq += 1);
+  const draft = S.draft;
+  const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/amps`, R.setupFormBody(draft, v, setupFirstModel(S)));
+  if (state.setup !== S || seq !== S.formSeq || S.draft !== draft) return;
+  if (!answer.ok) {
+    const problems = answer.body && Array.isArray(answer.body.problems) ? answer.body.problems : [answer.reason];
+    S.ampSaid = { refused: true, lines: problems };
+    render();
+    return;
+  }
+  S.form = v === "channel" ? "channel" : null;
+  setupChange({ draft: answer.body.rig });
+  const notes = answer.body.notes || [];
+  S.ampSaid = notes.length ? { refused: false, lines: notes } : null;
+  render();
+}
+
+function setupAddChannel(S, roles) {
+  const first = R.setupRoleGroups(roles, S.devices && S.devices.devices, "from").flatMap((g) => g.options).find((o) => !o.disabled);
+  const draft = R.setupWithChannelAdded(S.draft, first ? first.value : R.SETUP_TUNER_ROLE);
+  S.channel = draft.channels[draft.channels.length - 1].name;
+  setupChange({ draft });
+}
+
+// One channel's settings: where it comes from, its amp (and model), the
+// group it records in, and Remove.
+function setupChannelPanel(S, channel, roles, form) {
+  const name = channel.name;
+  const fields = [h("h3", {}, name)];
+  if (channel.input === "midi") {
+    fields.push(h("p", { class: "setup-why" }, `A synth channel, played by ${channel.device || "the pickup"}: it takes no Sushi input, and no amp.`));
+  } else {
+    fields.push(h("label", { class: "setup-field" }, "Comes from",
+      setupSelect(`ch-input:${name}`, `${name} comes from`, { groups: R.setupRoleGroups(roles, S.devices && S.devices.devices, "from"),
+        value: channel.input, onchange: (v) => setupChange({ draft: R.setupWithChannelInput(S.draft, name, v) }) })),
+    h("p", { class: "setup-why" }, "A port not named yet is named on This machine's devices first, so every rig on this machine can use it."));
+    const choices = R.setupAmpChoices(S.check && S.check.options, name, form);
+    const now = R.setupChannelAmp(S.draft, channel, S.form);
+    const ampPick = setupSelect(`ch-amp:${name}`, `${name}'s amp`, { options: choices, value: now,
+      onchange: (v) => setupChange({ draft: R.setupWithChannelAmp(S.draft, name, v, setupFirstModel(S)) }) });
+    const model = now === "own"
+      ? setupSelect(`ch-model:${name}`, `${name}'s amp model`, { options: setupModelOptions(S, channel.amp.model), value: channel.amp.model,
+        onchange: (v) => setupChange({ draft: R.setupWithChannelModel(S.draft, name, v) }) })
+      : now === "shared" ? setupSelect(`ch-model:${name}`, `${name}'s amp model`, {
+        options: [{ value: setupSharedModel(S) || "", label: setupSharedModel(S) ? setupModelName(setupSharedModel(S)) : "No model" }],
+        value: setupSharedModel(S) || "", disabled: true, title: "The shared amp's model is set under the inputs." }) : h("span");
+    const greyed = choices.filter((c) => c.disabled && c.title);
+    fields.push(h("label", { class: "setup-field" }, "Amp", h("span", { class: "setup-pair" }, ampPick, model)),
+      greyed.length ? h("p", { class: "setup-why", "data-setup-why": "amp" }, greyed.map((c) => `${c.label}: ${c.title}.`).join(" ")) : null);
+  }
+  const groups = (S.check && S.check.options && S.check.options.groups) || [null];
+  fields.push(h("label", { class: "setup-field" }, "Records in",
+    setupSelect(`ch-group:${name}`, `${name} records in`, {
+      options: groups.map((g) => ({ value: g, label: g === null ? "None: heard in the master only" : g })),
+      value: typeof channel.group === "string" ? channel.group : null,
+      disabled: groups.length < 2, title: groups.length < 2 ? "This rig has no recording groups: add one under the outputs." : null,
+      onchange: (v) => setupChange({ draft: R.setupWithChannelGroup(S.draft, name, v || null) }) })));
+  fields.push(h("div", { class: "setup-channel-keys" },
+    deskKey("setup-done", "Done", { "data-setup": "done", onclick: () => { S.channel = null; render(); } }),
+    deskKey("setup-remove", "Remove", { "data-setup": `remove:${name}`, onclick: () => {
+      S.channel = null;
+      setupChange({ draft: R.setupWithChannelRemoved(S.draft, name) });
+    } })));
+  return h("div", { class: "setup-channel", "data-channel": name }, fields);
+}
+
+// ---- This machine's devices
+
+function setupDevicesScreen(S) {
+  const el = h("div", { class: "setup-screen setup-devices", hidden: S.view !== "devices" });
+  if (!S.machine) return el;
+  const { roles, controllers } = setupNames(S);
+  const devices = S.devices && S.devices.devices;
+  if (!devices) {
+    el.append(deskPlate("setup-ports", "Devices", h("p", { class: "setup-why" },
+      `No snapshot of this machine's ports: ${(S.devices && S.devices.graph_error) || "GET /devices was not answered"}.`),
+    h("div", { class: "setup-channel-keys" }, deskKey("setup-refresh", "Refresh", { "data-setup": "refresh-devices",
+      title: "Read this machine's devices again.", onclick: () => setupRefreshDevices() }))));
+    return el;
+  }
+  // By default the devices with a port named, as the mock-up has it; the
+  // rest behind a box.
+  const named = (d) => d.ports.filter((p) => Object.values(roles).some((r) => r.ports.includes(p.alias))
+    || Object.values(controllers).some((c) => c.port === p.alias)).length;
+  const shown = devices.filter((d) => S.showAll || named(d));
+  const device = shown.find((d) => d.name === S.device) || shown[0] || devices[0];
+  const list = shown.map((d) => h("button", { type: "button", class: `desk-well setup-dev${d === device ? " open" : ""}`,
+    "data-setup": `device:${d.name}`, "data-device": d.name, onclick: () => { S.device = d.name; render(); } },
+  h("b", {}, d.name), h("small", {}, `${d.bus || d.api || ""} · ${named(d)} named`)));
+  list.push(h("label", { class: "setup-line" }, h("input", { type: "checkbox", "data-setup": "show-all", checked: S.showAll,
+    onchange: (e) => { S.showAll = e.target.checked; render(); } }), "Show devices with nothing named"));
+  const rows = R.setupPortRows(device, roles, controllers).map((row) => setupPortRow(S, device, row, roles));
+  const refresh = deskKey("setup-refresh", "Refresh", { "data-setup": "refresh-devices",
+    title: "Read this machine's devices again: what is plugged in now.", onclick: () => setupRefreshDevices() });
+  el.append(deskPlate("setup-devlist", "Devices", h("div", { class: "setup-rows" }, list), h("div", { class: "setup-channel-keys" }, refresh)),
+    deskPlate("setup-ports", `Ports · ${device.name}`, h("div", { class: "setup-rows" }, rows),
+      h("p", { class: "setup-why" }, "Save writes this machine's file, and nothing else does; its comments are kept. A name is what rigs use; the label is what the screens show.")));
+  return el;
+}
+
+function setupPortRow(S, device, row, roles) {
+  const dir = row.media === "midi" ? (row.way === "from" ? "MIDI in" : "MIDI out") : row.way === "from" ? "into the rig" : "out of the rig";
+  const cells = [h("span", { class: "setup-alias", title: row.alias }, row.alias), h("span", {}, dir)];
+  if (row.rightOf) {
+    return h("div", { class: "desk-well setup-port paired", "data-port": row.alias }, ...cells,
+      h("span", {}, `the right of ${R.setupLabel(roles[row.rightOf], row.rightOf)}`), h("span"), h("span"));
+  }
+  if (row.media === "midi") {
+    const pick = setupSelect(`port:${row.alias}`, `${row.alias} is`, {
+      options: [{ value: "", label: "Not used" }, ...row.controllers.map((c) => ({ value: c.value, label: c.label }))],
+      value: row.controller || "", disabled: row.way !== "from" || !row.controllers.length,
+      title: row.controllers.length ? null : "No controller in the machine file: the screen names a controller's port, and does not add one.",
+      onchange: (v) => {
+        let edit = S.edit;
+        if (row.controller && row.controller !== v) edit = R.setupWithController(edit, row.controller, { port: null });
+        if (v) edit = R.setupWithController(edit, v, { port: row.alias });
+        setupChange({ edit });
+      } });
+    return h("div", { class: "desk-well setup-port", "data-port": row.alias }, ...cells,
+      h("span", {}, row.controller ? R.setupLabel(setupNames(S).controllers[row.controller], row.controller) : "not named"),
+      h("span", { class: "setup-picks" }, pick), h("span"));
+  }
+  const kindPick = setupSelect(`kind:${row.alias}`, `${row.alias} is`, {
+    options: [{ value: "", label: "Not used" }, ...row.kinds.map((k) => ({ value: k, label: R.SETUP_KIND_WORDS[k] }))],
+    value: row.role ? row.kind || "" : "", onchange: (v) => {
+      if (!v) { if (row.role) setupChange({ edit: R.setupWithRole(S.edit, row.role, null) }); return; }
+      if (row.role) { setupChange({ edit: R.setupWithRole(S.edit, row.role, { ...roles[row.role], kind: v }) }); return; }
+      const key = R.setupRoleKey(device.name, row.alias, Object.keys(roles));
+      setupChange({ edit: R.setupWithRole(S.edit, key, { ports: [row.alias], mono_to_stereo: false,
+        label: `${device.name} ${row.short}`, kind: v }) });
+    } });
+  if (row.role && row.role && !row.kind) {
+    // A role with no kind written: "Not used" is not what it is, so the
+    // dropdown says what it is taken to be until one is picked.
+    kindPick.prepend(h("option", { value: "?", selected: true, disabled: true }, "No kind written"));
+  }
+  const picks = [kindPick];
+  if (row.role && (row.pair || row.pairable)) {
+    picks.push(setupSelect(`pair:${row.alias}`, `${row.alias}: mono or stereo`, {
+      options: [{ value: "mono", label: "Mono" }, { value: "stereo", label: "Stereo, with the next port" }],
+      value: row.pair ? "stereo" : "mono", onchange: (v) => {
+        const role = roles[row.role];
+        // A pair is stereo by its two ports: `mono_to_stereo` is for one
+        // port feeding both halves, and a pair with it is refused.
+        setupChange({ edit: R.setupWithRole(S.edit, row.role, v === "stereo"
+          ? { ...role, ports: [row.alias, row.next], mono_to_stereo: false } : { ...role, ports: [row.alias] }) });
+      } }));
+  }
+  const name = row.role
+    ? h("span", { class: "setup-picks" }, h("input", { class: "desk-lib-field", type: "text", "data-setup": `label:${row.alias}`,
+      "aria-label": `${row.role}'s label`, value: row.label, maxlength: "40",
+      onchange: (e) => setupChange({ edit: R.setupWithRole(S.edit, row.role, { ...roles[row.role], label: e.target.value.trim() || null }) }) }),
+    h("small", { class: "setup-alias" }, `name: ${row.role}`))
+    : h("span", {}, "not named");
+  return h("div", { class: "desk-well setup-port", "data-port": row.alias, "data-role": row.role || null }, ...cells, name,
+    h("span", { class: "setup-picks" }, picks), h("span"));
+}
+
 // ---------------------------------------------------------------- render
 
-function currentScreen() {
-  // The desk (#desk), the new screen being built beside these three: only
-  // at its own address, until it can do all they do.
-  if (location.hash === "#desk") return "desk";
-  if (location.hash === "#stage") return "stage";
-  if (location.hash === "#new-rig") return "newrig";
-  if (location.hash === "" && matchMedia("(max-width: 640px)").matches) return "stage";
-  return "rack";
+// An old screen's address (`R.deskAddress`): put back to the page's own, and
+// what it meant opened on the desk once its frame is drawn. Read as the
+// page loads and on every change of address.
+let addressDue = null;
+function takeAddress() {
+  const said = R.deskAddress(location.hash);
+  if (!said) return;
+  history.replaceState(history.state, "", location.pathname + location.search);
+  addressDue = said;
 }
+
+// What an old address meant, on the desk: #new-rig's New rig form, on the
+// Rigs tab, as the Rig plate's name opens it (and only where it would: the
+// Rigs tab is live in Play, the form is Edit's).
+function openAddress() {
+  const said = addressDue;
+  addressDue = null;
+  if (!said || said.open !== "newrig") return;
+  const v = R.deskOpener("rig", { locked: state.locked, open: state.deskPanel.open });
+  if (v.held) return;
+  // New rig's part open under the Rigs tab's row in Edit (`R.deskRigOpen`);
+  // in Play its form is held, so not left open for the Edit after.
+  const dl = state.deskLib;
+  if (!state.locked) dl.rigOpen = "new";
+  else if (dl.rigOpen === "new") dl.rigOpen = null;
+  if (!v.open) {
+    deskArmClear();
+    state.deskPanel.open = { kind: "library", name: v.tab, from: "rig" };
+    deskLibraryOpened(v.tab);
+  }
+  if (dl.rigOpen === "new") { inBackground("roles", refreshRoles); inBackground("rig channels", () => refreshAllRigChannels(true)); }
+}
+takeAddress();
 
 // How many draws began inside another (none should), for the browser tests.
 let renderDepth = 0, rendersNested = 0;
@@ -12165,10 +9382,11 @@ function render() {
 function renderOnce() {
   const app = document.getElementById("app");
   try {
-    const screen = currentScreen();
-    if (state.screen !== screen) {
-      if (state.screen === "desk") deskStemsPause(state.regions);
-      state.screen = screen;
+    // The desk is the page, at every address and width (the plan's step
+    // 14). Its frame is built on the first draw, and again only after a draw
+    // that failed.
+    if (state.screen !== "desk") {
+      state.screen = "desk";
       deskAskStop();
       deskHeldForget();
       deskArmClear();
@@ -12177,27 +9395,20 @@ function renderOnce() {
       document.documentElement.classList.remove("desk-still");
       state.updaters = [];
       state.ampUpdaters = [];
-      state.levelUpdaters = [];
-      state.stripUpdaters = [];
-      state.stripParts = null;
       state.rackParts = null;
       state.unitUpdaters = new Map();
       state.masterUpdaters = [];
-      const built = screen === "stage" ? stageFrame() : screen === "newrig" ? newRigFrame() : screen === "desk" ? deskFrame() : rackFrame();
+      const built = deskFrame();
       app.replaceChildren(built.frame);
       // The desk is one screen high, so the visualiser's settings line at the
       // page's foot (screensaver.js) is not shown under it (style.css).
-      document.documentElement.classList.toggle("on-desk", screen === "desk");
+      document.documentElement.classList.add("on-desk");
       state.regions = built.regions;
-      if (screen === "newrig") {
-        inBackground("roles", refreshRoles);
-        inBackground("rig channels", () => refreshAllRigChannels(true));
-      }
     }
+    if (addressDue) openAddress();
     settleEdits();
     settleDismissed();
     state.activity.items = [];
-    state.activity.asks = [];
     const live = liveBody();
     const model = live ? R.rackModel(live, state.plugins, state.profiles) : null;
     const rig = state.health && state.health.ok ? state.health.body.rig : null;
@@ -12205,15 +9416,13 @@ function renderOnce() {
     const unsaved = live ? R.unsavedChanges(state.log, live, rig, amp, state.plugins) : { items: [], partial: false };
     const status = R.rigStatus(state.health, state.live);
     document.title = `${status.title} · sushi-rig`;
-    if (screen === "stage") renderStage(state.regions, model, status);
-    else if (screen === "newrig") renderNewRig(state.regions, status);
-    else if (screen === "desk") renderDesk(state.regions, model, unsaved);
-    else renderRack(state.regions, model, unsaved, status);
-    const ctx = { live, seq: state.seq };
+    renderDesk(state.regions, model, unsaved);
+    setupDraw(state.regions.setup);
+    const ctx = { live, seq: state.liveSeq, ampSeq: state.seq };
     if (live) {
       const units = [...state.unitUpdaters.values()].flat();
-      for (const update of [...state.updaters, ...units, ...state.ampUpdaters, ...state.levelUpdaters, ...state.stripUpdaters]) update(ctx);
-    } else if (screen === "desk" && state.regions.ampAlone && state.amp && state.amp.ok) {
+      for (const update of [...state.updaters, ...units, ...state.ampUpdaters]) update(ctx);
+    } else if (state.regions.ampAlone && state.amp && state.amp.ok) {
       // The amp on its own (AMPALONE): its levels are Carla's, read from
       // GET /amp, not /live, so drawn, and turned, while Sushi does not
       // answer. Only while it is alone and GET /amp answered: with the agent
@@ -12235,7 +9444,7 @@ function renderOnce() {
 // count stays flat as regions are rebuilt. Read-only, and nothing else.
 window.sushiRigNestedRenders = () => rendersNested;
 window.sushiRigUpdaters = () => ({ rack: state.updaters.length + [...state.unitUpdaters.values()].flat().length, amp: state.ampUpdaters.length,
-  levels: state.levelUpdaters.length, strips: state.stripUpdaters.length, master: state.masterUpdaters.length });
+  master: state.masterUpdaters.length });
 
 // Another tab of the page dismissed a problem or brought one back (#261).
 window.addEventListener("storage", (event) => {
@@ -12255,12 +9464,22 @@ window.addEventListener("storage", (event) => {
   render();
 });
 
-// Only a change of screen closes what was open.
-window.addEventListener("hashchange", () => {
-  if (currentScreen() !== state.screen) {
-    state.open.clear(); state.peeked.clear(); state.drawer = null; state.songBand.open = false;
-    // A pedal's panel, opened on one screen, does not open on the next.
-    state.pedalUi.open = null;
+// An old screen's address reached from the desk (`takeAddress`). Where it
+// was reached from the page's own `/` (a link followed or the address typed
+// on the desk), the browser has just added an entry for it: put back to `/`
+// in place, that entry would be a second `/` after the first, and Back
+// would seem to do nothing. So the page goes back to the `/` it came from
+// instead, doing what the address meant all the same.
+window.addEventListener("hashchange", (event) => {
+  const said = R.deskAddress(location.hash);
+  const here = location.pathname + location.search;
+  let from = null;
+  try { from = new URL(event.oldURL); } catch { from = null; }
+  if (said && from && from.origin === location.origin && from.pathname + from.search === here && !from.hash) {
+    addressDue = said;
+    history.back();
+  } else {
+    takeAddress();
   }
   render();
 });

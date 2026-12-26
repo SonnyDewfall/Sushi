@@ -166,7 +166,7 @@ def test_start_starts_the_rig_kept_at_once_and_with_none_opens_the_rigs_never_a_
         pending: k(arg.down, {last: 'clean', pending: {op: 'start', name: 'clean'}}),
         busy: k(arg.busy, {last: 'clean'}),
         asking: k(null, {last: 'clean'}), silent: k({ok: false, status: 0, reason: 'the agent did not answer'}, {last: 'clean'}),
-        rule: ['start', 'stop', 'save', 'library'].map((a) => R.playRule(a)), lockOps: R.LOCK_OPS,
+        rule: ['start', 'stop', 'save', 'library'].map((a) => R.playRule(a)),
       };""", {"down": health(), "busy": health(busy="up"), "rigs": RIGS})
     for name in ("kept", "keptPlay", "unread"):
         k = got[name]
@@ -186,10 +186,9 @@ def test_start_starts_the_rig_kept_at_once_and_with_none_opens_the_rigs_never_a_
     assert (got["asking"]["op"], got["asking"]["off"]["text"]) == (None, "Asking")
     assert (got["silent"]["op"], got["silent"]["off"]["text"]) == (None, "No agent")
     assert "the agent did not answer" in got["silent"]["off"]["title"]
-    # Start, Stop and Save are live in Play (PLAY_RULE), and the old lock
-    # never refused them (LOCK_OPS): nothing of the plate is held.
+    # Start, Stop and Save are live in Play (PLAY_RULE), as the old lock
+    # never refused them: nothing of the plate is held.
     assert got["rule"] == ["live"] * 4
-    assert not {"start", "stop", "save"} & set(got["lockOps"])
 
 
 def test_stop_asks_on_its_own_key_and_says_the_rig_only_in_its_title(blank):
@@ -505,20 +504,10 @@ def test_the_plates_two_keys_are_where_the_frame_kept_them_a_thumb_high(browser)
 
 
 def test_start_stop_and_save_make_the_old_pages_calls(browser):
-    """Each on a fresh stand-in, once from the rack's rig box and once from
-    the desk: the same POSTs, in the same order, with the same bodies, and
-    the stand-in's lifecycle asked the same."""
-    def rack_start(p, s):
-        p.locator(".rig", has_text="electric_board").first.click()
-        p.get_by_role("group", name="Rig actions").get_by_role("button", name="Start electric_board").click()
-
-    def rack_stop(p, s):
-        p.get_by_role("group", name="Rig actions").get_by_role("button", name="Stop electric_board").click()
-        p.get_by_role("region", name="Activity").get_by_role("group", name="Stop?").get_by_role("button", name="Yes").click()
-
-    def rack_save(p, s):
-        p.locator(".rig-box .save-main").click()
-
+    """Each on a fresh stand-in from the desk: the POSTs the rack's rig box
+    made, in the same order, with the same bodies, and the stand-in's
+    lifecycle asked the same (`expected`, as the rack's half of this test
+    found them before the switch)."""
     def desk_start(p, s):
         expect(power(p)).to_have_class(GO)
         power(p).click()
@@ -531,14 +520,11 @@ def test_start_stop_and_save_make_the_old_pages_calls(browser):
     def desk_save(p, s):
         save_key(p).click()
 
-    def run(how, screen, act):
+    def run(how, act):
         up = how != "start"
         s = Served(lifecycle=UiLifecycle(up="electric_board" if up else None), save=how == "save")
         with s:
-            if screen == "rack":
-                page = Page(browser, s.url + "/#rack", width=1280, height=800)
-                page.page.wait_for_selector(".rig-box")
-            elif up:
+            if up:
                 page = desk_page(browser, s)
             else:
                 page = down_page(browser, s, last="electric_board")
@@ -547,8 +533,7 @@ def test_start_stop_and_save_make_the_old_pages_calls(browser):
             act(p, s)
             if how == "save":
                 until(lambda: any(path == "rig/save" for path, _ in sent))
-                expect(p.locator(".desk-msg-text" if screen == "desk" else ".activity .save-result.ok")).to_contain_text(
-                    "Saved electric_board")
+                expect(p.locator(".desk-msg-text")).to_contain_text("Saved electric_board")
             else:
                 until(lambda: len(s.lifecycle.calls) == 1)
             settled(p)
@@ -560,10 +545,9 @@ def test_start_stop_and_save_make_the_old_pages_calls(browser):
         "stop": ([("rig/down", {})], [["down"]]),
         "save": ([("rig/save", {})], []),
     }
-    for how, rack_act, desk_act in (("start", rack_start, desk_start), ("stop", rack_stop, desk_stop), ("save", rack_save, desk_save)):
-        rack = run(how, "rack", rack_act)
-        desk = run(how, "desk", desk_act)
-        assert rack == desk == expected[how], (how, rack, desk)
+    for how, desk_act in (("start", desk_start), ("stop", desk_stop), ("save", desk_save)):
+        desk = run(how, desk_act)
+        assert desk == expected[how], (how, desk)
 
 
 def test_stop_arms_in_place_and_lets_go_by_time_escape_the_focus_and_the_screen(browser):
@@ -594,12 +578,6 @@ def test_stop_arms_in_place_and_lets_go_by_time_escape_the_focus_and_the_screen(
         # The focus leaving it.
         arm()
         save_key(p).focus()
-        let_go()
-        # The screen changing: another screen and back.
-        arm()
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator(".rig-box")).to_be_visible()
-        p.evaluate("() => { location.hash = '#desk'; }")
         let_go()
         # Another key's arm in its place: the rig's name opens the rigs,
         # which lets it go too.
@@ -865,7 +843,7 @@ def test_a_start_refused_as_busy_says_so_through_the_agents_real_refusal(browser
 
 
 def test_play_holds_none_of_the_plate_and_stop_still_asks(browser):
-    """Start, Stop and Save are live in Play (PLAY_RULE; LOCK_OPS never had
+    """Start, Stop and Save are live in Play (PLAY_RULE; the old lock never had
     them), Stop asking there as in Edit; song changes stay one press."""
     with Served(save=True) as s:
         page = desk_page(browser, s)

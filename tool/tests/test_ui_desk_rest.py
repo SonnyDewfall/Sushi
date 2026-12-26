@@ -80,7 +80,6 @@ def test_the_desks_cuffs_are_the_old_cuffs_upright_and_held_in_play(blank):
         edit: R.deskCuffs(board), toe: R.deskCuffs(vocal), play: R.deskCuffs(board, {locked: true}),
         dragged: R.deskCuffs(board, {fade: [10, 45]}), none: R.deskCuffs(null), dark: R.deskCuffs(board, {live: false}),
         said: [R.cuffSaid(board, 0), R.cuffSaid(board, 1)], rule: [R.playRule('blend'), R.playRule('visualiser'), R.playRule('reload')],
-        lock: R.lockRefusal(true, 'pedal'),
       };""", CUFFED)
     e = out["edit"]
     assert e["held"] is None and e["heel"] is True and e["span"] == [0, 60]
@@ -96,9 +95,9 @@ def test_the_desks_cuffs_are_the_old_cuffs_upright_and_held_in_play(blank):
                                         "Held in Play: a pedal's blend is set in Edit. Edit to change it.")
     assert p["title"].endswith("\nHeld in Play: a pedal's blend is set in Edit. Edit to change it.")
     assert out["none"] is None and out["dark"] is None
-    # The rule's rows: as the old lock (it refuses a pedal's assignment, cuffs among them).
+    # The rule's rows: as the old lock (it refused a pedal's assignment, cuffs
+    # among them; test_ui_desk.py holds Play to every op it refused).
     assert out["rule"] == ["held", "live", "held"]
-    assert out["lock"].startswith("Locked: assigning a pedal")
 
 
 def test_an_upright_lane_reads_from_its_foot_and_picks_as_the_old_one_does(blank):
@@ -218,7 +217,7 @@ def test_the_visualisers_settings_are_a_word_or_two_each_with_the_detail_in_the_
         openers: R.DESK_OPENERS.load, tabs: R.DESK_LIBRARY_TABS.length,
       };""")
     n = out["none"]
-    assert n["ready"] is False and n["on"]["checked"] is True and n["idle"]["value"] == "10"
+    assert n["ready"] is False and n["on"]["checked"] is True and n["idle"]["value"] == "30"
     assert n["input"]["options"] == [["", "Automatic"]] and n["channel"]["disabled"] is True
     assert n["channel"]["options"] == [["", "Both"], ["0", "Left"], ["1", "Right"]]
     assert [n[k]["label"] for k in ("on", "idle", "input", "channel", "look", "show")] == [
@@ -972,16 +971,6 @@ def test_an_armed_reload_is_let_go_by_escape_the_focus_another_arm_a_screen_chan
         expect(rkey(p)).to_have_text("Reload")
         chan_key(p, "remove").press("Escape")
         arm()
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator("html")).not_to_have_class(re.compile(r"\bon-desk\b"))
-        expect(p.locator(".reload-ask")).to_have_count(0)
-        p.evaluate("() => { location.hash = '#desk'; }")
-        expect(p.locator("html")).to_have_class(re.compile(r"\bon-desk\b"))
-        if not panel(p).is_visible():
-            opened(p, "vocal")
-        expect(rkey(p)).to_have_text("Reload")
-        expect(line(p)).not_to_have_text(re.compile("press Reload again"))
-        arm()
         p.locator(".desk-play").click()  # Play closes the panel and lets it go
         closed(p)
         expect(line(p)).not_to_have_text(re.compile("press Reload again"))
@@ -1050,10 +1039,6 @@ def test_unsaved_work_is_asked_for_first_and_a_reload_the_agent_asks_about_arms_
         expect(rkey(p)).to_have_text("Restart?")
         expect(line(p)).to_have_text(re.compile(r"^Reloading electric_board restarts it.*: press Reload again$"))
         assert sent[-1] == {"restart": False, "rig": "electric_board"} and len(reloads(s)) == 1
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator(".zone-status")).to_be_visible()
-        expect(p.locator(".reload-ask")).to_have_count(0)
-        p.evaluate("() => { location.hash = '#desk'; }")
         p.unroute_all(behavior="wait")
         page.close()
 
@@ -1106,15 +1091,8 @@ def test_an_agents_restart_question_answered_after_the_panel_closed_is_not_kept_
         expect(rkey(p)).not_to_have_class(re.compile(r"\barmed\b"))
         p.keyboard.press("Escape")
         closed(p)
-        # The rack: no question left over, and the edit's Reload offered again.
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator(".zone-status")).to_be_visible()
-        expect(p.locator(".reload-ask")).to_have_count(0)
-        expect(p.locator(".reload-offer")).to_be_visible()
-        expect(p.locator(".reload-result")).to_contain_text("Not reloaded")
         settled(p)
         assert len(sent) == 1 and reloads(s) == []
-        p.evaluate("() => { location.hash = '#desk'; }")
         p.unroute_all(behavior="wait")
         page.close()
 
@@ -1238,7 +1216,7 @@ def test_the_load_plate_opens_help_where_the_visualisers_settings_are_each_a_wor
                    v.locator("[name=desk-vis-channel]"), v.locator("[name=desk-vis-look]")]:
             assert el.bounding_box()["height"] >= 44
         expect(v.locator("[name=desk-vis-channel]")).to_be_disabled()
-        expect(v.locator("[name=desk-vis-idle]")).to_have_value("10")
+        expect(v.locator("[name=desk-vis-idle]")).to_have_value("30")
         # The plate's well keeps its words; its key's title says what it opens.
         expect(p.locator(".desk-load-value")).to_have_text(re.compile(r"^\d+%$"))
         expect(p.locator(".desk-hit[data-opener='load']")).to_have_attribute(
@@ -1277,23 +1255,12 @@ def test_a_setting_changed_on_the_desk_is_the_old_pages_and_the_other_way_round(
         v.locator("[name=desk-vis-look]").select_option("random-eq")
         until(lambda: stored(p)["look"] == "random-eq")
         assert vstate(p)["look"] == "random-eq" and vstate(p)["idle"] == 30
-        # The old page's foot line shows the same, in this page and after a reload.
-        p.evaluate("() => { location.hash = '#rack'; }")
-        expect(p.locator("#visualiser-on")).to_be_checked()
-        expect(p.locator("#visualiser-idle")).to_have_value("30")
-        expect(p.locator("#visualiser-look")).to_have_value("random-eq")
-        # And a change there shows on the desk.
-        p.locator("#visualiser-on").uncheck()
-        p.locator("#visualiser-look").select_option("random-mono")
-        p.evaluate("() => { location.hash = '#desk'; }")
-        if not vis(p).is_visible():
-            p.locator(".desk-load-well").click()
-        expect(switch(p)).to_have_attribute("aria-checked", "false")
-        expect(vis(p).locator("[name=desk-vis-look]")).to_have_value("random-mono")
+        # Kept in this browser: the same after a reload.
         p.reload()
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
         p.locator(".desk-load-well").click()
-        expect(vis(p).locator("[name=desk-vis-look]")).to_have_value("random-mono")
+        expect(switch(p)).to_have_attribute("aria-checked", "true")
+        expect(vis(p).locator("[name=desk-vis-look]")).to_have_value("random-eq")
         expect(vis(p).locator("[name=desk-vis-idle]")).to_have_value("30")
         page.close()
 
@@ -1423,7 +1390,7 @@ def test_nothing_moves_in_help_as_each_setting_changes_and_play_comes(browser):
         hold = assert_holds(p, {**OUTSIDE, **VIS}, {
             "on": (on, off), "a look by name": (look(v.locator("[name=desk-vis-look] option").nth(5).get_attribute("value")),
                                                 look("random")),
-            "idle of 600": (idle(600), idle(10)), "Show now": shown_now, "Play": (play, edit)})
+            "idle of 600": (idle(600), idle(30)), "Show now": shown_now, "Play": (play, edit)})
         assert hold.never_seen == []
         page.close()
 

@@ -193,6 +193,10 @@ def lifecycle_request(command: str, args: Any) -> tuple[str, dict[str, Any]]:
             body["setlist"] = args.setlist
             if getattr(args, "song", None) is not None:
                 body["song"] = args.song
+        elif getattr(args, "no_setlist", False):
+            # `up --no-setlist`: none, not even the setlist the rig was
+            # playing when it stopped, which an `up` naming none plays on in.
+            body["setlist"] = None
         if getattr(args, "quantum", None) is not None:
             body["quantum"] = args.quantum  # `up --quantum N`: sent only when asked
         return "/rig/up", body
@@ -235,7 +239,14 @@ def lifecycle_result(status: int, body: Any) -> tuple[int, str, str]:
     output = body.get("output") if isinstance(body.get("output"), str) else ""
     if status == 200 and body.get("ok") is True:
         warnings = body.get("warnings") if isinstance(body.get("warnings"), list) else []
-        return 0, output, "".join(f"warning: {w}\n" for w in warnings)
+        # An `up` that played on in the setlist the rig was playing when it
+        # stopped, or that could not and why (the agent's `resumed`,
+        # `not_resumed`): said, since nothing in the command asked for it.
+        resumed = body.get("resumed") if isinstance(body.get("resumed"), dict) else {}
+        said = [f"sushi-rig: {resumed['said']}\n"] if isinstance(resumed.get("said"), str) else []
+        if isinstance(body.get("not_resumed"), str):
+            said.append(f"sushi-rig: {body['not_resumed']}\n")
+        return 0, output, "".join(said) + "".join(f"warning: {w}\n" for w in warnings)
     reason = body.get("reason") or f"the agent answered {status}"
     if status == 400:
         # The agent takes a name where the CLI also takes a path (an amp
