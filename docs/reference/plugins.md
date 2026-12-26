@@ -81,16 +81,15 @@ noise.
 To rebuild `plugins/` from distro packages and the plugins built here
 (Rubber Band 4.0, [below](#rubber-band-40-built-for-the-octave),
 string-machine chorus, [below](#string-machine-chorus-built-for-the-string-machine),
-and bluesbreaker and GlitchShifter, [below](#bluesbreaker-glitchshifter-and-the-triple-chorus-the-alternatives)),
+and GlitchShifter, [below](#glitchshifter-and-the-triple-chorus-the-alternatives)),
 and to prove it is self-contained:
 
 ```bash
 scripts/build-rubberband4.sh ~/rubberband-4.0.0/lv2
 scripts/build-string-machine-chorus.sh ~/string-machine-chorus/lv2
-scripts/build-bluesbreaker.sh ~/bluesbreaker/lv2
 scripts/build-glitchshifter.sh ~/glitchshifter/lv2
 sushi-rig plugins assemble --from ~/rubberband-4.0.0/lv2 --from ~/string-machine-chorus/lv2 \
-    --from ~/bluesbreaker/lv2 --from ~/glitchshifter/lv2 \
+    --from ~/glitchshifter/lv2 \
     --from /usr/lib/lv2 --from /usr/lib/x86_64-linux-gnu/lv2 --to plugins \
     --waive http://github.com/mikeoliphant/neural-amp-modeler-lv2
 sushi-rig plugins check --waive http://github.com/mikeoliphant/neural-amp-modeler-lv2
@@ -315,22 +314,14 @@ In order:
   The fast suite does not include them.
 - `up --rig string-machine` starts it; `--rig synth-lead` starts the other.
 
-## bluesbreaker, GlitchShifter and the Triple chorus: the alternatives
+## GlitchShifter and the Triple chorus: the alternatives
 
-Three plugins the rig did not have, each an alternative to one already on it
-(#325 to #327), each with a profile in `tool/examples/profiles/`:
+Two plugins the rig did not have, each an alternative to one already on it
+(#326, #327), each with a profile in `tool/examples/profiles/`. A third,
+brummer's Bluesbreaker-style overdrive (`urn:brummer:bluesbreaker`, #325),
+was built here too until Sonny took it off the manifest on 26 Dec (#437);
+its build script, profile and tests went with it.
 
-- **bluesbreaker** (`urn:brummer:bluesbreaker`, 1 in, 1 out), brummer's
-  Bluesbreaker-style overdrive, an alternative to GxTape. No distribution
-  packages it. `scripts/build-bluesbreaker.sh` builds it from
-  brummer10/bluesbreaker.lv2 at commit
-  `3ec021c878a9cc9b9586db27cb7301bacf9de43f` (the repository has no tags),
-  fetched by commit and checked. Only its DSP, one C++ file, is compiled; its
-  makefile's X11 interface and the libxputty submodule it needs are not. The
-  bundle takes the repository's MOD Turtle, which declares no interface.
-  Licence 0BSD. Its own `Bypass` port is `lv2:enabled`: 1 is on, 0 bypasses
-  it, so its profile keeps it hidden, at its default 1. The pedal goes on
-  Volume (Level).
 - **Airwindows GlitchShifter**
   (`https://hannesbraun.net/ns/lv2/airwindows/glitchshifter`, 2 in, 2 out), a
   pitch shifter with feedback, an alternative to SWH Reverse Delay. No
@@ -349,15 +340,14 @@ Three plugins the rig did not have, each an alternative to one already on it
   On a stereo track Sushi gives it its first two outputs, so the compiler
   puts no copy to stereo after it (`plugin-ports.txt` says `1 3`).
 
-Each build script leaves its bundle in the folder it is given and nothing
-anywhere else, needs no root, and keeps the bundle that folder had if it
-fails, as the two above do. Each takes `--revert DIR`, which removes from
-DIR the bundle it built and a staging folder (`.bluesbreaker-staging`,
-`.airwindows-glitchshifter-staging`) a run that died left there, and nothing
-else: a bundle of that name without the script's `BUILT-FROM` is refused, and
+GlitchShifter's build script leaves its bundle in the folder it is given
+and nothing anywhere else, needs no root, and keeps the bundle that folder
+had if it fails. It takes `--revert DIR`, which removes from DIR the bundle
+it built and a staging folder (`.airwindows-glitchshifter-staging`) a run
+that died left there, and nothing else: a bundle of that name without the script's `BUILT-FROM` is refused, and
 left; a staging folder holding `old.lv2`, the previous bundle a run that
 failed could not put back, is left too, and said, for you to move back to
-the bundle's name or remove. CI's image builds both, and installs `fomp`.
+the bundle's name or remove. CI's image builds it, and installs `fomp`.
 
 **On the rig machine**, once, and again whenever `plugins/` is rebuilt. The
 second and third lines ask apt what it would do and stop if it would
@@ -368,15 +358,14 @@ upgrade another package forces still stops it:
 
 ```bash
 cd ~/Sushi &&
-plan=$(LC_ALL=C apt-get install -s --no-upgrade --no-install-recommends fomp git g++ gcc libc6-dev meson ninja-build pkg-config lv2-dev) &&
+plan=$(LC_ALL=C apt-get install -s --no-upgrade --no-install-recommends fomp git gcc libc6-dev meson ninja-build pkg-config lv2-dev) &&
 if grep -E '^Inst [^ ]+ \[|^Remv ' <<<"$plan"; then echo "stop: apt would upgrade or remove the packages above"; false; fi &&
-sudo apt-get install --no-upgrade --no-install-recommends fomp git g++ gcc libc6-dev meson ninja-build pkg-config lv2-dev &&
+sudo apt-get install --no-upgrade --no-install-recommends fomp git gcc libc6-dev meson ninja-build pkg-config lv2-dev &&
 sushi-rig down &&
-scripts/build-bluesbreaker.sh ~/Sushi/plugins &&
 scripts/build-glitchshifter.sh ~/Sushi/plugins &&
 sushi-rig plugins add &&
 sushi-rig plugins check &&
-(cd tool && .venv/bin/python -m pytest tests/test_bluesbreaker_glitchshifter_triple_chorus.py tests/test_tape_reverse_chorus.py -rs) &&
+(cd tool && .venv/bin/python -m pytest tests/test_glitchshifter_triple_chorus.py tests/test_tape_reverse_chorus.py -rs) &&
 sushi-rig restart
 ```
 
@@ -387,41 +376,43 @@ remove (`Remv`). Leave the rig as it is and send them on; do not run
 once. Run the steps again once they are settled, by an upgrade done on its
 own and checked on its own.
 
-Until it has run, `plugins check` fails, naming these three, and GxTape and
+Until it has run, `plugins check` fails, naming these two, and GxTape and
 SWH Reverse Delay until `plugins add` has copied them; `plugins add` refuses,
-naming these three: the manifest lists them. That refusal is for every
+naming these two: the manifest lists them. That refusal is for every
 `plugins add`, not only these: from the day this is in the repository, a
 `plugins add` for anything else refuses too until the steps above have run
-(the two builds, and `fomp` installed, since `plugins add` copies the Triple
-chorus from where apt puts it). To add other bundles first, waive the three
+(the build, and `fomp` installed, since `plugins add` copies the Triple
+chorus from where apt puts it). To add other bundles first, waive the two
 by name:
 
 ```bash
-sushi-rig plugins add --waive http://drobilla.net/plugins/fomp/triple_chorus --waive urn:brummer:bluesbreaker --waive https://hannesbraun.net/ns/lv2/airwindows/glitchshifter
+sushi-rig plugins add --waive http://drobilla.net/plugins/fomp/triple_chorus --waive https://hannesbraun.net/ns/lv2/airwindows/glitchshifter
 ```
 
-Each build takes seconds, with network to github.com. `plugins add` copies
+The build takes seconds, with network to github.com. `plugins add` copies
 `fomp.lv2` from where apt put it. To take them out again:
 
 ```bash
 cd ~/Sushi &&
 sushi-rig down &&
-scripts/build-bluesbreaker.sh --revert ~/Sushi/plugins &&
 scripts/build-glitchshifter.sh --revert ~/Sushi/plugins &&
 rm -r ~/Sushi/plugins/fomp.lv2 &&
 sudo apt remove fomp &&
 sushi-rig restart
 ```
 
-after which `plugins check` names the three as missing for as long as the
+after which `plugins check` names the two as missing for as long as the
 manifest lists them. The build packages stay installed.
 
+A `plugins/` built before #437 may still hold `bluesbreaker.lv2`. Nothing
+loads it now, and `plugins check` does not mind it, as it does not mind the
+other plugins of a bundle that the manifest leaves out. Its script, and with
+it `--revert`, has gone, so `rm -r ~/Sushi/plugins/bluesbreaker.lv2` (with
+the rig down) is what takes it out. g++, which only its build needed here,
+stays installed.
+
 Measured under Sushi 1.3.0 here (2026-12-08, offline, in CI's image, not on
-the rig; `tool/tests/test_bluesbreaker_glitchshifter_triple_chorus.py`):
-the Bluesbreaker's Level is low but not silent at 0 (-54.6 dBFS against the
-guitar's -24.6), and most of its rise is in its first quarter (-18.8 at 25 %,
--7.0 at 100 %); its Gain moves the level under 1 dB; its own switch at 0
-passes the guitar untouched. GlitchShifter's repeats, a fifth up, die away
+the rig; `tool/tests/test_glitchshifter_triple_chorus.py`): GlitchShifter's repeats, a fifth up, die away
 even at Feedback 100 %. The Triple chorus is wet only and stereo.
 
 ## Choosing a plugin

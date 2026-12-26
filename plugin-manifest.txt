@@ -40,4 +40,3 @@ http://plugin.org.uk/swh-plugins/revdelay
 http://zynaddsubfx.sourceforge.net/fx#Chorus
 https://hannesbraun.net/ns/lv2/airwindows/glitchshifter
 urn:ardour:a-reverb
-urn:brummer:bluesbreaker
