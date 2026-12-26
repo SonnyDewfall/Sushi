@@ -431,6 +431,13 @@ def test_the_lease_is_two_seconds_from_the_last_ask_on_the_readers_own_clock():
         await r.close()
 
     run(body)
+    # And the reader the agent makes has that lease: it passes its own
+    # (#468's review), which the reader above, made here, never sees.
+    agent = served(LiveWithTuner())
+    made = agent._tuner_reader()
+    assert made.lease_s == tuner.TUNER_LEASE_S == 2.0, made.lease_s
+    made._executor.shutdown(wait=True)
+    agent._executor.shutdown(wait=True)
 
 
 def test_a_reading_is_the_note_on_one_held_connection_off_the_loop():

@@ -15,11 +15,15 @@ clock, the `clock` seam it already had for every deadline:
   At 2.5 s from the first ask of that lease it still reads, and just over
   2 s from the second it stops.
 
+The test then checks that the reader the agent makes has the module's
+lease, because the agent passes a lease of its own (#468's review).
+
 Each of these mutants now fails it:
 
 - the module's lease set to 1 s or to 0.5 s;
 - the ask's lease halved or quartered;
-- the deadline set only when the reader starts.
+- the deadline set only when the reader starts;
+- the lease the agent passes halved or quartered.
 
 The test's waits are on the stepped clock, so a pause of the runner cannot
 run the lease out. It passed 15 of 15 runs under six busy loops on Python
