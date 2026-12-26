@@ -1261,3 +1261,51 @@ def test_the_plugins_command_names_a_config_dir_config_it_cannot_read_and_carrie
     assert seen["used"] == {B}
     assert "odd.json: what it needs cannot be said:\n  " in err and "some-future-amp" in err
     assert err.splitlines()[-1] == "not counted, so the above is for the rest: odd.json (why is said above)"
+
+
+def _snapshot(folder: Path) -> dict[str, object] | None:
+    """Every file and link under `folder`, by path: its bytes, or where it
+    leads. None for no folder."""
+    if not folder.exists():
+        return None
+    return {str(p.relative_to(folder)): (("link", os.readlink(p)) if p.is_symlink()
+                                         else ("dir",) if p.is_dir() else p.read_bytes())
+            for p in sorted(folder.rglob("*"))}
+
+
+@needs_lilv
+@pytest.mark.parametrize("replace", [False, True])
+def test_assemble_with_a_rig_it_cannot_read_leaves_plugins_as_it_is(system, tmp_path, monkeypatch, capsys,
+                                                                   replace):
+    """`assemble` builds plugins/ from what every rig needs, and with
+    `--replace` it rebuilds plugins/ from scratch, so a run that leaves an
+    unread rig's needs out could take away plugins that rig needs. With a
+    rig it cannot read, it names the rig, changes nothing and exits 1.
+    Without `--replace` there is no plugins/ yet, and none is made; with
+    it, an old plugins/ is kept byte for byte."""
+    import shutil
+
+    from sushi_rig import cli, paths
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    (rigs / "broken.yaml").write_text("kind: rig\nschema_version: 1\nname: broken\nchannels: 3\n")
+    plugins_dir = root / "plugins"
+    if replace:
+        _bundle(plugins_dir, "c", C)
+        (plugins_dir / "c.lv2" / "c.so").unlink()
+        (plugins_dir / "c.lv2" / "c.so").symlink_to("elsewhere.so")
+    before = _snapshot(plugins_dir)
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+
+    argv = ["plugins", "assemble", "--from", str(system)] + (["--replace"] if replace else [])
+    assert cli.main(argv) == 1
+    _, err = capsys.readouterr()
+    assert _snapshot(plugins_dir) == before
+    assert "broken.yaml does not compile, so what it needs cannot be said:\n  " in err
+    assert err.splitlines()[-1] == (
+        f"{plugins_dir} was left as it is: assemble rebuilds it from what every rig needs, and what "
+        "broken.yaml needs could not be read (why is said above)")

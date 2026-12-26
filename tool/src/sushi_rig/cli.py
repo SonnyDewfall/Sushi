@@ -57,9 +57,12 @@ def _plugins(args: argparse.Namespace) -> int:
 
     A rig whose needs cannot be read (it does not compile, or its amp names
     a plugin this tool has no URI for) is named, with why, and the rest are
-    still read and acted on, as `verify --all` carries on past a rig it
-    cannot check: the command then exits 1, so nothing trusts it as the
-    whole answer. One such rig stopped the command for every rig."""
+    still read: `check` and `add` act on them, as `verify --all` carries on
+    past a rig it cannot check, and exit 1, so nothing trusts it as the
+    whole answer. `assemble` changes nothing and exits 1: it rebuilds
+    plugins/ from what is required, so a rebuild without an unread rig
+    could take away plugins that rig needs. One such rig stopped the
+    command for every rig, and was a traceback for an unknown amp plugin."""
     from .paths import checkout_root
     from .plugins import (
         PluginsError, add, assemble, check, config_uris, default_sources, read_manifest,
@@ -96,6 +99,13 @@ def _plugins(args: argparse.Namespace) -> int:
             except PluginsError as exc:
                 unread.append(path.name)
                 print(f"{path.name}: what it needs cannot be said:\n  {exc}", file=sys.stderr)
+
+    if unread and args.plugins_command == "assemble":
+        to = args.to or root / "plugins"
+        print(f"{to} was left as it is: assemble rebuilds it from what every rig needs, and "
+              f"what {', '.join(unread)} need{'s' if len(unread) == 1 else ''} could not be "
+              "read (why is said above)", file=sys.stderr)
+        return 1
 
     waived = set(args.waive)
     try:
