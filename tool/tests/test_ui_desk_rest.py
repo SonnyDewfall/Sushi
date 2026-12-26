@@ -610,10 +610,11 @@ def test_a_stale_press_whose_read_fails_says_so_sends_nothing_and_the_key_comes_
 
 
 def test_a_press_whose_own_read_fails_says_so_at_once_with_the_poll_stalled(browser, three_blended):
-    """The review of PR #460: a press held for its own GET /undo, answered
+    """The review of PR #460: a press held for a fresh GET /undo, answered
     503, says so at once ("Sushi not answering"), not "Busy" three seconds
     later. /health is held, so the poll, whose failing read settles the
-    answer too, stalls: only the press's own read (`readUndo`) can."""
+    answer too, stalls: only a read through `readUndo` can, the press's own
+    or `undoReadLater`'s, 150 ms after the write."""
     s = three_blended
     page = mix_page(browser, s, channels=("board", "vocal", "keys"))
     p = page.page
@@ -632,6 +633,10 @@ def test_a_press_whose_own_read_fails_says_so_at_once_with_the_poll_stalled(brow
     cuff_drag(p, cuff(p, "board", "end"), "board", 40)
     until(lambda: fades(s, "board") != [0, 60])
     at = fades(s, "board")[1]
+    # The drag's answer has reached the page, not only the agent: pressed
+    # while it is on its way, the press waits for it, and an answer later
+    # than UNDO_WAIT_MS rightly says "Busy: press again".
+    expect(p.locator(".desk-msg-text")).to_have_text(re.compile(r"^Assigned pedal: board fades out 0–"))
     undo.click()
     expect(undo).to_have_attribute("title", "Undoing…")
     failed = {"ok": False, "status": 503, "reason": "sushi did not answer (test)"}

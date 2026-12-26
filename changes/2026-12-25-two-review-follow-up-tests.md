@@ -10,11 +10,14 @@ test for it let the poll run, and the poll's own failed read says the same,
 so a press that ignored its failed read passed it. The new test holds
 /health, so the poll stalls and only the press's read can answer. The line
 must say "Sushi not answering" within 2.5 s, before the press gives up and
-says "Busy: press again" at three seconds.
+says "Busy: press again" at three seconds. It presses only once the drag's
+answer has reached the page, not just the agent: under load that answer can
+come later than three seconds, and a press waiting for it then rightly says
+"Busy".
 
 Each test was run against the slip it is for: the old tests pass on it, and
-the new ones fail. The desk test also passed once alongside its neighbour
-with four cores held busy.
+the new ones fail. The desk test passed five times in a row with four
+cores held busy.
 
 Test only; the agent and the page are unchanged.
 *(2026-12-25)*
