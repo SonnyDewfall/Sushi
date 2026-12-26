@@ -1521,6 +1521,7 @@ export function rigStatus(health, live) {
 // by "page" or the control pressed, at). Not an Undo step, and not behind
 // the page's lock: Unmute is one tap, locked or not.
 
+const MUTED_TITLE = "Muted: the monitors hear nothing from the master, and takes keep recording every channel. Unmute brings it back.";
 export const MUTE_TITLE = "Mute all: mutes the master out to the monitors. Takes keep recording every channel, and a channel muted on its own stays muted after Unmute. Held through a rig switch and a restart. Not an Undo step: Unmute, or D on the board, brings it back.";
 
 // Whether Mute all holds, as Sushi has it: the master's own `mute`, read with
@@ -1541,7 +1542,16 @@ export function mutedNow(health, live) {
 // differs from Sushi's, else null. `by` is the pedal that muted it ("D"),
 // null for the page or not known; `can` whether a tap would be sent (a rig
 // up, nothing running).
-export function muteView(health, live = null, kept = null) {
+// `asked`, a boolean: what a press of this page's was answered with, shown
+// until a poll begun after the answer has read the rig again, as live
+// mode's (#482's review: a second press resent the first).
+export function muteView(health, live = null, kept = null, asked = null) {
+  if (typeof asked === "boolean") {
+    const v = muteView(health, live, kept);
+    if (!v.can || v.muted === asked) return v;
+    return { ...v, muted: asked, by: null, since: null, file: null, label: asked ? "Unmute" : "Mute all",
+      title: `${asked ? MUTED_TITLE : MUTE_TITLE} As the agent answered this page: the next poll reads it again.` };
+  }
   // Never faded or unlit on the agent not answering alone (review of #345):
   // as it last said (`kept`: the last answered poll's {health, live}), and
   // a press is still sent, and said if it does not land.
@@ -1559,7 +1569,7 @@ export function muteView(health, live = null, kept = null) {
   const can = !!rig.running && !agent.busy;
   const differs = file ? ` The state file says ${file}, so a restart would come back ${file}: ${muted ? "Unmute" : "Mute all"} puts the two together again.` : "";
   const title = (!rig.running ? "No rig is up to mute."
-    : muted ? `Muted${by ? ` by ${by}` : ""}: the monitors hear nothing from the master, and takes keep recording every channel. Unmute brings it back${by ? `, as ${by} does` : ""}.`
+    : muted ? (by ? `Muted by ${by}: the monitors hear nothing from the master, and takes keep recording every channel. Unmute brings it back, as ${by} does.` : MUTED_TITLE)
       : MUTE_TITLE) + differs;
   const since = muted && last && last.muted ? last.at || null : null;
   return { muted, by, since, can, label: muted ? "Unmute" : "Mute all", title, file };
@@ -1612,7 +1622,12 @@ export const LIVE_MODE_WORDS = "Live mode is on: takes are off";
 // A press past this is said not confirmed (`liveModeOutcome`): longer than
 // the recorder's own 20 s to stop a take (recorder_process.STOP_TIMEOUT),
 // which turning live mode on waits for, so a slow stop is said in the
-// agent's words.
+// agent's words. Turning it on also waits for the agent's record lock,
+// which whatever holds it may hold for longer (a Keep being written, up to
+// KEEP_TIMEOUT's 30 s; a switch finishing a take), with no one bound the
+// page could add up. Past 30 s the press is "Not confirmed", the line lets
+// it go at the next poll, and the switch shows what that poll and each
+// after it read: off until the agent's wait ends, then on.
 export const LIVE_MODE_TIMEOUT_MS = 30000;
 
 export function liveModeCall(live) {
@@ -1630,7 +1645,16 @@ function clockAt(iso) {
 // whether a press is sent. As Mute all's (`muteView`), the agent not
 // answering alone leaves it as it last said (`kept`, the last answered
 // poll's {health}), and a press is still sent, and said if it does not land.
-export function liveModeView(health, kept = null) {
+// `asked`, a boolean: what a press of this page's was answered with, shown
+// until a poll begun after the answer has read /health (#482's review: the
+// key read the poll before it, and a second press sent the first again).
+export function liveModeView(health, kept = null, asked = null) {
+  if (typeof asked === "boolean") {
+    const v = liveModeView(health, kept);
+    if (!v.known || v.live === asked) return v;
+    const w = liveModeWords(asked, null, v.problem);
+    return { ...w, can: v.can, title: `${w.title}\nAs the agent answered this page: the next poll reads it again.` };
+  }
   if (agentUnheard(health) && kept && kept.health && kept.health.ok) {
     const was = liveModeView(kept.health);
     return { ...was, title: `${was.title} The agent is not answering: this is as it last said, and a press is still sent.` };
@@ -1643,11 +1667,14 @@ export function liveModeView(health, kept = null) {
   }
   const status = agent.live_mode || {};
   const problem = typeof status.problem === "string" && status.problem ? status.problem : null;
-  const at = agent.live ? clockAt(status.since) : null;
-  const title = agent.live
+  return liveModeWords(agent.live, agent.live ? clockAt(status.since) : null, problem);
+}
+
+function liveModeWords(live, at, problem) {
+  const title = live
     ? `${LIVE_MODE_WORDS}${at ? ` (since ${at})` : ""}. Nothing of the sound changes. Press to turn it off and record again. Not an Undo step.`
     : "Live mode: off, and takes can be recorded. Press to turn recording off for the night: a take recording is stopped and finished first, and nothing of the sound changes. Not an Undo step.";
-  return { live: agent.live, known: true, can: true, label: agent.live ? "On" : "Off", name: "Live mode",
+  return { live, known: true, can: true, label: live ? "On" : "Off", name: "Live mode",
     title: problem ? `${title}\n${problem}` : title, problem };
 }
 
@@ -1668,11 +1695,20 @@ export function liveModeOutcome(live, answer) {
   if (!answer || !answer.ok) return { ok: false, title, reason: (answer && answer.reason) || "the agent did not answer" };
   const body = answer.body || {};
   const on = body.live === true;
-  const stopped = body.stopped && body.stopped.name ? `The take recording, ${body.stopped.name}, was stopped and finished first. ` : "";
+  // The take stopped to turn it on: finished, or stopped with something
+  // wrong (`ok` false, `stopped` true: #482's review), said in the
+  // recorder's words through the agent's, and not good.
+  const take = body.stopped && body.stopped.name ? body.stopped : null;
+  const stopWrong = take && take.ok === false
+    ? ` ${(typeof take.reason === "string" && take.reason.trim()) || "the recorder did not say what went wrong"}` : null;
+  const stopped = !take ? ""
+    : stopWrong !== null ? `The take recording, ${take.name}, was stopped, and its stop went wrong:${stopWrong.replace(/[.\s]*$/, "")}. `
+      : `The take recording, ${take.name}, was stopped and finished first. `;
   const detail = on ? `${stopped}Takes are off until live mode is turned off. Nothing of the sound changed.`
     : "Takes can be recorded again. Nothing of the sound changed.";
   const problem = typeof body.problem === "string" && body.problem ? body.problem : null;
-  return { ok: !problem, title: on ? "Live mode on" : "Live mode off", detail: problem ? `${detail} ${problem}` : detail };
+  return { ok: !problem && stopWrong === null, title: on ? "Live mode on" : "Live mode off",
+    detail: problem ? `${detail} ${problem}` : detail };
 }
 
 // A child of the rig that exited, from the agent's crash record
@@ -6192,6 +6228,9 @@ export const PLAY_RULE = {
   back: { play: "live" },
   bypass: { play: "live" },
   mute: { play: "live" },
+  // Live mode's switch on the set-up screens: recording off for the night,
+  // pressed at the end of a set, in Play, as Mute all is.
+  live_mode: { play: "live" },
   master: { play: "live" },
   undo: { play: "live" },
   record: { play: "live" },

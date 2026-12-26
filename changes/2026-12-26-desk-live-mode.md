@@ -10,22 +10,31 @@ said **Can't record**, with the agent's reason, which told you to
   **Off**, or lights and reads **On**. A press sends `POST /live-mode`, and
   the key's state is `/health`'s `agent.live`, read on load and on every
   poll. So a change made with `curl` or from another page shows by the
-  next `/health` the page asks for.
+  next `/health` the page asks for. After a press, the key shows the
+  answer until a poll begun after it reads the agent, so a second press
+  made before that turns the first back instead of sending it again. It
+  is disabled while a press waits for its answer.
 - **While it is on, RECORD reads Live mode**, and its key is held with
   **Live mode is on: takes are off**. The Record lamp stays red, as it is
   whenever nothing can be recorded (the decision of 2 Dec). It now says
   **live mode** instead of **can't record**, and its hover names the switch.
 - **A press is said on the message line, as Mute all's is.** It says **Live
   mode on**, or **Live mode off**, and names a take that was stopped to turn
-  it on. While live mode holds, the line shows the Record lamp's **Record:
+  it on. Where that stop went wrong, it says so in red, in the recorder's
+  words. While live mode holds, the line shows the Record lamp's **Record:
   live mode** over that, and the press's words are in Messages. A refusal
-  says **Not changed: live mode on**. No answer, a 504, a 502 `not_held`,
-  or nothing within 30 seconds says **Not confirmed: live mode on**, until
-  a poll after it reads the agent. The 30 seconds is longer
-  than the recorder's 20 seconds to stop a take, so a slow stop is still
-  said in the agent's words.
-- **It is no Undo step and is not held by Play,** as Mute all is not. One
-  more press turns it back.
+  says **Not changed: live mode on**. No answer, a 504, or nothing within
+  30 seconds says **Not confirmed: live mode on**, until a poll after it
+  reads the agent. The 30 seconds is longer than the recorder's 20 seconds
+  to stop a take, so a slow stop is still said in the agent's words. A
+  press that also waits on the agent's record lock (a Keep being written)
+  can pass it. It is then **Not confirmed**, and the switch reads off until
+  the agent's wait ends, then on.
+- **It is no Undo step and is live in Play** (`PLAY_RULE`'s `live_mode`),
+  as Mute all is. One more press turns it back.
+- **Mute all's key had the same fault on a second press,** and has the
+  same fix: it shows its press's answer until a poll begun after it, and
+  so does MASTER's **Muted**.
 
 The agent is unchanged. Tested in Chromium against the agent over the fake
 rig and recorder; not run on the rig, and with no take recording when it is

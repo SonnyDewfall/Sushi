@@ -129,10 +129,10 @@ Things worth knowing about these files:
   recording finishes the take first** (not yet tried on the rig). The take is
   kept, up to that moment.
 - **Nothing records in live mode.** Live mode is recording off for the night,
-  with the sound unchanged. While it is on, the bar reads **Recording is off**,
-  and the line under it says live mode is on. It stays on through stopping and
-  starting the rig, and through a reboot. On the desk, **RECORD** reads
-  **Live mode**, and **Live** at the top of the set-up screens turns it off
+  with the sound unchanged. While it is on, **RECORD** reads **Live mode**,
+  its key is held, and hovering over it says **Live mode is on: takes are
+  off**. It stays on through stopping and starting the rig, and through a
+  reboot. **Live**, at the top of the set-up screens, turns it off
   ([Playing live](playing-live.md#live-mode)). In a terminal on the laptop,
   `curl localhost:8029/live-mode` says whether it is on, and
   `curl -X POST localhost:8029/live-mode -d '{"live": false}'` turns it off

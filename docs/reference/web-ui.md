@@ -111,17 +111,24 @@ From the top:
   have limits (`R.requestTimeout`): /health 15 s, /live and /live/plugins
   45 s (longer than the agent's 20 s to reach Sushi and 20 s for its
   snapshot, so a slow Sushi is said in the agent's words), any other 30 s;
-  Mute all's press 15 s; any other write has none, and nor has the
+  Mute all's press 15 s, live mode's 30 s (longer than the recorder's
+  20 s to stop a take, which turning it on waits for; a press that also
+  waits on the agent's record lock past that is "Not confirmed", and the
+  switch shows what each poll after reads); any other write has none, and
+  nor has the
   visualiser's one read of the roles
   for its input (the Help pages open as pages of their own). While the agent is not answering,
   every key that writes is faded, as the agent being gone has always made
-  it, except Mute all: it stays lit as the agent last said and a press is
-  still sent, never faded or unlit on a timeout alone. A press of Mute all
-  says "Sending…" on the line while it waits, and is given up at 15 s as
-  "Not confirmed": it may or may not have landed, and the key shows what
-  the agent says next. So the line says it only until a poll begun after
-  the press has /health answered, and Messages keeps it
-  (`R.unconfirmedOver`). A
+  it, except Mute all and live mode's **Live** on the set-up screens: each
+  stays lit as the agent last said and a press is still sent, never faded
+  or unlit on a timeout alone. A press of either says "Sending…" on the
+  line while it waits, and is given up (Mute all's at 15 s, Live's at
+  30 s) as "Not confirmed": it may or may not have landed, and the key
+  shows what the agent says next. So the line says it only until a poll
+  begun after the press has /health answered, and Messages keeps it
+  (`R.unconfirmedOver`). A press answered shows its answer on the key
+  until such a poll too, so a second press made before it turns the
+  first back rather than sending it again (#482's review). A
   child of the run that is gone with no crash record (an agent restarted
   and adopting the rig) is red on its lamp, laid out for a laptop or a
   phone alike (B2b).
@@ -169,7 +176,7 @@ From the top:
 
   | In Play | Actions |
   |---|---|
-  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), Back (a song back, one press, as Next), picking a song from a setlist (the library's Go: one press, even where it switches rig, the owner's of 3 Dec 2026), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist, opening the library (looking changes nothing) |
+  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, live mode's **Live** switch, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), Back (a song back, one press, as Next), picking a song from a setlist (the library's Go: one press, even where it switches rig, the owner's of 3 Dec 2026), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist, opening the library (looking changes nothing) |
   | Held | adding, removing or moving a plugin; a pedal's assignment; the amp's model, turning it on, adding one; a channel's volume; a plugin's other controls (#280.3); a pedal's blend; adding, loading, removing or moving a channel, or changing its input; a reload; a setlist's edits; switching rig from the rigs; Revert; New rig, Save as, rename and Delete |
 
   An action not in the table is held. Play holds everything the old lock

@@ -127,7 +127,8 @@ While it is on:
   **Live mode is on: takes are off**. The **Record** lamp is red and the
   message line says **Record: live mode**, since nothing can be recorded.
 - A take that was recording when you turned it on is stopped and finished
-  first, and kept.
+  first, and kept. If stopping it went wrong, the message line says so in
+  red, with what the recorder said.
 - It stays on through stopping, starting and switching rigs, and through a
   restart of the laptop, until you turn it off.
 
