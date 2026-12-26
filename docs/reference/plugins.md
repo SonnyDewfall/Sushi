@@ -254,8 +254,8 @@ The rig needs four packaged plugins that `plugins/` did not hold before:
 Calf's Envelope Filter (`calf-plugins`, whose `calf.lv2` bundle holds all of
 Calf), abGate (`abgate`), and GxBigMuffPi and GxZita_rev1-Stereo
 (`guitarix-lv2`, already installed). The synth-lead rig
-(`config/rigs/synth-lead.yaml`) uses the first and the third, and GxEchoCat
-(#165).
+(`config/rigs/synth-lead.yaml`) used the first and the third, and GxEchoCat
+(#165). GxBigMuffPi has since left the manifest (#437).
 
 Measured under Sushi 1.3.0 here (2026-11-18, offline, in a container, not on
 the rig): the chorus treats a chord exactly as the sum of its strings (a
@@ -293,8 +293,7 @@ In order:
 - `plugins add` copies from `/usr/lib/lv2` and the multiarch folder
   `/usr/lib/x86_64-linux-gnu/lv2` (where Ubuntu may put `calf.lv2`, as on
   the owner's laptop, #188) only the bundles the manifest
-  needs and `plugins/` lacks (here Calf's, abGate's, GxBigMuffPi's and
-  GxZita_rev1's, and GxEchoCat's if the pedals' steps have not put it there);
+  needs and `plugins/` lacks (here Calf's, abGate's and GxZita_rev1's, and GxEchoCat's if the pedals' steps have not put it there);
   a bundle already in `plugins/`, the amp and the built ones among them, is
   never touched. It is all or nothing: every bundle is copied into a staging
   folder inside `plugins/` that lilv cannot see, its links checked, and only

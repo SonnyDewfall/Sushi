@@ -92,16 +92,14 @@ the plain guitar on the same input.
 
 ## synth-lead
 
-One channel: a **compressor**, a **fuzz** (GxBigMuffPi), an envelope **filter**
-(Calf's Envelope Filter) and an **echo** (GxEchoCat, the tape echo of
-[the pedals](effects.md)). Pick single notes: a fuzz turns a chord into a
-buzzing mess, which can be fun, but it is not a chord any more. Its attack
-is the pick's: the renders put it under 10 ms behind the guitar.
+One channel: a **compressor**, an envelope **filter** (Calf's Envelope
+Filter) and an **echo** (GxEchoCat, the tape echo of
+[the pedals](effects.md)). Its attack is the pick's: the renders put it
+under 10 ms behind the guitar. It had a fuzz, GxBigMuffPi, between the
+compressor and the filter; that plugin is no longer on the rig (#437).
 
 ### What to try
 
-- **Fuzz**: **Sustain** is how much fuzz, **Tone** dark to bright, and
-  **Volume** how loud: at 0 it is silent.
 - **Filter**: it opens with each pick and closes as the note dies, the
   "wow".
   - **Sensitivity**: how far your playing opens it. Higher opens it further
