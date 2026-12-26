@@ -106,6 +106,18 @@ def _plugins(args: argparse.Namespace) -> int:
         # config/*.json, until they were retired, #218).
         for path in configs_to_check(root):
             try:
+                # The read and parse `rigfile.load_rig` makes, alone: a file
+                # that cannot be read, is not UTF-8 or is not YAML, or whose
+                # YAML PyYAML cannot construct (a date of 2026-02-30, an
+                # `!!int abc`), which it raises as a plain ValueError. Not
+                # around the compile, whose ValueError is a bug to see.
+                yaml.safe_load(path.read_text())
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                unread.append(path.name)
+                print(f"{path.name} cannot be read, so what it needs cannot be said:\n  "
+                      + str(exc).replace("\n", "\n  "), file=sys.stderr)
+                continue
+            try:
                 used |= config_uris(config_to_check(path), str(path))
             except RigFileError as exc:
                 unread.append(path.name)
@@ -114,11 +126,6 @@ def _plugins(args: argparse.Namespace) -> int:
             except PluginsError as exc:
                 unread.append(path.name)
                 print(f"{path.name}: what it needs cannot be said:\n  {exc}", file=sys.stderr)
-            except (OSError, ValueError, yaml.YAMLError) as exc:
-                # Not YAML, or not UTF-8 (a ValueError), as `_add_requires` takes them.
-                unread.append(path.name)
-                print(f"{path.name} cannot be read, so what it needs cannot be said:\n  "
-                      + str(exc).replace("\n", "\n  "), file=sys.stderr)
 
     if unread and args.plugins_command == "assemble":
         to = args.to or root / "plugins"

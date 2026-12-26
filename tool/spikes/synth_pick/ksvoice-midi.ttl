@@ -1,0 +1,31 @@
+@prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
+@prefix atom: <http://lv2plug.in/ns/ext/atom#> .
+@prefix midi: <http://lv2plug.in/ns/ext/midi#> .
+@prefix urid: <http://lv2plug.in/ns/ext/urid#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+
+# ksvoice.c built with -DKS_MIDI_ONLY: ksvoice with no audio input and no
+# `input` control, so that a synth channel (#286) can lead with it.
+<urn:sushi-rig:spike:ksvoice-midi>
+    a lv2:Plugin, lv2:InstrumentPlugin ;
+    doap:name "Spike plucked string, MIDI only (one per channel)" ;
+    lv2:requiredFeature urid:map ;
+    lv2:optionalFeature lv2:hardRTCapable ;
+    lv2:port [
+        a lv2:AudioPort, lv2:OutputPort ; lv2:index 0 ; lv2:symbol "out" ; lv2:name "Out"
+    ] , [
+        a atom:AtomPort, lv2:InputPort ; atom:bufferType atom:Sequence ; atom:supports midi:MidiEvent ;
+        lv2:index 1 ; lv2:symbol "midi_in" ; lv2:name "MIDI in"
+    ] , [
+        a lv2:ControlPort, lv2:InputPort ; lv2:index 2 ; lv2:symbol "bend_range" ; lv2:name "Bend range" ;
+        lv2:default 2.0 ; lv2:minimum 0.0 ; lv2:maximum 24.0
+    ] , [
+        a lv2:ControlPort, lv2:InputPort ; lv2:index 3 ; lv2:symbol "decay" ; lv2:name "Decay" ;
+        lv2:default 4.0 ; lv2:minimum 0.05 ; lv2:maximum 20.0
+    ] , [
+        a lv2:ControlPort, lv2:InputPort ; lv2:index 4 ; lv2:symbol "brightness" ; lv2:name "Brightness" ;
+        lv2:default 0.6 ; lv2:minimum 0.0 ; lv2:maximum 1.0
+    ] , [
+        a lv2:ControlPort, lv2:InputPort ; lv2:index 5 ; lv2:symbol "level" ; lv2:name "Level" ;
+        lv2:default -6.0 ; lv2:minimum -60.0 ; lv2:maximum 12.0
+    ] .
