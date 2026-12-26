@@ -439,3 +439,78 @@ def test_with_one_shared_amp_remove_amp_sets_a_channel_to_no_amp_and_add_amp_put
         page.close()
     finally:
         s.__exit__(None, None, None)
+
+
+def test_a_file_changed_between_the_panel_and_the_press_is_refused_and_written_over_by_nothing(browser):
+    """#473's review, L2: Add amp and Remove amp are drawn from the rig's
+    file as read when the panel opened. Changed since (here by hand, as an
+    edit elsewhere would), the press reads it again, sees board's amp is no
+    longer what the key was drawn from, writes nothing and says so."""
+    rig = RIG_FILE.replace("  width: mono\n  chain:\n  - name: overdrive", "  width: mono\n" + OWN_AMP
+                           + "  chain:\n  - name: overdrive", 1)
+    s = file_served(rig)
+    try:
+        page = amp_desk(browser, s)
+        p = page.page
+        section = amp_section(p, "board")
+        key = section.locator(".desk-amp-offer")
+        expect(key).to_have_text("Remove amp")
+        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
+        by_hand = path.read_text().replace(OWN_AMP, "", 1)
+        assert by_hand != path.read_text()
+        path.write_text(by_hand)
+        key.click()
+        expect(line(p)).to_have_text("Not changed: board's amp")
+        expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(
+            re.escape("electric_board's file changed since it was read: look again, and press once more.")))
+        settled(p)
+        assert path.read_text() == by_hand, "nothing written over the edit"
+        # Drawn again from the file as it is: board has no amp now.
+        expect(key).to_have_text("Add amp")
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
+def test_undo_after_add_amp_and_after_remove_amp_puts_the_file_back(browser):
+    """#473's review, L2: each is one rig file write, which Undo takes back;
+    the panel follows the file as Undo leaves it."""
+    rig = RIG_FILE.replace("  width: mono\n  chain:\n  - name: overdrive", "  width: mono\n" + OWN_AMP
+                           + "  chain:\n  - name: overdrive", 1)
+    s = file_served(rig)
+    try:
+        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
+        before = yaml.safe_load(path.read_text())
+        page = amp_desk(browser, s)
+        p = page.page
+        undo = p.locator(".desk-undo")
+        # Add amp on vocal, then Undo.
+        section = amp_section(p, "vocal")
+        key = section.locator(".desk-amp-offer")
+        section.get_by_role("combobox", name="vocal's amp to add").select_option(label="Edge")
+        key.click()
+        expect(line(p)).to_have_text("Changed vocal's amp")
+        assert saved(s)["vocal"]["amp"] == {"model": "amp/models/Edge.nam"}
+        expect(undo).to_have_attribute("title", re.compile("Undo"))
+        settled(p)
+        undo.click()
+        until(lambda: yaml.safe_load(path.read_text()) == before)
+        expect(key).to_have_text("Add amp")
+        expect(section.locator(".desk-amp-offer-says")).to_have_text("No amp")
+        # Remove amp on board, then Undo.
+        p.locator(".desk-panel-close").click()
+        section = amp_section(p, "board")
+        key = section.locator(".desk-amp-offer")
+        expect(key).to_have_text("Remove amp")
+        key.click()
+        expect(line(p)).to_have_text("Changed board's amp")
+        assert "amp" not in saved(s)["board"]
+        settled(p)
+        undo.click()
+        until(lambda: yaml.safe_load(path.read_text()) == before)
+        assert saved(s)["board"]["amp"] == {"model": "amp/models/Clean Room.nam"}
+        expect(key).to_have_text("Remove amp")
+        expect(section.locator(".desk-amp-offer-says")).to_have_text(re.compile(r"^Own amp · Clean Room"))
+        page.close()
+    finally:
+        s.__exit__(None, None, None)

@@ -634,6 +634,9 @@ async function refreshRigChannels(name, force = false) {
   if (!force && had && (had.ok || Date.now() - had.at < RETRY_MS)) return false;
   const answer = await request("GET", `/rigs/${encodeURIComponent(name)}/channels`);
   state.rigChannels[name] = { ...answer, at: Date.now() };
+  // After a write (an Undo among them), the file the channel panel's Add amp
+  // and Remove amp were drawn from is read again too, so they follow it.
+  if (force && state.deskAmp.file && state.deskAmp.file.rig === name) await refreshAmpFile();
   return true;
 }
 
