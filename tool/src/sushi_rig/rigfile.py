@@ -1718,13 +1718,9 @@ def parse_rig(raw: Any) -> Rig:
             problems.append(f"{where}: an amp: only on an audio channel; this is a synth channel "
                             "(input: midi), with no audio input for an amp")
         elif "amp" in entry:
-            from .amp import NO_AMP, amp_problems
+            from .amp import NO_AMP
 
-            # An `amp:` with nothing in it (Sonny, 26 Dec), said as the
-            # rig-level one is: what to write instead.
-            said = ([f"{where}: amp: is empty (got {entry['amp']!r}): give it a model for the channel's own "
-                     f"amp, or {NO_AMP} for no amp on this channel"]
-                    if entry["amp"] in (None, {}) else amp_problems(where, entry["amp"]))
+            said = channel_amp_problems(where, entry["amp"])
             problems += said
             no_amp = entry["amp"] == NO_AMP
             channel_amp = None if said or no_amp else copy.deepcopy(entry["amp"])
@@ -1963,6 +1959,19 @@ def empty_amp_problem(amp: Any) -> str:
             "or leave amp: out for a rig with no amp; Add amp gives it one")
 
 
+def channel_amp_problems(where: str, amp: Any) -> list[str]:
+    """What is wrong with a channel's `amp:`, said the same by the compiler
+    and the amp-form conversion (`with_amp_form`). An `amp:` with nothing in
+    it, `{}` or blank (Sonny, 26 Dec), is said as the rig-level one is: what
+    to write instead. Anything else is `amp.amp_problems`'."""
+    from .amp import NO_AMP, amp_problems
+
+    if amp in (None, {}):
+        return [f"{where}: amp: is empty (got {amp!r}): give it a model for the channel's own "
+                f"amp, or {NO_AMP} for no amp on this channel"]
+    return amp_problems(where, amp)
+
+
 def amp_form_of(raw: dict[str, Any]) -> str:
     """A rig file's amp form (ADR-0003, one per rig): "shared" for a
     rig-level `amp:`, "per_channel" when a channel has an amp of its own,
@@ -2032,7 +2041,7 @@ def with_amp_form(raw: dict[str, Any], form: str, *, model: str | None = None,
         problems += amp_problems("the shared amp", {k: v for k, v in raw["amp"].items() if k != SHARED_INPUT_KEY})
     for channel in raw.get("channels") or []:
         if isinstance(channel, dict) and "amp" in channel:
-            problems += amp_problems(f"channel {channel.get('name')!r}", channel["amp"])
+            problems += channel_amp_problems(f"channel {channel.get('name')!r}", channel["amp"])
     if problems:
         # Before a conversion, which would carry the bad amp along or meet
         # it as a TypeError (#445's review, L1: a channel's amp a list).

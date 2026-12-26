@@ -69,6 +69,16 @@ def test_an_empty_or_blank_channel_amp_is_refused_saying_what_to_write(amp):
         "or none for no amp on this channel"]
 
 
+@pytest.mark.parametrize("form", ["shared", "per_channel"])
+@pytest.mark.parametrize("amp", EMPTY)
+def test_a_conversion_refuses_an_empty_or_blank_channel_amp_in_the_compilers_words(amp, form):
+    raw = base()
+    raw["channels"][0]["amp"] = amp
+    with pytest.raises(rigfile.RigFileError) as refused:
+        rigfile.with_amp_form(raw, form, model="amp/models/x.nam")
+    assert list(refused.value.problems) == refusal(raw)
+
+
 def test_a_rig_that_leaves_amp_out_compiles_with_no_amp():
     rig = rigfile.parse_rig(base())
     config = rigfile.emit_compiled(rig, *rigfile.compile_rig(rig))
