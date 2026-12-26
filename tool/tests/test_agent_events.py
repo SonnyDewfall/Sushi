@@ -270,7 +270,9 @@ def test_a_quiet_stream_sends_a_named_heartbeat_the_page_can_hear(monkeypatch):
     monkeypatch.setattr(events_module, "HEARTBEAT", 0.3)
     monkeypatch.setattr(events_module, "LOOK", 0.1)
 
-    async def beat(stream):  # a bound on the event, not on each line: comments come every 0.3 s
+    # A bound on the whole event, not on each line: a heartbeat sent as a
+    # comment line every 0.3 s (as it was) fails here, not hangs.
+    async def beat(stream):
         return await asyncio.wait_for(next_event(stream), 2.0)
 
     async def go():

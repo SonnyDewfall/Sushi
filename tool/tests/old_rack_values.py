@@ -10,7 +10,7 @@ of each test is compared with it, as it was compared with the old half.
 
 Each value is as the test collected it, through JSON (a tuple is a list):
 `plain` puts the desk's half in the same form. Nothing here is edited by
-hand; tests/REPLACED-TESTS.md says which tests read it.
+hand; REPLACED-TESTS.md said which tests read it.
 """
 
 import json

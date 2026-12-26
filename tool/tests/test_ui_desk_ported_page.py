@@ -6,7 +6,7 @@ Record on the desk's left column where the stage's record bar was. What
 each said under its buttons, the desk says on its message line, whole in
 the line's title.
 
-Each keeps the old test's name. tool/tests/REPLACED-TESTS.md lists each
+Each keeps the old test's name. REPLACED-TESTS.md listed each
 beside the one it came from, with what did not come across.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`).

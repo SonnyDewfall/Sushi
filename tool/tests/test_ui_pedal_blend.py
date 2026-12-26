@@ -7,9 +7,8 @@ real agent over `ui_fake` (`Served(save=True, pedals=True)`), whose POST
 compiler.
 
 What stands in for what: as test_ui_midi_assign.py. The fake rig has two
-playing channels, board and vocal, and the FBV one expression control,
-`pedal`; `with_wah` gives the machine file the second one
-machines/example.yaml has. A rig of three or more playing channels (the
+playing channels, board and vocal, and the FBV, the board's own entry
+(#205), its two expression controls, the pedal and the wah. A rig of three or more playing channels (the
 "choose" in With, a draft kept until both are picked) is shown here only in
 rig.js, not in Chromium. Nothing here is a board, a real Sushi or a phone.
 """
@@ -22,18 +21,24 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_agent_midi_assign import with_wah  # noqa: E402
 from test_ui import Page, blank, browser, expect, rigjs, served, until  # noqa: E402,F401
 from test_ui_midi_assign import FBV, badge, midi_of, open_panel, rack, summary, unlock  # noqa: E402
 from test_ui_undo import press_undo  # noqa: E402
 from ui_fake import Served  # noqa: E402
 
-WAH = {**FBV["controls"][4], "name": "wah", "sends": {"cc": 11}}
 
 
-def board_of(controls, extra=()):
-    """GET /midi's answer with these assignments, the FBV's controls and `extra`."""
-    return {"ok": True, "status": 200, "body": {"ok": True, "controllers": [{**FBV, "controls": FBV["controls"] + list(extra)}],
+def board_of(controls, extra=(), one_pedal=False):
+    """GET /midi's answer with these assignments, the FBV's controls and
+    `extra`. `one_pedal`: the board without its wah, a board of one
+    expression pedal, as the FBV was before FBV Control gave the toe's Wah
+    its own CC. An extra the board already has is a mistake, and raises
+    (#414's review: one silently dropped did nothing)."""
+    board = [c for c in FBV["controls"] if not (one_pedal and c["name"] == "wah")]
+    clash = {c["name"] for c in board} & {c["name"] for c in extra}
+    if clash:
+        raise ValueError(f"the board has {sorted(clash)} already")
+    return {"ok": True, "status": 200, "body": {"ok": True, "controllers": [{**FBV, "controls": board + list(extra)}],
             "rig": "electric_board", "assignments": {"controller": "fbv", "port": 0, "programs": None, "controls": controls},
             "ignored": []}}
 
@@ -46,13 +51,15 @@ PLAYING = ["board", "vocal"]
 # The decisions, pure (rig.js)
 # --------------------------------------------------------------------------- #
 
-def test_a_blend_is_seen_from_either_side_and_the_row_says_heel_and_toe(blank):
+@pytest.mark.parametrize("one_pedal", [False, True], ids=["the-board", "one-pedal"])
+def test_a_blend_is_seen_from_either_side_and_the_row_says_heel_and_toe(blank, one_pedal):
     out = rigjs(blank, """
       const b = R.pedalBoard(arg[0]);
       const row = (ch) => { const r = R.blendRow(b, ch, arg[1]); return {other: r.other, control: r.control, title: r.title,
         swap: r.swap, with: r.withOptions.map((o) => o.value), controls: r.controlOptions.map((o) => [o.value, o.label])}; };
       return {heel: R.pedalBlend(b, 'board'), toe: R.pedalBlend(b, 'vocal'), none: R.pedalBlend(b, 'master'),
-        board: row('board'), vocal: row('vocal')};""", [BLENDED, PLAYING])
+        board: row('board'), vocal: row('vocal')};""",
+        [board_of([{"control": "pedal", "blend": ["board", "vocal"]}], one_pedal=one_pedal), PLAYING])
     assert out["heel"] == {"control": "pedal", "target": ["board", "vocal"], "heel": "board", "toe": "vocal",
                            "other": "vocal", "heelHere": True}
     assert out["toe"]["other"] == "board" and out["toe"]["heelHere"] is False
@@ -61,10 +68,17 @@ def test_a_blend_is_seen_from_either_side_and_the_row_says_heel_and_toe(blank):
         row = out[side]
         assert row["other"] == other and row["control"] == "pedal"
         assert row["with"] == [other], "no master, no \"choose\" once a blend is on"
-        assert row["controls"] == [["", "none"], ["pedal", "pedal"]]
+        assert row["controls"] == [["", "none"], ["pedal", "pedal"]] + ([] if one_pedal else [["wah", "wah"]])
         assert row["title"] == ("pedal blends board and vocal: board alone at the heel, vocal alone at the toe. "
                                 "Swap turns it round.")
         assert row["swap"] == {"label": "Swap", "title": "Swap heel and toe: vocal alone at the heel, board alone at the toe"}
+
+
+def test_board_of_refuses_a_control_the_board_has_already():
+    with pytest.raises(ValueError, match=r"\['wah'\]"):
+        board_of([], [{"name": "wah", "sends": {"cc": 11}, "kind": "expression", "takes": ["blend"]}])
+    assert [c["name"] for c in board_of([], one_pedal=True)["body"]["controllers"][0]["controls"]] == [
+        "a", "b", "c", "d", "pedal", "toe"]
 
 
 def test_the_row_is_offered_with_two_playing_channels_and_never_on_the_master(blank):
@@ -125,7 +139,7 @@ def test_a_blend_on_keeps_each_channels_side_and_swap_and_none_are_one_call_each
         control: R.blendChoice(b, 'vocal', 'board', 'wah').call.json,
         off: R.blendChoice(b, 'vocal', 'board', ''),
         swapHeel: R.blendSwap(b, 'board'), swapToe: R.blendSwap(b, 'vocal').call.json,
-      };""", board_of([{"control": "pedal", "blend": ["board", "vocal"]}], [WAH]))
+      };""", board_of([{"control": "pedal", "blend": ["board", "vocal"]}]))
     assert out["same"] is None, "nothing changes, nothing is sent"
     assert out["toeOther"] == {"control": "pedal", "blend": ["keys", "vocal"]}, "vocal stays at the toe"
     assert out["heelOther"] == {"control": "pedal", "blend": ["board", "keys"]}, "board stays at the heel"
@@ -147,7 +161,7 @@ def test_a_channel_with_a_volume_driver_is_marked_in_the_title_only(blank):
       return {with: r.withOptions.map((o) => [o.value, o.label, o.title]), driver: R.volumeDriver(b, 'vocal'),
         except: R.volumeDriver(b, 'vocal', 'pedal'), vocalTitle: fromVocal.title,
         controls: r.controlOptions.map((o) => o.label)};""",
-        board_of([{"control": "pedal", "volume": "vocal"}], [WAH]))
+        board_of([{"control": "pedal", "volume": "vocal"}]))
     vocal = next(o for o in out["with"] if o[0] == "vocal")
     keys = next(o for o in out["with"] if o[0] == "keys")
     assert vocal[1] == "vocal"
@@ -162,7 +176,7 @@ def test_a_channel_in_another_blend_is_marked_already_driven_as_the_refusal_says
     out = rigjs(blank, """
       const b = R.pedalBoard(arg);
       return R.blendRow(b, 'board', ['board', 'vocal', 'keys']).withOptions.map((o) => [o.value, o.title]);""",
-        board_of([{"control": "wah", "blend": ["vocal", "keys"]}], [WAH]))
+        board_of([{"control": "wah", "blend": ["vocal", "keys"]}]))
     titles = dict(out)
     assert titles["vocal"].startswith("vocal (already driven): wah is on blend vocal → keys.")
     assert titles["keys"].startswith("keys (already driven): wah is on blend vocal → keys.")

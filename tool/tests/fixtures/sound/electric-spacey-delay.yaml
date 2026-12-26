@@ -4,19 +4,19 @@ stimulus: log_sweep 20-20000Hz 5s -20dBFS 2ch
 sample_rate: 48000
 frames: 240000
 measured:
-  peak_dbfs: -6.967
-  rms_dbfs: -21.5427
+  peak_dbfs: -6.9667
+  rms_dbfs: -21.5464
   channel_rms_dbfs:
-  - -21.5963
-  - -21.4897
+  - -21.6001
+  - -21.4933
   delay_samples: 0
   bands:
   - low_hz: 20.0
     high_hz: 80.0
-    level_dbfs: -37.5032
+    level_dbfs: -37.5089
   - low_hz: 80.0
     high_hz: 250.0
-    level_dbfs: -28.6702
+    level_dbfs: -28.6703
   - low_hz: 250.0
     high_hz: 800.0
     level_dbfs: -23.3547

@@ -6,7 +6,7 @@ its "heard" light and the device's state.
 rig.js's decisions imported into a bare page. The rack's tests in Chromium
 went with the old screens at the switch (the UI plan's pull request 14):
 their ports to the desk are in test_ui_desk_ported.py, and
-tests/REPLACED-TESTS.md lists each. The helpers here stay for the tests
+REPLACED-TESTS.md listed each. The helpers here stay for the tests
 that import them.
 
 What stands in for what: Sushi is `ui_fake.UiRig`, the board is bytes put on
@@ -15,6 +15,7 @@ from the file). Nothing here is the rig machine, a phone or a pedal.
 """
 
 from __future__ import annotations
+
 
 import pytest
 import yaml
@@ -65,19 +66,23 @@ def summary(p, control):
     return p.locator(f'section.pedals .pedal-row[data-control="{control}"] .does')
 
 
+def _fbv_as_midi_says() -> dict:
+    from sushi_rig import agent_client
+
+    with Served(save=True, pedals=True) as s:
+        status, answer = agent_client.ask(s.url, "GET", "/midi")
+    assert status == 200, answer
+    (fbv,) = [c for c in answer["controllers"] if c["name"] == "fbv"]
+    return fbv
+
+
 # --------------------------------------------------------------------------- #
 # The decisions, pure (rig.js)
 # --------------------------------------------------------------------------- #
 
 # #224: A and B free, C Next and D Mute all, which take nothing (#266: a job
 # always wins), as GET /midi says them.
-FBV = {"name": "fbv", "type": "pedal", "port": "FBV", "channel": 0, "controls": [
-    {"name": "a", "sends": {"cc": 20}, "kind": "switch", "behaviour": "momentary", "range": None, "job": None, "takes": ["bypass", "mute"]},
-    {"name": "b", "sends": {"cc": 21}, "kind": "switch", "behaviour": "momentary", "range": None, "job": None, "takes": ["bypass", "mute"]},
-    {"name": "c", "sends": {"cc": 22}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "next", "takes": []},
-    {"name": "d", "sends": {"cc": 23}, "kind": "switch", "behaviour": "momentary", "range": None, "job": "mute-all", "takes": []},
-    {"name": "pedal", "sends": {"cc": 7}, "kind": "expression", "behaviour": None, "range": [0, 127], "job": None,
-     "takes": ["volume", "parameter", "blend"]}]}
+FBV = _fbv_as_midi_says()
 MIDI = {"ok": True, "status": 200, "body": {"ok": True, "controllers": [FBV], "rig": "electric_board",
         "assignments": {"controller": "fbv", "port": 0, "programs": None, "controls": [
             {"control": "a", "bypass": "board/overdrive"}, {"control": "pedal", "volume": "vocal"}]}, "ignored": [],
@@ -96,9 +101,9 @@ def test_only_the_controls_that_can_take_a_target_are_offered_and_a_job_shown_di
       };""", MIDI)
     assert out["controller"] == "fbv"
     assert out["onoff"] == [["", "none", False], ["a", "A (now board/overdrive on/off)", False], ["b", "B", False],
-                            ["c", "C · Next", True], ["d", "D · Mute all", True]]
-    assert out["mute"] == ["", "a", "b", "c", "d"], "every switch, C and D shown with their jobs, disabled (#266)"
-    assert out["volume"] == [["", "none"], ["pedal", "pedal (now vocal volume)"]]
+                            ["c", "C · Next", True], ["d", "D · Mute all", True], ["toe", "toe", False]]
+    assert out["mute"] == ["", "a", "b", "c", "d", "toe"], "every switch, C and D shown with their jobs, disabled (#266)"
+    assert out["volume"] == [["", "none"], ["pedal", "pedal (now vocal volume)"], ["wah", "wah"]]
     assert out["on"] == ["a", "pedal", None]
 
 
@@ -139,17 +144,16 @@ def test_the_lights_and_states(blank):
           R.pedalDeviceState(health({}, s, {problem: 'it broke'}), 'fbv').text),
         waiting: R.pedalDeviceState(health({}, 'waiting', {}), 'fbv').title,
         down: R.pedalDeviceState({ok: true, body: {agent: {midi: {state: 'off', reason: 'no rig is running', feeds: []}}}}, 'fbv').text,
-        locked: R.lockRefusal(true, 'pedal'), open: R.lockRefusal(false, 'pedal'),
       };""", MIDI)
     assert out["old"] is False, "a count first seen long after it was heard does not light"
     assert out["rows"] == [["A", "board/overdrive on/off", True, None], ["B", "nothing on this rig", False, None],
                            ["C", "Next", False, None], ["D", "Mute all", False, None],
-                           ["pedal", "vocal volume", True, 90]]
-    assert out["later"] == [False] * 5, "a light goes out once nothing more is heard"
+                           ["pedal", "vocal volume", True, 90], ["wah", "nothing on this rig", False, None],
+                           ["toe", "nothing on this rig", False, None]]
+    assert out["later"] == [False] * 7, "a light goes out once nothing more is heard"
     assert out["states"] == ["listening", "not connected", "waiting", "it broke"]
     assert out["waiting"] == "Waiting: this rig needs it, and it is not plugged in"
     assert out["down"] == "not listened to: no rig is running"
-    assert "assigning a pedal" in out["locked"] and out["open"] is None
 
 
 def test_c_and_d_do_their_jobs_on_every_rig_and_a_files_line_on_one_is_not_used(blank):
@@ -199,8 +203,19 @@ def test_c_and_d_do_their_jobs_on_every_rig_and_a_files_line_on_one_is_not_used(
     assert out["keys"] == [], "no Taken, no struck-through job (#266)"
     assert "On every rig: its job is box.yaml's" in out["titles"][2]
     assert out["on"] is None and out["use"] is None, "the line is not an assignment"
-    assert out["option"][3:] == ["C · Next", "D · Mute all"]
+    assert out["option"][3:] == ["C · Next", "D · Mute all", "toe"]
     assert out["words"] == ["Next", "Mute all", "Previous"]
+
+
+def test_an_assignment_that_may_have_been_made_is_said_not_confirmed(blank):
+    """#366's review: an assignment with no answer, a 504 or a 502
+    `not_held` may have been written, so it is "Not confirmed", as a
+    control's change is; a refusal is "Not assigned", as before."""
+    out = rigjs(blank, """
+      const a = (status, code) => ({ok: false, status, reason: 'r', body: {}, ...(code ? {code} : {})});
+      return [a(0), a(504), a(502, 'not_held'), a(502), a(409, 'rig_problem')]
+        .map((x) => R.pedalOutcome('A: board/overdrive on/off', x).title);""")
+    assert out == ["Not confirmed: A: board/overdrive on/off"] * 3 + ["Not assigned: A: board/overdrive on/off"] * 2
 
 
 def test_what_an_assignment_said(blank):

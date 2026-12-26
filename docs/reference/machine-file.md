@@ -42,10 +42,39 @@ Ports are written as qpwgraph shows them, `<client>:<port>`; the device's ALSA
 `machines/example.yaml` is a pattern to copy for a new machine (its port names
 were written without the rig and want checking against a live graph), and
 `machines/loopback-test.yaml` is for the loopback test in
-`tool/spikes/live_rig/`. The web UI reads the roles for its input pickers and
-**never writes this file**: a role a rig needs and the file lacks is said with
-the lines to add ([the agent](agent.md#new-rigs-and-channel-edits)). A
+`tool/spikes/live_rig/`. The web UI reads the roles for its input pickers; a
+role a rig needs and the file lacks is said with the lines to add
+([the agent](agent.md#new-rigs-and-channel-edits)). One route writes this
+file, `POST /machine`, the set-up screen's Save (#408), and only when the
+user presses it: it keeps the file's comments and every key it does not
+edit, and refuses a file changed since it was read or a role a rig still
+uses ([the agent](agent.md#setting-up-inputs-and-devices-408)). A
 controller is described under `controllers:`; see [MIDI](midi.md).
+
+## Labels and kinds (#408)
+
+A role written in the long form may also say what the screens show for it
+and what it is; a controller, the pickup's instrument entry included, may
+carry a label:
+
+```yaml
+roles:
+  guitar-in:
+    ports: ["Audient iD14:capture_AUX0"]
+    mono_to_stereo: true
+    label: iD14 input 1     # shown wherever the role is picked; absent, the key is shown
+    kind: instrument        # instrument or mic (a role read from), output (one written to)
+controllers:
+  fbv:
+    label: FBV
+    # ...as before
+```
+
+Both are optional, and the compiler and the patchbay never read them.
+`machine check` refuses a label that is blank, more than one line or over
+40 characters, and a kind other than the three. Without a kind, a role is
+an instrument or an output by its ports' direction in the live graph, or
+else by its name (`-in`, `-out`).
 
 ## Controllers
 
@@ -93,6 +122,96 @@ without a type. What a rig may assign each control, and how the FBV Express
 MkII's entry was checked with `aseqdump`, and how another board is, is in [MIDI](midi.md#the-device-model-191). A pedal
 that is not plugged in is "not connected", not a fault, unless the running rig's
 map is written for it; it is picked up when it is plugged in.
+
+### An instrument: a MIDI pickup (#286)
+
+An entry with `type: instrument` is a MIDI device a rig's synth channels
+play from ([the rig file](rig-file.md#synth-channels-286)), not a controller:
+it has no `controls`, nothing it sends is bound to anything, and a rig's
+`midi:` map cannot name it.
+
+```yaml
+controllers:
+  pickup:
+    type: instrument
+    port: "<client>:<port>"      # as `aseqdump -l` lists it
+    mode: mono                   # mono: a MIDI channel per string; poly: one channel
+    strings: [0, 1, 2, 3, 4, 5]  # mono only: the six channels it sends on; these if left out
+    # channel: 0                 # poly only: the one channel it sends on, or all
+```
+
+`port` is required, in the same `<client>:<port>` form as a controller's.
+`mode` is `mono` or `poly`. A pickup in mono mode sends each string on its
+own MIDI channel, so each string can bend on its own and a rig can split
+them across channels; `strings` lists those six channels, string 1 (high
+E) to string 6, 0 to 15 as everywhere in this file, different from each
+other. In poly mode it sends every string on one `channel` (0 to 15, or
+`all` when it is not known; 0 if left out, the TriplePlay's default).
+`machine check` refuses an instrument without a port, a mode it does not
+know, `channel` in mono mode or `strings` in poly, and a `strings` that is
+not six different channels. A rig whose synth channel listens on a channel
+its instrument never sends on (a split by string on a pickup in poly mode)
+is refused when it compiles, as it would be silent.
+
+An instrument that is not plugged in when a rig that plays from it is up is
+a fault, as the pedal a rig's map is on is: the agent shows it ("is not
+connected ... Waiting for it") and the rig plays on, its other channels
+untouched; it is picked up when it is plugged in. On a rig that does not
+play from it, it is not opened at all.
+
+### When the pickup arrives
+
+The Fishman TriplePlay Express's port name is not known until it is plugged
+in, so it is not in any machine file yet; `tool/tests/fixtures/synth/` has
+one with a placeholder. On the day:
+
+1. Plug the receiver in and list the MIDI ports:
+
+   ```sh
+   aseqdump -l
+   ```
+
+   Each line is a port: its number in the first column, `client:port`
+   (`24:0`, say), then the client's name, then the port's. The machine file
+   takes the two names, written `"<Client name>:<Port name>"`. To watch it,
+   give `aseqdump` the numbers from the first column, not the names:
+
+   ```sh
+   aseqdump -p 24:0   # the first column of the pickup's line
+   ```
+
+   (`-p` reads the part after the `:` as a port number, so a name there
+   works only by luck, and a client name with a `:` or `.` in it not at
+   all.) It
+   prints what the pickup sends as the strings are played: a note's line
+   names its channel, which says whether it is in mono mode (a channel per
+   string) and which channels. The numbers can change when it is plugged
+   in again; the names do not, which is why the machine file has the names.
+2. Add to the machine's file, under `controllers:`, with the name and the
+   channels just read (Sonny's file; nothing does this for him):
+
+   ```yaml
+     pickup:
+       type: instrument
+       port: "<Client name>:<Port name>"
+       mode: mono
+       strings: [<ch>, <ch>, <ch>, <ch>, <ch>, <ch>]   # high E first, as aseqdump showed them
+   ```
+
+   or, in poly mode, `mode: poly` and `channel: <ch>` in place of
+   `strings`.
+3. Run `sushi-rig machine check` and `sushi-rig doctor`.
+4. Make a rig with a synth channel. None of the committed rigs has one, so
+   this is a new rig file in `config/rigs/` (Sonny's; nothing adds one for
+   him). The frozen example, `tool/tests/fixtures/synth/pad-and-bass.yaml`,
+   can be copied as a start: give it a new `name:` and file name, check that
+   its roles (`guitar-in`, `monitor-out`) are the machine file's and that
+   its `midi:` map suits the FBV as it is set up, and set each synth
+   channel's `midi_channels` to the channels step 1 showed (or take them out
+   to hear every string). The page cannot add a synth channel yet
+   ([the rig file](rig-file.md#synth-channels-286)).
+5. Bring that rig up. What to listen for the first time is in
+   [MIDI](midi.md#open-until-the-pickup-is-here).
 
 ## The recorder (#225)
 

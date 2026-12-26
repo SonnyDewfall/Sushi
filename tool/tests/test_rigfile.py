@@ -224,7 +224,7 @@ def test_a_capture_keeps_its_values_but_not_a_moved_send_or_return():
 def test_a_plugin_added_after_a_capture_still_comes_before_the_send():
     """emit appends what a capture does not mention, which once put it after
     the send: heard in the stem, missing from the monitors."""
-    raw = rig_yaml(channel("guitar", chain=[{"name": "a", "uri": "http://drobilla.net/plugins/mda/DeEss"}, {"name": "b", "uri": "http://drobilla.net/plugins/mda/Image"}]))
+    raw = rig_yaml(channel("guitar", chain=[{"name": "a", "uri": "http://drobilla.net/plugins/mda/DeEss"}, {"name": "b", "uri": "http://drobilla.net/plugins/mda/Dynamics"}]))
     for order in (["a", "guitar_send"], []):
         config = emit_rig(parse_rig(raw), {"tracks": {"guitar": order}})
         assert [p["name"] for p in config["tracks"][0]["plugins"]][-1] == "guitar_send", order
@@ -466,7 +466,7 @@ FOLD_RAW = {
             {"name": "verb", "uri": "http://distrho.sf.net/plugins/MVerb", "program": 2},
         ],
     }],
-    "master": {"output": "monitor-out", "chain": [{"name": "lim", "uri": "http://drobilla.net/plugins/mda/Loudness"}]},
+    "master": {"output": "monitor-out", "chain": [{"name": "lim", "uri": "http://drobilla.net/plugins/mda/Dynamics"}]},
 }
 
 
@@ -673,7 +673,7 @@ def _midi_rig(controls, level=-6.0, **extra):
             {"name": "lead", "input": "guitar-in", "width": "mono", "level": level,
              "chain": [{"name": "drive", "uri": "http://drobilla.net/plugins/mda/Overdrive"}, {"name": "hall", "uri": "http://distrho.sf.net/plugins/MaGigaverb"}]},
         ],
-        "master": {"output": "monitor-out", "chain": [{"name": "lim", "uri": "http://drobilla.net/plugins/mda/Loudness"}]},
+        "master": {"output": "monitor-out", "chain": [{"name": "lim", "uri": "http://drobilla.net/plugins/mda/Dynamics"}]},
         "midi": {"controller": "mpd218", "controls": controls, **extra},
     }
 

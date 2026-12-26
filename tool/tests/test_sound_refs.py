@@ -160,8 +160,11 @@ def _rendered_views(raw):
 
 
 NOT_RENDERED_CHANGES = {
-    "the amp's levels": lambda raw: raw.setdefault("amp", {}).setdefault("parameters", {}).update(
-        {"Output Lvl": 7.0, "Input Lvl": -3.0}),
+    # A rig with no shared amp is given one, with a model: one with none is
+    # refused by the compiler, as a channel amp with none is (#445).
+    "the amp's levels": lambda raw: raw["amp"].setdefault("parameters", {}).update(
+        {"Output Lvl": 7.0, "Input Lvl": -3.0}) if raw.get("amp") else raw.update(
+        amp={"model": "amp/models/Neve 2.nam", "parameters": {"Output Lvl": 7.0, "Input Lvl": -3.0}}),
     "no amp": lambda raw: raw.pop("amp", None),
     "the description": lambda raw: raw.update(description="something else"),
     "the meta": lambda raw: raw.update(meta={"version": "9.9", "status": "draft"}),
@@ -193,7 +196,7 @@ def test_what_the_hash_leaves_out_changes_nothing_sushi_renders(change):
         tried += 1
         assert _rendered_views(changed) == _rendered_views(raw), f"{name}: {change} reached the render"
         assert rig_hash(changed) == rig_hash(raw), name
-    assert tried >= 9, f"{change} was tried on {tried} frozen rigs"
+    assert tried >= (11 if change == "the amp's levels" else 9), f"{change} was tried on {tried} frozen rigs"
 
 
 def test_what_the_hash_keeps_does_reach_the_render():
@@ -207,11 +210,36 @@ def test_what_the_hash_keeps_does_reach_the_render():
     for change in (lambda r: r["channels"][0].update(level=-3.0), lambda r: r["master"].update(level=-2.0),
                    lambda r: r.update(host={"samplerate": 44100}),
                    lambda r: r["channels"][0]["chain"].pop(),
-                   lambda r: r["channels"][0].update(pan=50), lambda r: r["channels"][0].update(mute=True)):
+                   lambda r: r["channels"][0].update(pan=50), lambda r: r["channels"][0].update(mute=True),
+                   # Recording groups (#400): the channel's render goes through its group's track.
+                   lambda r: (r.update(recording={"groups": ["a"]}), r["channels"][0].update(group="a"))):
         changed = copy.deepcopy(raw)
         change(changed)
         assert rig_hash(changed) != rig_hash(raw)
         assert _rendered_views(changed) != _rendered_views(raw)
+
+
+def test_a_synth_channels_device_and_split_reach_the_render_and_the_hash():
+    """#286: which MIDI channels a synth channel hears, and which instrument,
+    are its track's connections in Sushi's part of the render; and a channel
+    turned into a synth channel changes the hash by its `device`."""
+    import copy
+
+    from rig_fixtures import FROZEN_SYNTH_RIG
+
+    raw = yaml.safe_load(FROZEN_SYNTH_RIG.read_text())
+    raw.pop("midi")  # a render compiles without a controller
+    for change in (lambda r: r["channels"][1].update(midi_channels=[0, 1]),
+                   lambda r: r["channels"][1].pop("midi_channels"),
+                   lambda r: r["channels"][1].update(device="keyboard")):
+        changed = copy.deepcopy(raw)
+        change(changed)
+        assert rig_hash(changed) != rig_hash(raw)
+        assert _rendered_views(changed) != _rendered_views(raw)
+    guitar = copy.deepcopy(raw)
+    guitar["channels"][1] = {"name": "pad", "input": "guitar-in", "width": "stereo",
+                             "chain": raw["channels"][1]["chain"], "level": raw["channels"][1]["level"]}
+    assert rig_hash(guitar) != rig_hash(raw)
 
 
 def test_the_hash_is_a_sha256_of_its_rule_and_the_rendered_part(monkeypatch):

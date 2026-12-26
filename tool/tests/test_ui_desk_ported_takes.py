@@ -8,7 +8,7 @@ Chromium against a real agent over the fake of `ui_fake.py` with a recorder
 checkout. The file manager's opener is a stand-in; nothing here opens a
 folder on a desktop. The 15 s a notice that worked stays is passed on
 Playwright's fake clock, paused once the page has loaded, so it moves only
-as a test moves it. tool/tests/REPLACED-TESTS.md lists each test beside the
+as a test moves it. REPLACED-TESTS.md listed each test beside the
 one it came from.
 """
 

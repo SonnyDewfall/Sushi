@@ -18,7 +18,7 @@ import signal
 import socket
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Iterable
 
 
 # Shutdown escalation. SIGINT first because that is what lets Sushi unhook its
@@ -187,6 +187,66 @@ def pgid_alive(pgid: int) -> bool:
     return True
 
 
+# prctl(2)'s PR_GET_CHILD_SUBREAPER: whether this process adopts the orphans
+# of its descendants, as pid 1 does.
+_PR_GET_CHILD_SUBREAPER = 37
+
+
+def is_reaper() -> bool:
+    """Whether an orphan of this process's descendants becomes its child:
+    pid 1 (as pytest is in CI's container) or a subreaper
+    (`PR_SET_CHILD_SUBREAPER`). Such a process has children it never
+    started in the groups it stops, and each is a zombie, and a member of
+    its group, until it waits for it. Read afresh each time: the flag can
+    be set at any time."""
+    if os.getpid() == 1:
+        return True
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        flag = ctypes.c_int(0)
+        if libc.prctl(_PR_GET_CHILD_SUBREAPER, ctypes.byref(flag), 0, 0, 0) != 0:
+            return False
+        return flag.value != 0
+    except (OSError, AttributeError):
+        return False
+
+
+def reap_group(pgid: int, known: Iterable[Any] = ()) -> None:
+    """Wait for every child of this process's own in group `pgid` that has
+    exited, so its zombie no longer keeps the group a group. `known` are the
+    `subprocess.Popen`s the caller holds: each is waited for by its own
+    `poll`, so its exit status is kept, whenever it exits, before or during
+    this call; only the rest are reaped here. Exited children are found
+    with `waitid(P_PGID, ..., WNOWAIT)`, which leaves each to be waited for:
+    a known child that exits between its `poll` and the look at the group is
+    found there and polled then, never reaped from under its Popen (which
+    would then read 0, the status lost: #439's review, L1)."""
+    by_pid = {proc.pid: proc for proc in known}
+    for proc in by_pid.values():
+        proc.poll()
+    seen: set[int] = set()
+    while True:
+        try:
+            info = os.waitid(os.P_PGID, pgid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            return
+        if info is None or info.si_pid == 0:
+            return
+        pid = info.si_pid
+        if pid in seen:
+            return  # a known child its Popen did not wait for now (its lock held): the next tick's
+        seen.add(pid)
+        if pid in by_pid:
+            by_pid[pid].poll()
+            continue
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            pass
+
+
 def stop_group(
     pgid: int,
     steps: tuple[tuple[signal.Signals, float], ...] = SHUTDOWN_STEPS,
@@ -206,7 +266,15 @@ def stop_group(
     for a caller whose own child leads the group: a child that has exited is a
     zombie until waited for, and a zombie still counts as a group member, so
     without reaping it the whole escalation runs against a dead process. Pass
-    `process.poll` or a `waitpid(..., WNOHANG)`.
+    `process.poll` or a `waitpid(..., WNOHANG)`; `reap_group` with the
+    caller's Popens waits for its other children in the group too.
+
+    With no `poll` nothing is waited for, reaper or not: a caller that is
+    a reaper (`is_reaper`) and wants the group's orphans reaped passes
+    `reap_group` with its own Popens in the group as `known`, so that their
+    exit status is theirs to read (`rig.down` does, for a group it holds no
+    Popen in). A default that reaped the group without them took that
+    status from the caller's own children (#452's review).
 
     A step whose signal every member left ignores (`group_ignores`, read
     from /proc on each tick) is not waited out: the next is sent at once. A

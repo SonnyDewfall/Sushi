@@ -142,6 +142,37 @@ def test_the_right_send_goes_on_at_the_back_one_channel_wide_and_then_the_left_i
         "the right side is whole before the left stops carrying it"
 
 
+def test_a_grouped_channels_right_send_goes_to_its_groups_return():
+    """In a rig with recording groups (#400) a channel's left send reaches
+    its group's return, not the master's: the right side goes where the left
+    does, or the right half of the channel would skip its group's stem."""
+    rig = _Rig()
+    rig.props[3] = rigfile.group_return("a")
+    live.add_live_right_send(TRACK, 0.7, 0.6, False, controller=rig)
+    assert rig.props[4] == "group_a_return"
+
+
+@pytest.mark.parametrize("destination", ["", None])
+def test_a_left_send_with_no_destination_to_read_is_refused_before_anything_is_added(destination):
+    """#416's review (L4): where the left send's destination cannot be read,
+    the right side used to go to the master's return, past a grouped
+    channel's group. It is refused now, before the add, the channel as it was."""
+    rig = _Rig()
+    rig.props[3] = destination
+    with pytest.raises(live.LiveError, match="no destination to read.*as it was, centred"):
+        live.add_live_right_send(TRACK, 0.7, 0.6, False, controller=rig)
+    assert rig.track() == ["comp", LEFT] and rig.done == [], "nothing was sent to Sushi"
+    assert rig.value(LEFT, "channel_count") == 1.0
+
+
+def test_a_left_send_without_the_property_is_refused_too():
+    rig = _Rig()
+    del rig.props[3]
+    with pytest.raises(live.LiveError, match="no destination to read"):
+        live.add_live_right_send(TRACK, 0.7, 0.6, False, controller=rig)
+    assert rig.track() == ["comp", LEFT] and rig.done == []
+
+
 def test_a_muted_channels_right_send_is_bypassed_before_it_is_heard():
     rig = _Rig(muted=True)
     live.add_live_right_send(TRACK, 0.7, 0.6, True, controller=rig)

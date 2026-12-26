@@ -106,7 +106,7 @@ def source_of(raw: Any, rig: str, channel: str) -> Source:
     or `LookupError` saying why when the rig has no such channel. A copy to
     stereo is never in a rig file; a name ending as one is left out all the
     same."""
-    from .patchbay import GUITAR_ROLE
+    from .amp import NO_AMP, shared_role
 
     channels = raw.get("channels") if isinstance(raw, dict) else None
     entry = next((c for c in channels if isinstance(c, dict) and c.get("name") == channel), None) \
@@ -122,9 +122,17 @@ def source_of(raw: Any, rig: str, channel: str) -> Source:
     level = entry.get("level", 0.0)
     if not isinstance(level, (int, float)) or isinstance(level, bool):
         level = 0.0
+    # Heard through an amp in its rig (#128's review, M3): its own amp:, or
+    # the shared one when it is on that amp's role and not `amp: none`.
+    own = entry.get("amp")
     amp = raw.get("amp") if isinstance(raw.get("amp"), dict) else None
-    model = amp.get("model") if amp else None
-    heard = model if isinstance(model, str) and model and entry.get("input") == GUITAR_ROLE else None
+    if isinstance(own, dict):
+        model = own.get("model")
+    elif own == NO_AMP or not amp or entry.get("input") != shared_role(amp):
+        model = None
+    else:
+        model = amp.get("model")
+    heard = model if isinstance(model, str) and model else None
     return Source(rig, channel, str(entry.get("width")), str(entry.get("input")), tuple(chain), float(level), heard)
 
 
@@ -291,22 +299,37 @@ def rig_amp(raw: Any) -> dict[str, Any] | None:
     return copy.deepcopy(amp)
 
 
-def amp_note(source: Source, channel: str, input_role: str, rig_amp: str | None) -> dict[str, Any]:
-    """Whether the amp is in front of `channel` once the source is on it, and
-    what to say: `{"in_front", "heard_with", "note"}`. The amp is in front of
-    every channel on `guitar-in` when the rig has one (`rig_amp`, its model),
-    and of nothing else. Said when the source was heard through the amp in
-    its rig and lands where it is not, and when the amp is in front of a
-    source that had none."""
+def amp_note(source: Source, channel: str, input_role: str, rig_amp: str | None, *,
+             amp_role: str | None = None, own_amp: Any = None) -> dict[str, Any]:
+    """Whether an amp is in front of `channel` once the source is on it, and
+    what to say: `{"in_front", "heard_with", "note"}`. The shared amp is in
+    front of every channel on its role (`amp_role`, `amp.shared_role`: the
+    guitar's when None) when the rig has one (`rig_amp`, its model), except
+    a channel with `amp: none`; a channel's own amp (`own_amp`, its `amp:`
+    as written, #128) is in front of it alone. Said when the source was
+    heard through an amp in its rig and lands where none is, and when an
+    amp is in front of a source that had none."""
+    from .amp import NO_AMP
     from .patchbay import GUITAR_ROLE
 
-    in_front = bool(rig_amp) and input_role == GUITAR_ROLE
+    role = amp_role or GUITAR_ROLE
+    if isinstance(own_amp, dict):
+        front, whose = own_amp.get("model"), f"{channel}'s own amp"
+    elif own_amp == NO_AMP:
+        front, whose = None, None
+    else:
+        front, whose = (rig_amp if input_role == role else None), "the amp"
+    in_front = bool(front)
     heard = source.heard_through_amp
     note = None
     if heard and not in_front:
-        where = (f"{channel} plays from {input_role}, and the amp is in front of {GUITAR_ROLE} only"
-                 if rig_amp else "this rig has no amp")
+        if own_amp == NO_AMP:
+            where = f"{channel} has amp: none"
+        elif rig_amp:
+            where = f"{channel} plays from {input_role}, and the amp is in front of {role} only"
+        else:
+            where = "this rig has no amp"
         note = f"{channel} has no amp: {source.name} plays through one ({Path(heard).stem}), and {where}"
     elif in_front and not heard:
-        note = f"the amp ({Path(str(rig_amp)).stem}) is in front of {channel}; {source.name} has none in its rig"
+        note = f"{whose} ({Path(str(front)).stem}) is in front of {channel}; {source.name} has none in its rig"
     return {"in_front": in_front, "heard_with": heard, "note": note}

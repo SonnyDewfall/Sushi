@@ -439,10 +439,10 @@ SILENT_STREAM = """
 
 
 def test_a_stream_left_open_with_nothing_on_it_is_given_up_after_thirty_polls_and_live_read_every_second(browser, served):  # noqa: F811
-    """The review of #356: "streaming" was the EventSource's OPEN alone, and
-    the agent's 15 s heartbeat is a comment no page sees, so a stream gone
-    quiet without closing held the page at a read of /live every 5 s for
-    as long as it stayed so. Heard on (its hello) it is read every 5 s; 30
+    """The review of #356: "streaming" was the EventSource's OPEN alone, so
+    a stream gone quiet without closing (not even the agent's `heartbeat`
+    event on it) held the page at a read of /live every 5 s for as long as
+    it stayed so. Heard on (its hello) it is read every 5 s; 30
     polls of the page's clock with nothing on it, the stream is opened again,
     and while the new one says nothing /live is read every second
     (`R.STREAM_QUIET_POLLS`)."""

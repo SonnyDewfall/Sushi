@@ -5,7 +5,7 @@ added by its Add at the place chosen, Leave, Delete and a new setlist by
 name; what each says on the message line, whole in Messages.
 
 Each keeps the old test's name and asserts what it asserted.
-tool/tests/REPLACED-TESTS.md lists each beside the one it came from, with
+REPLACED-TESTS.md listed each beside the one it came from, with
 what did not come across.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`), with

@@ -16,7 +16,7 @@ REAL-RIG.md measured on it, went with the rack at the switch (the UI plan's
 pull request 14). The desk is held to the rule in the same states by
 `assert_holds`, not `walk`: test_ui_desk.py's
 test_nothing_moves_on_the_desk_in_any_state and the desk's other
-nothing-moves tests. tests/REPLACED-TESTS.md lists each.
+nothing-moves tests. REPLACED-TESTS.md listed each.
 """
 
 from __future__ import annotations

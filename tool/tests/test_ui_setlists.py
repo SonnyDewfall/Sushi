@@ -105,7 +105,7 @@ def test_an_edit_is_the_whole_list_and_the_playing_song_follows_it(blank):
                               "detail": "Not moved: friday has changed since"}
 
 
-def test_the_gap_place_and_the_rigs_shelf(blank):
+def test_the_place_and_the_rigs_shelf(blank):
     out = rigjs(blank, """
       const songs = [{rig: 'a', title: 'Opener'}, {rig: 'b', title: 'b'}, {rig: 'a', title: 'a'}];
       const rigs = {ok: true, body: {rigs: ['a', 'b', 'c']}};
@@ -113,15 +113,12 @@ def test_the_gap_place_and_the_rigs_shelf(blank):
                                                     {name: 'vocal', input: 'vocal-in', width: 'mono', plugins: []}]}},
                      b: {ok: false, reason: 'not YAML'}};
       return {
-        gaps: [R.gapAt([10, 30, 50], 0), R.gapAt([10, 30, 50], 29), R.gapAt([10, 30, 50], 31), R.gapAt([10, 30, 50], 99), R.gapAt([], 5)],
         places: R.placeChoices(songs), empty: R.placeChoices([]),
         index: [R.placeIndex('end', 3), R.placeIndex('1', 3), R.placeIndex('9', 3), R.placeIndex(null, 2)],
         after: [R.placeAfterAdd('end', 1), R.placeAfterAdd('1', 1), R.placeAfterAdd('3', 3)],
         kept: [R.placeKept('2', 3), R.placeKept('3', 3), R.placeKept('end', 0)],
         shelf: R.rigShelf(rigs, byRig, songs, {rig: 'b', at: 1}),
-        match: [R.rigMatch('electric-delay', 'DEL elec'), R.rigMatch('clean', 'del')],
       };""")
-    assert out["gaps"] == [0, 1, 2, 3, 0]
     assert [c["label"] for c in out["places"]] == ["At the start", "After 1 · Opener", "After 2 · b", "At the end"]
     assert [c["value"] for c in out["places"]] == ["0", "1", "2", "end"]
     assert out["empty"] == [{"value": "end", "label": "At the end"}]
@@ -134,24 +131,15 @@ def test_the_gap_place_and_the_rigs_shelf(blank):
     assert a["noteTitle"] == "In the setlist as songs 1, 3"
     assert (b["count"], b["note"], b["just"]) == ("Unreadable", "song 2", True)
     assert (c["count"], c["note"]) == ("", "")
-    assert out["match"] == [True, False]
 
 
-def test_play_leave_and_go_and_what_the_lock_holds(blank):
+def test_the_songs_rows_what_play_holds_a_setlists_name_and_a_deleted_rig(blank):
     out = rigjs(blank, """
       const rows = R.setlistRows([{rig: 'a', title: 'Opener', name: 'Opener', missing: false},
                                   {rig: 'gone', title: 'gone', name: null, missing: true},
                                   {rig: 'c', title: 'c', name: null, missing: false}], 2);
-      const acts = (o) => R.setlistActs({name: 'friday', rows, running: true, ...o});
       return {
         rows,
-        idle: acts({playing: null}), chosen: acts({playing: null, chosen: 2}), missing: acts({playing: null, chosen: 1}),
-        down: acts({playing: null, running: false}), empty: R.setlistActs({name: 'f', rows: [], running: true, playing: null}),
-        other: acts({playing: {name: 'saturday', song: 0}}),
-        here: acts({playing: {name: 'friday', song: 2, rig: 'c'}, chosen: 0}),
-        hereSame: acts({playing: {name: 'friday', song: 2, rig: 'c'}, chosen: 2}),
-        busy: acts({playing: null, pending: true}).play.disabled,
-        locked: R.lockRefusal(true, 'setlist'), unlocked: R.lockRefusal(false, 'setlist'),
         blocked: [R.setlistEditBlocked({locked: true}), R.setlistEditBlocked({})],
         names: [R.checkSetlistName(''), R.checkSetlistName('Friday'), R.checkSetlistName('friday', ['friday']),
                 R.checkSetlistName('saturday-crown', ['friday'])],
@@ -161,19 +149,6 @@ def test_play_leave_and_go_and_what_the_lock_holds(blank):
       };""")
     assert [r["missing"] for r in out["rows"]] == [False, True, False]
     assert out["rows"][2]["current"] is True and "C skips this song" in out["rows"][1]["why"]
-    assert out["idle"]["play"]["disabled"] is False and out["idle"]["play"]["song"] is None
-    assert out["idle"]["play"]["title"].startswith("Play friday from song 1, Opener: switches to a")
-    assert out["chosen"]["play"]["song"] == 2 and "from song 3, c" in out["chosen"]["play"]["title"]
-    assert out["missing"]["play"]["disabled"] is True and "is missing" in out["missing"]["play"]["title"]
-    assert out["down"]["play"]["disabled"] is True and "Start a rig first" in out["down"]["play"]["title"]
-    assert out["empty"]["play"]["disabled"] is True
-    assert "It leaves saturday." in out["other"]["play"]["title"]
-    assert out["here"]["play"] is None and out["here"]["leave"]["label"] == "Leave"
-    assert "C goes back to stepping through every rig" in out["here"]["leave"]["title"]
-    assert out["here"]["go"]["song"] == 0 and out["here"]["go"]["label"] == "Go"
-    assert out["hereSame"]["go"] is None, "no Go to the song already playing"
-    assert out["busy"] is True
-    assert out["locked"].startswith("Locked: editing a setlist") and out["unlocked"] is None
     # Play holds an edit, in the desk's words, not the old lock's.
     assert out["blocked"][0] == "Held in Play: editing a setlist changes what C steps through. Edit to change it."
     assert out["blocked"][1] is None

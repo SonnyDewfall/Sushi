@@ -47,9 +47,11 @@ fetched, and the guide must work offline, so it is a link to it instead;
 that, and a picture with no usable `src`, is listed in `Renderer.missing`,
 which test_guide.py requires empty for every page.
 
-Every link to a page carries `?from=`, the screen the guide was opened from
-(`stage`, `rack`, `new-rig` or `desk`), so "Back to the rig" goes back to that
-screen however many pages were read in between.
+Every link to a page carries `?from=`, where the guide was opened from, so
+"Back to the rig" goes back there however many pages were read in between.
+The page opens it with `desk`; `stage`, `rack` and `new-rig`, the old
+screens', still come from a bookmark or a page opened before the switch,
+and go to the desk's address for what they meant (`BACK`).
 
 ## What can be served
 
@@ -80,8 +82,11 @@ PREFIX = "/help/"
 PAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 IMAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*\.(png|jpe?g|gif|webp)$")
 
-# The screens "Back to the rig" can go back to, by `from`, and where each is.
-BACK = {"stage": "/#stage", "rack": "/#rack", "new-rig": "/#new-rig", "desk": "/#desk"}
+# Where "Back to the rig" goes, by `from`. The desk is the page at `/`; an
+# old screen's `from` goes there too, and `new-rig` to `#new-rig`, which
+# opens the Rigs tab with New rig's form in Edit (the tab alone in Play),
+# the address put back to `/` (`R.deskAddress`).
+BACK = {"stage": "/", "rack": "/", "new-rig": "/#new-rig", "desk": "/"}
 
 
 def canonical(name: str) -> str | None:
@@ -108,8 +113,8 @@ def back_from(value: str | None) -> str | None:
 
 
 def back_href(back: str | None) -> str:
-    """Where "Back to the rig" goes: the screen named, else the page, which
-    opens the stage on a phone and the rack on a laptop. Pure."""
+    """Where "Back to the rig" goes: `BACK`'s for the `from` named, else the
+    page, `/`, which is the desk at every width. Pure."""
     return BACK.get(back or "", "/")
 
 

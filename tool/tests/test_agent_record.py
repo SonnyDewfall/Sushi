@@ -22,6 +22,7 @@ import copy
 import json
 import re
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -35,7 +36,7 @@ from sushi_rig import midi_listener  # noqa: E402
 from sushi_rig.agent import (  # noqa: E402
     Agent, AgentError, Switching, pick_undo, record_refusal, record_request, recorder_run, take_rig_name,
 )
-from sushi_rig.recorder_process import RecorderCore, RecorderLink  # noqa: E402
+from sushi_rig.recorder_process import RecorderCore, RecorderDown, RecorderLink, RecorderTimeout  # noqa: E402
 from sushi_rig.rig import QUANTUM  # noqa: E402
 from sushi_rig.rigfile import load_rig  # noqa: E402
 from sushi_rig.supervisor import AmpRestart, Outcome  # noqa: E402
@@ -169,6 +170,23 @@ def record_agent(root, world=None, *, link=None, clock=None):
                   takes_dir=root / "takes",
                   midi=midi_listener.World(plan=lambda described, root: midi_listener.Off("no pedals here")))
     return agent, world, link, clock
+
+
+def writers_alive() -> set:
+    """The take writers (`recorder.Recorder`'s threads) running now."""
+    return {t for t in threading.enumerate() if t.name == "recorder-writer" and t.is_alive()}
+
+
+def finish_take(link, before: set) -> None:
+    """A take a test leaves recording, finished as the recorder process
+    finishes it at its end (`RecorderCore.close`), and its writer joined.
+    Left running, the writer drains an empty ring for the rest of the run,
+    and met a later test's hidden numpy (`test_signals`) as an unhandled
+    SystemExit in its thread. `before` is `writers_alive()` as the test
+    began: only a writer started since is this test's, so one another test
+    left running is not blamed here (#470's review)."""
+    link.core.close()
+    assert writers_alive() - before == set(), "a take's writer outlived its stop"
 
 
 def calls(agent, *requests, between=None):
@@ -648,6 +666,79 @@ def test_a_switch_finishes_the_take_first_and_a_refused_one_leaves_it_running(ro
     assert load_take(root / "takes" / "riff-idea").complete
 
 
+def test_a_restart_switch_the_wiring_check_refuses_leaves_the_take_recording(root, monkeypatch):
+    """#426's follow-up, K7: the check `up` would make (`check_restart`) is
+    asked before the take is finished, so a switch it refuses leaves the
+    take recording, as one whose compile is refused does."""
+    from sushi_rig import agent as agent_module
+    from sushi_rig.rig import RigError
+
+    def refuse(name, root, machine):
+        raise RigError(f"{name}.yaml cannot be wired on this machine:\n  a port went (test)")
+
+    monkeypatch.setattr(agent_module, "_restart_switch_check", refuse)
+    agent, world, link, _ = record_agent(root)
+    before = writers_alive()
+    try:
+        _, (status, refused), (_, now) = calls(
+            agent, START, ("POST", "/rig/switch", {"json": {"config_name": "other"}}), STATUS)
+        assert (status, refused["code"]) == (409, "rig_problem"), refused
+        assert "a port went (test)" in refused["reason"] and "take" not in refused, refused
+        assert now["state"] == "recording", "a switch the check refuses leaves the take alone"
+        assert world.ran == []
+    finally:
+        finish_take(link, before)
+
+
+def test_the_agent_tells_a_take_recording_from_none(root):
+    """What a live move between recording groups is refused for (#400,
+    `take_running`): asked of the recorder, idle and then recording."""
+    agent, _, link, _ = record_agent(root)
+    before = writers_alive()
+    try:
+        assert asyncio.run(agent._take_now()) == (None, False)
+        assert call(agent, *START[:2], **START[2])[0] == 200
+        assert asyncio.run(agent._take_now()) == ("take 'riff-idea' is recording", False)
+    finally:
+        finish_take(link, before)
+
+
+class _Asked:
+    """A recorder link whose status times out, or is refused."""
+
+    def __init__(self, answer):
+        self.answer = answer
+
+    def ask(self, request, timeout):
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.mark.parametrize("answer, said", [
+    (RecorderTimeout("no answer in 2 s (test)"), "the recorder did not say whether one is: no answer in 2 s (test)"),
+    ({"ok": False, "code": "refused", "reason": "busy (test)"}, "the recorder would not say whether one is: busy (test)"),
+])
+def test_a_recorder_that_times_out_or_refuses_may_be_recording(root, answer, said):
+    agent, _, _, _ = record_agent(root, link=_Asked(answer))
+    assert asyncio.run(agent._take_now()) == (said, False)
+
+
+def test_a_recorder_that_is_down_records_nothing(root):
+    agent, _, _, _ = record_agent(root, link=_Asked(RecorderDown("no socket (test)")))
+    assert asyncio.run(agent._take_now()) == (None, False)
+
+
+@pytest.mark.parametrize("keep, held", [
+    ({"state": "ready", "mode": "stems"}, True), ({"state": "filling", "mode": "stems"}, True),
+    ({"state": "ready", "mode": "mix"}, False), ({"state": "off", "mode": "off"}, False),
+    ({"state": "error", "mode": "stems"}, False), (None, False),
+])
+def test_a_keep_buffer_of_every_stem_is_told_from_any_other(root, keep, held):
+    agent, _, _, _ = record_agent(root, link=_Asked({"ok": True, "state": "idle", "keep": keep}))
+    assert asyncio.run(agent._take_now()) == (None, held)
+
+
 def test_a_model_change_finishes_the_take_first(root):
     agent, _, _, _ = record_agent(root)
     _, (status, answer) = calls(agent, START, ("POST", "/amp/model", {"json": {"model": "Second.nam"}}))
@@ -923,3 +1014,18 @@ def test_each_route_reads_the_rig_once_inside_its_lock(root):
     seen.clear()
     calls(agent, ("POST", "/rig/down", {"json": {}}))
     assert seen == [True], "a down finishing the take"
+
+
+def test_a_panel_run_counts_as_recording_nothing(root):
+    """A run the agent cannot record from (`record_refusal`: here one started
+    with the retired panel) is taken as idle for a group move (#400's
+    review, L3), and the recorder is not asked: this agent could not say
+    what it records."""
+    world = World(root)
+    world.state["mode"] = "panel"
+    link = _Asked({"ok": True, "state": "recording", "name": "not-ours", "keep": {"state": "ready", "mode": "stems"}})
+    asked = []
+    link.ask = lambda request, timeout: asked.append(request) or link.answer
+    agent, _, _, _ = record_agent(root, world, link=link)
+    assert asyncio.run(agent._take_now()) == (None, False)
+    assert asked == []

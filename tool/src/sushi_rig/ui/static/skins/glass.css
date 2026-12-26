@@ -262,7 +262,7 @@ button.desk-well:focus-visible, .desk-tab:focus-visible, .desk-dial:focus-visibl
 .desk-handle:focus-visible, .desk-panel .switch:focus-visible, .desk-panel .selector select:focus-visible,
 .desk-light:focus-visible, .desk-fader:focus-visible, .desk-amp-bar:focus-visible, .desk-panel-tab:focus-visible,
 .desk-lib-select:focus-visible, .desk-lib-field:focus-visible, .desk-hit:focus-visible, .desk-vis-pick:focus-visible,
-.desk-vis-idle:focus-visible {
+.desk-vis-idle:focus-visible, button.setup-row:focus-visible {
   outline-color: transparent;
   --glass-ring: 0 0 0 2px var(--white), 0 0 0 4px var(--orchid), 0 0 0 6px var(--orchid-ink);
 }

@@ -8,7 +8,7 @@ Verified on the rig machine (`sonny-dewfall-XPS-9320`):
 | | Status |
 |---|---|
 | Sushi 1.3.0 | ✅ built with `vst3, lv2, jack, rpc control, ableton link` |
-| LV2 plugins discoverable | ✅ every URI in `plugin-manifest.txt` but six, from the bundles in `plugins/`; `sushi-rig plugins check` is the test. Not installed there yet: Rubber Band 4.0's Live shifter (#164) and string-machine chorus (#177), which are built, not packaged ([Plugins](plugins.md#rubber-band-40-built-for-the-octave)), and the packaged Calf Envelope Filter, abGate, GxBigMuffPi and GxZita_rev1-Stereo (#177, [Plugins](plugins.md#string-machine-chorus-built-for-the-string-machine)) |
+| LV2 plugins discoverable | ✅ every URI in `plugin-manifest.txt` but five, from the bundles in `plugins/`; `sushi-rig plugins check` is the test. Not installed there yet: Rubber Band 4.0's Live shifter (#164) and string-machine chorus (#177), which are built, not packaged ([Plugins](plugins.md#rubber-band-40-built-for-the-octave)), and the packaged Calf Envelope Filter, abGate and GxZita_rev1-Stereo (#177, [Plugins](plugins.md#string-machine-chorus-built-for-the-string-machine)) |
 | PipeWire / JACK, qpwgraph | ✅ |
 | `lilv` Python bindings (system) | ✅ `python3-lilv` + `liblilv-dev` |
 | `elkpy` (in `tool/.venv`) | ✅ imports cleanly on Python 3.14 |
@@ -200,10 +200,29 @@ is unchecked. Ubuntu 26.04 ships power-profiles-daemon 0.30 (with
 `powerprofilesctl`); tuned-ppd provides the same D-Bus interface, but
 whether it ships a `powerprofilesctl` is not known here.
 
+**`id14-volume`** (#136) looks at the two settings that keep the iD14's
+right side as loud as its left ([The audio interface](../guide/audio-interface.md)),
+when the machine file's monitor output is on an iD14 and one is attached:
+the card's `Speaker Playback Volume` must read 127 (0 dB) on all four values
+(`amixer -c iD14 cget`: the card by its id, which a replug cannot move to
+another card as it can a number, found from the iD14's nodes in `pw-dump`
+that answer to the monitor output's name; with two such, neither is read), and
+PipeWire must do the iD14's volume in software, `api.alsa.soft-mixer` on its
+device in `pw-dump`. If the graph does not say, the rule
+`51-id14-soft-volume.conf` in WirePlumber's folders counts. Either missing is
+a fault that says the right side will be quiet or silent, with the commands
+that fix it, to run with the rig down and in the guide's order, the rule
+first; doctor never changes them itself (`alsactl store` needs root).
+No iD14 in the machine file, or none attached, is unchecked. `/health`
+carries the fault as a warning (`agent.id14`), looked at once a minute at most,
+on the `pw-dump` the agent's and the supervisor's looks share while a rig plays
+(`patchbay.SHARED`), and on one of its own when none does. **Not yet run on the laptop**:
+the `amixer` and `pw-dump` it reads are tested against output written to
+amixer's and pw-dump's shapes, not captured.
+
 What it does not cover yet: whether Carla really starts a JACK client under
 `pw-jack` (that needs launching it), `clock.allowed-rates` (that needs
-`pw-metadata`), a loopback cable, and the iD14's volume control
-([The audio interface](../guide/audio-interface.md)). The
+`pw-metadata`), and a loopback cable. The
 quantum it reports is the one Sushi *asked the graph for*; the delay that
 actually results is a measurement, and belongs with `selftest` (issue #49).
 

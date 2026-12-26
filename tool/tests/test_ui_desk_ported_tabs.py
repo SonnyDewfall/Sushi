@@ -12,7 +12,7 @@ plugin's own name under a unit's and a tab's marks came to the desk in
 #316, and their tests are test_ui_desk_adds.py's (STRIPTAB, PLUGNAME,
 TABMARKS).
 
-Each keeps the old test's name. tool/tests/REPLACED-TESTS.md lists each
+Each keeps the old test's name. REPLACED-TESTS.md listed each
 beside the one it came from, with what did not come across.
 
 Chromium against a real agent over the stand-in rig (`ui_fake`).
