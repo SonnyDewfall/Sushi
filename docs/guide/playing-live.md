@@ -3,7 +3,8 @@
 The desk is made to be played from: everything you reach for mid-song is
 always in the same place, and what could change the rig's shape by accident
 is held while you play. This guide covers what is on the desk, **Play** and
-**Edit**, the tuner, **Mute**, switching rigs, pedals, and the visualiser.
+**Edit**, the tuner, **Mute**, live mode, switching rigs, pedals, and the
+visualiser.
 Setlists have a guide of their own: [Setlists](setlists.md).
 
 To reach the page from a phone, see
@@ -112,6 +113,38 @@ Takes keep recording every channel while muted, so you can mute, change
 guitar, move on a song and unmute. It stays muted through a rig switch and a
 restart, until **Mute** or **D** brings it back. A channel you had turned off
 on its own stays off after it. It is not an **Undo** step.
+
+## Live mode
+
+Live mode turns recording off for the night and leaves the sound exactly as
+it is. Its switch is **Live**, at the top of the set-up screens: open the
+**Rigs** tab and press **Set up inputs and devices…**. The key reads **Off**;
+press it and it lights and reads **On**. Press it again to turn it off.
+
+While it is on:
+
+- **RECORD** reads **Live mode** and its key is held: hovering over it says
+  **Live mode is on: takes are off**. The **Record** lamp is dark, not
+  red, since live mode is something you chose, not something wrong. Its
+  word is **live mode**, and nothing stands on the message line for it.
+  (If the laptop could not save that live mode is on, the lamp is red and
+  says why.)
+- A take that was recording when you turned it on is stopped and finished
+  first, and kept. If stopping it went wrong, the message line says so in
+  red, with what the recorder said.
+- It stays on through stopping, starting and switching rigs, and through a
+  restart of the laptop, until you turn it off.
+
+It works in Play and in Edit, with one press each way, and it is not an
+**Undo** step: press **Live** again instead. If it was turned on or off
+somewhere else (another phone, or `curl` on the laptop), the key shows it
+within a second or two.
+
+If a press is refused, the message line says **Not changed: live mode on**
+(or off), and hovering over the line says why. If the agent does not answer
+within 30 seconds, or the connection drops, the line says **Not confirmed:
+live mode on**: the press may or may not have landed, and the key shows what
+the agent says next.
 
 ## Switch to another rig
 

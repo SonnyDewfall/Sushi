@@ -129,12 +129,14 @@ Things worth knowing about these files:
   recording finishes the take first** (not yet tried on the rig). The take is
   kept, up to that moment.
 - **Nothing records in live mode.** Live mode is recording off for the night,
-  with the sound unchanged. While it is on, the bar reads **Recording is off**,
-  and the line under it says live mode is on. It stays on through stopping and
-  starting the rig, and through a reboot. The desk has no switch for it yet:
-  in a terminal on the laptop, `curl localhost:8029/live-mode` says whether it
-  is on, and `curl -X POST localhost:8029/live-mode -d '{"live": false}'` turns
-  it off ([the agent](../reference/agent.md#live-mode)).
+  with the sound unchanged. While it is on, **RECORD** reads **Live mode**,
+  its key is held, and hovering over it says **Live mode is on: takes are
+  off**. It stays on through stopping and starting the rig, and through a
+  reboot. **Live**, at the top of the set-up screens, turns it off
+  ([Playing live](playing-live.md#live-mode)). In a terminal on the laptop,
+  `curl localhost:8029/live-mode` says whether it is on, and
+  `curl -X POST localhost:8029/live-mode -d '{"live": false}'` turns it off
+  ([the agent](../reference/agent.md#live-mode)).
 - **Recording needs a rig started the way the page starts one.** A rig started
   from a terminal in an older way cannot be recorded here: the plate says
   **Old run**, and hovering over it says why.
@@ -154,7 +156,8 @@ Things worth knowing about these files:
 - **Record is faded and the plate says why in a word or two**, such as
   **No rig**, **No recorder** or **Not answering**. Hover over it for the
   reason. Most often no rig is running. The **Record** lamp is red while a rig
-  is up and nothing can be recorded.
+  is up and nothing can be recorded, except in live mode, which you chose:
+  then it is dark.
 - **The line starts "Not recording".** The take did not start; hover over it
   for the reason.
 - **The verdict names a problem.** For the full story, run this in a terminal,

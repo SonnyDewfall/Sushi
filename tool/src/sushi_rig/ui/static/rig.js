@@ -1370,8 +1370,9 @@ export function duration(seconds) {
 // /live/plugins 45 s, longer than the agent's own 20 s to reach Sushi and
 // 20 s for its snapshot, so a slow Sushi is said in the agent's words;
 // every other GET 30 s; never for ever. A write has no limit but Mute all's
-// (`MUTE_TIMEOUT_MS`, 15 s): what it asks (a switch, a restart) can take
-// its time, and it is the agent's to end.
+// (`MUTE_TIMEOUT_MS`, 15 s) and live mode's (`LIVE_MODE_TIMEOUT_MS`, 30 s):
+// what it asks (a switch, a restart) can take its time, and it is the
+// agent's to end.
 // In ms, or null for none. The limit covers the body too: headers in time
 // and a body that never ends are the agent not answering, not "200 OK".
 export const HEALTH_SLOW_MS = 4000;
@@ -1385,6 +1386,7 @@ export const GET_TIMEOUT_MS = 30000;
 export const MUTE_TIMEOUT_MS = 15000;
 export function requestTimeout(method, path) {
   if (method === "POST" && path === "/rig/mute") return MUTE_TIMEOUT_MS;
+  if (method === "POST" && path === "/live-mode") return LIVE_MODE_TIMEOUT_MS;
   if (method !== "GET") return null;
   if (path === "/health") return HEALTH_TIMEOUT_MS;
   return path === "/live" || path.startsWith("/live/plugins") ? LIVE_TIMEOUT_MS : GET_TIMEOUT_MS;
@@ -1519,6 +1521,7 @@ export function rigStatus(health, live) {
 // by "page" or the control pressed, at). Not an Undo step, and not behind
 // the page's lock: Unmute is one tap, locked or not.
 
+const MUTED_TITLE = "Muted: the monitors hear nothing from the master, and takes keep recording every channel. Unmute brings it back.";
 export const MUTE_TITLE = "Mute all: mutes the master out to the monitors. Takes keep recording every channel, and a channel muted on its own stays muted after Unmute. Held through a rig switch and a restart. Not an Undo step: Unmute, or D on the board, brings it back.";
 
 // Whether Mute all holds, as Sushi has it: the master's own `mute`, read with
@@ -1539,7 +1542,16 @@ export function mutedNow(health, live) {
 // differs from Sushi's, else null. `by` is the pedal that muted it ("D"),
 // null for the page or not known; `can` whether a tap would be sent (a rig
 // up, nothing running).
-export function muteView(health, live = null, kept = null) {
+// `asked`, a boolean: what a press of this page's was answered with, shown
+// until a poll begun after the answer has read the rig again, as live
+// mode's (#482's review: a second press resent the first).
+export function muteView(health, live = null, kept = null, asked = null) {
+  if (typeof asked === "boolean") {
+    const v = muteView(health, live, kept);
+    if (!v.can || v.muted === asked) return v;
+    return { ...v, muted: asked, by: null, since: null, file: null, label: asked ? "Unmute" : "Mute all",
+      title: `${asked ? MUTED_TITLE : MUTE_TITLE} As the agent answered this page: the next poll reads it again.` };
+  }
   // Never faded or unlit on the agent not answering alone (review of #345):
   // as it last said (`kept`: the last answered poll's {health, live}), and
   // a press is still sent, and said if it does not land.
@@ -1557,7 +1569,7 @@ export function muteView(health, live = null, kept = null) {
   const can = !!rig.running && !agent.busy;
   const differs = file ? ` The state file says ${file}, so a restart would come back ${file}: ${muted ? "Unmute" : "Mute all"} puts the two together again.` : "";
   const title = (!rig.running ? "No rig is up to mute."
-    : muted ? `Muted${by ? ` by ${by}` : ""}: the monitors hear nothing from the master, and takes keep recording every channel. Unmute brings it back${by ? `, as ${by} does` : ""}.`
+    : muted ? (by ? `Muted by ${by}: the monitors hear nothing from the master, and takes keep recording every channel. Unmute brings it back, as ${by} does.` : MUTED_TITLE)
       : MUTE_TITLE) + differs;
   const since = muted && last && last.muted ? last.at || null : null;
   return { muted, by, since, can, label: muted ? "Unmute" : "Mute all", title, file };
@@ -1593,6 +1605,110 @@ export function muteOutcome(muted, answer) {
     : "The master is back in the monitors. A channel muted on its own is still muted.";
   return { ok: true, title: word, detail: body.kept === false && body.why ? `${detail} ${body.why}` : detail,
     kept: body.kept !== false };
+}
+
+// ---------------------------------------------------------------- Live mode
+// Recording off for the night (Sonny, 24 Dec: a switch on the desk): the
+// agent's own state, not a rig's (docs/reference/agent.md, "Live mode"),
+// read from /health's `agent.live` and `agent.live_mode` on every poll and
+// set with POST /live-mode. The switch sits on the set-up screen's head, in
+// the place kept for it. As Mute all, the switch it is most like, it is no
+// Undo step (the agent keeps none for it) and is not held by Play: it is
+// pressed at the end of a set, and one more press turns it back.
+
+// What the record key and its well say while live mode is on.
+export const LIVE_MODE_WORDS = "Live mode is on: takes are off";
+
+// A press past this is said not confirmed (`liveModeOutcome`): longer than
+// the recorder's own 20 s to stop a take (recorder_process.STOP_TIMEOUT),
+// which turning live mode on waits for, so a slow stop is said in the
+// agent's words. Turning it on also waits for the agent's record lock,
+// which whatever holds it may hold for longer (a Keep being written, up to
+// KEEP_TIMEOUT's 30 s; a switch finishing a take), with no one bound the
+// page could add up. Past 30 s the press is "Not confirmed", the line lets
+// it go at the next poll, and the switch shows what that poll and each
+// after it read: off until the agent's wait ends, then on.
+export const LIVE_MODE_TIMEOUT_MS = 30000;
+
+export function liveModeCall(live) {
+  return { path: "/live-mode", json: { live: !!live } };
+}
+
+function clockAt(iso) {
+  const d = typeof iso === "string" ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return null;
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+// The switch: `{live, known, can, label, name, title, problem}`. `live` as
+// the agent last said it; `known` false where no answer has said it; `can`
+// whether a press is sent. As Mute all's (`muteView`), the agent not
+// answering alone leaves it as it last said (`kept`, the last answered
+// poll's {health}), and a press is still sent, and said if it does not land.
+// `asked`, a boolean: what a press of this page's was answered with, shown
+// until a poll begun after the answer has read /health (#482's review: the
+// key read the poll before it, and a second press sent the first again).
+export function liveModeView(health, kept = null, asked = null) {
+  if (typeof asked === "boolean") {
+    const v = liveModeView(health, kept);
+    if (!v.known || v.live === asked) return v;
+    const w = liveModeWords(asked, null, v.problem);
+    return { ...w, can: v.can, title: `${w.title}\nAs the agent answered this page: the next poll reads it again.` };
+  }
+  if (agentUnheard(health) && kept && kept.health && kept.health.ok) {
+    const was = liveModeView(kept.health);
+    return { ...was, title: `${was.title} The agent is not answering: this is as it last said, and a press is still sent.` };
+  }
+  const agent = health && health.ok ? health.body.agent || {} : null;
+  if (!agent || typeof agent.live !== "boolean") {
+    return { live: false, known: false, can: false, label: "Off", name: "Live mode",
+      title: agent ? "Live mode: this agent does not say whether it is on." : "Live mode: the agent is not answering, so whether it is on is not known.",
+      problem: null };
+  }
+  const status = agent.live_mode || {};
+  const problem = typeof status.problem === "string" && status.problem ? status.problem : null;
+  return liveModeWords(agent.live, agent.live ? clockAt(status.since) : null, problem);
+}
+
+function liveModeWords(live, at, problem) {
+  const title = live
+    ? `${LIVE_MODE_WORDS}${at ? ` (since ${at})` : ""}. Nothing of the sound changes. Press to turn it off and record again. Not an Undo step.`
+    : "Live mode: off, and takes can be recorded. Press to turn recording off for the night: a take recording is stopped and finished first, and nothing of the sound changes. Not an Undo step.";
+  return { live, known: true, can: true, label: live ? "On" : "Off", name: "Live mode",
+    title: problem ? `${title}\n${problem}` : title, problem };
+}
+
+// What a press said, for the message line, as Mute all's (`muteOutcome`):
+// "Not confirmed: live mode on" where it may have landed (past
+// LIVE_MODE_TIMEOUT_MS, no answer, a 504: `writeUncertain`), "Not changed:
+// live mode on" for a refusal (`failedTitle`). `ok` false too where it was
+// done but the agent has a problem to say (its state file not written).
+export function liveModeOutcome(live, answer) {
+  const what = live ? "live mode on" : "live mode off";
+  const title = failedTitle("Not changed", what, answer);
+  if (answer && answer.timedOut) {
+    return { ok: false, title, reason: `the agent did not answer in ${LIVE_MODE_TIMEOUT_MS / 1000} s, so ${what} may or may not have landed: the switch shows what the agent says next` };
+  }
+  if (writeUncertain(answer)) {
+    return { ok: false, title, reason: `${answer.reason || "no answer"}: ${what} may or may not have landed: the switch shows what the agent says next` };
+  }
+  if (!answer || !answer.ok) return { ok: false, title, reason: (answer && answer.reason) || "the agent did not answer" };
+  const body = answer.body || {};
+  const on = body.live === true;
+  // The take stopped to turn it on: finished, or stopped with something
+  // wrong (`ok` false, `stopped` true: #482's review), said in the
+  // recorder's words through the agent's, and not good.
+  const take = body.stopped && body.stopped.name ? body.stopped : null;
+  const stopWrong = take && take.ok === false
+    ? ` ${(typeof take.reason === "string" && take.reason.trim()) || "the recorder did not say what went wrong"}` : null;
+  const stopped = !take ? ""
+    : stopWrong !== null ? `The take recording, ${take.name}, was stopped, and its stop went wrong:${stopWrong.replace(/[.\s]*$/, "")}. `
+      : `The take recording, ${take.name}, was stopped and finished first. `;
+  const detail = on ? `${stopped}Takes are off until live mode is turned off. Nothing of the sound changed.`
+    : "Takes can be recorded again. Nothing of the sound changed.";
+  const problem = typeof body.problem === "string" && body.problem ? body.problem : null;
+  return { ok: !problem && stopWrong === null, title: on ? "Live mode on" : "Live mode off",
+    detail: problem ? `${detail} ${problem}` : detail };
 }
 
 // A child of the rig that exited, from the agent's crash record
@@ -5624,9 +5740,20 @@ export function busyWord(busy) {
 // the recorder cannot record, whatever the reason, an old run (`v1`, the
 // retired panel's) as much as a recorder gone; it was dark for an old run.
 // Dark only where there is no rig to record (`no_rig`: the rig went down
-// between /health and GET /record), as with no rig up at all.
+// between /health and GET /record), as with no rig up at all, and in live
+// mode (`live`): the owner's decision of 26 Dec 2026, narrowing that of
+// 2 Dec, since live mode is chosen, not a fault, and red keeps meaning
+// something is wrong. Red in live mode only where the agent has a problem
+// with it to say (its state file not read or written), which is.
 const RECORD_BAD = { no_recorder: "no recorder", recorder_timeout: "not answering", v1: "old run", panel: "old run" };
-const RECORD_OFF = { no_rig: "off" };
+const RECORD_OFF = { no_rig: "off", live: "live mode" };
+
+// The Record lamp's title in live mode, in the desk's words, not the
+// agent's curl; with the agent's problem with it, where it has one.
+function liveModeLampTitle(health) {
+  const problem = liveModeView(health).problem;
+  return `Record: ${LIVE_MODE_WORDS}.${problem ? ` ${problem}` : ""} Live, on the set-up screen, turns it off.`;
+}
 
 // The agent's last error, by its kind (agent.py `_remember`). Those it
 // clears once they are over light a lamp while they hold: `lifecycle` (a
@@ -5782,6 +5909,10 @@ function deskRead(health, live = null, record = null, heard = null) {
   if (up && !busy && rec && rec.state === "unavailable" && !RECORD_OFF[rec.code]) {
     fault("record", RECORD_BAD[rec.code] || "can't record", `Record: ${rec.reason || "no take can be recorded"}`);
   }
+  // Live mode is dark (`RECORD_OFF`), unless the agent has a problem with it.
+  if (up && !busy && rec && rec.state === "unavailable" && rec.code === "live" && liveModeView(health).problem) {
+    fault("record", RECORD_OFF.live, liveModeLampTitle(health));
+  }
   // A take that stopped writing or is losing audio (#344's page half).
   const trouble = up && !busy ? recordTrouble(rec) : null;
   if (trouble) fault("record", trouble.word.toLowerCase(), `Record: ${trouble.title}`);
@@ -5809,7 +5940,8 @@ function deskRead(health, live = null, record = null, heard = null) {
     pedals: midi.state === "listening" ? lamp("pedals", "ok", "heard", "Pedals: listening.")
       : off("pedals", midi.state === "absent" ? "not connected" : "off", `Pedals: ${midi.reason || midi.state || "off"}.`),
     record: !up ? down("record") : busy ? held("record") : !rec ? off("record", "not read", "Record: not read yet.")
-      : rec.state === "unavailable" ? off("record", RECORD_OFF[rec.code] || "off", `Record: ${rec.reason || "not here"}.`)
+      : rec.state === "unavailable" ? off("record", RECORD_OFF[rec.code] || "off",
+        rec.code === "live" ? liveModeLampTitle(health) : `Record: ${rec.reason || "not here"}.`)
         : lamp("record", "ok", rec.state === "recording" ? "recording" : "ready",
           rec.state === "recording" ? "Record: a take is recording." : "Record: ready to record."),
   };
@@ -6106,6 +6238,9 @@ export const PLAY_RULE = {
   back: { play: "live" },
   bypass: { play: "live" },
   mute: { play: "live" },
+  // Live mode's switch on the set-up screens: recording off for the night,
+  // pressed at the end of a set, in Play, as Mute all is.
+  live_mode: { play: "live" },
   master: { play: "live" },
   undo: { play: "live" },
   record: { play: "live" },
@@ -7262,9 +7397,13 @@ export function deskRecord(health, answer, { pending = null, locked = false } = 
   else if (bar.state === "unknown") word = "Asking";
   else if (answer && !answer.ok) word = "Not answering";
   else word = { no_rig: "No rig", no_recorder: "No recorder", recorder_timeout: "Not answering", v1: "Old run",
-    panel: "Old run" }[body.code] || "Can't record";
-  const reason = bar.reason || "Nothing can be recorded now.";
-  const bad = agentUp && rig.running && bar.state === "unavailable" && !(body && RECORD_OFF[body.code]);
+    panel: "Old run", live: "Live mode" }[body.code] || "Can't record";
+  // Live mode's in the desk's words, with what the agent has to say of it
+  // (its state file not read or written: `live_mode.problem`).
+  const liveProblem = body && body.code === "live" ? liveModeView(health).problem : null;
+  const reason = body && body.code === "live" ? `${LIVE_MODE_WORDS}.${liveProblem ? ` ${liveProblem}` : ""}`
+    : bar.reason || "Nothing can be recorded now.";
+  const bad = agentUp && rig.running && bar.state === "unavailable" && (!(body && RECORD_OFF[body.code]) || !!liveProblem);
   return out(bar.state, word, bad ? "bad" : "", reason,
     { label: "Record", held: { text: word, title: reason }, title: `Record: ${reason}` });
 }
