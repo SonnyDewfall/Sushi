@@ -1,5 +1,10 @@
 # Work manifest
 
+> **Frozen on 2026-12-24.** New entries go in [changes/](changes/), a file
+> per change, so that two pull requests never write to the same file; `sushi-rig
+> changes` prints them newest first. This file is the record up to then,
+> oldest first, and is not written to again.
+
 What is being worked on, why, and what's been learned along the way. The live
 backlog of what's left to do now lives in
 [GitHub Issues](https://github.com/SonnyDewfall/Sushi/issues) — this file is
@@ -10623,165 +10628,6 @@ is; Next is asserted 84x48 exactly; and the phone's stacked walk, over a
 checkout now, walks Back's two states as well. **Not run** on the rig.
 *(2026-12-06)*
 
-**The switch: the desk is the page (step 14), in part.** `/` opens the
-desk at every width. `#rack` and `#stage` open the desk as it is, and
-`#new-rig` opens the Rigs tab with New rig's form in Edit (Play holds the
-form). Each address is put back to `/` (`R.deskAddress`). The manifest
-starts at `/` and keeps its `id`, so an installed app stays the same app.
-There is no service worker, and the page and its files are `no-cache`.
-The rack, the stage and New rig's screen are gone from app.js (3,972
-lines), and their rules from style.css (843 lines; `cssprune`, by the
-classes the scripts still name). The lock's 19 checks: six went with the
-screens, one was a comment, and the twelve under calls the desk makes now
-ask `R.playHeld`. Play holds everything the lock refused, so no guard
-went. `R.lockRefusal` and `LOCK_OPS` stay, because the desk's tests read
-them and reachable code still names `lockRefusal`: the amp card
-(`R.ampCard`, its Amp on and amp-model reasons, rig.js:2512 and 2551) and
-`R.addAmpOffer` (rig.js:2577), which the desk calls with no `locked`, so
-what it shows in Play is `R.playHeld`'s; `R.addBlocked` and
-`R.setlistEditBlocked` called it too until the review of #318, and now say
-Play's words. Twenty-six top-level rig.js declarations only the old
-screens reached stay too (about 162 lines; 29 and 176 counting
-`channelLevels`, `eqX` and `eqOctave`, unreachable on master already),
-because pure tests with no desk counterpart test them: `mixValueOf`,
-`summaryOf`, `unitRow`, `unitTapped`, `bypassSeen`, `tabLeft`,
-`isDismissed`, `rigSelect`, `rigSelected`, `lastSaveText`,
-`VOLUME_HOLD_MS`, `VOLUME_REPEAT_MS`, `VOLUME_REPEAT_MAX`,
-`VOLUME_SAME_DB`, `volumeNudged`, `stageAmp`, `takeTyped`,
-`addChannelCall`, `cuffPercent`, `ACTIVITY_SHOWN`, `activityView`,
-`gapAt`, `setlistActs`, `rigMatch`, `jumpCall` and `bandSongs` (a
-reachability pass from app.js's calls; the count was 33 and 240 lines
-when this was first written, which was wrong). `docs/guide/*` and
-`docs/reference/web-ui.md` still describe the old screens (the stage, the
-rack, the Lock, Add channel) until the plan's step 15, and the desk's
-Help links to the guide: `docs/guide/README.md`, `building-a-rig.md`,
-`channel-from-another-rig.md`, `effects.md`, `getting-started.md`,
-`mixing.md`, `playing-live.md`, `playing-out.md`, `recording.md`,
-`saving.md`, `shaping-a-sound.md`, `string-machine.md` and
-`troubleshooting.md` (`audio-interface.md` names none of them).
-Screenshots of the desk before and after, at 1280x800 and 390x844, in
-Play, in Edit and with a panel open, are pixel-identical apart from the
-message line's clock. The desk's suites pass, with the edits
-`tests/REPLACED-TESTS.md` lists: 492 old-page test ids removed or ported,
-each beside its desk replacement or the reason it went. The owner decided
-the gaps on 5 Dec 2026: SONGGUARD and RUNGUARD are done on the desk (#314)
-and their six ids ported; HELDSLOT's four ids are dropped, the held dial
-freezing the rack (#314); the message line's offers (OFFERS), naming a
-take (TAKENAME), Save & assign (SAVEASSIGN), the stage's half-dB steps
-(STEPS) and Add channel (ADDCHAN) are dropped, "leave it": 42 ids, 40 of
-them removed now with their rows (Save & assign's two went in the switch). **Not finished** when this was written (all of it since
-done on the desk and mapped, in the two entries after this one): 24 old-page browser tests
-still drove the gone screens and failed, each a feature being built (the
-broken state, Not playing yet and driven-by-pedal as messages on the line,
-on another branch; Back, the tab marks, sound not measured, the phone's
-address, a half-typed volume, the mono mark, the setlist drag, and the
-plugin's name and the strip's tab unless the owner says no). They are
-listed at the table's end, not deleted. Agent routes the page no longer
-calls: `POST /rig/setlist/back` (called again since #317, by the Song
-plate's Back), `POST /rig/setlist/song` (the band's
-jump) and `POST /rigs/<rig>/channels/add`. They are flagged here, not
-removed. By the owner's decision the last of those, Add channel's, is now
-unused for good, and so are Save & assign's paths: `saveThenAssign` in
-app.js and the `saveThen` it reads off a refusal `unsaved` (the pedal
-panel's offer, which the desk never draws); and `R.addChannelCall`, which
-names the route. Flagged, not removed.
-**Not tested:** a real
-phone, an installed app's upgrade to the new start, and an evening's
-playing. *(2026-12-05)*
-
-**The switch after the desk's messages and additions (#315, #316).**
-With master merged in, the broken state, Not playing yet and
-driven-by-pedal (#315, as messages on the line) and the tab marks, sound
-not measured, the phone's address, a half-typed level, the mono mark,
-the plugin's name, the strip's tab and the setlist drag (#316) are done
-on the desk. The 22 of their old-page ids still in the tree move to
-section 1 of `tests/REPLACED-TESTS.md`, one replaced and 21 ported (part),
-each naming the desk test that holds it and what the desk does
-differently (Broken is a message with no keys, as the owner dropped keys
-in messages; "Unmeasured" is a word beside Up; the phone's address is in
-Help; the master has no strip; a rig is carried by the Add key, not
-dragged from a library drawer). Their old tests are removed in the same
-commits: the table held 514 ids then, and section 4 two, Back's.
-`POST /rigs/<rig>/channels/add` and `POST /rig/setlist/song` stay flagged. *The merge's own fixes.*
-Four of the switch's ported tests read the line as it was before #315.
-Three assigned or saved a pedal map that waits for a restart and read the
-result on the line; since #315 the line holds "Not playing yet" while it
-waits and the result is in Messages, and the stand-in's old run puts
-"Record: no recorder" over results by turns, so they failed or passed by
-timing. They now make the recorder ready and read "Not playing yet" on the
-line and the result's own words in Messages, as #315's tests do. The
-fourth held the old rack's rule that the wheel over a fader a blend
-drives is the page's; since #315 a wheel meant for a driven fader (rested
-on, or focused) is taken to say "Pedal sets it". It now holds the old rule
-for a wheel not meant and #315's for one rested on, and its row in
-`REPLACED-TESTS.md` is ported (part). **Not run** on the rig or on a
-phone. *(2026-12-06)*
-
-**The switch after Back (#317).** With master merged in, Back is on
-the Song plate, under Next. Its two old-page ids move to section 1 of
-`tests/REPLACED-TESTS.md`, both ported (part), and their old tests are
-removed with their rows. `test_back_goes_to_the_song_before_and_round_from_the_first`:
-the song before, the skip over a missing song and not an Undo step are
-held by `test_ui_desk_back.py`; the round is not, because the desk's Back
-stops at the first song (the owner was told and has not asked for it to
-go round). `test_back_and_leave_in_the_slim_row_keep_the_focus`: Back's
-focus is held; Leave's is not, the desk's Leave being the Setlists tab's.
-The table holds 516 ids and section 4 none: no old-page test is left
-failing. `POST /rig/setlist/back` is used again, by #317's Back, so it is
-no longer flagged as a route the page does not call; `POST
-/rig/setlist/song` and `POST /rigs/<rig>/channels/add` stay flagged.
-`freeze_health` in `test_ui_song_band.py`, which the switch had removed
-with its last users, is back for #317's tests. **Not run** on the rig or
-on a phone. *(2026-12-06)*
-
-**The switch after the review of #318.** *320 px.* `PHONES` starts at
-320x568 now, so every stacked-desk test that walks the phones runs there.
-Before the fix six of them failed at 320 (the mix scrolled sideways with
-six channels, the rack's seven tabs fell in rows of 3, 3 and 1, the
-panel's and the amp's value fields were 40 px, and the walk could not
-reach strip 6). Below six strips across (`DESK_MIX_ROW`), the Mix wraps
-into even rows (`R.deskMixGrid`: six channels at 320 are two rows of
-three, each strip 46 px or more, the 44 px keys kept), and the plate grows
-by a row's height so nothing below it moves under a press. The rack's tab
-rows are shared out evenly, the longer first (`R.deskTabRowStarts`: seven
-tabs in three rows are 3, 2 and 2). A panel's controls are two a row
-where three would make a value field narrower than two thumbs (320); 360
-is unchanged at three. Turning a phone re-lays the desk out (an
-`orientation` listener), since 320 to 568 crosses no width query. At 320x568
-`test_a_phone_gets_the_desk_stacked_with_what_is_played_first[320]` wants
-the Song plate's Next on the first screen, and the four top rows (Rig,
-Status, Load and Master, Mode) took 472 px, so Next ended at 629. The
-owner's call: below 360 px those rows are tighter (96 px, not 112: each
-plate's padding 6 px above and below, its legend 4 px over what it holds,
-Status's lamps 24 px tall rather than 30, from the top, so the Pedals
-lamp's key still ends at the plate's foot), every plate, lamp and its
-words kept and every key at its size, and Next ends at 565. With Next in sight the same test found the message line
-120 px wide at 320, under the 160 it keeps for its words, so below 360 px
-the band's Undo is 64 px wide and Mute 60 (88 and 80 above), each a thumb
-with "Undo?" and "Mute" whole: the line is 164. Nothing at 360 px and over
-changes, and a 320 px phone turned sideways is over it. *Smaller
-fixes.* Amp on from the panel says Play's refusal
-first, as the amp card does (not reachable from the page today, since
-Play closes the panel). Applying a setlist, making one and deleting one
-say Play's words where they said the lock's. A key armed while the page
-draws (a new rig followed by the agent's revert question, kept) is drawn
-armed after that draw, not by a draw inside it. An old address followed from the desk
-goes back rather than leaving a second history entry for Back. Undo's
-`screen` defaults to the desk, and `saveThenDrop`, uncalled, is gone.
-*Tests.* The refused-change test also has the line's words with the vocal
-tab open and a recorder crash lighting the Record lamp; the drawer's add
-is ported, and names what it does not hold (the units after the new one
-are rebuilt one place down; Add is not marked busy); Play's hold on a
-fader adds a tap on the lane and the wheel each way; a channel's removal
-keeps board's MIDI control `a`. In `tests/REPLACED-TESTS.md` the 122
-rows whose note was a matched word ("holds \"…\"") now say what the desk
-test asserts: 33 cite another test (7 of them also reclassified), 31 are
-ported (part) with what is missing named, 65 keep their test with a
-precise note. The [320] rows cite tests that run at 320. The table is
-176 replaced, 177 ported, 99 ported (part), 18 dropped by design, 42
-dropped by the owner and 4 for #314: 516 ids. **Not run** on the rig or
-on a phone. *(2026-12-06)*
-
 **Three desk gaps** (the owner, 6 Dec 2026): what the old screens did
 that the desk did not yet. *The rig box (#257).* New rig, Save as… and
 Revert… are one row at the top of the Rigs tab, above the rigs, as the old
@@ -10835,74 +10681,6 @@ the fallback to the end this changes; it now asserts the place kept and
 gone. Five of its desk tests press Save as… or Revert… before using what
 is under them; nothing they assert changed. **Not run** on the rig, a phone
 or Carla. *(2026-12-07)*
-
-**The switch after the three desk gaps (#319).** With master merged in,
-the rig box's row, the amp on its own and Add refused where its place has
-gone are on the desk the switch made the page. *The merge's own fixes.*
-#319 drew the amp alone's levels only under `screen === "desk"`, a name
-the switch had taken out of `renderOnce` with the old screens, so it read
-`window.screen` and the levels were never drawn (four of
-`test_ui_desk_gaps.py`'s amp tests, five ids, failed); the desk being the page, the
-condition is gone. `#new-rig` set `deskLib.newOpen`, which #319 replaced
-with `deskLib.rigOpen`: it now opens New rig's part under the Rigs tab's
-row in Edit, and in Play leaves it shut. Five of the switch's desk tests
-typed Save as's name or pressed a save's Revert without opening its part
-(`test_ui_desk_ported.py`'s `save_as`, and one each in
-`test_ui_desk_ported_page.py`, `test_ui_desk_ported_tabs.py`,
-`test_ui_desk_ported_undo.py` and `test_ui_desk_library.py`, the last the
-review of #318's new rig after a kept revert question); each now presses
-Save as… or Revert… first, as #319 did for its own five, and nothing they
-assert changed. *The table.* In `tests/REPLACED-TESTS.md` AMPALONE's two
-ids and the drawer's place taken away
-(`test_another_device_adding_and_removing_moves_nothing_in_the_open_drawer`)
-are ported, each citing the `test_ui_desk_gaps.py` test that holds what
-was missing. RIGBOX's two laptop ids cite it too but stay ported (part):
-the old box was in the window's top third, and the desk's row of three
-ends 403 px down at 1440x900 and at 1280x800, under the panel's head. The
-rig box's two phone ids, and the drawer's focus test for its "no longer on
-board", also name the gaps tests now; their classes are as they were. The
-table is 176 replaced, 180 ported, 96 ported (part), 18 dropped by design,
-42 dropped by the owner and 4 for #314: 516 ids. The four ported tests
-whose docstrings said the desk lacked these now name the gaps tests.
-*Unreachable code.* A reachability pass from the page's scripts over
-rig.js finds the same 29 top-level declarations listed above, none of
-them #319's, and #319 calls none of them. *Left as it is.* A revert
-question kept for the Rigs tab arms its save's Revert, which is in the
-Revert… part; `#new-rig` followed while it is kept opens New rig's part
-instead, so the armed key is drawn shut away. **Not run** on the rig, a phone or Carla.
-*(2026-12-07)*
-
-**In a setlist on the desk (the owner's evening of 8 Dec 2026).** Two
-complaints: it was hard to tell a setlist was playing, and stepping on
-through it brought in songs that were never put in it. *The extra songs.*
-The evening's play log has it: the setlist moved on by C to its third
-song, five pedal assignments on that song's rig, a stop of the rig and a
-start of it six seconds later (counted as `POST /rig/up`, no
-`/rig/restart`), after which the samples follow no setlist, and C then
-went to the next two rigs in config/rigs/ by file name, neither in the
-setlist. The desk has no Restart, so a restart there is Stop and Start,
-and Start sent `POST /rig/up` with the rig's name alone; `rig.down` clears
-the state file and `up` writes it afresh, so the run came up in no
-setlist and C, whose job is Next, stepped through every rig. No setlist
-file was written; only the record of which one plays was lost. The page
-now keeps the setlist the rig up was playing, in this browser as it keeps
-the last rig (`R.deskSetlistKept`, `sushi-rig.last-setlist`), and a Start
-of that rig sends `setlist` and `song` with it (`R.deskStartResume`), its
-title saying so; a Leave, or another rig started, drops what was kept, and
-a Start the agent refuses as `gone` drops it too. The stand-in's `up` now
-follows only the setlist it is asked for (`UiSave.came_up`), as `up` does,
-which it did not model before; the phone's walk through the rig down and up (`test_ui_desk_phone.py`) now brings the rig up in the setlist it found it in, as the desk's Start does, since its song states that follow need one playing. *Being in one.* While a setlist plays the
-Song plate's legend says "Setlist" (else "Song"), the well is lit amber
-and its count bold amber (`R.deskSong`'s `playing` and `legend`), and its
-title says how to leave: the well opens the Setlists tab, whose Leave is
-live in Play. Only words and light change; nothing on the plate moves
-between the two. Tests in `test_ui_desk_in_setlist.py`: rig.js's keeping,
-resuming and the plate's words, the log's sequence in Chromium against the
-agent's real MIDI listener on a stand-in FBV, a Start after a Leave, and
-the plate at 1280x800 and 390x844 with Leave pressed from it. *Left as it
-is.* Mute all is lost through a Stop and a Start the same way. A Leave key
-on the plate itself would need room the column does not have. **Not run**
-on the rig, a real FBV or a phone. *(2026-12-08)*
 
 **The weekly dependency check (#143).** `docs/reference/dependencies.md`
 checked again; nothing was upgraded and no pinned version changed. New
@@ -11088,215 +10866,7 @@ moved after `up`, and one is the control of a model that is there. **Not run**: 
 Carla through a restart that fails and comes back, the iD14 unplugged on
 the rig, and a 504 while bringing back in anything but a stand-in. The
 page's band, its reason and its Start button are not part of this.
-
-**Words and pictures for the desk (step 15, #224 part 5, #21).** The
-guides, the reference and the README describe the desk, the one screen, in
-its own labels: the plates (Rig, Status, Load, Master, Mute, Mode), the
-message line and Undo, Tuner, Song and Record, the rack and its units, the
-mix and a channel's panel, and the panel's seven tabs. Nothing in them
-names the old rack, the stage, the lock, the New rig screen, the Library
-drawer, RIGS, PEDALS or the song band, except as the history of a route or
-a measurement. *New.* `docs/guide/setlists.md`, #224's part 5: the Song
-plate, making, playing and changing a setlist, songs whose rig has gone,
-the phone, and what goes wrong; the guides' README and the root README
-link it. `troubleshooting.md` gains "From a terminal" (#21: `status`,
-`up`, `down`, `restart`, the PATH and "a rig is already running"); `sushi-
-rig logs` and `up --headless`, which #21 names, are not commands now and
-are not written. *Changed.* `web-ui.md` goes from 2,526 lines to 1,334:
-the old screens' sections are gone, and it says what the desk is, with the
-phone's layout, the dials and faders, and a note that every run on the rig
-it records was made on the screens the desk replaced. `midi.md`'s
-"Assigning from the rack (#192)" is "Assigning from the page (#192)", and
-its links and `agent.md`'s follow. `docs/ui/rack.png` and
-`docs/ui/stage.png`, which nothing links now, are gone. *Pictures.*
-`tests/guide_shots.py` takes them all from the fake rig in Chromium at
-1280x800 and 390x844, at twice the density: desk, desk-phone, setlists,
-setlists-phone, start-a-rig, shaping-a-sound, amp, add-a-plugin, save-and-
-revert, recording, channel and pedals; rack, stage-phone, library and new-
-rig are gone. *Left as it is.* New rig's form in the Rigs tab draws its
-fields about 142 px tall, before and after the switch (#318), so it has no
-picture; `guide.py`'s docstrings still name the old screens' `from`
-values. No Help key leads to the Setlists guide yet (the User guide key
-does). *After review.* A key that cannot act now keeps its word and is
-faded; a press says why on the message line (Save's "No rig", Remove's
-"Last channel"), and the guides say so where they had it reading the word.
-Switch and Stop ask before dropping unsaved changes (C, Go, Next and Back
-do not); Save as is an Undo step that cannot be taken back; Save as… and
-Revert… open in Play; Back is live in Play. The pictures wait for what
-each shows; the free space, the saves' times, the commit's dates and that
-page's clock are fixed, so save-and-revert.png is the same file run to
-run; a stand-in with no recorder answers GET /record as the real recorder
-does for its rig. Troubleshooting adds the patchbay (qpwgraph, the Links
-lamp) and `LV2_PATH` for a hand-run Sushi (#21); #21's crossover note is
-left out (no rig's plugin with bands and crossovers was found to check it
-against), and HOWTO.md is the guide. Mute all is released, never Unmuted
-(the desk's key always reads Mute), and xruns are the Load plate's; a test
-keeps the old screen's MUTED band, XRUNS tile and Unmute out of every page;
-the Master fader's title while muted says Mute all too.
-**Not run** on the rig, a phone or Carla: every word was checked against
-the page over the fake rig only.
 *(2026-12-08)*
-
-**The visualiser: 30 s, a rig starting, and the Load plate's key (#230).**
-*Idle time.* It shows after 30 s with no touch unless set otherwise; it was
-10 s. The whole setting was always kept, so a browser holding 10 s it was
-never asked for waits 30 s now; a time typed in Help is kept (`idleSet`).
-*While a rig is
-brought up (#230).* A command running with no rig up (a restart between
-its down and its up, a Start) shows it at once, hearing nothing: no
-capture and no tap, so nothing is added to the graph being wired. It goes
-as soon as the command ends, whether the rig came up, the previous one
-came back or it failed, with the failure on the line, and after 60 s
-whatever happens; a touch puts it away for that start, and a whole idle
-spell follows before it shows by itself. A live switch, a refused restart
-and a Stop show nothing. *After review.* Only a Start, or a command that
-can restart a rig (restart, switch, reload, Add amp, revert, undo, a song
-change, a channel loaded or removed) begun with a rig up, counts: a
-setlist's edit with no rig showed it and swallowed the next press. One
-unanswered /health no longer closes and reopens it. A showing still
-opening its input as a restart begins stops the capture and lets the tap
-go. WebGL and the microphone's permission are read as the page loads, so
-the key is faded with its reason from the start; a Show now refused at its
-start says why on the line, and a microphone allowed later brings the
-key back. Help's note says "Stopped by a glitch", "Graphics lost" and
-"Could not start here", not "Stopped" and "Off". Whether a rig was up is
-taken only from an answer between commands, so an undo after a Stop does
-not count. *The Load plate's key.* As the owner chose on 8
-Dec 2026: Load 216 px, Status 234 and Master 126 (they were 126, 270 and
-180), the Rig plate as it was. Beside the load, on the laptop only, a
-**Visualiser** key shows it now, as Help's Show now does; where it cannot
-start here it is faded in place, its title says why (screensaver.js now
-says its gate's reason as `why`), and a press says it on the line
-(`R.deskVisualiserKey`). The desk stacked (932 px or less) has none: a
-phone is no secure context, so it could never show it; a laptop window 900
-to 932 px wide has no key but still shows it. A lamp's sides are 4 px on the
-laptop, so Record is whole; the master's value is capped at its plate.
-Tests hold every lamp's word, the master's widest values ("−60.0 dB",
-"−∞ dB"), the key's word and the Rig plate's name and state whole at 1280
-and 1440, and nothing moving as the key fades, comes back and is pressed.
-The guide pictures with the top row are taken again. **Not run** on the
-rig: the restart path ran over the fake agent's own `busy` only.
-*(2026-12-08)*
-
-**New rig's form a thumb high, its picture, and a Help key for Setlists.**
-*Fixed.* In the Rigs tab New rig's form drew a channel's name field 142 px
-tall and its pickers 177: the old screen's share of a wrapping row (180
-and 200 px) was taken as a height in the panel's column. Each field is now
-a row, its word then its control at 44 px, across the channel's box; a
-channel's name field says Name under its Channel N legend, its accessible
-name unchanged. A test holds every field 44 px high beside its word, with
-two channels, at 1280x800 and 390x844 (fits, no sideways scroll); it fails
-without the fix (157 and 177 px). *New.* `docs/guide/img/new-rig.png`
-(`guide_shots.py`'s new_rig: the form with a name typed, from Rig name to
-Create; at 1280x800 the panel is 8 px short of holding the row of Close
-form, Save as… and Revert… whole as well, so the picture starts below it
-rather than show it cut by the tabs) in building-a-rig.md. Help's twelfth key, Setlists, opens
-setlists.md (`HELP.setlists`, "About setlists"), last, filling the fourth
-row of three, so no key moved. Tests: the decision (`deskHelpLinks`,
-`helpLink`) and the key in Chromium to the guide and Back to the desk.
-**Not run** on the rig or a phone. *(2026-12-08)*
-
-**The agent not answering, said and timed (the rig review of 4 Dec 2026,
-B2a and B2b, the page's half).** *Fixed.* The page's `fetch` had no limit,
-so a hung agent, or the laptop's Wi-Fi gone, left the desk on "Up" for as
-long as it lasted (observed in the review: 30 s of a stopped clock). A GET
-now has one (`R.requestTimeout`): /health 4 s, any other 30 s, longer than
-the agent's own 20 s for a read of Sushi so that a slow Sushi is said in
-its words; a write has none. With /health unanswered the Rig plate reads
-Not answering, and beside it, in "Unmeasured"'s place, when the agent was
-last heard ("5 s ago", counting; `R.deskHeard`), also in the Agent lamp's
-title; the line's words stay "Agent: not answering", so it is one message
-while it lasts. What writes is faded, as the agent being gone already made
-it. *Held.* A child of the run gone with no crash record, as after an agent
-restarted and adopted the rig, was shown only on the old desk; the desk is
-every screen now, and a test holds it red on the laptop and the phone.
-Tests: the limits, the words, a hung /health at 1280x800 and 390x844
-(Not answering within 7 s, counting, Start and Save faded, Up again once
-answered), and the dead child at both; each fails without its fix.
-**Not run** on the rig: the hang was a /health left unanswered in Chromium,
-not a stopped agent or a dropped Wi-Fi. *After review.* A 4 s limit took
-a busy rig for a gone one: with /health taking 5 s every one was given up
-unheard, and the desk went Not answering for as long as it lasted, Mute
-all faded and unlit on a muted rig ("No rig is up to mute"), the lamps
-dark, the record clock 0:00 and Stop faded, the visualiser closed. On the
-rig /health can take seconds (`describe` is synchronous: the first wiring
-look waits on pw-dump and pw-link, a setlist adds its files). Now a
-/health still waiting past 4 s is said Slow, counting ("Slow · 6 s",
-`R.deskHeard`), and the desk keeps what the agent said last; it is given up
-at 15 s, and only then Not answering. Mute all is never faded or unlit on
-the agent not answering alone (`R.agentUnheard`): it stays as the agent
-last said, and a press is still sent. The Sender's rig is the one last
-heard (`R.healthHeard`), so a fader's move queued behind one in flight is
-no longer dropped, unsaid, when a /health fails between. /live and
-/live/plugins wait 45 s, longer than the agent's 20 s to reach Sushi and
-20 s for its snapshot; the limit is a timer and an AbortController, for
-Safari before iOS 16, and covers the body, so a body cut off by it is the
-agent not answering, not "200 OK"; times are `performance.now()`. Tests:
-the limits, the slow words, Mute all and the rig kept, an agent answering
-/health in 5 s over 20 s (Mute all enabled and lit, the lamps, Stop and
-the clock kept, the visualiser told the rig runs at every poll, Slow said),
-a hung /health at both sizes (Slow from 4 s, Not answering at 15 s, Mute
-all lit and pressable), and a fader's queued move sent across a failed
-/health; each failed on the code before. A body cut off after its headers
-has no test. *After the re-review.* Slow was kept
-in one slot every /health set and cleared, so a push's own /health
-(`readLights`, on a pedal's "midi") answered while the poll's still waited
-hid it, and covered /health alone, so a poll held on /live said nothing
-for its 45 s: Slow is now the poll's (`state.pollAt`, set and cleared by
-the poll alone), whichever of its questions waits. Mute all's press was a
-write with no limit, the key faded and unsaid while it hung: it says
-"Sending…" on the line, and at 15 s (`R.MUTE_TIMEOUT_MS`) "Not confirmed",
-that it may or may not have landed (`R.muteOutcome`); its body names the
-state asked for, so a late one cannot invert a later press. `muteView`'s
-unused `unheard` and `R.healthHeard`, never called, are gone. Known and
-left: the Sender keyed on the rig last heard sends a fader's queued move
-across an outage, so if the rig was switched elsewhere meanwhile it goes
-to that rig, where before it was dropped unsaid; the browser tab's title
-(`R.rigStatus`) does not say Slow, the desk being every screen; and
-`performance.now()` does not move while a laptop or phone sleeps, so
-"N s ago" reads low after a wake. Tests: a push's /health answered during
-the poll's, a poll held on /live (Slow from 4 s, counting), a mute press
-left unanswered (Sending…, then Not confirmed at 15 s, the key back), the
-outcome's words and the limit; each failed on the code before. Slow's
-title says "No full answer from the rig", the whole poll's, /live
-included. Left: "Not confirmed" stays on the line after a poll has shown
-where Mute all is. *(2026-12-09)*
-
-**UI tests: the page's fake clock moved on without cutting off what it
-asked (#340's CI run).** Playwright's fake clock fakes the page's timers
-and `performance.now`, and the page times each GET by them
-(`R.requestTimeout`: a timer that aborts it; /health said slow past
-`R.HEALTH_SLOW_MS`). A test that moved the clock on by a minute in one
-jump, with a GET of the page's in flight in real time, aborted it: "Record:
-not answering" took the message line where "Not opened" should have
-stayed, though nothing was slow. `run_clock` (test_ui.py) now moves the
-clock a second at a time and lets every fetch with a limit come back
-before each step (`count_fetches`, added wherever the clock is installed;
-`fetches_settled`); `fast_forward` settles before and after its one jump;
-`advance` uses `run_clock`; every jump in the UI tests goes through them.
-A write has no limit, so it is not waited for. The visualiser's test page
-pauses its clock once loaded, as its docstring said it ran, so the real
-time between steps does not count towards a restart's 60 s ceiling. The
-limits themselves are unchanged. With the recorder slowed to 1.5 s, a
-plain 60 s jump put "Record: not answering" on the line in every run (3
-of 3 on the earlier limits, again on the current ones); through
-`run_clock`, never (3 of 3, with and without the delay). On the earlier
-limits the jump alone also said "Agent: not answering" (3 of 3). The
-three tests that jump furthest, 20 runs under 4 busy loops: 60 of 60
-passed, before and after the current limits came in. The visualiser's
-128 tests take no longer than before. After review: the push tests'
-pause was given milliseconds where Playwright's Python clock takes
-seconds, which moved the clock some 57,000 years and fired every timer the
-page had; it is now a millisecond on, with the page's fetches let come
-back first. A fetch is counted where it has a signal, the visualiser's tap
-(a POST) among them. desk-b2's tests of Slow from 4 s (a push's /health, a
-held /live) and of Mute all's "Not confirmed" at 15 s timed the page by
-the wall clock (under 7 s; 14 to 19 s), which a loaded runner stretches;
-they run on the paused fake clock (`desk_page(clock=True)`) and check the
-page's own times (not Slow at 3.9 s, Slow by 6.9; Sending at 14 s, Not
-confirmed by 15.5), each failing on the page code before #345's
-re-review; 20 runs of the three under 4 busy loops, 60 of 60. **Not
-run**: CI. *(2026-12-09)*
 
 **When the amp dies, the guitar plays dry, and the amp comes back alone (rig
 review of 4 Dec, B1).** *Before:* the review killed Carla and the guitar went
@@ -11821,15 +11391,6 @@ is not valid JSON`, as the server was meant to make it. It asks for
 `served` now, like the other 23. Every test of `blank` without `served`
 was run after the merge (381): those two were the only failures. *(2026-12-10)*
 
-Two of `test_ci_split.py`'s tests named what they held to: the shard
-test took one file's browser tests (`test_ui_help.py`, at least three),
-and the marks test one `test_ui.py` test asking for `browser` itself. A branch that
-removed the old page's tests left `test_ui_help.py` two and that test gone,
-and both failed on the merge of master. They now take what the job takes,
-`tests/test_ui*.py` as found: the shards are of the whole browser selection,
-and every test in those files that asks for `browser` itself or for
-`blank` is held to being marked, at least one of each. *(2026-12-11)*
-
 **"Sushi gone while up" said once an outage, whatever elkpy's words (found
 by the 3.14 leg, #331).** *Before:* the agent printed the line again
 whenever elkpy's message differed from the last one it printed, and gRPC's
@@ -12159,141 +11720,6 @@ agent did not start is not looked at. *Follow-up:* the graph look (B2d),
 this look and the amp's wiring look each read PipeWire on their own, about
 every 10 s; one shared read of the graph per tick would serve all three.
 *(2026-12-08)*
-
-**The agent keeps the setlist through a stop.** The page's own copy of
-the setlist playing (above, in this browser only) is replaced by the
-agent's. When a `down` the agent runs stops a rig playing a setlist, it
-keeps `{rig, name, song}` in `setlist-kept.json` beside the state file in
-the runtime dir: `rig.down` clears the state file and this outlives it,
-and the agent restarting (12 h at most: see the review below, since a
-logout or a reboot clears the runtime dir only where no session lingers
-and not in the ~/.cache stand-in). A
-later `POST /rig/up` of that rig that names no setlist plays on in it at
-that song, whatever sent it: the desk, a phone, `sushi-rig up` through the
-agent, which prints the line. Its answer says `resumed` (`said`: "plays on
-in setlist X, song n"), and the page's message "Plays on in setlist X,
-song n"; /health says, while no rig is up, `rig.kept_setlist`, which
-Start's title reads. Dropped by any `up` that brings a rig up (another
-rig, an `up` naming another setlist, or `"setlist": null`, new, which asks
-for none, as `sushi-rig up --no-setlist` does), by Leave (live on the
-Setlists tab for the kept setlist while the rig is down), and by the start
-that finds the setlist gone, unreadable, shorter, or naming another rig at
-that song (`setlist.resume_refusal`): that rig starts following none, and
-the answer's `not_resumed` says why. A start that fails keeps the record
-for the next; a switch by restart whose next rig fails and whose previous
-rig is brought back keeps none, since that rig is up. Pedals start no rig
-(the listener runs only while one is up), so they have no path to cover.
-Not covered: `sushi-rig up --direct` or `down --direct`, which do not go
-through the agent, a restart that fails and leaves no rig up (kept since:
-see Restart beside "Not playing yet", below), and a rig that dies on its
-own. The page sends the rig's name alone and drops the
-old `sushi-rig.last-setlist` key. The stand-in's `down` now drops the
-state file's setlist and its `up` names the rig it brings up, as the real
-ones do; every test's kept record is written to its own folder (conftest).
-Tests: `test_agent_setlist_kept.py` (18) and `test_ui_desk_in_setlist.py`.
-**Not run** on the rig, a real FBV or a phone. *(2026-12-08)*
-
-**The setlist kept through a stop, reviewed.** *Before:* a rig switched
-off the setlist's song (from the picker or by a Program Change, which
-keeps following the setlist at that song) and then stopped and started was
-refused its setlist, "song 3 of test is chorus-wide now, not clean-delay",
-though the setlist had not changed; Start promised a resume the agent would
-refuse; the record was read before the lifecycle lock, so a Leave could
-drop it between the read and the `up`; a `down` of a rig playing no
-setlist left an older record behind; a renamed rig, or another, dropped the
-record without a word; Leave and an `up` left a record that would not read
-in place; the page said "No setlist" on the Song plate while Start would
-play on in one, and after a Leave with the rig down that "the rig that is
-up stays up"; a reason ending with a full stop was said with two.
-*Now:* the record also keeps the rig the song named when the rig stopped
-and when (`song_rig`, `at`), and a start is refused only when the setlist
-changed under it, or after 12 h (`setlist.KEPT_FOR_S`); the rig off its song
-comes up as itself, following the setlist at that song, off it. The record
-is read for a start under the lifecycle lock. A `down` through the agent of
-a rig playing none drops any record, as Leave and any `up` that brings a
-rig up drop whatever is there. A start of another rig says the record was
-that rig's. /health's `rig.kept_setlist` adds `refusal`, and Start's title,
-and Leave's, say "won't play on" and why instead of promising. The Song
-plate, with no rig up, says "Setlist test · song 3 at Start" for the rig
-Start starts, unlit. The reference docs (agent, commands) and the
-`--no-setlist` help say all of this, and that `--direct` neither plays on
-nor drops. Tests: 6 more in `test_agent_setlist_kept.py` (24) and more cases
-in `test_ui_desk_in_setlist.py`; each fix was shown failing with it taken
-out. **Not run** on the rig, a real FBV or a phone. *(2026-12-09)*
-
-**Restart beside "Not playing yet".** *Before:* a pedal setting that waits
-for a restart said "press Stop (it asks: press it again), then Start": a
-`down` and an `up`, which the owner's evening of 8 Dec 2026 shows losing
-the setlist, and two presses on two keys mid-song. A restart that failed
-and left no rig up lost the setlist too, since nothing kept it. *Now:* the
-message's row in Messages (the line is pressed to open it) has Restart in
-the place its key goes, 80 px as Dismiss is: a first press asks
-("Restart?", the line saying what a second does), the second sends the
-agent's `POST /rig/restart`, the busy command `restart`, live in Play as
-Stop and Start are; refused over unsaved work, it asks "Drop?" and sends
-`{"discard": true}`. The line itself still has no key (the owner, 5 Dec
-2026), and nothing is added to the desk. The agent's restart keeps the
-setlist and Mute all (`rig.restart_arguments`; tested already in
-`test_supervisor.py`, `test_mute_all.py`, `test_agent_setlists.py`, so
-nothing to fix there). A restart that fails and leaves no rig up now keeps
-the setlist as a stop does, and the next Start plays on in it; one that
-brings the rig back keeps nothing. A Restart key on the Rig plate was
-measured and not added: at 1280 the top row is full (an 80 px key needs
-about 82 px from another plate, or the rig's name well cut from 174 to
-about 90 px, which cuts "electric_board"); at 390 the plate already uses
-350 of 374 px, so it needs a second row (the plate about 56 to 64 px
-taller, everything under it moved down) or the name cut. A 120 px "Restart
-now" was tried in the row first and ran past it at 1280 and off a 390 px
-phone; the tests now check the key inside its row and the screen, at 1280,
-390 and 320. Tests: two in `test_agent_setlist_kept.py`, and in
-`test_ui_desk_messages.py` the row's key, the restart in Play, the
-"Drop?" path and the fit on a phone; each shown failing with its change
-taken out. REPLACED-TESTS.md's rows for the old Restart offer say where it
-is now. **Not run** on the rig, a real FBV or a phone. *(2026-12-09)*
-
-**The setlist kept through a stop, second review.** *Before:* a `down` or
-a restart with no rig up dropped the kept setlist: a second device's Stop,
-a `sushi-rig down` to make sure, a failed Start's group cleared with Stop,
-or a stale page's Restart refused "no rig to restart". `rig.down` answers
-0, "No rig is running.", so the agent took it for a rig stopped while
-playing no setlist; the stand-in answered 1, which hid it. A kept time of
--Infinity (which JSON reads) made Start a 500 and hid `kept_setlist`, and
-one ahead of the clock never aged. A phone whose own last rig was another
-showed nothing of the setlist kept, and its Start started that rig and
-dropped the record without a word. *Now:* a `down` or restart run with no
-rig up (read before it runs) leaves the record as it is, and the stand-in's
-`down` with no rig up answers 0 as the real one does. A time that is not
-finite is taken as none, and one more than a minute ahead of the clock is
-refused, its age not known. While a setlist is kept, the desk's Start,
-the Rig plate's name and the Song plate are the rig it was kept for, where
-config/rigs/ lists it (`deskStartRig`): the record is only kept while no
-rig has come up since, through any device, so its rig is the last one up
-anywhere; Start's title says "the last rig up, which stopped in the
-setlist NAME". *Left as it is:* Restart in Messages sends no rig's name,
-so a page that has not yet seen another device change the rig (about a
-second, its poll) restarts the rig that is up, as Stop and the Rig
-plate's keys do. The `--no-setlist` help says `--direct` leaves an older
-record in place, and agent.md says all of the above. Tests: no-rig `down`
-and restart keeping the record, the times, the Start rig in rig.js and
-from a browser whose last rig was another; each shown failing with its
-change taken out, the no-rig ones with the review's own probe too.
-**Not run** on the rig, a real FBV or a phone. *(2026-12-09)*
-
-**The setlist kept through a stop, third review.** *Before:* "no rig up"
-was read from `describe_rig`'s `running`, which is false for a rig
-orphaned (its holder dead, Sushi still sounding: what `up` tells the
-player to stop) and one gone (a stale state file), so their stop, or a
-failed recovery restart, dropped the setlist their state file named. A
-record the agent would refuse to play on in (too old, the setlist changed,
-the rig renamed) still made its rig the desk's Start. *Now:* only a `down`
-or restart with no state file at all (verdict `absent`) leaves the record
-alone; orphaned, gone and running rigs keep what their state file names. A
-refused record leaves Start to this browser's own last rig, where it has
-one. agent.md says that after a `--direct` session Start still prefers the
-record's rig. Tests: a stop of an orphaned and of a gone rig, a failed
-restart of a gone one, and the refused record's Start; each shown failing
-with its change taken out, the first with the review's probe too. **Not
-run** on the rig, a real FBV or a phone. *(2026-12-09)*
 
 **The room a take needs, asked of the disk once in its test.**
 `test_recorder_process.py`'s
@@ -13030,3 +12456,407 @@ in PR #198 on 2026-11-20: the multiarch folder among `add`'s and
 the check before Sushi starts, and a test of a bundle only in the multiarch
 folder. A dated note at its top says so. Its text is otherwise as Sonny
 wrote it, file and line numbers of 19 Nov included. *(2026-12-22)*
+
+**A synth's MIDI input no longer makes it undrivable (#285).** *Before:*
+`probe.is_config_drivable` failed any plugin with an atom port it needs
+connected, and a synth's MIDI input is one, so mda JX10 and DX10 probed not
+drivable and `profile.py` refused controls for any synth. *Now:* an atom
+input that declares `atom:supports midi:MidiEvent` and no other type does
+not count; probe reports these as `midi_atom_inputs`, and `sushi-rig probe
+URI` says so under "config drivable". It is where notes and performance
+messages arrive, which Sushi sends from the track's MIDI connections, and it
+takes no `patch:` or `state:` message; MIDI can still change a synth's sound
+inside it (a Program Change loading one of its presets), which is the
+compiler's to keep off synth channels (#286). Everything
+else the check guards stays: a `patch:writable` or `state:interface` still
+fails a plugin, Calf Monosynth still fails on `state:interface`, and an atom
+input that supports anything beside MIDI, or declares nothing, still counts
+(x42's MIDI delay, which takes `time:Position` too, and x42's tuner). Over
+the manifest four plugins change, all mda: DX10, EPiano, JX10 and Piano.
+Tested against the TTL of Ubuntu 24.04's mda-lv2, calf-plugins and
+x42-plugins as installed (the CI image's), and a JX10 profile, from a frozen
+probe, is accepted, and a profile's `instrument.midi_in` is now a fact,
+checked against `midi_atom_inputs`. The plugin-profile skill says how to
+profile a synth.
+No rig and no profile changed. *(2026-12-24)*
+
+**Synth channels: a MIDI pickup in the machine file, `input: midi` in the
+rig file (#286).** *Before:* a channel played from an audio role and nothing
+else, and the machine file's MIDI devices were controllers, so a pickup had
+nowhere to go. *Now:* a machine file's `type: instrument` entry describes a
+MIDI pickup by its port and mode (`mono`, a MIDI channel per string, the
+six listed in `strings`; or `poly`, one `channel`). A rig's channel with
+`input: midi` and `device:` plays from one, optionally hearing only some of
+its MIDI channels (`midi_channels`, the string split), and its chain starts
+with a synth, with only MIDI effects before it; anything else is refused by
+name. The compiler gives each instrument its own Sushi MIDI input after the
+pedal's and keyboard (`raw_midi: false`) track connections, one per MIDI
+channel heard, and writes which input in `_meta.midi_instruments`. Read from
+Sushi 1.3.0's source, cited in docs/reference/midi.md: a CC is looked up by
+the input it came in on, so the pickup's CC 7 cannot move the FBV's volume
+mapping; a keyboard connection passes notes, bend, aftertouch and the mod
+wheel and never a Program Change, so the pickup's Hardware Mode buttons
+cannot load a synth's own preset (#285's review); and each note keeps its
+MIDI channel into the LV2 plugin. The agent links the pickup to its input,
+as it does the pedal, not the patchbay, which links audio alone; a missing
+pickup is a fault and the rig plays on, and so is one the machine file stops
+describing after `up`, the pedal kept as it was. A take records a synth channel's
+sound with no dry tap. A sound reference's hash takes in `device` and
+`midi_channels`, which Sushi's part of a render reads; no existing hash
+changes. Run offline with Sushi 1.3.0's release AppImage: the
+frozen example rig (`tool/tests/fixtures/synth/`, a guitar, a pad and a
+transposed bass split by string) loads with its connections, and JX10 sounds
+a note on a track with no audio input; Sushi's MIDI routing itself cannot
+run offline and is unheard. The pickup's port is a placeholder until it
+arrives: docs/reference/machine-file.md, "When the pickup arrives", has the
+lines Sonny adds. No machine file, rig or patchbay changed. *(2026-12-24)*
+
+**qpwgraph's node label is checked against the capture, and against
+qpwgraph's source (#62).** *Before:* the one assumption #62 named, that
+qpwgraph labels a node by `node.description`, falling back to the nick and
+then `node.name`, was in the code as an inference from one device's labels.
+The test of it against the real `pw-dump` (`fixtures/pw-dump-rig.json`)
+asked only whether the saved names were among any of a node's names, so it
+would have passed with the nick first. *Now:* a test takes every `node=`
+label in the patchbay qpwgraph's GUI saved (`fixtures/patchbay-handmade.qpwgraph`)
+whose node is in the capture, four of them, and requires each to be that
+node's description, behind the application name for the tuner's ALSA
+stream. Three of the four have a nick or `node.name` that differs, so the
+test tells the three apart; with the nick put first in `_display_name`, it
+fails on `Audient iD14`. The fallback below the description cannot be seen
+in the capture, since no node qpwgraph saved a label for lacks one. It was
+read instead from qpwgraph's source, `qpwgraph_registry_event_global` in
+`src/qpwgraph_pipewire.cpp` on its main branch, read on 24 Dec 2026: the
+description, else the nick, else `node.name`, else the word "node", with
+`<application.name>/` in front when the application name is set and is not
+the label itself. That is the order the code already used. Which qpwgraph
+version Sonny's laptop runs was not checked. *(2026-12-24)*
+
+**What the tool needs of elkpy's insides is in one place, checked against
+the elkpy installed (#214).** *Before:* closing a connection
+(`live.close_controller`) read and wrote elkpy's notification thread, loop,
+`_async`, `tasks` and `_parent` and each sub-controller's `_parent`; the
+print filter (`live.quiet_elkpy`) gave a list of elkpy's modules a `print`
+of their own; and `live._controller` put `Confirmations` in place of
+`command_responses`. elkpy 1.3.0 offers no public way to do any of the
+three. Their tests use fakes built to 1.3.0's shape, so an elkpy that
+changed would have left them green. *Now:* those reads and writes are
+`elkpy_seam`'s alone, and `live` calls it; nothing else in `tool/src`
+touches a private name of elkpy's or its stubs (searched). At run time the
+seam does less, and never raises, on an elkpy it does not fit.
+`tests/test_elkpy_seam.py` reads the installed elkpy, its objects and its
+source: the version must be one the seam was read against (1.3.0); a real
+connection must have every attribute the seam reads, and once closed must
+be freed with the cyclic collector off; the modules that call `print` must
+be exactly the ones given one; and elkpy must use `command_responses` by
+storing, `.get` and `.pop` alone, the three `Confirmations` overrides. With
+the seam made to leave a back-reference and to miss a printing module, the
+tests fail on both. Run against elkpy 1.4.0 (Python 3.12), they fail two
+ways, recorded in the dependencies page: what a move of the pin would have
+to fit first. The rig container (Python 3.12) found a cycle the seam's test
+names and `disarm` does not reach: a cancelled task of elkpy's keeps its
+`CancelledError`, whose traceback holds `close_controller`'s frame, and so
+the controller, while grpc's call holds the task. `close_controller` now
+takes each cancelled task's error off it once they are done; the test
+fails on 3.12 without that and passes with it, with grpcio 1.85.4 and
+1.86.1 alike, and 3.13 never kept it. And an elkpy the seam does not fit is no
+longer quiet: the first connection of a process says, once, on stderr, an
+elkpy not in the versions it was read against and what of it is missing,
+and /health carries it (`agent.elkpy`), since a close the seam cannot finish
+leaves a connection's descriptors behind. Like every elkpy test they skip without elkpy, and CI's 3.14
+leg and the rig container fail on such a skip. *(2026-12-24)*
+
+**No test of frozen data can sit in the non-blocking job unseen, whatever
+it is called.** *Before:* the check that no frozen case was left to the
+rig set-up's job (`test_ci_split.py`, the review of #399) asked only whether
+a `rig_setup` case's id said "frozen". A frozen test whose name does not,
+`test_patchbay.py`'s check of the hand-made patchbay say, could be marked
+`rig_setup` and gate nowhere with the check green; tried, and it was.
+*Now:* a slow test beside it runs every case `-m rig_setup` selects with
+the set-up emptied, collects them again with another machine's set-up in
+its place, and requires each to be seen to read the set-up: pytest's case
+for a parametrize over nothing; a parameter, or a global its code names,
+holding a path into it; a use of one of `rig_fixtures`' ways to it
+(`committed`, `valid_committed`, ...) by the test or a helper of its module;
+what it is given changing with the set-up (a mapping indexed by its
+parameter taken at that key alone); or a file of it opened, scanned or
+listed while it ran. A mapping is taken at the key a case picks: a
+parameter, a string in its code, or a string default of a helper it calls
+(`compiled(name, where="frozen")`). A case whose set-up did not finish (no
+browser, say) is not judged, and said as a warning, since its code never
+ran. What the cases find is not asked. Tried by marking eleven modules
+`rig_setup` whole (`test_rig_diff`, `test_patchbay`, `test_ui_mix`,
+`test_doctor`, `test_probes`, `test_rigfile_master`, `test_ui_pedals`,
+`test_stereo`, `test_stereo_compile`, `test_render_spread`, `test_machine`):
+of their 1,171 cases not marked already, 1,051 were named, 106 were not
+judged (their set-up skips without Sushi, lilv or the plugins), and 14
+passed. Thirteen of the 14 have "frozen" in their ids, which the quick check
+by id names; `test_rig_diff.py`'s `test_steps_name_only_what_the_routes_take`
+passes both. What the check cannot tell: a case that picks its frozen half
+in its body by a test of a value, of a reader it names or a global holding
+both (`valid_committed() if which == "committed" else []`), a helper that
+computes its key, a read by a child process, and `rig_fixtures.controller_of`,
+which globs the checkout's machines/ rather than the set-up's folder. The
+quick check by id stays, on every leg. *(2026-12-24)*
+
+**Doctor and the page say when the iD14's volume fix is not in place
+(#136).** *Before:* the left-only fault of 12 Nov is cured by two settings
+on the laptop, a WirePlumber rule (`51-id14-soft-volume.conf`) and the
+iD14's `Speaker Playback Volume` stored at 127, and a reinstall or an update
+could undo either with nothing saying so; the guide said doctor did not
+check. *Now:* doctor's `id14-volume`, when the machine file's monitor output
+is on an iD14 and one is attached (its card from the iD14's nodes in
+`pw-dump`), reads the control with `amixer -c iD14 cget` and requires 127
+on all four values, and requires PipeWire to do the iD14's volume in
+software: `api.alsa.soft-mixer` on its device in `pw-dump`, or, where the
+graph does not say, the rule in one of WirePlumber's folders. Either missing
+is a fault that says the right side will be quiet or silent and gives the
+commands from the rule's header. It changes nothing itself. With no iD14 in
+the machine file or none attached it is unchecked. `/health` carries it as
+`agent.id14`, looked at off the loop once a minute as the power profile is,
+and a fault is a line in `warnings`: the desk lights the Engine lamp ("right
+side quiet"), the old page boxes it, and it is never the broken band, whose
+Restart would fix nothing. **Written, not captured:** the `amixer` output
+and the iD14's PipeWire device the tests read (`tests/fixtures/id14/`, whose
+README says from what, and gives the two-minute capture). The capture's
+nodes do not carry `api.alsa.soft-mixer`, so whether the device does is the
+one thing the check rests on that has not been seen. Not yet run on the
+laptop. After its review: the card is named by its id
+(`iD14`), never a number a replug can hand to a laptop's own speaker
+control, in the reading and in the fix; with two iD14s it takes the one the
+monitor output is on, and with two that both answer to its name reads
+neither; the fix is for the rig down and in the guide's order, the rule
+first, the rule's path absolute; the graph is parsed once a look; and no
+test runs the machine's `amixer` or looks in its WirePlumber folders, a
+fake `amixer` first on the PATH showing it. *(2026-12-24)*
+
+**Flaky tests on master: a signal missed between `ready` and a sleep.**
+test_procs' children that handle a signal printed `ready`, then slept
+60 s. A signal that landed between the two was taken by CPython's C
+handler, and the Python handler ran only once the sleep had ended, 60 s
+later: the stop moved on to SIGTERM or SIGKILL with a member that would
+have acted on SIGINT, and the test failed on its exit status or its note
+of the signals it had. Sent at once after `ready`, SIGINT was missed 11
+times in 40 on 3.14 (CI runs it) and 0 in 100 on 3.13; sent 0.2 s after,
+never. Each stuck child sat in `nanosleep` with nothing pending. The
+children now wait in 50 ms sleeps (`HANDLED_WAIT`), so a handler runs
+within 50 ms; only tests changed, and their claims are as they were. The
+five tests with such a child failed 17 runs in 100 under load before
+(the stopped-member ones 3 and 12 in 20, a step waited out 2 in 20), and
+passed 200 in 200 under load after. The rig's own processes have no such
+wait: the recorder looks at its stop flag every 0.2 s, and the
+supervisor's `HOLDER` leaves SIGINT and SIGTERM to the kernel.
+*(2026-12-24)*
+
+**A prompt for the day the pickup arrives (#284).** *Before:* the checks the
+TriplePlay Express needs on its first day were three lists in different places:
+#284's day-it-arrives steps, the machine file's steps for adding an
+instrument, and what synth channels (#286) leave open until a real pickup
+plays. Nothing joined them into one run Sonny could start. *Now:*
+`docs/design/pickup-day.md` is one ready-to-paste prompt for a Claude Code
+session on the laptop, in #207's shape: what to read, the rules, the parts,
+and what to send back in `~/pickup-day-writeup.md`. The parts are:
+- the plug-in checks, in factory and Hardware Mode;
+- the bend range worked out from what the pickup sends;
+- the Fishman setup on Windows, which Sonny does, and whether it survives an
+  unplug;
+- the `pickup:` lines for Sonny to add, then `machine check` and `doctor`;
+- a rig for each synth of the #289 shortlist, in order (string-machine, the
+  spike's plucked string, mda JX10 in Poly mode), checking the agent's link
+  to Sushi's second input, per-string bends, CC 7 and Program Change
+  isolation, an unplug, and Sonny's ear;
+- optionally, Sushi run by hand for one track taking audio and MIDI and for
+  a raw connection.
+It takes no figure from a render: bend ranges, CPU and latency are measured
+on the laptop, the latency from a take's stems. It changes nothing in
+`~/Sushi` except, if Sonny agrees, the spike's rig files in `config/rigs/`,
+because `up` starts rigs only from there. It builds nothing and copies no
+plugin without asking. Each part saves the writeup, so the day can be split.
+Not run. *(2026-12-24)*
+
+**The tests' stand-in FBV is the board as it is set up (#205).** *Before:*
+the UI and agent tests' fake board (`tests/ui_fake.py`) and the listener
+tests' description of it still had the guess from before the board came:
+momentary switches pressed as CC n = 127 then 0, a heel of 0, and no wah or
+toe switch. *Now:* both take the board's entry whole from the frozen copy of
+`machines/example.yaml` (`rig_fixtures.frozen_controller_entry`), which
+aseqdump checked against the board on 2026-11-22 (#204). The fake sends
+what the board sends: A to D a CC n = 0 and then CC 0 = 0 (`single`), the
+toe CC 43, 127 then 0, one message a press (`latching`), and the pedal CC 7,
+or CC 11 once the toe has put it in Wah. The tests that held the old
+shape say the real one now: a switch's binding is `single`, a press of B is
+heard once (its release is on CC 0), the rack offers the toe beside A to D
+and the wah beside the pedal. The tests of a momentary job switch keep a
+board set to momentary proper, as the entry says FBV Control could (not
+tried). New: assigning the toe to an effect's on/off, which plays now and
+follows its value; the wah sweeping a parameter, Sushi's mapping on CC 11;
+the pedal's sweep heard as the wah after the toe and as the pedal after it
+again; and the same from the rack in Chromium. A pedal with no range
+is still tested, on the file written before the board came. After the
+review: the rack's pure tests take the board from a fake agent's own GET
+/midi, not a copy written out, so the frozen file's ranges reach them (its
+CCs are pinned by the listener's tests); `board_of` refuses a control the
+board has, and gives a board of one pedal for the tests of one; the fake
+pedal sends only what the board was heard to (8 to 127), its heel at rest
+12, and the heel tests sweep there; the toe test starts with the effect
+off, so each press is seen to change it. The heel of 20 is Sonny's,
+confirmed on 24 Dec. Invented still: that the board starts in Vol. The
+rig is not changed. *(2026-12-24)*
+
+**A design for setting up inputs, amps and recording on the desk (#408).**
+*Before:* a new interface, the RØDE USB mic or another laptop meant editing
+the machine file by hand, and nothing showed which of Sushi's 8 inputs, 8
+outputs and 32 tracks a rig used. *Now:* `docs/design/io-setup.md` designs
+two desk screens, Sonny's tables of 24 Dec made editable: a rig's inputs,
+tracks and outputs, each row's source, amp and recording group picked in
+place, one shared amp or an amp per channel (with a CPU warning), the tuner
+fixed on input 1, and a layout that does not fit refused with the arithmetic; and this
+machine's devices, where ports are named and typed (instrument, mic,
+output, MIDI) instead of written in YAML. It proposes one schema for the
+two files (a role's optional `label` and `kind`; a channel's `amp:` as
+ADR-0003 has it; groups left to #400), the saving rules (the machine file
+written only when the user presses Save, never by tests) and the API. An interactive
+mock-up, `tool/spikes/io-setup/mock.html`, standalone in the desk's Glass
+and Rack skins, shows Sonny's layout on his laptop's real ports and a
+second machine that is invented; its renders are beside it. The one piece
+of code is read-only: `devices.from_pw_dump` lists a snapshot's devices and
+their physical ports (the iD14 as one device of two nodes, the RØDE's
+`capture_MONO`, no program's ports), on `patchbay.ports_with_nodes`, tested
+against the rig's capture. No endpoint, screen, rig or machine file changed.
+*(2026-12-24)*
+
+**The set-up screens' back end: devices, a layout check and the machine file's Save (#408).**
+*Before:* naming a new interface's ports, or the RØDE USB mic, meant
+editing the machine file by hand, and nothing could say whether a rig and
+a machine file together fit Sushi without starting it. *Now:* the agent
+answers `GET /devices` (this machine's devices and ports from one
+`pw-dump`, which role or controller names each, and what is not plugged
+in), `GET /machine`, `POST /layout/check` (an edit of the machine file and
+a rig, compiled and wired as `up --rig` would, with which of Sushi's 8
+inputs, 8 outputs and 32 tracks each track takes, refused in the
+compiler's own words), and `POST /machine`, the Save: the only thing that
+writes the machine file, keeping its comments, refusing a file changed
+since it was read and a role a rig still uses. A role may carry a `label`
+and a `kind` (instrument, mic, output) and a controller a `label`, checked
+by `machine check`; a pickup (#286's instrument) may have a label too.
+The answers carry the option lists the screens'
+dropdowns need, and the mock-up now uses dropdowns for every choice, as
+Sonny asked. No screen yet; the channel amp and the recording groups
+are left to their own issues. Tested on copies of the frozen machine file
+and the rig's pw-dump capture; not tried on the rig.
+*(2026-12-24)*
+
+**The machine file's Save no longer leaves a rig unable to start (#408, #418's review).**
+*Before:* the Save refused only taking away a role a rig used. Making
+guitar-in stereo, as the Devices screen's "Stereo, with the next port"
+writes it, saved, and two rigs then failed to wire at their next start or
+switch; an `output` kind on a capture saved; a role edit dropped the label
+and kind it did not repeat; a tab could go into a label; a dict of ports
+was taken and None a 500; every check read all of config/rigs/. *Now:* an
+edit that takes a role away or rewires one (its ports, `mono_to_stereo`,
+`kind`) compiles and wires every rig naming it against the edited file
+and is refused naming any that would not come up, in the compiler's
+words, and while a rig file will not read; with a graph, a kind its ports
+contradict is refused; a role edit patches; labels refuse control
+characters; config/rigs/ is read only when a role is taken away or
+rewired. The busy refusal and two saves at once are tested. Not tried on
+the rig.
+*(2026-12-24)*
+
+**CI plays the amp end to end (#212).** *Before:* CI's image had no Carla
+and no NAM, so nothing in CI had loaded the amp: its tests were pure, and
+the amp half of the rig was checked only on the rig machine. *Now:* the
+image has Ubuntu 24.04's Carla (2.5.8-0ubuntu5) and jackd2
+(1.9.21~dfsg-3ubuntu3), both pinned, and neural-amp-modeler-lv2 v0.2.5
+(commit `e9a4e4a`, its submodules pinned by that commit) built by the new
+`scripts/build-nam.sh` into `/opt/nam`, with NAM Core's 4 KB example WaveNet
+model (MIT, checked by sha256). `tests/test_amp_e2e.py` (marked `slow`, so
+in the rig-container job, which fails on a skip) starts a dummy jackd and
+Carla from the supervisor's own plan (`rig.plan_children`, less `pw-jack`),
+on the project and patchbay `amp.prepare` writes, links the patchbay's
+links, and plays a 220 Hz sine. Measured where it was written: dry −15.1
+dBFS RMS with no harmonics to speak of; amped −34.7 dBFS, THD 2.7 %, over
+selftest's 1 % and the bands above 220 Hz up by more than 20 dB against the
+fundamental's; `Output Lvl` −20 sent by `rig._replay_amp` is −20.00 dB;
+`Input Lvl` +12 raises the distortion several-fold. Those are the
+assertions, with `selftest.level_findings` and `nonlinearity_findings` as
+the verdicts. A control starts the same Carla on a model that is not there:
+it registers the same ports, answers OSC and passes the sine through
+untouched, which selftest calls linear. So, for NAM v0.2.5 at least, an
+amp with no model plays the guitar dry, not silent as `amp.resolve_model`'s
+docstring says; that text is left as it was. The amp's links are retried
+until they hold: jackd refuses (-1) a link to a port whose client has
+registered it but not yet activated, and the test waits only for Carla's
+ports to be registered. That is the harness's own race; on the rig the
+amp's links are qpwgraph's. The dummy jackd runs without realtime
+scheduling, and under load a client misses its cycle (jackd logs "XRun:
+client = NAM was not finished"); in review that failed 2 runs in 26. So a
+take is played in JACK's freewheel mode, where each cycle waits for every
+client and there is no clock to miss, and the stand-in counts the xruns the
+server reports while it freewheels: a take with one is taken again, up to
+three times, failing with "an xrun in every take" otherwise. No tolerance
+changed. Retaking alone was not enough: under four busy loops on a machine
+already at a load of about 10, every take had an xrun and 4 of the 5 tests
+failed in each of 5 runs. With freewheel, 30 runs in 30 passed under the
+same, with 2 takes taken again in all; the xruns left are the dummy
+driver's as it leaves freewheel, outside the take. NAM stays out of CI's `plugins/`,
+and stays waived there. The module takes about 6 to 15 s; the image build gains
+a NAM stage, about 2 minutes of compiling on four cores, and Carla's Qt
+and PyQt5 packages. Not yet run in CI: the image was not built where this
+was written, which has no Docker daemon. *(2026-12-24)*
+
+**Many channels: the spike, the architecture page and the first ADRs
+(#400).** *Before:* a rig had at most three channels, because the compiler
+gives the master and every channel's stem two of Sushi's eight outputs. A
+fourth channel was refused, and every add or remove was a restart. Nothing
+said whether either limit was Sushi's or ours. *Now:* the spike's answers
+are in `docs/design/channels.md`, each marked as measured, read from source
+(with file and line) or unknown. The findings:
+
+- The eight is a constant in Sushi 1.3.0 (`base_audio_frontend.h:27`). No
+  config or option reaches it, so raising it is a rebuild.
+- The three-channel limit is ours: a channel without a stem plays through
+  the master, as the tuner's track already does with no output.
+- Over gRPC, Sushi 1.3.0 can create a track, its plugins, its send and its
+  MIDI connection while it plays, but adds no audio or MIDI port. A track
+  added live runs after the master, so read from source it is one 64-sample
+  chunk late in the mix until a restart.
+- The master is recorded from its own output, so a master-only recording
+  needs no output of its own.
+
+Sonny's notes of 24 Dec are options in the page: a recording panel, a live
+mode with no stems, and one recording of everything. The page recommends
+stems chosen by how a rig records, then live add for synth channels after a
+probe, and no rebuild for now. `docs/adr/` is new: what an ADR is here, the
+template, the statuses and an index. ADR-0001 (recording decisions as ADRs)
+is Accepted by Sonny. ADR-0002 (many channels) is Proposed, its decision
+left open for him. The diagrams are Mermaid in the Markdown, and each was
+rendered with mermaid-cli (`tool/spikes/channels/render_mermaid.py`, kept
+with a README). Mermaid's C4 diagrams parsed but rendered with labels over
+boxes, so the C4 views are flowcharts in C4's style; the design index says
+how diagrams are kept. **Not measured:** CPU and live adds. The Sushi
+AppImage could not be fetched into this container (the download was refused
+with HTTP 403), so the CPU figures are earlier measurements, the totals are
+estimates, and no live add was run. No code, rig file or machine file
+changed. *(2026-12-24)*
+
+**ADR-0002 accepted (#400).** *Before:* ADR-0002 (many channels) was
+Proposed, with three questions open for Sonny. *Now:* it is Accepted,
+decided by Sonny on 24 Dec: B (recording decides the stems), then C1 (a
+channel added live, as a new track, for synth channels first), not A. His
+decisions are listed in it: three separate stems in one take is enough; a
+live-added channel may sit out of the rig file's order until the next
+restart; live mode is a switch on the desk that turns recording off for
+the night, while each rig's recording groups stay a setting of the rig;
+three recording groups, A, B and C, that each rig names and fills;
+channels named by input and amp. The input layout, the tuner and the amps
+are referred to ADR-0003, and the set-up screen to #408. A new table says
+which of the ADR's facts are measured and which are still read from
+source. The live-add facts are measured by the live-add probe
+(`tests/test_live_add_sushi.py`, not merged here), run on Sushi 1.3.0 in a
+container on 24 Dec but not yet in CI's image: clean, one chunk late, and
+clean only in the right order (a send pointed, bypassed and its ramp run
+out before its source is connected), which the ADR now says. In `docs/design/channels.md`, the person in
+the diagrams is now the user, the live-mode diagram is the desk's switch,
+and the page points to the ADR as the later word. Every diagram was
+rendered again with mermaid-cli and parses. *(2026-12-24)*

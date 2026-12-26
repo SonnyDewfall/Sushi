@@ -111,17 +111,65 @@ def test_an_unknown_amp_plugin_is_loud_rather_than_skipped():
         config_uris(config)
 
 
-def test_an_amp_section_with_no_plugin_key_says_which_config():
-    """`check` walks every config, so an error reading only "None" leaves you
-    grepping for the file it meant. It also has to name the key that is
-    missing, rather than reporting it as an unknown plugin."""
+def test_an_unknown_amp_plugin_says_which_config():
+    """`check` walks every config, so an error that names only the plugin
+    leaves you grepping for the file it meant."""
     with pytest.raises(PluginsError, match="electric-clean.json"):
-        config_uris({"_amp": {"model": "x.nam"}}, "config/electric-clean.json")
+        config_uris({"_amp": {"plugin": "some-future-amp", "model": "x.nam"}}, "config/electric-clean.json")
 
 
-def test_the_missing_key_is_reported_as_missing_not_as_unknown():
-    with pytest.raises(PluginsError, match="names no plugin"):
-        config_uris({"_amp": {"model": "x.nam"}})
+def test_an_amp_section_with_no_plugin_key_requires_the_amp_the_compiler_plays():
+    """The compiler plays NAM for an amp that names no plugin
+    (`amp.plugin_of`), so that is what it requires. This was refused, and
+    a single rig written as a model alone (the set-up screen's shared amp
+    made from no amp) stopped `plugins` for every rig in the checkout."""
+    assert config_uris({"_amp": {"model": "x.nam"}}) == {NAM_URI}
+
+
+def test_a_compiled_rig_whose_shared_amp_names_no_plugin_requires_nam(tmp_path):
+    """The same through the compiler: a rig file whose `amp:` is a model and
+    knobs compiles to an `_amp` with no plugin, and requires NAM."""
+    import yaml
+
+    from rig_fixtures import FROZEN
+    from sushi_rig.verify import config_to_check
+
+    raw = yaml.safe_load((FROZEN / "electric-clean.yaml").read_text())
+    del raw["amp"]["plugin"]
+    path = tmp_path / "electric-clean.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    config = config_to_check(path)
+    assert "plugin" not in config["_amp"], "the compiler kept the amp as written"
+    uris = config_uris(config, str(path))
+    assert NAM_URI in uris
+    assert uris - {NAM_URI} == config_uris({k: v for k, v in config.items() if k != "_amp"})
+
+
+def test_a_rig_whose_shared_amp_names_no_plugin_keeps_the_refusals_add_advice(tmp_path):
+    """What a start's refusal prescribes is worked out over every rig
+    (`_add_requires`). One rig whose amp names no plugin made that None,
+    and the refusal's `plugins add` lost the waivers it needs."""
+    import yaml
+
+    from rig_fixtures import FROZEN
+    from sushi_rig.plugins import _add_requires
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    raw = yaml.safe_load((FROZEN / "electric-clean.yaml").read_text())
+    del raw["amp"]["plugin"]
+    (rigs / "electric-clean.yaml").write_text(yaml.safe_dump(raw))
+    required = _add_requires(root)
+    assert required is not None and {A, NAM_URI} <= required
+
+
+def test_an_amp_that_names_its_plugin_as_none_is_refused_as_the_compiler_refuses_it():
+    """Only a missing key takes the default: `plugin: null` is a plugin
+    this tool has no URI for, as `amp_problems` has it."""
+    with pytest.raises(PluginsError, match="None"):
+        config_uris({"_amp": {"plugin": None, "model": "x.nam"}})
 
 
 def test_the_shipped_manifest_lists_the_amp():
@@ -1134,3 +1182,486 @@ def test_a_bundle_whose_manifest_is_a_link_names_its_binary_in_the_bundle(tmp_pa
     (bundle / "manifest.ttl").symlink_to(share / "manifest.ttl")
     (bundle / "foo.so").write_text("")
     assert preflight({"tracks": [{"plugins": [{"uri": A}]}]}, tmp_path / "plugins") == Preflight()
+
+
+def test_the_plugins_command_names_a_rig_it_cannot_read_and_carries_on(tmp_path, monkeypatch, capsys):
+    """One rig whose needs could not be read stopped `sushi-rig plugins` for
+    every rig: a rig that did not compile ended it at that rig, and one whose
+    amp names a plugin this tool has no URI for was a traceback. Each is now
+    named on stderr with why, the rest are still read and checked, and the
+    command exits 1. `verify --all` treats a rig it cannot check the same way.
+    The compiler refuses an unknown amp plugin before `config_uris` sees it,
+    so the second rig's compiled config is put in its place here."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins, verify
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    # The compiler reads each plugin's ports from the checkout it is in.
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+    (rigs / "broken.yaml").write_text("kind: rig\nschema_version: 1\nname: broken\nchannels: 3\n")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "odd-amp.yaml")
+    real = verify.config_to_check
+
+    def compiled(path):
+        config = real(path)
+        if Path(path).stem == "odd-amp":
+            config["_amp"] = {"plugin": "some-future-amp", "model": "x.nam"}
+        return config
+
+    seen = {}
+
+    def fake_check(manifest, used, plugins_dir, waived):
+        seen["used"] = set(used)
+        return Plan(resolved=len(set(manifest) | set(used)))
+
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(verify, "config_to_check", compiled)
+    monkeypatch.setattr(plugins, "check", fake_check)
+
+    assert cli.main(["plugins", "check", str(root / "plugins")]) == 1
+    out, err = capsys.readouterr()
+    assert seen["used"] == config_uris(real(rigs / "electric-clean.yaml")), "the good rig was still read"
+    assert "required plugin URI(s) all resolve" in out
+    assert "broken.yaml does not compile, so what it needs cannot be said:\n  " in err
+    assert "odd-amp.yaml: what it needs cannot be said:\n  " in err and "some-future-amp" in err
+    assert err.splitlines()[-1] == ("not counted, so the above is for the rest: broken.yaml, odd-amp.yaml "
+                                    "(why is said above)")
+
+
+def test_the_plugins_command_names_a_config_dir_config_it_cannot_read_and_carries_on(tmp_path, monkeypatch, capsys):
+    """The same for `--config-dir`, whose configs are read as written: one
+    naming an amp this tool has no URI for is named, the other is still
+    required, and the command exits 1."""
+    import json
+
+    seen = {}
+
+    def fake_check(manifest, used, plugins_dir, waived):
+        seen["used"] = set(used)
+        return Plan(resolved=len(set(manifest) | set(used)))
+
+    from sushi_rig import cli, plugins
+
+    monkeypatch.setattr(plugins, "check", fake_check)
+    configs = tmp_path / "configs"
+    configs.mkdir()
+    (configs / "good.json").write_text(json.dumps({"tracks": [{"plugins": [{"uri": B}]}]}))
+    (configs / "odd.json").write_text(json.dumps({"_amp": {"plugin": "some-future-amp", "model": "x.nam"}}))
+    manifest = tmp_path / "manifest.txt"
+    manifest.write_text(f"{A}\n")
+    assert cli.main(["plugins", "check", str(tmp_path / "plugins"), "--manifest", str(manifest),
+                     "--config-dir", str(configs)]) == 1
+    _, err = capsys.readouterr()
+    assert seen["used"] == {B}
+    assert "odd.json: what it needs cannot be said:\n  " in err and "some-future-amp" in err
+    assert err.splitlines()[-1] == "not counted, so the above is for the rest: odd.json (why is said above)"
+
+
+def _snapshot(folder: Path) -> dict[str, object] | None:
+    """Every file and link under `folder`, by path: its bytes, or where it
+    leads. None for no folder."""
+    if not folder.exists():
+        return None
+    return {str(p.relative_to(folder)): (("link", os.readlink(p)) if p.is_symlink()
+                                         else ("dir",) if p.is_dir() else p.read_bytes())
+            for p in sorted(folder.rglob("*"))}
+
+
+@needs_lilv
+@pytest.mark.parametrize("replace", [False, True])
+def test_assemble_with_a_rig_it_cannot_read_leaves_plugins_as_it_is(system, tmp_path, monkeypatch, capsys,
+                                                                   replace):
+    """`assemble` builds plugins/ from what every rig needs, and with
+    `--replace` it rebuilds plugins/ from scratch, so a run that leaves an
+    unread rig's needs out could take away plugins that rig needs. With a
+    rig it cannot read, it names the rig, changes nothing and exits 1.
+    Without `--replace` there is no plugins/ yet, and none is made; with
+    it, an old plugins/ is kept byte for byte."""
+    import shutil
+
+    from sushi_rig import cli, paths
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    (rigs / "broken.yaml").write_text("kind: rig\nschema_version: 1\nname: broken\nchannels: 3\n")
+    plugins_dir = root / "plugins"
+    if replace:
+        _bundle(plugins_dir, "c", C)
+        (plugins_dir / "c.lv2" / "c.so").unlink()
+        (plugins_dir / "c.lv2" / "c.so").symlink_to("elsewhere.so")
+    before = _snapshot(plugins_dir)
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+
+    argv = ["plugins", "assemble", "--from", str(system)] + (["--replace"] if replace else [])
+    assert cli.main(argv) == 1
+    _, err = capsys.readouterr()
+    assert _snapshot(plugins_dir) == before
+    assert "broken.yaml does not compile, so what it needs cannot be said:\n  " in err
+    assert err.splitlines()[-1] == (
+        f"{plugins_dir} was left as it is: assemble rebuilds it from what every rig needs, and what "
+        "broken.yaml needs could not be read (why is said above)")
+
+
+# --- channel amps (#128) are asked for as the shared amp is ---------------------------
+
+def _two_amps_compiled():
+    """two-amps, a rig whose only amps are its channels' own, compiled."""
+    from rig_fixtures import FROZEN_TWO_AMPS
+    from sushi_rig.verify import config_to_check
+
+    config = config_to_check(FROZEN_TWO_AMPS)
+    assert "_amp" not in config and len(config["_amps"]) == 2, "the rig this is about"
+    return config
+
+
+def test_a_rig_of_channel_amps_alone_with_no_nam_warns_of_it_and_is_not_refused(tmp_path):
+    """The check read only `_amp` (`amp_starts`, since removed), so a rig
+    whose amps are all channel amps got no word at `up` or a switch that
+    plugins/ lacks NAM, and its channel Carlas started without it. It is the amp warning, as for the
+    shared amp: the rig still plays, its amped channels dry."""
+    from sushi_rig import rig
+
+    config = _two_amps_compiled()
+    plugins = tmp_path / "plugins"
+    for n, uri in enumerate(sorted(config_uris({k: v for k, v in config.items() if k not in ("_amp", "_amps")}))):
+        _declaring(plugins, f"p{n}", uri)
+    pre = preflight(config, plugins)
+    assert pre.amp == [NAM_URI] and pre.missing == [] and pre.broken == {}
+    assert pre.amp_channels == ["in1-amp", "in2-amp"]
+    refusal, warnings = rig.plugins_refusal(config, tmp_path, "two-amps", amp=True, folder=plugins)
+    assert refusal is None
+    tail = ("No distribution packages it: it is built from mikeoliphant/neural-amp-modeler-lv2 and put in "
+            "plugins/ by hand (docs/reference/plugins.md). ")
+    # The channels named, not the guitar: in2-amp is on the second input.
+    assert warnings == [
+        f"the amp's plugin ({NAM_URI}) is not in {plugins}, so Carla cannot load it and channels in1-amp "
+        f"and in2-amp will have NO AMP: they run dry. {tail}--no-amp starts the rig without amps"]
+
+    # One channel amp: the same words, in the singular.
+    one = {**config, "_amps": config["_amps"][:1]}
+    assert rig.plugins_refusal(one, tmp_path, "two-amps", amp=True, folder=plugins)[1] == [
+        f"the amp's plugin ({NAM_URI}) is not in {plugins}, so Carla cannot load it and channel in1-amp "
+        f"will have NO AMP: it runs dry. {tail}--no-amp starts the rig without amps"]
+
+    # The shared amp keeps its words.
+    shared = {k: v for k, v in config.items() if k != "_amps"}
+    shared["_amp"] = {"plugin": "nam", "model": "amp/models/Neve 2.nam"}
+    pre = preflight(shared, plugins)
+    assert pre.amp == [NAM_URI] and pre.amp_channels == []
+    assert rig.plugins_refusal(shared, tmp_path, "two-amps", amp=True, folder=plugins)[1] == [
+        f"the amp's plugin ({NAM_URI}) is not in {plugins}, so Carla cannot load it and the rig will "
+        f"have NO AMP: the guitar runs dry. {tail}--no-amp starts the rig without one"]
+
+
+def test_a_rig_of_channel_amps_alone_with_nam_there_has_no_amp_warning(tmp_path):
+    from sushi_rig import rig
+
+    config = _two_amps_compiled()
+    plugins = tmp_path / "plugins"
+    for n, uri in enumerate(sorted(config_uris(config) | {NAM_URI})):
+        _declaring(plugins, f"p{n}", uri)
+    assert preflight(config, plugins) == Preflight()
+    assert rig.plugins_refusal(config, tmp_path, "two-amps", amp=True, folder=plugins) == (None, [])
+
+
+@pytest.mark.parametrize("amps, amp, amp_model, asked", [
+    ([{"channel": "a", "plugin": "nam", "model": "a.nam"}], True, None, True),
+    ([{"channel": "a", "model": "a.nam"}], True, None, True),  # no "plugin": NAM, as compiled
+    ([{"channel": "a", "plugin": "nam", "model": "a.nam"}], False, None, False),  # --no-amp: none start
+    ([{"channel": "a", "plugin": "nam"}], True, None, False),  # no model: none starts
+    ([{"channel": "a", "plugin": "some-future-amp", "model": "a.nam"}], True, None, False),  # the compile's
+    ([], True, None, False),
+    # --amp-model with channel amps: `prepare` refuses the start, so none start.
+    ([{"channel": "a", "plugin": "nam", "model": "a.nam"}], True, "Other.nam", False),
+])
+def test_channel_amps_are_asked_for_exactly_when_amp_prepare_starts_them(tmp_path, amps, amp, amp_model,
+                                                                         asked):
+    """`amp.prepare`'s rule for `_amps`: a Carla for each, unless the amp
+    is turned off. Never a refusal from here."""
+    from sushi_rig.plugins import starting_amps
+
+    config = {"tracks": [], "_amps": amps}
+    (tmp_path / "plugins").mkdir()
+    assert bool(starting_amps(config, amp, amp_model)) is asked
+    assert starting_amps(config, amp, amp_model) == ({"a": NAM_URI} if asked else {})
+    pre = preflight(config, tmp_path / "plugins", amp=amp, amp_model=amp_model)
+    assert pre.amp == ([NAM_URI] if asked else []) and not pre.missing
+
+
+def test_amp_model_with_channel_amps_gives_no_amp_warning_for_the_start_prepare_refuses(tmp_path):
+    """`--amp-model` sets the one shared amp, and `amp.prepare` refuses it
+    for a rig of channel amps. With NAM missing, the check before the start
+    warned that the channels would have no amp, and the refusal came next:
+    a warning for a start that does not happen. No amp is asked for now,
+    and the refusal is `prepare`'s alone."""
+    import json
+
+    from sushi_rig import amp as amp_mod
+    from sushi_rig import rig
+    from sushi_rig.plugins import starting_amps
+
+    config = _two_amps_compiled()
+    plugins = tmp_path / "plugins"
+    for n, uri in enumerate(sorted(config_uris({k: v for k, v in config.items() if k not in ("_amp", "_amps")}))):
+        _declaring(plugins, f"p{n}", uri)
+    assert starting_amps(config, True, "amp/models/Neve 1.nam") == {}
+    pre = preflight(config, plugins, amp_model="amp/models/Neve 1.nam")
+    assert pre == Preflight()
+    assert rig.plugins_refusal(config, tmp_path, "two-amps", amp=True, amp_model="amp/models/Neve 1.nam",
+                               folder=plugins) == (None, [])
+    compiled = tmp_path / "two-amps.json"
+    compiled.write_text(json.dumps(config))
+    with pytest.raises(amp_mod.AmpError, match="--amp-model sets the one shared amp.*in1-amp, in2-amp"):
+        amp_mod.prepare(compiled, tmp_path, tmp_path / "run", "amp/models/Neve 1.nam")
+    # Without --amp-model the same rig is warned of, as before.
+    assert rig.plugins_refusal(config, tmp_path, "two-amps", amp=True, folder=plugins)[1]
+
+
+def test_config_uris_requires_each_channel_amps_plugin():
+    """`plugins check` and `add` read a rig's needs through `config_uris`:
+    a rig of channel amps alone required no amp."""
+    config = _two_amps_compiled()
+    assert NAM_URI in config_uris(config)
+    assert config_uris({"_amps": [{"channel": "a", "model": "a.nam"}]}) == {NAM_URI}
+    with pytest.raises(PluginsError, match=r"two-amps.json: channel 'a'.*'some-future-amp'"):
+        config_uris({"_amps": [{"channel": "a", "plugin": "some-future-amp", "model": "a.nam"}]},
+                    "two-amps.json")
+
+
+def test_plugins_add_names_a_rig_it_cannot_read_and_adds_for_the_rest(tmp_path, monkeypatch, capsys):
+    """`add` only adds, so it carries on past a rig it cannot read, as
+    `check` does, and unlike `assemble`, which changes nothing: the good
+    rig's plugins are added, the bad rig is named, and the command exits 1.
+    Nothing held this, so `add` made to stop as `assemble` does passed."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins
+    from sushi_rig.verify import config_to_check
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+    (rigs / "broken.yaml").write_text("kind: rig\nschema_version: 1\nname: broken\nchannels: 3\n")
+    seen = {}
+
+    def fake_add(manifest, used, from_dirs, plugins_dir, waived):
+        seen.update(manifest=list(manifest), used=set(used), plugins_dir=plugins_dir)
+        return Plan(resolved=len(set(manifest) | set(used)))
+
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(plugins, "add", fake_add)
+
+    assert cli.main(["plugins", "add", "--from", str(tmp_path / "system")]) == 1
+    out, err = capsys.readouterr()
+    assert seen["used"] == config_uris(config_to_check(rigs / "electric-clean.yaml")), "the good rig's"
+    assert seen["manifest"] == [A] and seen["plugins_dir"] == root / "plugins"
+    assert out.startswith(f"added to {root / 'plugins'}: ")
+    assert "broken.yaml does not compile, so what it needs cannot be said:\n  " in err
+    assert err.splitlines()[-1] == "not counted, so the above is for the rest: broken.yaml (why is said above)"
+
+
+def _fake_check(seen):
+    def fake_check(manifest, used, plugins_dir, waived):
+        seen["used"] = set(used)
+        return Plan(resolved=len(set(manifest) | set(used)))
+    return fake_check
+
+
+def _construct_error(text: str) -> str:
+    """What PyYAML's ValueError says for `text`, which it cannot construct:
+    read from the same call the rig loop makes, since the standard library
+    words it differently from one Python to the next (3.13: "day is out of
+    range for month"; 3.14: "day 30 must be in range 1..28 for month 2 in
+    year 2026")."""
+    import yaml
+
+    try:
+        yaml.safe_load(text)
+    except ValueError as exc:
+        return str(exc)
+    raise AssertionError(f"PyYAML constructed {text!r}: the case tests nothing")
+
+
+@pytest.mark.parametrize("content, said", [
+    (b"kind: rig\nchannels: [\n", "while parsing a flow node"),  # not YAML
+    (b"\xff\xfe\x00kind: rig\n", "'utf-8' codec can't decode byte 0xff"),  # not UTF-8
+    # YAML PyYAML cannot construct: a plain ValueError, not a YAMLError.
+    (b"kind: rig\nmeta: {made: 2026-02-30}\n", _construct_error("kind: rig\nmeta: {made: 2026-02-30}\n")),
+])
+def test_the_plugins_command_names_a_rig_file_it_cannot_read_and_carries_on(tmp_path, monkeypatch, capsys,
+                                                                           content, said):
+    """A rig file that is not YAML, or not text, was a traceback out of the
+    rig loop, which named a rig that does not compile and carried on. It is
+    named the same way now, with why, and the good rig is still checked."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins
+    from sushi_rig.verify import config_to_check
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+    (rigs / "garbled.yaml").write_bytes(content)
+    seen = {}
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(plugins, "check", _fake_check(seen))
+
+    assert cli.main(["plugins", "check", str(root / "plugins")]) == 1
+    _, err = capsys.readouterr()
+    assert seen["used"] == config_uris(config_to_check(rigs / "electric-clean.yaml"))
+    assert "garbled.yaml cannot be read, so what it needs cannot be said:\n  " in err and said in err
+    # The error itself, straight after the line that names the rig.
+    assert "garbled.yaml cannot be read, so what it needs cannot be said:\n  " + said in err
+    assert err.splitlines()[-1] == "not counted, so the above is for the rest: garbled.yaml (why is said above)"
+
+
+@pytest.mark.parametrize("content, said", [
+    (b'{"tracks": [', "garbled.json cannot be read, so what it needs cannot be said:\n  Expecting value"),
+    (b"\xff\xfe{}", "garbled.json cannot be read, so what it needs cannot be said:\n  "),
+    (b'[{"tracks": []}]', "garbled.json is not a config, so what it needs cannot be said:\n  "
+                          "its top level is a list, not an object"),
+])
+def test_the_plugins_command_names_a_config_dir_file_it_cannot_read_and_carries_on(
+        tmp_path, monkeypatch, capsys, content, said):
+    """`--config-dir`: malformed JSON, bytes that are not UTF-8, and JSON
+    whose top level is not an object were each a traceback."""
+    import json
+
+    from sushi_rig import cli, plugins
+
+    seen = {}
+    monkeypatch.setattr(plugins, "check", _fake_check(seen))
+    configs = tmp_path / "configs"
+    configs.mkdir()
+    (configs / "good.json").write_text(json.dumps({"tracks": [{"plugins": [{"uri": B}]}]}))
+    (configs / "garbled.json").write_bytes(content)
+    manifest = tmp_path / "manifest.txt"
+    manifest.write_text(f"{A}\n")
+    assert cli.main(["plugins", "check", str(tmp_path / "plugins"), "--manifest", str(manifest),
+                     "--config-dir", str(configs)]) == 1
+    _, err = capsys.readouterr()
+    assert seen["used"] == {B}
+    assert said in err
+    assert err.splitlines()[-1] == "not counted, so the above is for the rest: garbled.json (why is said above)"
+
+
+def test_a_rig_file_that_is_not_yaml_leaves_the_refusal_plain_not_a_traceback(tmp_path):
+    """What a start's refusal prescribes is worked out over every rig
+    (`_add_requires`): a rig file that is not YAML raised out of it, so a
+    refusal of another rig was a traceback. It is "cannot be read", None,
+    as a rig that does not compile is, and the refusal gives a plain add."""
+    from sushi_rig.plugins import _add_requires
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    (rigs / "garbled.yaml").write_text("kind: rig\nchannels: [\n")
+    assert _add_requires(root) is None
+    plugins = root / "plugins"
+    plugins.mkdir()
+    said = preflight_refusal("synth-lead", Preflight(missing=[A]), plugins, root)
+    assert said.splitlines()[-1] == "  sushi-rig plugins add"
+
+
+@pytest.mark.parametrize("command", ["check", "add"])
+def test_a_check_or_add_that_fails_past_an_unread_rig_still_says_last_what_was_not_counted(
+        tmp_path, monkeypatch, capsys, command):
+    """A `check` or `add` that itself failed exited with its missing URIs,
+    and the closing "not counted" line never came, so that list read as
+    the whole of what is missing. It comes last now, and the exit is 1."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+    (rigs / "broken.yaml").write_text("kind: rig\nschema_version: 1\nname: broken\nchannels: 3\n")
+
+    def failing(*args, **kwargs):
+        raise PluginsError("1 required plugin URI(s) missing:\n  urn:t:gone")
+
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(plugins, command, failing)
+    argv = ["plugins", command] + (["--from", str(tmp_path / "system")] if command == "add"
+                                   else [str(root / "plugins")])
+    assert cli.main(argv) == 1
+    _, err = capsys.readouterr()
+    lines = err.splitlines()
+    assert lines[-3:] == ["1 required plugin URI(s) missing:", "  urn:t:gone",
+                          "not counted, so the above is for the rest: broken.yaml (why is said above)"]
+    assert "broken.yaml does not compile" in err
+
+
+def test_a_check_that_fails_with_every_rig_read_exits_with_its_own_words_alone(tmp_path, monkeypatch):
+    """With nothing unread, a failed check exits as it always has."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+
+    def failing(*args, **kwargs):
+        raise PluginsError("1 required plugin URI(s) missing:\n  urn:t:gone")
+
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(plugins, "check", failing)
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["plugins", "check", str(root / "plugins")])
+    assert exited.value.code == "1 required plugin URI(s) missing:\n  urn:t:gone"
+
+
+def test_a_valueerror_from_the_compiler_is_a_bug_to_see_not_a_rig_that_cannot_be_read(tmp_path, monkeypatch,
+                                                                                       capsys):
+    """The rig loop's catch of a rig file that is not UTF-8 (a ValueError)
+    took in a ValueError from inside the compiler too, and called a bug "cannot
+    be read". Only the read and parse are caught now: the compiler's raises."""
+    import shutil
+
+    from rig_fixtures import FROZEN
+    from sushi_rig import cli, paths, plugins, verify
+
+    root = tmp_path / "Sushi"
+    rigs = root / "config" / "rigs"
+    rigs.mkdir(parents=True)
+    (root / "plugin-manifest.txt").write_text(f"{A}\n")
+    shutil.copy(paths.checkout_root() / "plugin-ports.txt", root / "plugin-ports.txt")
+    shutil.copy(FROZEN / "electric-clean.yaml", rigs / "electric-clean.yaml")
+
+    def compiler_bug(path):
+        raise ValueError("a bug in the compiler")
+
+    monkeypatch.setattr(paths, "checkout_root", lambda: root)
+    monkeypatch.setattr(verify, "config_to_check", compiler_bug)
+    monkeypatch.setattr(plugins, "check", _fake_check({}))
+    with pytest.raises(ValueError, match="a bug in the compiler"):
+        cli.main(["plugins", "check", str(root / "plugins")])
+    assert "cannot be read" not in capsys.readouterr().err

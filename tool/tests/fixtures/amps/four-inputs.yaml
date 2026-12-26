@@ -1,0 +1,36 @@
+# Sonny's input layout for #128 (24 Dec): Sushi in 0 is iD14 input 1 through
+# its own NAM, in 1 input 1 dry, in 2 input 2 through its own NAM, in 3 input 2
+# dry, and the tuner at in 7, on input 1 before any amp. Four channels need
+# ten outputs while every channel has a stereo stem, so this is refused for
+# that alone until #400's recording groups; test_amp_per_channel.py holds it
+# to that one problem. Test data, written for #128; pinned by
+# test_rig_fixtures.py's CHECKSUMS.
+kind: rig
+schema_version: 1
+name: four-inputs
+channels:
+  - name: in1-amp
+    input: guitar-in
+    width: mono
+    amp: {model: amp/models/Neve 2.nam}
+    chain:
+      - {name: in1_eq, uri: "http://distrho.sf.net/plugins/3BandEQ"}
+  - name: in1-dry
+    input: guitar-in
+    width: mono
+    chain:
+      - {name: in1_delay, uri: "http://drobilla.net/plugins/mda/Delay"}
+  - name: in2-amp
+    input: vocal-in
+    width: mono
+    amp: {model: amp/models/Neve 1.nam}
+    chain:
+      - {name: in2_drive, uri: "http://drobilla.net/plugins/mda/Overdrive"}
+  - name: in2-dry
+    input: vocal-in
+    width: mono
+    chain:
+      - {name: in2_delay, uri: "http://drobilla.net/plugins/mda/Delay"}
+master:
+  output: monitor-out
+  chain: []

@@ -294,11 +294,11 @@ async function start(now = false, cause = now ? "now" : "idle") {
     // Said on the line, and not tried again until the page has been left
     // for another idle spell: a refused permission is not asked for every
     // half second. One that cannot be made here at all is not tried again
-    // until a reload or the box is ticked again.
+    // until a reload or Visualiser is switched off and on again.
     state.error = `The visualiser could not start: ${error && error.name ? `${error.name}: ` : ""}${error && error.message || error}`;
     if (error && error.name === "NotAllowedError") state.permission = "denied";
     if (error && error.hard) {
-      state.broken = `Off: ${error.message}. Reload the page, or tick the box again, to try again.`;
+      state.broken = `Off: ${error.message}. Reload the page, or switch Visualiser off and on again in Help, to try again.`;
       state.error = null;
       // Its WebGL context, if it got one, was given back: the next try needs
       // a canvas that can have another.
@@ -597,7 +597,7 @@ function changed(update) {
 
 // Each setting changed, from the line or the desk's Help, by what it now is.
 const setOn = (on) => {
-  // Ticked again: what stopped it is forgiven, as a reload would.
+  // Switched on again: what stopped it is forgiven, as a reload would.
   if (on) { state.tripped = null; state.broken = null; state.lost = 0; }
   changed({ on });
   if (!on) close(true);
