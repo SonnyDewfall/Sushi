@@ -434,6 +434,38 @@ def test_to_an_amp_per_channel_the_channel_keeps_the_shared_amps_plugin_and_knob
     page.close()
 
 
+def test_a_conversion_saved_over_knobs_saved_since_is_refused_and_the_knobs_kept(browser, shared_served):
+    """#473's re-review, M1, the reviewer's case: switched to an amp per
+    channel and left as a draft; meanwhile the shared amp's Output Lvl
+    saved at 6.0 elsewhere (the desk's Save, as its writer writes it); then
+    Save. The conversion writes the knobs it read (4.0) whole over the
+    file's, and the layout hash has no knobs: board's own amp got 4.0 and
+    the shared amp with 6.0 went. Now refused on the amps hash, the file as
+    the other writer left it; read again, the conversion carries 6.0."""
+    page, p = opened(browser, shared_served)
+    pick(p, "amp-form", "channel")
+    checked(p)
+    expect(p.locator(f'{SETUP} select[data-setup="amp-form"]')).to_have_value("channel")
+    path = rig_file(shared_served)
+    theirs = other_writer(path, lambda raw: raw["amp"]["parameters"].update({"Output Lvl": 6.0}))
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    said = p.locator(SAID)
+    expect(said).to_have_attribute("data-setup-said", "refused")
+    expect(said).to_contain_text("electric_board not saved: electric_board.yaml's amp knobs changed since it was "
+                                 "read, and this save writes its own over them: nothing was written")
+    assert path.read_bytes() == theirs
+    p.locator(f'{SETUP} [data-setup="reread"]').click()
+    expect(said).to_have_attribute("data-setup-said", "ok")
+    pick(p, "amp-form", "channel")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(said).to_contain_text("Saved electric_board.", timeout=10000)
+    saved = yaml.safe_load(path.read_text())
+    assert "amp" not in saved
+    assert {c["name"]: c for c in saved["channels"]}["board"]["amp"]["parameters"] == {**KNOBS, "Output Lvl": 6.0}
+    page.close()
+
+
 def test_two_inputs_amps_made_one_shared_amp_is_refused_on_the_amps_line(browser, two_inputs_served):
     """Two channels on different inputs never share one amp (Sonny, 24
     Dec): the agent's refusal, said on the Amps line; the draft is as it

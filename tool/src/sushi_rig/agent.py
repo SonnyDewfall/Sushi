@@ -11149,7 +11149,7 @@ class Agent:
                              for c, source in zip(channels, done["sources"])]}
 
     async def _write_edit(self, request, run: dict[str, Any], path: Path, edit, *,
-                          seen: str | None = None) -> dict[str, Any]:
+                          seen: str | None = None, seen_amps: str | None = None) -> dict[str, Any]:
         """An edit of rig file `path` (`edit(raw, run)` gives the file's
         contents after it and what changed), compiled before it is written,
         written in place with `write_rig`, and for the running rig's file,
@@ -11159,7 +11159,10 @@ class Agent:
         /rigs/{name}/layout`'s, `iosetup.layout_hash`), refused `stale` when
         what a layout save overwrites has changed since, as `POST /machine`
         refuses its file; checked here, under the rig files' lock. A change
-        to what the save keeps (amp knobs, chains, comments) refuses nothing."""
+        to what the save keeps (amp knobs, chains, comments) refuses nothing.
+        `seen_amps`: the amps hash read beside it (`iosetup.amps_hash`), for
+        a save that writes amp knobs over the file's (an Amps conversion):
+        refused `stale` when any amp's plugin or knobs changed since."""
         import yaml
 
         from . import iosetup
@@ -11175,6 +11178,10 @@ class Agent:
             if seen is not None and iosetup.layout_hash(raw) != seen:
                 raise RigFileRefused(f"{path.name}'s channels, inputs, amps or groups changed since it was read: "
                                      "nothing was written. Read it again and make the change on that", "stale")
+            if seen_amps is not None and iosetup.amps_hash(raw) != seen_amps:
+                raise RigFileRefused(f"{path.name}'s amp knobs changed since it was read, and this save writes "
+                                     "its own over them: nothing was written. Read it again and make the change "
+                                     "on that", "stale")
             edited, change = edit(raw, run)
             compiled = self._rigfile_compile(edited, run)
             try:
@@ -11182,7 +11189,7 @@ class Agent:
             except RigFileError as exc:
                 raise RigFileRefused("nothing was written: " + "; ".join(exc.problems), "rig_problem") from exc
             return {"change": change, "compiled": compiled, "before": before, "after": path.read_bytes(),
-                    "hash": iosetup.layout_hash(edited)}
+                    "hash": iosetup.layout_hash(edited), "amps_hash": iosetup.amps_hash(edited)}
 
         if running:
             async with self._live_lock:
@@ -11203,8 +11210,8 @@ class Agent:
         answer = {"ok": True, "rig": path.stem, "file": self._save_shown(path), "how": "updated",
                   "committed": False, "change": done["change"], "running": running, "path": path}
         if seen is not None:
-            # The layout hash as written, for the caller's next save.
-            answer["hash"] = done["hash"]
+            # The hashes as written, for the caller's next save.
+            answer["hash"], answer["amps_hash"] = done["hash"], done["amps_hash"]
         shown = answer["file"]
         if not running:
             answer.update(takes_effect="next start", offer=None,
@@ -11397,6 +11404,9 @@ class Agent:
             # what the save would overwrite (`iosetup.layout_hash`), so a
             # change there since is refused, not written over.
             "hash": iosetup.layout_hash(raw),
+            # And of every amp's plugin and knobs (`iosetup.amps_hash`), which
+            # a save that writes knobs (an Amps conversion) sends back too.
+            "amps_hash": iosetup.amps_hash(raw),
         })
 
     async def rig_layout_save_route(self, request):
@@ -11416,11 +11426,17 @@ class Agent:
         writer (by hand, another page, the desk) changed any of those since,
         it is refused 409 `stale` and nothing is written. What the save keeps
         from the file, amp knobs among them (#445's review, M2), refuses
-        nothing. The answer has the hash as written."""
+        nothing. A layout that writes amp knobs over the file's
+        (`iosetup.layout_gives_knobs`: an Amps conversion's) must also send
+        `amps_hash`, as read beside `hash`, and is refused 409 `stale` when
+        any amp's plugin or knobs changed since; one that writes none needs
+        none, and a given `amps_hash` is not checked for it. The answer has
+        both hashes as written."""
         from . import iosetup
 
         body = await self._json_body(request)
         seen = body.pop("hash", None) if isinstance(body, dict) else None
+        seen_amps = body.pop("amps_hash", None) if isinstance(body, dict) else None
         try:
             layout = iosetup.layout_request(body)
         except iosetup.EditRequestError as exc:
@@ -11428,6 +11444,12 @@ class Agent:
         if not isinstance(seen, str) or not seen:
             raise web.HTTPBadRequest(reason="give the hash GET /rigs/{name}/layout answered, so a file changed "
                                             "since is not overwritten")
+        if not iosetup.layout_gives_knobs(layout):
+            seen_amps = None
+        elif not isinstance(seen_amps, str) or not seen_amps:
+            raise web.HTTPBadRequest(reason="this layout writes amp knobs: give the amps_hash GET "
+                                            "/rigs/{name}/layout answered, so knobs changed since are not "
+                                            "overwritten")
         path = self._rigfile_path(request.match_info["name"])
 
         def edit(raw: dict[str, Any], run: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -11435,7 +11457,8 @@ class Agent:
             return edited, {"op": "layout",
                             "channels": [c.get("name") for c in edited.get("channels") or [] if isinstance(c, dict)]}
 
-        answer = await self._rigfile_locked(request, lambda run: self._write_edit(request, run, path, edit, seen=seen))
+        answer = await self._rigfile_locked(request, lambda run: self._write_edit(request, run, path, edit, seen=seen,
+                                                                                  seen_amps=seen_amps))
         return web.json_response(await self._rigfile_answer(answer))
 
     async def layout_check_route(self, request):

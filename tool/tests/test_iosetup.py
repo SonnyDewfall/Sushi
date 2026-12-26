@@ -787,6 +787,40 @@ def _changed_after(raw, what):
     return out
 
 
+AMP_REST_CHANGES = {k: v for k, v in KEPT_CHANGES.items() if "amp" in k}
+
+
+@pytest.mark.parametrize("what", list(AMP_REST_CHANGES))
+def test_the_amps_hash_catches_each_amps_plugin_and_knobs(what):
+    """#473's re-review, M1: the knobs and plugins the layout hash ignores
+    are what a conversion writes over, so the amps hash has them."""
+    assert iosetup.amps_hash(_changed(AMP_REST_CHANGES[what])) != iosetup.amps_hash(LAID)
+
+
+@pytest.mark.parametrize("what", [k for k in KEPT_CHANGES if k not in AMP_REST_CHANGES])
+def test_the_amps_hash_ignores_what_is_no_amps(what):
+    assert iosetup.amps_hash(_changed(KEPT_CHANGES[what])) == iosetup.amps_hash(LAID)
+
+
+CONVERSION = {"channels": [{"name": "one", "amp": {"model": "amp/models/a.nam", "plugin": "nam",
+                                                   "parameters": {"Input Lvl": 1.5}}},
+                           {"name": "two", "amp": "none"},
+                           {"name": "own", "amp": {"model": "amp/models/b.nam", "plugin": "nam",
+                                                   "parameters": {"Output Lvl": -2.0}}}],
+              "amp": None}
+
+
+@pytest.mark.parametrize("what", list(AMP_REST_CHANGES))
+def test_what_a_conversion_writes_over_is_what_the_amps_hash_covers(what):
+    """A layout that gives knobs (`layout_gives_knobs`) writes its amps
+    whole: a knob or plugin changed in the file since is lost to it, the
+    same save either way, which is why the amps hash must refuse it."""
+    layout = iosetup.layout_request({"layout": CONVERSION})
+    assert iosetup.layout_gives_knobs(layout)
+    assert not iosetup.layout_gives_knobs(iosetup.layout_request({"layout": {"channels": [{"name": "one"}]}}))
+    assert iosetup.with_layout(_changed(AMP_REST_CHANGES[what]), layout) == iosetup.with_layout(LAID, layout)
+
+
 def test_each_key_a_layout_sets_has_its_reader_in_the_hash():
     """The hash's readers are checked against `layout_request`'s key lists
     (`LAYOUT_KEYS`, the channel's): a key added to what a layout sets fails

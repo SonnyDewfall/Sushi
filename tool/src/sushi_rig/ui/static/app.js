@@ -3817,7 +3817,7 @@ async function changeChannelAmp(channel, offer) {
   // With the hash of the file as just read: an edit landing between that
   // read and this write is refused (409 `stale`), not written over.
   const call = { path: `/rigs/${encodeURIComponent(rig)}/layout`,
-    json: { layout: R.setupLayoutBody(draft, raw), hash: read.body.hash } };
+    json: { layout: R.setupLayoutBody(draft, raw), hash: read.body.hash, amps_hash: read.body.amps_hash } };
   const answer = await rigFileWrite(call, "amp", what, rig, channel);
   if (answer && answer.ok) state.deskAmp.own = null;
   await refreshAmpFile();
@@ -8729,7 +8729,7 @@ function renderDesk(regions, model = null, unsaved = null) {
 // rig.js's (`R.setup*`).
 
 const setupBlank = () => ({
-  open: false, view: "io", rig: null, raw: null, rigHash: null, draft: null, running: false, machine: null,
+  open: false, view: "io", rig: null, raw: null, rigHash: null, ampsHash: null, draft: null, running: false, machine: null,
   edit: { roles: {}, controllers: {} }, devices: null, models: [], check: null, layout: null, checkSeq: 0, formSeq: 0,
   checking: false, said: null, ampSaid: null, saving: false, channel: null, device: null, form: null, group: "", reading: false,
   showAll: false, devicesAt: 0,
@@ -8786,6 +8786,9 @@ async function setupRead({ devices: readDevices = false } = {}) {
   if (layout && layout.ok) {
     S.raw = layout.body.raw;
     S.rigHash = layout.body.hash;
+    // And every amp's plugin and knobs: checked for a save that writes
+    // knobs over them, an Amps conversion's (#473's re-review, M1).
+    S.ampsHash = layout.body.amps_hash;
     S.draft = JSON.parse(JSON.stringify(S.raw));
     S.running = !!layout.body.running;
   } else if (layout) S.said = { refused: true, lines: [`${S.rig} could not be read: ${layout.reason}`] };
@@ -8869,7 +8872,7 @@ async function setupSave() {
   }
   if (S.draft && R.setupDirty(S.raw, S.draft)) {
     const answer = await request("POST", `/rigs/${encodeURIComponent(S.rig)}/layout`,
-      { layout: R.setupLayoutBody(S.draft, S.raw), hash: S.rigHash });
+      { layout: R.setupLayoutBody(S.draft, S.raw), hash: S.rigHash, amps_hash: S.ampsHash });
     if (!answer.ok) {
       S.saving = false;
       S.said = { refused: true, stale: answer.code === "stale", lines: [...lines, `${S.rig} not saved: ${answer.reason}`] };

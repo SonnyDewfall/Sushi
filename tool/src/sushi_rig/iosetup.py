@@ -774,6 +774,34 @@ _LAYOUT_CHANNEL_KEYS = ("name", "input", "amp", "group")
 _ABSENT = "<absent>"  # a key the file does not have, told from one it has as null
 
 
+def _amp_named(shared: bool) -> tuple[str, ...]:
+    """The keys of an amp a layout names itself: its model, and the shared
+    amp's input. Every other key, its plugin and knobs among them, is the
+    amp's rest (`_amp_rest`)."""
+    return ("model", "input") if shared else ("model",)
+
+
+def _amp_rest(amp: dict[str, Any], *, shared: bool) -> dict[str, Any]:
+    """An amp's plugin, knobs and every key a layout does not name
+    (`_amp_named`): what `with_layout` keeps of the file's amp while its
+    model stays, and what it writes over when the layout gives knobs
+    (`_gives_knobs`); `amps_hash` reads the same, so the two cannot drift."""
+    return {k: v for k, v in amp.items() if k not in _amp_named(shared)}
+
+
+def _gives_knobs(amp: Any) -> bool:
+    """Whether a layout's amp gives knobs (`parameters`, not empty): then
+    `with_layout` writes it whole, plugin and knobs, over the file's."""
+    return isinstance(amp, dict) and bool(amp.get("parameters"))
+
+
+def layout_gives_knobs(layout: dict[str, Any]) -> bool:
+    """Whether a layout (`layout_request`'s) writes any amp's knobs over the
+    file's: an Amps conversion's (#445). Such a save is checked against
+    `amps_hash` as well as `layout_hash`."""
+    return _gives_knobs(layout.get("amp")) or any(_gives_knobs(c.get("amp")) for c in layout.get("channels") or [])
+
+
 def _amp_part(amp: Any, *, shared: bool) -> Any:
     """What `with_layout` overwrites of an amp, a channel's or the rig's: its
     model, and the shared amp's input. Not its plugin, which is kept, nor
@@ -783,10 +811,7 @@ def _amp_part(amp: Any, *, shared: bool) -> Any:
     says), which the save replaces whole."""
     if not isinstance(amp, dict):
         return amp
-    part = {"model": amp.get("model")}
-    if shared:
-        part["input"] = amp.get("input")
-    return part
+    return {k: amp.get(k) for k in _amp_named(shared)}
 
 
 def _channel_part(entry: Any) -> Any:
@@ -841,6 +866,28 @@ def layout_hash(raw: dict[str, Any]) -> str:
     import json
 
     return text_hash(json.dumps(layout_parts(raw), sort_keys=True, default=repr))
+
+
+def amps_parts(raw: dict[str, Any]) -> dict[str, Any]:
+    """The rest of every amp of rig file `raw` (`_amp_rest`: plugin, knobs),
+    the shared amp's and each channel's by name: what a layout that gives
+    knobs (`layout_gives_knobs`, an Amps conversion) writes over, and a
+    plain save keeps (#473's re-review, M1)."""
+    amp = raw.get("amp")
+    channels = raw.get("channels") if isinstance(raw.get("channels"), list) else []
+    return {"amp": _amp_rest(amp, shared=True) if isinstance(amp, dict) else None,
+            "channels": [[c.get("name"), _amp_rest(c["amp"], shared=False)] for c in channels
+                         if isinstance(c, dict) and isinstance(c.get("amp"), dict)]}
+
+
+def amps_hash(raw: dict[str, Any]) -> str:
+    """`amps_parts`'s hash: what `GET /rigs/{name}/layout` answers beside
+    `layout_hash`, and a save that gives knobs must send back, so a
+    conversion is refused (409 `stale`) when any amp's plugin or knobs
+    changed since the read, and a plain save never is for them."""
+    import json
+
+    return text_hash(json.dumps(amps_parts(raw), sort_keys=True, default=repr))
 
 
 def layout_request(body: Any) -> dict[str, Any]:
@@ -942,11 +989,11 @@ def with_layout(raw: dict[str, Any], layout: dict[str, Any]) -> dict[str, Any]:
                     entry.pop("amp", None)
                 elif amp == "none":
                     entry["amp"] = "none"
-                elif isinstance(amp, dict) and amp.get("parameters"):
+                elif _gives_knobs(amp):
                     entry["amp"] = copy.deepcopy(amp)
                 elif isinstance(amp, dict):
                     was = entry.get("amp") if isinstance(entry.get("amp"), dict) else {}
-                    kept = {k: v for k, v in was.items() if k != "model"} if was.get("model") == amp.get("model") \
+                    kept = _amp_rest(was, shared=False) if was.get("model") == amp.get("model") \
                         else {k: v for k, v in was.items() if k == "plugin"}
                     entry["amp"] = {**kept, **{k: v for k, v in amp.items() if k != "parameters"}}
             if "group" in asked:
@@ -962,10 +1009,10 @@ def with_layout(raw: dict[str, Any], layout: dict[str, Any]) -> dict[str, Any]:
             out.pop("amp", None)
         else:
             was = out.get("amp") if isinstance(out.get("amp"), dict) else {}
-            if amp.get("parameters"):
+            if _gives_knobs(amp):
                 kept = {k: copy.deepcopy(v) for k, v in amp.items() if k != "input"}
             elif was.get("model") == amp["model"]:
-                kept = dict(was)
+                kept = dict(_amp_rest(was, shared=True))
             else:
                 kept = {k: v for k, v in was.items() if k == "plugin"}
             kept.pop("input", None)
