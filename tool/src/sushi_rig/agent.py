@@ -100,9 +100,9 @@ its listener are retired (#139, #218); the page is the control surface.
                         the draft `rig`, in that amp form, as `rigfile.with_amp_form` converts it, or why not;
                         writes nothing
     GET  /rigs/{name}/layout    a rig file as data (`raw`), and the hashes its save sends back (`hash`, `amps_hash`) (#408)
-    POST /rigs/{name}/layout    {"layout", "hash", "amps_hash"?} -- the set-up screen's (and the desk's) save of a rig's
+    POST /rigs/{name}/layout    {"layout", "hash", "amps_hash"} -- the set-up screen's (and the desk's) save of a rig's
                         channels, amps and groups; refused (409 `stale`) if what it overwrites changed since read,
-                        amp knobs included when it gives them (`amps_hash`)
+                        amp knobs included when it would change them (`amps_hash`)
     GET  /rig/reload    whether the running rig's file differs from what plays, and what a reload would do (#142)
     POST /rig/reload    {"rig"?, "discard"?, "restart"?} -- play the running rig's file as it is now: live where
                         the switch can, by restart (asked first with `"restart": false`) where it cannot
@@ -11161,9 +11161,11 @@ class Agent:
         what a layout save overwrites has changed since, as `POST /machine`
         refuses its file; checked here, under the rig files' lock. A change
         to what the save keeps (amp knobs, chains, comments) refuses nothing.
-        `seen_amps`: the amps hash read beside it (`iosetup.amps_hash`), for
-        a save that writes amp knobs over the file's (an Amps conversion):
-        refused `stale` when any amp's plugin or knobs changed since."""
+        `seen_amps`: the amps hash read beside it (`iosetup.amps_hash`),
+        checked only when the edit would change an amp's plugin or knobs
+        (`iosetup.amps_parts` of the file before and after: an Amps
+        conversion, Remove amp, a model change), refused `stale` when any
+        changed since; an edit that keeps them all is not checked."""
         import yaml
 
         from . import iosetup
@@ -11179,11 +11181,16 @@ class Agent:
             if seen is not None and iosetup.layout_hash(raw) != seen:
                 raise RigFileRefused(f"{path.name}'s channels, inputs, amps or groups changed since it was read: "
                                      "nothing was written. Read it again and make the change on that", "stale")
-            if seen_amps is not None and iosetup.amps_hash(raw) != seen_amps:
-                raise RigFileRefused(f"{path.name}'s amp knobs changed since it was read, and this save writes "
-                                     "its own over them: nothing was written. Read it again and make the change "
-                                     "on that", "stale")
+            amps_before = iosetup.amps_parts(raw)
             edited, change = edit(raw, run)
+            # What the write does, not what the body carries (#473's second
+            # re-review, M1b): an amp with no knobs at the read, converted or
+            # kept, still drops knobs saved since.
+            if seen_amps is not None and iosetup.amps_parts(edited) != amps_before \
+                    and iosetup.amps_hash(raw) != seen_amps:
+                raise RigFileRefused(f"{path.name}'s amp plugins or knobs changed since it was read, and this "
+                                     "save would change them: nothing was written. Read it again and make the "
+                                     "change on that", "stale")
             compiled = self._rigfile_compile(edited, run)
             try:
                 write_rig(path, edited)
@@ -11427,12 +11434,12 @@ class Agent:
         writer (by hand, another page, the desk) changed any of those since,
         it is refused 409 `stale` and nothing is written. What the save keeps
         from the file, amp knobs among them (#445's review, M2), refuses
-        nothing. A layout that writes amp knobs over the file's
-        (`iosetup.layout_gives_knobs`: an Amps conversion's) must also send
-        `amps_hash`, as read beside `hash`, and is refused 409 `stale` when
-        any amp's plugin or knobs changed since; one that writes none needs
-        none, and a given `amps_hash` is not checked for it. The answer has
-        both hashes as written."""
+        nothing. Every save also sends `amps_hash`, as read beside `hash`
+        (400 without), checked only when the write would change any amp's
+        plugin or knobs (`iosetup.amps_parts` before and after: an Amps
+        conversion, Remove amp, a model change): refused 409 `stale` when
+        they changed since. A save that keeps them all, a
+        plain one, is not checked. The answer has both hashes as written."""
         from . import iosetup
 
         body = await self._json_body(request)
@@ -11445,12 +11452,9 @@ class Agent:
         if not isinstance(seen, str) or not seen:
             raise web.HTTPBadRequest(reason="give the hash GET /rigs/{name}/layout answered, so a file changed "
                                             "since is not overwritten")
-        if not iosetup.layout_gives_knobs(layout):
-            seen_amps = None
-        elif not isinstance(seen_amps, str) or not seen_amps:
-            raise web.HTTPBadRequest(reason="this layout writes amp knobs: give the amps_hash GET "
-                                            "/rigs/{name}/layout answered, so knobs changed since are not "
-                                            "overwritten")
+        if not isinstance(seen_amps, str) or not seen_amps:
+            raise web.HTTPBadRequest(reason="give the amps_hash GET /rigs/{name}/layout answered, so amp knobs "
+                                            "changed since are not overwritten")
         path = self._rigfile_path(request.match_info["name"])
 
         def edit(raw: dict[str, Any], run: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:

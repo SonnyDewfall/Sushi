@@ -810,15 +810,44 @@ CONVERSION = {"channels": [{"name": "one", "amp": {"model": "amp/models/a.nam", 
               "amp": None}
 
 
-@pytest.mark.parametrize("what", list(AMP_REST_CHANGES))
-def test_what_a_conversion_writes_over_is_what_the_amps_hash_covers(what):
-    """A layout that gives knobs (`layout_gives_knobs`) writes its amps
-    whole: a knob or plugin changed in the file since is lost to it, the
-    same save either way, which is why the amps hash must refuse it."""
-    layout = iosetup.layout_request({"layout": CONVERSION})
-    assert iosetup.layout_gives_knobs(layout)
-    assert not iosetup.layout_gives_knobs(iosetup.layout_request({"layout": {"channels": [{"name": "one"}]}}))
-    assert iosetup.with_layout(_changed(AMP_REST_CHANGES[what]), layout) == iosetup.with_layout(LAID, layout)
+KNOBLESS = {"channels": [{"name": "one", "amp": {"model": "amp/models/a.nam", "plugin": "nam"}},
+                         {"name": "two", "amp": "none"},
+                         {"name": "own", "amp": {"model": "amp/models/b.nam"}}],
+            "amp": None}
+
+# Layout saves that change an amp's rest (plugin, knobs), and so are checked
+# against the amps hash: a conversion with knobs or without, Remove amp, a
+# model change.
+REST_WRITES = {
+    "a conversion giving knobs": CONVERSION,
+    "a conversion giving none": KNOBLESS,
+    "the shared amp removed": {"channels": [{"name": "one"}, {"name": "two", "amp": "none"}, {"name": "own"}],
+                               "amp": None},
+    "a model change": {"channels": [{"name": "one"}, {"name": "two", "amp": "none"}, {"name": "own"}],
+                       "amp": {"model": "amp/models/c.nam", "input": "vocal-in"}},
+}
+PLAIN = {"channels": [{"name": "one", "group": None}, {"name": "two", "amp": "none"}, {"name": "own"}],
+         "amp": {"model": "amp/models/a.nam", "input": "vocal-in"}}
+
+
+@pytest.mark.parametrize("what", list(REST_WRITES))
+def test_a_save_that_changes_an_amps_rest_is_seen_by_amps_parts(what):
+    """#473's second re-review, M1b: the agent checks the amps hash when
+    `amps_parts` before and after the write differ, whatever the body
+    carries: a conversion from an amp with no knobs gives no `parameters`
+    and still drops knobs saved since."""
+    layout = iosetup.layout_request({"layout": REST_WRITES[what]})
+    for raw in [LAID] + [_changed(change) for change in AMP_REST_CHANGES.values()]:
+        assert iosetup.amps_parts(iosetup.with_layout(raw, layout)) != iosetup.amps_parts(raw)
+
+
+@pytest.mark.parametrize("what", [None] + list(AMP_REST_CHANGES))
+def test_a_plain_save_leaves_every_amps_rest_as_the_file_has_it(what):
+    """#445's review, M2: a plain save keeps each amp's plugin and knobs,
+    those saved since the read too, so it is not checked against them."""
+    raw = _changed(AMP_REST_CHANGES[what]) if what else LAID
+    layout = iosetup.layout_request({"layout": PLAIN})
+    assert iosetup.amps_parts(iosetup.with_layout(raw, layout)) == iosetup.amps_parts(raw)
 
 
 def test_each_key_a_layout_sets_has_its_reader_in_the_hash():

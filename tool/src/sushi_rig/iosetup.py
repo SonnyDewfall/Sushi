@@ -785,7 +785,7 @@ def _amp_rest(amp: dict[str, Any], *, shared: bool) -> dict[str, Any]:
     """An amp's plugin, knobs and every key a layout does not name
     (`_amp_named`): what `with_layout` keeps of the file's amp while its
     model stays, and what it writes over when the layout gives knobs
-    (`_gives_knobs`); `amps_hash` reads the same, so the two cannot drift."""
+    (`_gives_knobs`); `amps_parts` reads the same, so the two cannot drift."""
     return {k: v for k, v in amp.items() if k not in _amp_named(shared)}
 
 
@@ -793,13 +793,6 @@ def _gives_knobs(amp: Any) -> bool:
     """Whether a layout's amp gives knobs (`parameters`, not empty): then
     `with_layout` writes it whole, plugin and knobs, over the file's."""
     return isinstance(amp, dict) and bool(amp.get("parameters"))
-
-
-def layout_gives_knobs(layout: dict[str, Any]) -> bool:
-    """Whether a layout (`layout_request`'s) writes any amp's knobs over the
-    file's: an Amps conversion's (#445). Such a save is checked against
-    `amps_hash` as well as `layout_hash`."""
-    return _gives_knobs(layout.get("amp")) or any(_gives_knobs(c.get("amp")) for c in layout.get("channels") or [])
 
 
 def _amp_part(amp: Any, *, shared: bool) -> Any:
@@ -870,9 +863,12 @@ def layout_hash(raw: dict[str, Any]) -> str:
 
 def amps_parts(raw: dict[str, Any]) -> dict[str, Any]:
     """The rest of every amp of rig file `raw` (`_amp_rest`: plugin, knobs),
-    the shared amp's and each channel's by name: what a layout that gives
-    knobs (`layout_gives_knobs`, an Amps conversion) writes over, and a
-    plain save keeps (#473's re-review, M1)."""
+    the shared amp's and each channel's by name, in the file's order. A
+    layout save that leaves them as they were (a plain save, which keeps
+    each amp's plugin and knobs) is not checked against `amps_hash`; one
+    that changes them (an Amps conversion, Remove amp, a model change) is,
+    since it writes over or drops what may have been saved since the read
+    (#473's re-reviews, M1 and M1b)."""
     amp = raw.get("amp")
     channels = raw.get("channels") if isinstance(raw.get("channels"), list) else []
     return {"amp": _amp_rest(amp, shared=True) if isinstance(amp, dict) else None,
@@ -882,8 +878,8 @@ def amps_parts(raw: dict[str, Any]) -> dict[str, Any]:
 
 def amps_hash(raw: dict[str, Any]) -> str:
     """`amps_parts`'s hash: what `GET /rigs/{name}/layout` answers beside
-    `layout_hash`, and a save that gives knobs must send back, so a
-    conversion is refused (409 `stale`) when any amp's plugin or knobs
+    `layout_hash` and every layout save sends back, so a save that would
+    change any amp's plugin or knobs is refused (409 `stale`) when they
     changed since the read, and a plain save never is for them."""
     import json
 

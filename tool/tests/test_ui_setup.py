@@ -452,8 +452,7 @@ def test_a_conversion_saved_over_knobs_saved_since_is_refused_and_the_knobs_kept
     p.locator(f'{SETUP} [data-setup="save"]').click()
     said = p.locator(SAID)
     expect(said).to_have_attribute("data-setup-said", "refused")
-    expect(said).to_contain_text("electric_board not saved: electric_board.yaml's amp knobs changed since it was "
-                                 "read, and this save writes its own over them: nothing was written")
+    expect(said).to_contain_text(STALE_AMPS)
     assert path.read_bytes() == theirs
     p.locator(f'{SETUP} [data-setup="reread"]').click()
     expect(said).to_have_attribute("data-setup-said", "ok")
@@ -464,6 +463,42 @@ def test_a_conversion_saved_over_knobs_saved_since_is_refused_and_the_knobs_kept
     saved = yaml.safe_load(path.read_text())
     assert "amp" not in saved
     assert {c["name"]: c for c in saved["channels"]}["board"]["amp"]["parameters"] == {**KNOBS, "Output Lvl": 6.0}
+    page.close()
+
+
+STALE_AMPS = ("electric_board not saved: electric_board.yaml's amp plugins or knobs changed since it was read, "
+              "and this save would change them: nothing was written")
+
+
+def test_a_conversion_from_an_amp_with_no_knobs_over_knobs_saved_since_is_refused(browser, shared_served):
+    """#473's second re-review, M1b, the reviewer's case: the shared amp has
+    no knobs (as Add amp writes one); switched to an amp per channel and
+    left as a draft; meanwhile its knobs saved elsewhere (Output Lvl 6.0);
+    then Save. The body gives no `parameters`, so it was not checked: it
+    said "Saved electric_board." and the 6.0 was gone. Now refused, the
+    file as the other writer left it; read again, board's own amp gets 6.0."""
+    path = rig_file(shared_served)
+    other_writer(path, lambda raw: raw["amp"].pop("parameters"))
+    page, p = opened(browser, shared_served)
+    pick(p, "amp-form", "channel")
+    checked(p)
+    expect(p.locator(f'{SETUP} select[data-setup="amp-form"]')).to_have_value("channel")
+    theirs = other_writer(path, lambda raw: raw["amp"].update(parameters={"Output Lvl": 6.0}))
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    said = p.locator(SAID)
+    expect(said).to_have_attribute("data-setup-said", "refused")
+    expect(said).to_contain_text(STALE_AMPS)
+    expect(said).not_to_contain_text("Saved electric_board.")
+    assert path.read_bytes() == theirs
+    p.locator(f'{SETUP} [data-setup="reread"]').click()
+    expect(said).to_have_attribute("data-setup-said", "ok")
+    pick(p, "amp-form", "channel")
+    checked(p)
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(said).to_contain_text("Saved electric_board.", timeout=10000)
+    saved = yaml.safe_load(path.read_text())
+    assert "amp" not in saved
+    assert {c["name"]: c for c in saved["channels"]}["board"]["amp"]["parameters"] == {"Output Lvl": 6.0}
     page.close()
 
 

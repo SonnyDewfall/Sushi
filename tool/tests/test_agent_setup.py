@@ -149,6 +149,16 @@ def layout_hash(root, name="guitar_vocal"):
     return iosetup.layout_hash(yaml.safe_load((root / "config" / "rigs" / f"{name}.yaml").read_text()))
 
 
+def amps_hash(root, name="guitar_vocal"):
+    """The amps hash GET /rigs/{name}/layout answers for the file as it is now."""
+    return iosetup.amps_hash(yaml.safe_load((root / "config" / "rigs" / f"{name}.yaml").read_text()))
+
+
+def hashes(root, name="guitar_vocal"):
+    """Both hashes a layout save sends, of the file as it is now."""
+    return {"hash": layout_hash(root, name), "amps_hash": amps_hash(root, name)}
+
+
 def guitar_in(**more):
     return {"ports": ["Audient iD14:capture_AUX0"], "mono_to_stereo": True, **more}
 
@@ -405,7 +415,7 @@ def test_the_layout_route_gives_the_rig_file_as_data(root):
     status, body = call(setup_agent(root), "GET", "/rigs/guitar_vocal/layout")
     assert status == 200, body
     assert body["raw"] == rig("guitar_vocal") and body["running"] is False
-    assert body["hash"] == layout_hash(root)
+    assert body["hash"] == layout_hash(root) and body["amps_hash"] == amps_hash(root)
     assert call(setup_agent(root), "GET", "/rigs/nowhere/layout")[0] == 404
 
 
@@ -414,7 +424,7 @@ def test_a_layout_saved_writes_the_rig_in_place_keeping_its_comments(root):
     before = path.read_text()
     status, body = call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={"layout": {
         "channels": [{"name": "guitar", "input": "guitar-in"}, {"name": "vocal", "input": "guitar-in"}]},
-        "hash": layout_hash(root)})
+        **hashes(root)})
     assert status == 200, body
     assert body["hash"] == layout_hash(root), "the hash as written, for the next save"
     after = path.read_text()
@@ -426,7 +436,7 @@ def test_a_layout_saved_writes_the_rig_in_place_keeping_its_comments(root):
 def test_a_layout_the_compiler_refuses_is_409_and_writes_nothing(root):
     before = files_of(root)
     status, body = call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={"layout": {
-        "channels": [{"name": "guitar", "input": "nowhere-in"}, {"name": "vocal"}]}, "hash": layout_hash(root)})
+        "channels": [{"name": "guitar", "input": "nowhere-in"}, {"name": "vocal"}]}, **hashes(root)})
     assert status == 409 and body["code"] == "rig_problem", body
     assert "nowhere-in" in body["reason"]
     assert files_of(root) == before
@@ -438,8 +448,8 @@ def test_a_layout_the_compiler_refuses_is_409_and_writes_nothing(root):
                                   {"layout": {"amp": {"plugin": "nam"}}}])
 def test_a_layout_of_the_wrong_shape_is_400_and_writes_nothing(root, body):
     before = files_of(root)
-    # With the file's hash, so what is refused is the layout's shape.
-    assert call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={**body, "hash": layout_hash(root)})[0] == 400
+    # With the file's hashes, so what is refused is the layout's shape.
+    assert call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json={**body, **hashes(root)})[0] == 400
     assert files_of(root) == before
 
 
@@ -448,11 +458,12 @@ def test_a_layout_save_without_the_files_hash_is_400_and_writes_nothing(root, se
     """As POST /machine (#473's review, L3): a save names the file it was
     made on, by the hash GET /rigs/{name}/layout answered."""
     before = files_of(root)
-    body = {"layout": {"channels": [{"name": "guitar"}, {"name": "vocal", "input": "guitar-in"}]}}
+    body = {"layout": {"channels": [{"name": "guitar"}, {"name": "vocal", "input": "guitar-in"}]},
+            "amps_hash": amps_hash(root)}
     if seen is not None:
         body["hash"] = seen
     status, answer = call(setup_agent(root), "POST", "/rigs/guitar_vocal/layout", json=body)
-    assert status == 400 and "hash" in answer["reason"], answer
+    assert status == 400 and answer["reason"].startswith("give the hash GET"), answer
     assert files_of(root) == before
 
 
@@ -492,7 +503,8 @@ def test_a_layout_save_over_another_writers_layout_change_is_refused_stale_and_w
     assert status == 200, read
     theirs = _other_writer(root, "guitar_vocal", change)
     before = files_of(root)
-    status, body = call(agent, "POST", "/rigs/guitar_vocal/layout", json={**SAVE, "hash": read["hash"]})
+    status, body = call(agent, "POST", "/rigs/guitar_vocal/layout", json={**SAVE, "hash": read["hash"],
+                                                                              "amps_hash": read["amps_hash"]})
     assert status == 409 and body["code"] == "stale", body
     assert body["reason"] == ("guitar_vocal.yaml's channels, inputs, amps or groups changed since it was read: "
                               "nothing was written. Read it again and make the change on that")
@@ -500,7 +512,8 @@ def test_a_layout_save_over_another_writers_layout_change_is_refused_stale_and_w
     assert (root / "config" / "rigs" / "guitar_vocal.yaml").read_bytes() == theirs
     # Read again, a save is made on the file as it is now.
     status, read = call(agent, "GET", "/rigs/guitar_vocal/layout")
-    status, body = call(agent, "POST", "/rigs/guitar_vocal/layout", json={**SAVE, "hash": read["hash"]})
+    status, body = call(agent, "POST", "/rigs/guitar_vocal/layout", json={**SAVE, "hash": read["hash"],
+                                                                              "amps_hash": read["amps_hash"]})
     assert status == 200, body
 
 
@@ -520,7 +533,8 @@ def test_a_change_to_what_a_layout_save_keeps_refuses_no_save(root):
     path = root / "config" / "rigs" / "accustomed.yaml"
     path.write_text(path.read_text() + "# a comment by hand\n")
     status, body = call(agent, "POST", "/rigs/accustomed/layout", json={
-        "layout": {"channels": [{"name": "board", "group": None}]}, "hash": read["hash"]})
+        "layout": {"channels": [{"name": "board", "group": None}]}, "hash": read["hash"],
+        "amps_hash": read["amps_hash"]})
     assert status == 200, body
     saved = yaml.safe_load(path.read_text())
     assert saved["amp"]["parameters"]["Input Lvl"] == 5.0 and saved["description"] == "edited elsewhere"
@@ -543,6 +557,10 @@ def _desk_turns_the_amp(raw):
     raw["amp"]["parameters"]["Output Lvl"] = 6.0  # the desk's knob, saved to the file
 
 
+STALE_AMPS = ("accustomed.yaml's amp plugins or knobs changed since it was read, and this save would change "
+              "them: nothing was written. Read it again and make the change on that")
+
+
 def test_a_conversion_over_knobs_saved_since_the_read_is_refused_stale_and_writes_nothing(root):
     """#473's re-review, M1, the reviewer's case: Set up switched to an amp
     per channel and left as a draft; on the desk the shared amp's Output
@@ -558,8 +576,7 @@ def test_a_conversion_over_knobs_saved_since_the_read_is_refused_stale_and_write
     before = files_of(root)
     status, body = call(agent, "POST", "/rigs/accustomed/layout", json=_shared_to_own(read))
     assert status == 409 and body["code"] == "stale", body
-    assert body["reason"] == ("accustomed.yaml's amp knobs changed since it was read, and this save writes its own "
-                              "over them: nothing was written. Read it again and make the change on that")
+    assert body["reason"] == STALE_AMPS
     assert files_of(root) == before
     assert (root / "config" / "rigs" / "accustomed.yaml").read_bytes() == theirs
     # Read again, the conversion carries the desk's 6.0 across.
@@ -587,36 +604,140 @@ def test_a_conversion_with_no_knob_changed_since_the_read_goes_through(root):
     assert saved["description"] == "edited elsewhere"
 
 
+@pytest.mark.parametrize("plain", [False, True], ids=["a-conversion", "a-plain-save"])
 @pytest.mark.parametrize("seen", [None, "", 7])
-def test_a_layout_that_writes_knobs_without_the_amps_hash_is_400_and_writes_nothing(root, seen):
+def test_a_layout_save_without_the_amps_hash_is_400_and_writes_nothing(root, seen, plain):
+    """#473's second re-review, M1b: every layout save sends the amps hash,
+    a plain one too, since what decides whether it is checked is the write."""
     agent = setup_agent(root)
     status, read = call(agent, "GET", "/rigs/accustomed/layout")
     body = _shared_to_own(read)
+    if plain:
+        body["layout"] = {"channels": [{"name": "board", "group": None}]}
     if seen is None:
         body.pop("amps_hash")
     else:
         body["amps_hash"] = seen
     before = files_of(root)
     status, answer = call(agent, "POST", "/rigs/accustomed/layout", json=body)
-    assert status == 400 and "amps_hash" in answer["reason"], answer
+    assert status == 400 and answer["reason"].startswith("give the amps_hash GET"), answer
     assert files_of(root) == before
 
 
 def test_a_plain_save_after_a_knob_change_goes_through_whatever_amps_hash_it_brings(root):
-    """M2 (#445's review) kept through M1: a layout that writes no knobs keeps
-    the file's, so the amps hash is neither needed nor checked for it."""
+    """M2 (#445's review) kept through M1 and M1b: a save that leaves every
+    amp's plugin and knobs as the file has them is not checked against the
+    amps hash, whatever it sends, and keeps the knobs saved since."""
     agent = setup_agent(root)
     status, read = call(agent, "GET", "/rigs/accustomed/layout")
     _other_writer(root, "accustomed", _desk_turns_the_amp)
     plain = {"channels": [{"name": "board", "group": None}],
              "amp": {"model": read["raw"]["amp"]["model"]}}
-    for amps in (None, read["amps_hash"]):
-        body = {"layout": plain, "hash": read["hash"], **({"amps_hash": amps} if amps else {})}
+    for amps in (read["amps_hash"], "not-the-files"):
+        body = {"layout": plain, "hash": read["hash"], "amps_hash": amps}
         status, answer = call(agent, "POST", "/rigs/accustomed/layout", json=body)
         assert status == 200, answer
         saved = yaml.safe_load((root / "config" / "rigs" / "accustomed.yaml").read_text())
         assert saved["amp"]["parameters"]["Output Lvl"] == 6.0
         read = {**read, "hash": answer["hash"]}
+
+
+def _knobless_shared(raw):
+    raw["amp"] = {"plugin": "nam", "model": raw["amp"]["model"]}  # as Add amp and `with_amp_form` write it
+
+
+def _knobless_own(raw):
+    raw["channels"][0]["amp"] = {"plugin": "nam", "model": raw.pop("amp")["model"]}
+
+
+def _desk_turns_boards_amp(raw):
+    raw["channels"][0]["amp"]["parameters"] = {"Output Lvl": 6.0}
+
+
+def _knobs_saved(raw):
+    raw["amp"]["parameters"] = {"Output Lvl": 6.0}  # the rig Save writes an amp's knobs (save.py)
+
+
+def _to_own(read):
+    """Shared to an amp per channel as the screen sends it from a shared amp
+    with no knobs: board's own amp by plugin and model, no `parameters`."""
+    amp = read["raw"]["amp"]
+    return {"layout": {"channels": [{"name": "board", "group": None,
+                                     "amp": {"model": amp["model"], "plugin": amp["plugin"]}}], "amp": None},
+            "hash": read["hash"], "amps_hash": read["amps_hash"]}
+
+
+def _to_shared_keeping_board(read):
+    """Back to one shared amp, keeping board's (`keep`), from an own amp with no knobs."""
+    amp = read["raw"]["channels"][0]["amp"]
+    return {"layout": {"channels": [{"name": "board", "group": None, "amp": None}],
+                       "amp": {"model": amp["model"], "plugin": amp["plugin"]}},
+            "hash": read["hash"], "amps_hash": read["amps_hash"]}
+
+
+def _remove_amp(read):
+    return {"layout": {"channels": [{"name": "board", "group": None}], "amp": None},
+            "hash": read["hash"], "amps_hash": read["amps_hash"]}
+
+
+def _new_model(read):
+    return {"layout": {"channels": [{"name": "board", "group": None}], "amp": {"model": "amp/models/Other.nam"}},
+            "hash": read["hash"], "amps_hash": read["amps_hash"]}
+
+
+# (what the file is at the read, the knobs saved since, the save): each save
+# changes an amp's rest, dropping or replacing knobs saved since the read.
+AMP_REST_WRITES = {
+    "shared-to-own-from-no-knobs": (_knobless_shared, _knobs_saved, _to_own),
+    "own-to-shared-keeping-no-knobs": (_knobless_own, _desk_turns_boards_amp, _to_shared_keeping_board),
+    "shared-to-own-with-knobs": (None, _desk_turns_the_amp, _shared_to_own),
+    "remove-amp": (None, _desk_turns_the_amp, _remove_amp),
+    "a-model-change": (None, _desk_turns_the_amp, _new_model),
+}
+
+
+@pytest.mark.parametrize("what", list(AMP_REST_WRITES))
+def test_a_save_that_changes_an_amps_rest_over_knobs_saved_since_is_refused_stale(root, what):
+    """#473's second re-review, M1b: the check follows what the write does,
+    not what the body carries. Shared to per channel from an amp with no
+    knobs (as Add amp and the Amps conversion write one), and back keeping
+    a channel's amp with none, both sent no `parameters`, so were not
+    checked, and dropped the knobs saved since the read; Remove amp and a
+    model change drop them too. Each is refused 409 `stale`, nothing written."""
+    first, since, save = AMP_REST_WRITES[what]
+    if first:
+        _other_writer(root, "accustomed", first)
+    agent = setup_agent(root)
+    status, read = call(agent, "GET", "/rigs/accustomed/layout")
+    assert status == 200, read
+    theirs = _other_writer(root, "accustomed", since)
+    before = files_of(root)
+    status, body = call(agent, "POST", "/rigs/accustomed/layout", json=save(read))
+    assert status == 409 and body["code"] == "stale", body
+    assert body["reason"] == STALE_AMPS
+    assert files_of(root) == before
+    assert (root / "config" / "rigs" / "accustomed.yaml").read_bytes() == theirs
+
+
+@pytest.mark.parametrize("what", ["shared-to-own-from-no-knobs", "own-to-shared-keeping-no-knobs", "remove-amp"])
+def test_the_same_save_with_no_knob_changed_since_the_read_goes_through(root, what):
+    first, _since, save = AMP_REST_WRITES[what]
+    if first:
+        _other_writer(root, "accustomed", first)
+    agent = setup_agent(root)
+    status, read = call(agent, "GET", "/rigs/accustomed/layout")
+    _other_writer(root, "accustomed", lambda raw: raw.update(description="edited elsewhere"))
+    status, body = call(agent, "POST", "/rigs/accustomed/layout", json=save(read))
+    assert status == 200, body
+    saved = yaml.safe_load((root / "config" / "rigs" / "accustomed.yaml").read_text())
+    assert saved["description"] == "edited elsewhere"
+    if what == "shared-to-own-from-no-knobs":
+        assert "amp" not in saved and saved["channels"][0]["amp"] == {"plugin": "nam", "model": "amp/models/Neve 2.nam"}
+    elif what == "own-to-shared-keeping-no-knobs":
+        assert saved["amp"]["model"] == "amp/models/Neve 2.nam" and "parameters" not in saved["amp"]
+        assert "amp" not in saved["channels"][0]
+    else:
+        assert "amp" not in saved and "amp" not in saved["channels"][0]
 
 
 def test_a_check_of_the_running_rig_says_whether_its_save_restarts_it(root):

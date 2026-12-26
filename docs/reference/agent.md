@@ -88,7 +88,7 @@ curl localhost:8029/machine          # the machine file as data, and the hash a 
 curl -X POST localhost:8029/layout/check -d '{"rig": {...}, "machine": {"roles": {"usb-mic": {"ports": ["RØDE NT-USB Mini:capture_MONO"], "mono_to_stereo": true}}}}'   # does it fit Sushi; writes nothing
 curl -X POST localhost:8029/machine -d '{"hash": "<from GET /machine>", "roles": {"guitar-in": {"ports": ["Audient iD14:capture_AUX0"], "mono_to_stereo": true, "label": "iD14 input 1", "kind": "instrument"}}}'   # the Save
 curl localhost:8029/rigs/guitar_vocal/layout                        # a rig file as data, for the set-up screen's draft, and the hashes its save sends back (#408)
-curl -X POST localhost:8029/rigs/guitar_vocal/layout -d '{"hash": "<from GET /rigs/guitar_vocal/layout>", "layout": {"channels": [{"name": "guitar", "input": "guitar-in", "amp": "none"}, {"name": "vocal", "input": "vocal-in"}], "master_output": "monitor-out"}}'   # the set-up screen's rig Save; one that gives an amp's `parameters` sends "amps_hash" too
+curl -X POST localhost:8029/rigs/guitar_vocal/layout -d '{"hash": "<from GET /rigs/guitar_vocal/layout>", "amps_hash": "<from the same GET>", "layout": {"channels": [{"name": "guitar", "input": "guitar-in", "amp": "none"}, {"name": "vocal", "input": "vocal-in"}], "master_output": "monitor-out"}}'   # the set-up screen's rig Save
 curl localhost:8029/rigs/guitar_vocal/channels                      # a rig file's channels, as the file has them
 curl -X POST localhost:8029/rigs/new -d '{"name": "two-guitars", "channels": [{"name": "clean", "input": "guitar-in", "width": "mono"}, {"name": "dirty", "input": "guitar-in", "width": "stereo", "from": {"rig": "electric_board", "channel": "board"}}]}'
 curl -X POST localhost:8029/rigs/guitar_vocal/channels/add -d '{"name": "keys", "input": "vocal-in", "width": "stereo"}'
@@ -1724,11 +1724,14 @@ iosetup.py; design and the screens still to build in
   nothing written, without one) and refuses (409 `stale`, nothing written)
   a file whose `hash` has changed since, checked under the rig files' lock:
   another writer's change to what it overwrites. A change only to what it
-  keeps (knobs, chains, comments) is not refused. A layout that gives any
-  amp's `parameters` also needs the `amps_hash` the read answered (400
-  without) and is refused 409 `stale` when any amp's plugin or knobs have
-  changed since, since it would write over them. One that gives none needs
-  no `amps_hash`, and one it is given is not checked.
+  keeps (knobs, chains, comments) is not refused. It also needs the
+  `amps_hash` the read answered (400 without). That is checked, under the
+  same lock, only when the write would change any amp's plugin or knobs
+  (an Amps conversion either way, with knobs or none, Remove amp, a new
+  model): then it is refused 409 `stale`, nothing written, if any amp's
+  plugin or knobs changed since the read. A save that leaves every amp's
+  plugin and knobs as the file has them is not checked against it, so
+  knobs saved elsewhere since are kept.
 - `POST /machine` is the Save, the only route that writes the machine file.
   It takes the same edit and the `hash`. A role's edit patches it: what it
   gives changes, null takes a key away, the rest is kept. It refuses (409,
