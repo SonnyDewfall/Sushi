@@ -58,9 +58,9 @@ If ~/pickup-day-writeup.md already exists, an earlier session got part of the wa
 - Don't change, commit, push, stash or reset anything in ~/Sushi. Spike files go in ~/midi-spike/: rig files, configs, scripts, logs, recordings. Record `git -C ~/Sushi status -sb` at the start and at the end.
   - One exception, already agreed: `sushi-rig up` and the agent start rigs only from ~/Sushi/config/rigs/, so the spike's rigs go there, named pickup-day-*.yaml. Show me each file before you write it. They are test rigs I'm happy to keep in the repo, so at the end list them and ask which to keep in config/rigs/ and which to move to ~/midi-spike/. Committing the ones I keep is mine to do, unless I ask you to.
   - My machine file is mine. You show me the pickup: lines to add, and I add them.
-  - A second exception, once I say yes in Part 5: append the spike's ports lines to ~/Sushi/plugin-ports.txt, as Part 5 says, and change nothing else in that file. First copy it, byte for byte, to ~/midi-spike/plugin-ports.txt.before; that copy is how it is put back. The command keeps a copy already there, so a resumed day keeps the first day's.
+  - A second exception, once I say yes in Part 5: append the spike's ports lines to ~/Sushi/plugin-ports.txt, as Part 5 says, and change nothing else in that file. Just before the append, copy it byte for byte to ~/midi-spike/plugin-ports.txt.before; that copy is how it is put back. The copy is taken fresh at each append, overwriting any older one, so it is always the file as it was just before the lines went in. A resumed day that finds them already in takes no copy and uses the one already there.
     - At the end, show me `diff ~/midi-spike/plugin-ports.txt.before ~/Sushi/plugin-ports.txt`, which is what putting it back would undo, and ask whether to put it back. Don't put it back without asking.
-    - To put it back: `cp -p ~/midi-spike/plugin-ports.txt.before ~/Sushi/plugin-ports.txt`, then show me `git -C ~/Sushi diff plugin-ports.txt`. It should show only edits of mine from before the day, if there were any. This restores the file exactly, whatever it held.
+    - To put it back: `cp -p ~/midi-spike/plugin-ports.txt.before ~/Sushi/plugin-ports.txt`, then show me `git -C ~/Sushi diff plugin-ports.txt`. It should show only edits of mine from before the append, if there were any. This restores the file exactly, whatever it held. Then remove the copy, `rm ~/midi-spike/plugin-ports.txt.before`, and record that in the writeup, so no stale copy is left for a later day. If I say not to put it back, leave the copy where it is.
     - Any edit I make to plugin-ports.txt during the day is lost when it is put back. That's acceptable, since you show me the diff and ask first.
     - A pickup-day rig naming string-machine or ksvoice doesn't compile once the file is put back.
 - Start by checking the rig. Run `sushi-rig status`. If a rig is up, tell me which one, and ask before you run `sushi-rig down`. Only one Sushi runs at a time. At the end, ask whether to bring my rig back up.
@@ -125,16 +125,17 @@ Check the plugins first. string-machine's synth (`tool/spikes/synth_research/bui
 
 Then their ports lines. The compiler refuses a plugin that plugin-ports.txt doesn't list ("is not in plugin-ports.txt"), and that table lists none of these three, so without them every rig below except JX10's stops at the layout check. `tool/spikes/synth_pick/day-ports.txt` has the three lines: `0 2 http://jpcima.sdf1.org/lv2/string-machine-mk2`, `0 1 urn:sushi-rig:spike:ksvoice-midi` and `1 1 urn:sushi-rig:spike:ksvoice`. Before appending them:
 - Check what `grep -c -E 'string-machine-mk2|spike:ksvoice' ~/Sushi/plugin-ports.txt` prints. A URI listed twice makes every compile refuse.
-  - 0: they aren't there yet. Go on.
-  - 3, with the writeup recording that an earlier session appended them: that append is done. Don't append again; carry on from where the writeup stops.
+  - 0: they aren't there yet. Append them, as below.
+  - 3, with the writeup recording that an earlier session appended them: a resumed day. Take no copy and don't append again. Check that the copy to put it back from is there: `test -f ~/midi-spike/plugin-ports.txt.before`. If it fails, stop and tell me: there is no safe copy to restore from. If it passes, carry on from where the writeup stops.
   - Anything else, or 3 with no such record: stop and tell me.
 - Check that probe's `audio` line for each built bundle matches its line: 0 in / 2 out, 0 in / 1 out and 1 in / 1 out. If one differs, stop and tell me: the line would be wrong.
 - ksvoice's `1 1` line goes in with the other two even if its bundle isn't built, since Part 6 is optional. Append the file whole and record that line as unchecked against a bundle. A ports line loads nothing: only a rig naming ksvoice reads it. Its counts come from ksvoice.ttl in ~/Sushi, which the repo's tests hold the line to. Appending the file whole keeps the append, the count of 3 above and the put-back to one block.
 
-Then ask me. Once I say yes, in this order:
-- Back up the file: `mkdir -p ~/midi-spike && if [ -e ~/midi-spike/plugin-ports.txt.before ]; then echo "kept the backup already there"; else cp -p ~/Sushi/plugin-ports.txt ~/midi-spike/plugin-ports.txt.before; fi`. Record in the writeup that the backup was made, or that one was already there and kept.
-- Check that it ends with a newline: `[ ! -s ~/Sushi/plugin-ports.txt ] || [ -z "$(tail -c1 ~/Sushi/plugin-ports.txt)" ]`. If that fails, the file's last line has no newline, and appending would join the day's first line onto it, so every compile would refuse. Stop and tell me. Don't add the newline yourself: the file is mine.
-- Append: `cat ~/Sushi/tool/spikes/synth_pick/day-ports.txt >> ~/Sushi/plugin-ports.txt`. Record it in the writeup. The count above should now be 3.
+Then, when the count was 0, ask me. Once I say yes, in this order:
+1. Check that the file ends with a newline: `[ ! -s ~/Sushi/plugin-ports.txt ] || [ -z "$(tail -c1 ~/Sushi/plugin-ports.txt)" ]`. If that fails, the file's last line has no newline, and appending would join the day's first line onto it, so every compile would refuse. Stop and tell me. Don't add the newline yourself: the file is mine. Once I've fixed it, start again from the count.
+2. Copy it, fresh, overwriting any older copy: `mkdir -p ~/midi-spike && cp -p ~/Sushi/plugin-ports.txt ~/midi-spike/plugin-ports.txt.before`. Record in the writeup that the copy was taken.
+3. Append: `cat ~/Sushi/tool/spikes/synth_pick/day-ports.txt >> ~/Sushi/plugin-ports.txt`. Record it in the writeup.
+4. Count again, with the grep above. It should print 3. If it doesn't, stop and tell me.
 
 A rig naming ksvoice-midi or string-machine should then pass `/layout/check`.
 
