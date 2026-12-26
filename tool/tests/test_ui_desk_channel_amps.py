@@ -237,6 +237,27 @@ def test_add_and_remove_amp_follow_the_rigs_amp_form_and_save_as_the_set_up_scre
     assert out["noModels"]["text"] == "Reading"
 
 
+def test_a_synth_channel_is_offered_no_amp_in_either_form_as_the_compiler_refuses_one(blank):
+    """#473's review, L1: a synth channel (`input: midi`, #286) has no audio
+    in, and the compiler refuses an `amp:` on one ("an amp: only on an audio
+    channel"). Add amp is shown off with that reason in both forms, with no
+    model picker, even with a model chosen; Set up is not pointed to."""
+    synth = {"name": "synth", "input": "midi", "chain": [{"name": "voice", "uri": "urn:x"}]}
+    out = rigjs(blank, """const {shared, own, models, synth} = arg;
+      const k = (raw) => R.deskChannelAmpKey('synth', {raw: {...raw, channels: [...raw.channels, synth]}, rig: 'r', models,
+        choice: 'amp/models/Edge.nam'});
+      return [k(shared), k(own)];""", {"shared": SHARED_RAW, "own": OWN_RAW, "models": MODELS, "synth": synth})
+    for key, form in zip(out, ("shared", "own")):
+        assert key["key"]["label"] == "Add amp", form
+        assert key["key"]["off"] == {"text": "Not offered", "title": (
+            "synth is a synth channel (input: midi), with no audio input for an amp: an amp goes only on an audio "
+            "channel.")}, form
+        assert "Set up" not in key["key"]["title"], form
+        assert key["picker"] is False and key["options"] == [] and key["model"] is None, form
+        assert key["words"] == {"text": "No amp", "title": "synth is a synth channel in r's file: it has no audio input "
+                                                           "for an amp."}, form
+
+
 def test_play_holds_a_channels_amp_added_or_removed(blank):
     out = rigjs(blank, "return [R.PLAY_RULE.channel_amp, R.playHeld(true, 'channel_amp'), R.playHeld(false, 'channel_amp')];")
     rule, held, edit = out

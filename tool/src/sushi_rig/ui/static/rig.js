@@ -6950,9 +6950,13 @@ export function deskChannelAmpKey(name, opts = {}) {
   const now = setupChannelAmp(raw, c);
   const add = now === "none";
   const role = setupSharedInput(raw);
+  // A synth channel (#286) has no audio in for a NAM: the compiler refuses
+  // an amp on one in either form, so neither is offered (#473's review, L1).
+  const synth = c.input === "midi";
+  const noAudio = { text: "Not offered", title: `${name} is a synth channel (input: midi), with no audio input for an amp: an amp goes only on an audio channel.` };
   const value = form === "shared" ? (add ? "shared" : "none") : (add ? "own" : "none");
   const listed = models && models.ok ? models.body.models || [] : [];
-  const options = form === "channel" && add ? listed.map((m) => ({
+  const options = form === "channel" && add && !synth ? listed.map((m) => ({
     model: `${SETUP_MODELS_DIR}${m.model}`, usable: !!m.usable, why: m.why || null, declared: m.declared || null,
     label: modelName(m.model) + (!m.usable ? " (cannot be played here)" : ""),
   })) : [];
@@ -6960,7 +6964,8 @@ export function deskChannelAmpKey(name, opts = {}) {
   const fileWords = now === "own" ? `Own amp · ${modelName(c.amp.model)}` : now === "shared" ? "Shared amp" : "No amp";
   const fileTitle = now === "own" ? `${name} has an amp of its own in ${rig}'s file: ${modelName(c.amp.model)}.`
     : now === "shared" ? `${name} is behind the shared amp in ${rig}'s file, on ${role}.`
-      : `${name} has no amp in ${rig}'s file: it plays dry.`;
+      : synth ? `${name} is a synth channel in ${rig}'s file: it has no audio input for an amp.`
+        : `${name} has no amp in ${rig}'s file: it plays dry.`;
   const differs = plays !== null && plays !== undefined && plays !== now;
   const said = words(differs ? `${fileWords} · Reload` : fileWords,
     differs ? `${fileTitle}\nIt plays ${plays === "own" ? "an amp of its own" : plays === "shared" ? "behind the shared amp" : "dry"} until Reload plays the file.` : fileTitle);
@@ -6968,7 +6973,8 @@ export function deskChannelAmpKey(name, opts = {}) {
   if (form === "shared" && add) {
     label = "Add amp";
     base = `Put ${name} behind the shared amp`;
-    if (c.input !== role) {
+    if (synth) off = noAudio;
+    else if (c.input !== role) {
       off = { text: "Not offered", title: `The shared amp is on ${role}, and ${name} is on ${c.input}: the shared amp serves one input. An amp per channel, in Set up, amps a second input.` };
     }
     title = `${base} again, in ${rig}'s file. Reload plays it.`;
@@ -6979,7 +6985,8 @@ export function deskChannelAmpKey(name, opts = {}) {
   } else if (add) {
     label = "Add amp";
     base = chosen ? `Give ${name} its own amp, ${chosen.label}` : `Give ${name} an amp of its own`;
-    if (!models) off = { text: "Reading", title: "Reading amp/models…" };
+    if (synth) off = noAudio;
+    else if (!models) off = { text: "Reading", title: "Reading amp/models…" };
     else if (!models.ok) off = { text: "Can't now", title: `amp/models could not be listed: ${models.reason}` };
     else if (!chosen) off = { text: "Choose first", title: `Choose a model for ${name}'s amp first.` };
     title = `${base}, in ${rig}'s file: a NAM in a Carla of its own, whose CPU on the rig is not measured yet. Reload plays it.`;
@@ -6988,7 +6995,7 @@ export function deskChannelAmpKey(name, opts = {}) {
     base = `Take ${name}'s own amp out`;
     title = `${base} of ${rig}'s file: ${name} plays dry. Reload plays it.`;
   }
-  return { which: "chanamp", rig, now, value, model: chosen ? chosen.model : null, picker: form === "channel" && add,
+  return { which: "chanamp", rig, now, value, model: chosen ? chosen.model : null, picker: form === "channel" && add && !synth,
     options, choice: chosen ? chosen.model : "", words: said, key: key(label, base, { off, busy: writing, title }) };
 }
 
