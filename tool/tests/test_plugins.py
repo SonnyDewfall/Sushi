@@ -1483,6 +1483,8 @@ def _fake_check(seen):
 @pytest.mark.parametrize("content, said", [
     (b"kind: rig\nchannels: [\n", "while parsing a flow node"),  # not YAML
     (b"\xff\xfe\x00kind: rig\n", "'utf-8' codec can't decode byte 0xff"),  # not UTF-8
+    # YAML PyYAML cannot construct: a plain ValueError, not a YAMLError.
+    (b"kind: rig\nmeta: {made: 2026-02-30}\n", "day is out of range for month"),
 ])
 def test_the_plugins_command_names_a_rig_file_it_cannot_read_and_carries_on(tmp_path, monkeypatch, capsys,
                                                                            content, said):

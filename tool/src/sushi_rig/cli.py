@@ -107,10 +107,12 @@ def _plugins(args: argparse.Namespace) -> int:
         for path in configs_to_check(root):
             try:
                 # The read and parse `rigfile.load_rig` makes, alone: a file
-                # that cannot be read, is not UTF-8 or is not YAML. Not
+                # that cannot be read, is not UTF-8 or is not YAML, or whose
+                # YAML PyYAML cannot construct (a date of 2026-02-30, an
+                # `!!int abc`), which it raises as a plain ValueError. Not
                 # around the compile, whose ValueError is a bug to see.
                 yaml.safe_load(path.read_text())
-            except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            except (OSError, ValueError, yaml.YAMLError) as exc:
                 unread.append(path.name)
                 print(f"{path.name} cannot be read, so what it needs cannot be said:\n  "
                       + str(exc).replace("\n", "\n  "), file=sys.stderr)
