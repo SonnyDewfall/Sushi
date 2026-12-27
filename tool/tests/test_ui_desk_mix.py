@@ -1410,11 +1410,15 @@ def test_on_the_laptop_the_amp_tag_is_under_the_name_and_the_fader_a_line_lower(
           const w = range.getBoundingClientRect();
           return {strip: b(null), name: b('.desk-strip-name'), row: b('.desk-strip-fader'), fader: b('.desk-fader'),
                   tag: b('.desk-strip-amp'), words: [w.left, w.right], db: b('.desk-strip-db'), more: b('.desk-strip-more')}; })""")
+        # Within half a pixel, so a fractional zoom's rounding is not a move.
+        def at(a, b):
+            return abs(a - b) <= 0.5
+
         for b in boxes:
             left, top, width, _ = b["strip"]
-            assert b["tag"][1] == b["row"][1] and b["tag"][3] == 12, b
+            assert at(b["tag"][1], b["row"][1]) and at(b["tag"][3], 12), b
             assert abs((b["words"][0] + b["words"][1]) / 2 - (left + width / 2)) <= 1, b
-            assert b["fader"][1] == b["row"][1] + 20 and b["fader"][3] == b["row"][3] - 20, b
-            assert b["name"][1] + b["name"][3] + 8 == b["row"][1], b
-        assert boxes[0]["fader"][1] == boxes[1]["fader"][1], "the same line on every strip"
+            assert at(b["fader"][1], b["row"][1] + 20) and at(b["fader"][3], b["row"][3] - 20), b
+            assert at(b["name"][1] + b["name"][3] + 8, b["row"][1]), b
+        assert at(boxes[0]["fader"][1], boxes[1]["fader"][1]), "the same line on every strip"
         page.close()
