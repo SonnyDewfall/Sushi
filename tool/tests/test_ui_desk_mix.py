@@ -1341,3 +1341,80 @@ def test_a_faders_last_move_is_sent_though_a_health_failed_while_the_first_was_i
         p.unroute("**/health")
         expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "), timeout=9000)
         page.close()
+
+
+# Each shown amp tag whose words run past its own box, its strip's, or a
+# box that clips it (the mix frame scrolls sideways, so it cuts), said
+# "<channel>: <how>". The words' own extent, from a range over them.
+TAG_CUT = """() => {
+  const out = [], seen = {};
+  for (const tag of document.querySelectorAll('.desk-strip-amp')) {
+    if (tag.hidden || !tag.getBoundingClientRect().width) continue;
+    const strip = tag.closest('.desk-strip'), name = strip.dataset.channel;
+    seen[name] = tag.textContent;
+    const range = document.createRange();
+    range.selectNodeContents(tag);
+    const words = range.getBoundingClientRect();
+    const past = (box, what) => {
+      if (words.left < box.left - 0.5 || words.right > box.right + 0.5) {
+        out.push(`${name}: "${tag.textContent}" at ${words.left.toFixed(1)}-${words.right.toFixed(1)}, past ${what} at ${box.left.toFixed(1)}-${box.right.toFixed(1)}`);
+      }
+    };
+    if (tag.scrollWidth > tag.clientWidth) out.push(`${name}: "${tag.textContent}" cut in its own box`);
+    past(strip.getBoundingClientRect(), 'its strip');
+    for (let a = tag.parentElement; a; a = a.parentElement) {
+      if (getComputedStyle(a).overflowX !== 'visible') past(a.getBoundingClientRect(), a.className);
+    }
+  }
+  return {cut: out, seen};
+}"""
+
+
+@pytest.mark.usefixtures("desk_skin")
+@pytest.mark.parametrize("size", [pytest.param((1280, 800), id="laptop"), pytest.param((390, 844), id="phone")])
+def test_every_strips_amp_tag_shows_its_words_whole(browser, size):
+    """The last strip's tag was cut at the mix frame's edge at 1280, and the
+    first's ran over the gap into the next strip: on the laptop, where a
+    strip is 55 px, each tag has a line of its own under the name; on a
+    phone it is beside the fader, where there is room. Each tag's words lie
+    in its own box, its strip's and the frame's, at both sizes, in each
+    skin."""
+    with Served(channel_amps=("board",)) as s:
+        page = Page(browser, s.url + "/#desk", width=size[0], height=size[1])
+        p = page.page
+        p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+        p.reload()
+        expect(p.locator('.desk-strip[data-channel="vocal"] .desk-strip-amp')).to_have_text("Dry")
+        expect(p.locator('.desk-strip[data-channel="board"] .desk-strip-amp')).to_have_text("Amp")
+        got = p.evaluate(TAG_CUT)
+        assert got["seen"] == {"board": "Amp", "vocal": "Dry"}, got
+        assert got["cut"] == []
+        page.close()
+
+
+def test_on_the_laptop_the_amp_tag_is_under_the_name_and_the_fader_a_line_lower(browser):
+    """Where the tag's line is: centred under the strip's name, the fader's
+    top 20 px down the fader row (the line, 12 px, and a gap), whether or
+    not the strip has a tag, so nothing moves as one comes or goes; the
+    name, the level and More where they were."""
+    with Served(channel_amps=("board",)) as s:
+        page = Page(browser, s.url + "/#desk", width=1280, height=800)
+        p = page.page
+        p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+        p.reload()
+        expect(p.locator('.desk-strip[data-channel="vocal"] .desk-strip-amp')).to_have_text("Dry")
+        boxes = p.evaluate("""() => [...document.querySelectorAll('.desk-strip:not(.desk-strip-blank)')].map((s) => {
+          const b = (sel) => { const r = (sel ? s.querySelector(sel) : s).getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+          const tag = s.querySelector('.desk-strip-amp'), range = document.createRange();
+          range.selectNodeContents(tag);
+          const w = range.getBoundingClientRect();
+          return {strip: b(null), name: b('.desk-strip-name'), row: b('.desk-strip-fader'), fader: b('.desk-fader'),
+                  tag: b('.desk-strip-amp'), words: [w.left, w.right], db: b('.desk-strip-db'), more: b('.desk-strip-more')}; })""")
+        for b in boxes:
+            left, top, width, _ = b["strip"]
+            assert b["tag"][1] == b["row"][1] and b["tag"][3] == 12, b
+            assert abs((b["words"][0] + b["words"][1]) / 2 - (left + width / 2)) <= 1, b
+            assert b["fader"][1] == b["row"][1] + 20 and b["fader"][3] == b["row"][3] - 20, b
+            assert b["name"][1] + b["name"][3] + 8 == b["row"][1], b
+        assert boxes[0]["fader"][1] == boxes[1]["fader"][1], "the same line on every strip"
+        page.close()
