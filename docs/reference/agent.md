@@ -1853,8 +1853,11 @@ curl -X POST localhost:8029/rig/midi/assign -d '{"control": "c", "none": true}' 
   processor the running rig does not have), nor where the agent's Sushi
   connection lacks the calls. Refused, unconfirmed or not in the list read
   back: undone as far as Sushi lets it, and the restart below, with `why`
-  `midi_live` saying what happened. **Unverified on a real Sushi**: if 1.3.0
-  does not honour the calls, every such assignment is the restart, as before.
+  `midi_live` saying what happened. **Shown on a real Sushi 1.3.0** (its
+  dummy frontend, `tests/test_cc_siblings_sushi.py`): it honours the calls
+  on a running rig, each changing what Sushi lists, and the live change is
+  answered live ([MIDI](midi.md#assigning-from-the-page-192)). **Not yet
+  heard**: a CC on the wire then moving the parameter, which needs the rig.
 - Any other (a target in the file but not on the running rig,
   `not_running`; a volume pedal or blend whose mapping drives one send of
   a channel the running rig has two of, panned live or in the file it
@@ -2628,8 +2631,8 @@ running config's `cc_mappings` beside it; with a connection that cannot
 read Sushi's list, from the running config alone, and where that will not
 read, or the agent marked its mappings not confirmed (a live mapping that
 failed), `problems` and `said` say that a control a pedal drives may be
-set. Sushi's list (`live.read_live_cc`) has not yet been read from a real
-Sushi: when Sushi refuses it (502), the recall goes on with the running
+set. Sushi's list (`live.read_live_cc`) is read from a real Sushi 1.3.0
+by `tests/test_cc_siblings_sushi.py`. When Sushi refuses it (502), the recall goes on with the running
 config's list and says so, the config's own doubts after it; a read that
 times out (504) stops the recall, setting nothing. The answer has
 `applied`, `skipped` (`{"parameter", "why"}`) and `said`, a sentence of

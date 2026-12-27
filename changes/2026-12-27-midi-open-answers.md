@@ -16,4 +16,8 @@ be stretched to fit a pedal's travel. The keyboard connections' routing was
 read again in the source. What is left needs the pickup or the rig, and
 each item now names its step of the pickup day. Nothing the rig does
 changed. Not heard: none of it has reached a synth over MIDI, since no
-Sushi here has a MIDI input. *(2026-12-27)*
+Sushi here has a MIDI input. The agent's page and docstrings no longer
+call the live CC calls and Sushi's list of mappings unverified, since a
+real Sushi 1.3.0 shows both; they say only that a CC on the wire hasn't
+been heard. The pickup day's Program Change step now says what to expect
+from JX10. *(2026-12-27)*

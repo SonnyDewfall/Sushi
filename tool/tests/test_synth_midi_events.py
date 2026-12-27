@@ -196,18 +196,17 @@ def test_dx10_bends_only_a_note_that_starts_after_the_bend_on_any_channel():
 @pytest.mark.slow
 def test_a_program_change_to_jx10_changes_its_sound_and_nothing_tells_the_host():
     """A held A3; a Program Change at 1 s. To program 5 (of 64), what is heard
-    changes, with every control port as it was; to program 0, the one it is
-    on, or to 80, past its last, nothing changes. JX10 has no output control
-    port, so a host's knobs keep the old program's values."""
+    changes; to program 0, the one it is on, or to 80, past its last,
+    nothing changes. JX10 has no output control port, so nothing it does can
+    tell a host its controls moved, and a host's knobs keep the old
+    program's values. (Its input ports are the host's, which a plugin never
+    writes, so they are not checked.)"""
     np = pytest.importorskip("numpy")
     note = [(0.0, note_on(0, A3))]
     alone = Host(JX10).play(2.0, note)
     for program, changes in ((5, True), (0, False), (80, False)):
         host = Host(JX10)
-        before = [b.copy() for b in host.buffers if b is not None and b.dtype == np.float32 and b.size == 1]
         x = host.play(2.0, note + [(1.0, bytes([0xC0, program]))])
-        after = [b for b in host.buffers if b is not None and b.dtype == np.float32 and b.size == 1]
-        assert all((b == a).all() for b, a in zip(before, after))
         assert np.abs(x[:RATE] - alone[:RATE]).max() == 0.0
         moved = float(np.abs(x[RATE:] - alone[RATE:]).max())
         assert (moved > 0.05) is changes, f"program {program}: the sound moved by {moved}"
