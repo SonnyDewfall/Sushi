@@ -132,6 +132,9 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 
 /* A value as text: a knob's, a fader's, a level's, the master's. A fixed
    width in the mono face, so its text changing never moves its neighbours. */
+/* A field's placeholder: the skin's quieter words, not the browser's grey,
+   which read at 4.1:1 over a field's ground. */
+::placeholder { color: var(--muted); opacity: 1; }
 .value-field {
   width: 100%; min-width: 0; box-sizing: border-box; padding: 1px 4px; margin: 0; border-radius: 6px;
   border: 1px solid transparent; background: transparent; color: var(--text);

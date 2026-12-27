@@ -258,6 +258,14 @@ body { background: transparent; }
 .desk-msg-row { background: var(--lens); }
 .desk-msg-row.bad { background: var(--lens-bad); }
 .desk-vis-pick, .desk-vis-idle { background: var(--lens-solid); box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); }
+/* A field's words, a value's and a select's, are the lens's light, as a
+   well's are, not Rack's: on a lens, a strip's and the panel's glass and
+   the Master plate's, lit along its top, where Rack's read at 4.2:1. A
+   refused value keeps its tone. A placeholder is the lens's dimmer words. */
+.value-field, .desk-strip-db.value-field, .desk-panel .selector select, .desk-newrig input, .desk-newrig select,
+.desk-vis-pick, .desk-vis-idle { color: var(--lens-text); }
+.desk-strip-db.value-field.bad { color: var(--refused); }
+::placeholder { color: var(--lens-text-dim); }
 /* The set-up screens (#408), over the desk's body: glass nearly opaque,
    as the panel is, so the desk under them does not show (Rack's ground
    there was a near-black slab over the sea). A row's edge, the line's
