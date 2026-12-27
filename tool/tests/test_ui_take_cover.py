@@ -649,5 +649,18 @@ def test_the_record_wells_words_read_over_a_white_cover_in_each_skin(request, br
                for each in re.findall(r"rgba?\([^)]*\)", shadow)
                if luminance(over(rgba_of(each), rgba_of(ground))) > luminance(ground)}
     assert not lighter, (skin, ground, lighter)
+    # And each line is the colour it is given: the words the skin's own
+    # light, the foot's warning and refusal their own tones, the three tones
+    # all apart (a rule that lightens one, written too wide, would take the
+    # others: a low-space warning in a refusal's colour, readable still).
+    light = rgba_of(rack_names()["--text"] if skin == "rack" else glass_names()["--lens-text"])[:3]
+    want = {"state": light, "time": light, "foot plain": light,
+            "foot warn": rgba_of(rack_names()["--accent-soft"])[:3],
+            "foot over": rgba_of(rack_names()["--refused-light"])[:3]}
+    seen = {line: rgba_of(got["lines"][line][0])[:3] for line in want}
+    wrong = {line: (seen[line], want[line]) for line in want if seen[line] != want[line]}
+    assert not wrong, (skin, wrong)
+    feet = [seen[f"foot {tone}"] for tone in ("plain", "warn", "over")]
+    assert len(set(feet)) == 3, (skin, feet)
     assert page.errors == []
     page.page.close()
