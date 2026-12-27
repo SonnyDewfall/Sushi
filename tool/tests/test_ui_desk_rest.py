@@ -809,6 +809,7 @@ MIX = {
 }
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_as_cuffs_come_and_go(browser):
     with Served(save=True, pedals=True) as s:
         page = mix_page(browser, s)
@@ -819,6 +820,7 @@ def test_nothing_moves_as_cuffs_come_and_go(browser):
         page.close()
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_as_a_cuff_is_dragged_and_play_and_edit_come(browser, three_blended):
     s = three_blended
     page = mix_page(browser, s, channels=("board", "vocal", "keys"))
@@ -1127,6 +1129,7 @@ CHAN = {
 }
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_in_the_channels_panel_as_the_file_changes_reload_arms_and_plays(browser):
     with Served(save=True) as s:
         page = mix_page(browser, s)
@@ -1349,6 +1352,7 @@ VIS = {
 }
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_in_help_as_each_setting_changes_and_play_comes(browser):
     with Served() as s:
         page = vis_desk(browser, s)
@@ -1391,6 +1395,28 @@ def test_nothing_moves_in_help_as_each_setting_changes_and_play_comes(browser):
             "on": (on, off), "a look by name": (look(v.locator("[name=desk-vis-look] option").nth(5).get_attribute("value")),
                                                 look("random")),
             "idle of 600": (idle(600), idle(30)), "Show now": shown_now, "Play": (play, edit)})
+        assert hold.never_seen == []
+        page.close()
+
+
+def test_nothing_moves_on_the_desk_or_in_help_as_the_skin_is_changed_there(browser):
+    """The plan's pull request 17: Glass is paint over Rack, so choosing it
+    in Help, and Rack again, moves nothing on the desk or in Help. Pressed
+    as the page's own click is, so the panel is not scrolled to the key."""
+    with Served() as s:
+        page = vis_desk(browser, s)
+        p = page.page
+        plate = p.locator(".desk-plate").first
+
+        def choose(skin, image):
+            def go(p):
+                p.locator(f'#desk-panel .desk-skin-key[data-skin="{skin}"]').evaluate("(el) => el.click()")
+                expect(p.locator("html")).to_have_attribute("data-skin", skin)
+                expect(plate).to_have_css("background-image", image)
+            return go
+
+        hold = assert_holds(p, {**OUTSIDE, **VIS}, {
+            "Glass": (choose("glass", re.compile(r"linear-gradient")), choose("rack", "none"))})
         assert hold.never_seen == []
         page.close()
 
@@ -1473,6 +1499,7 @@ AMP_PANEL = {
 }
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_in_the_amps_panel_as_a_model_is_chosen_and_load_arms(browser):
     with Served(amp=True) as s:
         page = amp_desk(browser, s)

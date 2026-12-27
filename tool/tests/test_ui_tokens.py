@@ -1,8 +1,9 @@
-"""The named values (#232): style.css's colours and its scale.
+"""The named values (#232): the page's colours and its scale.
 
-A rule in style.css names a colour, never writes one: every colour in the
-sheet is in `:root`, once, under a name that says what it is for, and a
-declaration anywhere else writes none of its own -- no hex, no `rgb()`,
+A rule in style.css names a colour, never writes one: every colour the page's
+sheets use is in the skin's `:root` (skins/rack.css, the UI plan's pull
+request 16), once, under a name that says what it is for, and a declaration
+anywhere else, in either sheet, writes none of its own -- no hex, no `rgb()`,
 `rgba()`, `hsl()` or `hsla()` (nor the newer colour functions), and no colour
 by its CSS name (`white`, `red`, `Canvas`). `transparent`, `currentColor`,
 `inherit` and `none` are not colours of the sheet's own and are allowed.
@@ -14,7 +15,9 @@ the page looking the same after they were named was checked in a browser
 once, by comparing every element's computed colours before and after, and is
 not something a test here can hold.
 
-Only style.css is held to it. The page's scripts set colours of their own
+Only style.css and the skins are held to it: Rack, and Glass (skins/glass.css,
+the plan's pull request 17), which is laid over Rack and names colours of its
+own beside Rack's, never Rack's again. The page's scripts set colours of their own
 (app.js a unit's swatch, visualiser-eq.js its drawing), and `guide.css` (the
 Help pages) is a page of its own with a palette of its own.
 """
@@ -70,14 +73,23 @@ mark marktext selecteditem selecteditemtext visitedtext
 """.split())
 
 
-def sheet() -> str:
-    """style.css without its comments, which name issues as #123."""
-    return re.sub(r"/\*.*?\*/", "", (STATIC / "style.css").read_text(encoding="utf-8"), flags=re.S)
+SKIN = "skins/rack.css"
+GLASS = "skins/glass.css"
+# What Glass may set, laid over Rack: a surface's paint, the colour of its
+# edge, its words and its focus ring, never where anything is or how big
+# (skins/glass.css).
+PAINT = {"background", "background-attachment", "box-shadow", "filter", "backdrop-filter", "border-color", "color",
+         "text-shadow", "outline-color"}
+
+
+def sheet(name: str = "style.css") -> str:
+    """A sheet without its comments, which name issues as #123."""
+    return re.sub(r"/\*.*?\*/", "", (STATIC / name).read_text(encoding="utf-8"), flags=re.S)
 
 
 def root_block(css: str) -> str:
     found = re.search(r":root\s*\{(.*?)\n\}", css, re.S)
-    assert found, "style.css has a :root block"
+    assert found, "the sheet has a :root block"
     return found.group(1)
 
 
@@ -160,17 +172,62 @@ def test_the_check_sees_each_way_of_writing_a_colour_and_nothing_else():
 
 
 def test_no_rule_writes_a_colour_of_its_own():
-    assert written_outside_root(sheet()) == [], "a colour written outside :root: name it there and use the name"
+    for name in ("style.css", SKIN, GLASS):
+        assert written_outside_root(sheet(name)) == [], f"{name}: a colour written outside :root: name it there"
+
+
+def test_the_palette_is_the_skins_and_style_css_writes_no_colour():
+    """The skin's `:root` names every colour (the UI plan's pull request 16):
+    style.css's holds the scale and the type, and writes none, so a second
+    skin is a second list of the same names."""
+    assert [f"{name}: {value}" for name, value in declared(sheet()).items() if colours_written(name, value)] == []
+    for skin in (SKIN, GLASS):
+        palette = declared(sheet(skin))
+        assert palette and all(colours_written(name, value) for name, value in palette.items()), \
+            (skin, [name for name, value in palette.items() if not colours_written(name, value)])
+
+
+def test_glass_names_colours_of_its_own_and_never_rack_s_again():
+    """Glass is laid over Rack (the plan's pull request 17): its `:root`
+    adds names, and redefines none of Rack's or style.css's, which would
+    change Rack's paint under Glass wherever Glass does not paint."""
+    assert sorted(set(declared(sheet(GLASS))) & (set(declared(sheet(SKIN))) | set(declared(sheet())))) == []
+
+
+# The one name Glass may set in a rule, not in its `:root`: its focus ring's
+# bands, set on focus and named first in each focusable control's shadow.
+GLASS_RULE_NAMES = {"--glass-ring"}
+
+
+def test_glass_paints_and_never_lays_out():
+    """Glass sets a surface's paint, its edge's colour and its words'
+    colour, never a width, a margin, a border's width, a position, a face
+    or a transform: so the desk's layout tests hold in it as in Rack. A name
+    it sets in a rule is one of `GLASS_RULE_NAMES` only, declared in no
+    sheet's `:root` (so never one of style.css's or Rack's, redefined), and
+    every property in any sheet that uses it is paint."""
+    outside = sheet(GLASS).replace(root_block(sheet(GLASS)), "", 1)
+    props = {prop for prop, _ in DECLARATION.findall(outside)}
+    names = {prop for prop in props if prop.startswith("--")}
+    assert props and sorted(props - names - PAINT) == []
+    assert sorted(names - GLASS_RULE_NAMES) == []
+    sheets = ("style.css", SKIN, GLASS)
+    for name in GLASS_RULE_NAMES:
+        assert [s for s in sheets if name in declared(sheet(s))] == [], name
+        uses = {(s, prop) for s in sheets for prop, value in DECLARATION.findall(sheet(s))
+                if re.search(rf"var\(\s*{re.escape(name)}(?![\w-])", value)}
+        assert uses and sorted((s, prop) for s, prop in uses if prop not in PAINT) == [], (name, sorted(uses))
 
 
 def test_a_colour_is_named_once():
     """Two names for one value are two things to keep in step, unless they
     mean different things. One green has three names that do, each said in
     the sheet: a sound that was measured, a string in tune, and a rig that is
-    up with nothing wrong. A colour in `:root` is written as a hex, `rgb()`
-    or `rgba()`, the forms compared here."""
+    up with nothing wrong. Over both skins' palettes, Glass's beside Rack's:
+    a colour Glass names is one Rack does not. A colour in `:root` is written
+    as a hex, `rgb()` or `rgba()`, the forms compared here."""
     colours: dict[str, list[str]] = {}
-    for name, value in declared(sheet()).items():
+    for name, value in (declared(sheet(SKIN)) | declared(sheet(GLASS))).items():
         if colours_written(name, value):
             key = canonical(value)
             assert key, f"{name}: {value} is a colour this test cannot compare: write it as a hex or rgba()"
@@ -183,8 +240,9 @@ def test_every_name_a_rule_uses_is_declared():
     """`var(--typo)` is no error to a browser: the property is dropped and the
     element takes whatever it inherits, silently. A name used with a fallback
     (`var(--dock-top, 56px)`) is one the page's script sets, and is left."""
-    css = sheet()
-    names = set(declared(css)) | set(re.findall(r"(--[\w-]+)\s*:", css))
+    css = sheet() + sheet(SKIN) + sheet(GLASS)
+    names = set(declared(sheet())) | set(declared(sheet(SKIN))) | set(declared(sheet(GLASS))) \
+        | set(re.findall(r"(--[\w-]+)\s*:", css))
     used = set(re.findall(r"var\(\s*(--[\w-]+)\s*\)", css))
     assert sorted(used - names) == []
 

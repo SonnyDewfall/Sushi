@@ -25,7 +25,7 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import browser, expect, served, slider, until  # noqa: E402,F401
+from test_ui import browser, count_fetches, expect, fetches_settled, pause_ahead, run_clock, served, slider, until  # noqa: E402,F401
 from ui_fake import Served  # noqa: E402
 
 from sushi_rig import agent_client  # noqa: E402
@@ -47,6 +47,7 @@ class Watching:
         self.served = served
         self.context = browser.new_context(viewport=PHONE)
         self.context.clock.install()
+        count_fetches(self.context)  # a jump of the clock lets them come back (`run_clock`)
         if before:
             before(self.context)  # routes set before the page loads
         self.page = self.context.new_page()
@@ -57,8 +58,11 @@ class Watching:
         self.page.goto(served.url + url)
 
     def freeze(self):
-        now = self.page.evaluate("() => Date.now()")
-        self.page.clock.pause_at(now + 1)
+        # Nothing in flight as the clock is moved to the pause, and the pause
+        # a millisecond on (`pause_ahead`, which reads the time again if the
+        # clock ran past it first).
+        fetches_settled(self.page)
+        pause_ahead(self.page, 1)
         self.wait(500)  # a poll already reading when the clock stopped ends
         self.asked.clear()
 
@@ -112,7 +116,7 @@ def test_a_change_on_one_page_shows_on_another_in_well_under_a_second(browser, s
     # A knob, turned with the keyboard on the other page. The watching page's
     # clock is moved on 0.6 s first, past the half-second a push waits after
     # the last that read the rig, and short of its one-second poll.
-    watching.page.clock.run_for(600)
+    run_clock(watching.page, 600)
     assert watching.polls() == 1, "the bypass's read, and no poll"
     knob = slider(turning, "overdrive Tone")
     knob.focus()
@@ -313,6 +317,13 @@ def test_a_mapped_pedal_swept_reads_the_rig_and_a_footswitch_only_health(browser
         watching.asked.clear()
         s.pedals.sweep(90)
         watching.until(lambda: "live" in watching.asked)
+        # The page has sent /live; the fake agent reads the rig as it answers
+        # it, a moment later, so its count is waited for, not read at once.
+        try:
+            watching.until(lambda: rig_reads(s) > reads, timeout=5.0)
+        except AssertionError:
+            raise AssertionError(f"the rig read {rig_reads(s)} times 5 s after the page asked /live, "
+                                 f"no more than the {reads} before the sweep") from None
         assert rig_reads(s) > reads
         watching.close()
 

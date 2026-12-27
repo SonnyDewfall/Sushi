@@ -274,7 +274,13 @@ const state = {
     stale: false, writes: 0, timer: null, reading: false, waiting: [] },
   // Mute all (#224): a tap in flight, and what the last tap said (with its
   // time, gone after R.NOTICE_MS when it worked).
-  muteUi: { pending: false, asked: null, said: null },
+  // `held`: what a press was answered with, `{value, settleAfter}`, shown
+  // on the key until a poll begun after the answer reads the agent again
+  // (`settleHeld`; #482's review).
+  muteUi: { pending: false, asked: null, said: null, held: null },
+  // Live mode's switch on the set-up screen: as Mute all's, a press in
+  // flight, what the last press said and was answered with (`setLiveMode`).
+  liveModeUi: { pending: false, asked: null, said: null, held: null },
   // Setlists (#224, part 3): the rig column's side ("rigs" or "setlists"),
   // GET /setlists (when, and for what it was read: `setlistsDue`), and the
   // panel: the setlist open and its GET /setlists/<name>, the song chosen
@@ -345,8 +351,8 @@ async function request(method, path, body) {
     state.undo.timer = null;
   }
   // Never waits for ever (B2a, `R.requestTimeout`): /health 15 s (said
-  // slow from 4 s), /live 45 s, any other GET 30 s; Mute all's press 15 s;
-  // any other write as long as the agent takes. An AbortController and a timer, not `AbortSignal.timeout`,
+  // slow from 4 s), /live 45 s, any other GET 30 s; Mute all's press 15 s,
+  // live mode's 30 s; any other write as long as the agent takes. An AbortController and a timer, not `AbortSignal.timeout`,
   // which Safari before iOS 16 does not have. The limit covers the body:
   // one cut off by it is the agent not answering, not the status before it.
   const limit = R.requestTimeout(method, path);
@@ -805,6 +811,7 @@ async function poll() {
     if (health.ok) state.heard = { health, live };
     noteLastRig(health);
     noteRefusalsOver(health, seq);
+    settleHeld(health, seq);
     // Each control's light, from /health's counts (#192): a count that moved since the last poll lights it.
     state.pedalUi.lights = R.pedalLights(state.pedalUi.lights, health, pedalBoard().controller, Date.now());
     state.live = live;
@@ -871,6 +878,20 @@ async function poll() {
     // timer: the push alone brings it.
     if (state.pollAgain) { state.pollAgain = false; queueMicrotask(poll); }
   }
+}
+
+// A press's answer shown on its key (`muteUi.held`, `liveModeUi.held`)
+// until a poll begun after it has read /health (`R.unconfirmedOver`'s rule):
+// the key then reads the agent again. The kick after the press makes that
+// poll read /live too, which Mute all's key reads.
+function settleHeld(health, seq) {
+  for (const ui of [state.muteUi, state.liveModeUi]) {
+    if (ui.held && R.unconfirmedOver(ui.held, health, seq)) ui.held = null;
+  }
+}
+
+function heldValue(ui) {
+  return ui.held ? ui.held.value : null;
 }
 
 // GET /record's answer, and the base the elapsed time counts on from.
@@ -1633,6 +1654,8 @@ async function setMuted(muted) {
     ui.pending = false;
   }
   const said = R.muteOutcome(muted, answer);
+  ui.held = answer && answer.ok && typeof (answer.body || {}).muted === "boolean"
+    ? { value: answer.body.muted, settleAfter: state.pollSeq } : null;
   if (!said.ok) {
     // Past its limit (`R.MUTE_TIMEOUT_MS`), or not held by Sushi, the press
     // may have landed: said so, until a poll after it reads the agent's
@@ -1644,6 +1667,46 @@ async function setMuted(muted) {
     // A mute is said by the band while it holds; an Unmute, or a mute
     // whose state file could not be written, by a word that goes by itself.
     ui.said = !said.kept || !muted ? { ...said, ok: said.kept, at: noticeClock() } : null;
+    armNotices();
+  }
+  render();
+  kick();
+}
+
+// ---------------------------------------------------------------- Live mode
+// Recording off for the night (`R.liveModeView`): the switch on the set-up
+// screen's head. Its state is /health's, read on load and on every poll, so
+// a change made elsewhere (curl, another page) shows within one; after a
+// press, the answer's, until a poll begun after it (`settleHeld`). What a
+// press said goes to the message line, as Mute all's does. Not an Undo
+// step, and live in Play (`R.PLAY_RULE`'s "live_mode"), as Mute all is:
+// one more press turns it back.
+
+async function setLiveMode(live) {
+  const ui = state.liveModeUi;
+  if (ui.pending) return;
+  ui.pending = true;
+  ui.asked = live;
+  render();
+  let answer;
+  try {
+    const call = R.liveModeCall(live);
+    answer = await request("POST", call.path, call.json);
+  } finally {
+    ui.pending = false;
+  }
+  const said = R.liveModeOutcome(live, answer);
+  ui.held = answer && answer.ok && typeof (answer.body || {}).live === "boolean"
+    ? { value: answer.body.live, settleAfter: state.pollSeq } : null;
+  if (!answer || !answer.ok) {
+    // "Not confirmed" (past `R.LIVE_MODE_TIMEOUT_MS`, or no answer) may
+    // have landed: said until a poll after it reads /health, which the
+    // switch then shows (`R.unconfirmedOver`). "Not changed" stands.
+    const settles = R.writeUncertain(answer) ? { settleAfter: state.pollSeq } : {};
+    fail(said.title, { ...answer, reason: said.reason, ...settles });
+    ui.said = null;
+  } else {
+    ui.said = { ...said, at: noticeClock() };
     armNotices();
   }
   render();
@@ -1809,6 +1872,17 @@ function undoPressStops(shown, held) {
   return null;
 }
 
+// /health as the keys that wait for a busy agent read it (#393): while
+// this page's Undo is in flight the agent is busy with it until it
+// answers, and refuses what they send (409 `busy`), whether or not the
+// last poll saw it. So it is said as `busy: "undo"`, as another page's
+// command is; the rest of /health is as heard. `health` defaults to the
+// last /health.
+function undoBusyHealth(health = state.health) {
+  if (!state.undo.pending || !health || !health.ok || (health.body.agent || {}).busy) return health;
+  return { ...health, body: { ...health.body, agent: { ...(health.body.agent || {}), busy: "undo" } } };
+}
+
 // The one Undo (#209): POST /undo, and what it said beside the button for
 // R.NOTICE_MS. Whatever it put back may be a rig file, the bin or the
 // pedals, so everything they show is read again.
@@ -1859,7 +1933,18 @@ async function undo(opts = {}, step = null, { held = null } = {}) {
   // again with the answer, and what was answered before kept.
   u.ask = said.ask ? { what: said.ask, opts, seq: next && Number.isInteger(next.seq) ? next.seq : null } : null;
   u.said = said.ask ? null : { ...said, at: noticeClock() };
+  // Whether the Undo may have put a file back: done, or a failure that may
+  // have landed (`R.writeUncertain`: no answer, a 504) or that moved the
+  // history on (`next` another step: a step dropped). A refusal before any
+  // write (busy, `changed` with the same step) leaves the list as shown.
+  const seqOf = (n) => (n && Number.isInteger(n.seq) ? n.seq : null);
+  const moved = !!answer.body && "next" in answer.body && seqOf(answer.body.next) !== seqOf(next);
+  const putBack = answer.ok || moved || R.writeUncertain(answer);
   if (answer.body && "next" in answer.body) u.answer = { ok: true, status: 200, body: { next: answer.body.next ?? null } };
+  // The setlist shown may be what the Undo put back (#393's review): its
+  // keys read "Reading…" (SONGGUARD), not live on the list from before, until
+  // it is read again, as when the tab opens (`deskLibraryOpened`).
+  if (putBack && setlistsShown()) state.setlistUi.stale = true;
   armNotices();
   render();
   kick();
@@ -1876,6 +1961,12 @@ async function undo(opts = {}, step = null, { held = null } = {}) {
     // "just added" is no longer that.
     state.setlistUi.added = null;
     state.setlistUi.version += 1;  // a read from before the Undo is dropped
+    if (setlistsShown()) refreshSetlists(true).then(render);
+  } else if (putBack) {
+    // Failed, but perhaps after the file was put back (the re-review of
+    // #410): the setlist is read again before its keys are live.
+    state.setlistUi.added = null;
+    state.setlistUi.version += 1;
     if (setlistsShown()) refreshSetlists(true).then(render);
   }
 }
@@ -2127,7 +2218,7 @@ function armNotices() {
   clearTimeout(noticeTimer);
   noticeTimer = null;
   const wait = R.nextNoticeIn([state.takesOpen.result, state.recordResult, undoNotice(), state.muteUi.said, state.setlistUi.said,
-    state.bin.note, ...state.elsewhere], noticeClock());
+    state.bin.note, state.liveModeUi.said, ...state.elsewhere], noticeClock());
   if (wait !== null) noticeTimer = setTimeout(expireNotices, wait);
 }
 
@@ -2140,13 +2231,15 @@ function expireNotices() {
   const muteDone = R.noticeDone(state.muteUi.said, now);
   const setlistDone = R.noticeDone(state.setlistUi.said, now);
   const binNoteDone = R.noticeDone(state.bin.note, now);
-  if (openDone || recordDone || undoDone || elsewhereDone || muteDone || setlistDone || binNoteDone) {
+  const liveModeDone = R.noticeDone(state.liveModeUi.said, now);
+  if (openDone || recordDone || undoDone || elsewhereDone || muteDone || setlistDone || binNoteDone || liveModeDone) {
     if (undoDone) state.undo.said = null;
     if (openDone) state.takesOpen.result = null;
     if (recordDone) state.recordResult = null;
     if (muteDone) state.muteUi.said = null;
     if (setlistDone) state.setlistUi.said = null;
     if (binNoteDone) state.bin.note = null;
+    if (liveModeDone) state.liveModeUi.said = null;
     state.elsewhere = state.elsewhere.filter((e) => !R.noticeDone(e, now));
     render();
   }
@@ -2248,7 +2341,7 @@ function volumeFader({ where, processor, label, aria, control, updaters, blended
     const failed = state.failed.get(key);
     el.classList.toggle("failed", !!failed);
     el.classList.toggle("is-driven", !!driven);
-    const muted = !!mutedSaid && R.muteView(state.health, state.live, state.heard).muted;
+    const muted = !!mutedSaid && R.muteView(state.health, state.live, state.heard, heldValue(state.muteUi)).muted;
     if (mutedSaid) {
       mutedSaid.hidden = !muted;
       el.classList.toggle("is-muted", muted);
@@ -2613,7 +2706,7 @@ async function addPlugin(drawer, entry, refuse, sent, { changed = null } = {}) {
   const model = R.rackModel(live, state.plugins, state.profiles);
   const track = model.tracks.find((t) => t.name === drawer.track) || null;
   const slot = track ? R.addSlots(track).find((x) => x.key === drawer.slot.key) || drawer.slot : drawer.slot;
-  const blocked = R.addBlocked({ health: state.health, track, slot, locked: state.locked });
+  const blocked = R.addBlocked({ health: undoBusyHealth(), track, slot, locked: state.locked });
   if (blocked) return refuse(blocked);
   if (!R.libraryEntry(entry).addable) return refuse(`${entry.name} cannot be added: ${R.libraryEntry(entry).why}`);
   const key = `${drawer.track}\u0000${slot.key}`;
@@ -2781,7 +2874,8 @@ function setlistActivity() {
 async function setlistApply(edit, base = openSetlist()) {
   const ui = state.setlistUi;
   const open = base;
-  if (!open || open.name !== ui.open || ui.pending) return;
+  // Not while this page's Undo is in flight (#393): its keys wait for it.
+  if (!open || open.name !== ui.open || ui.pending || state.undo.pending) return;
   const verb = { add: "added", remove: "removed", move: "moved" }[edit.op];
   const refusal = R.setlistEditBlocked({ locked: state.locked });
   if (refusal) {
@@ -2901,7 +2995,7 @@ async function createSetlist() {
   const ui = state.setlistUi;
   const name = ui.newName;
   const taken = state.setlists && state.setlists.ok ? state.setlists.body.setlists.map((s) => s.name) : [];
-  if (ui.pending || state.locked || R.checkSetlistName(name, taken)) return;
+  if (ui.pending || state.undo.pending || state.locked || R.checkSetlistName(name, taken)) return;
   ui.pending = "edit";
   // A read of the setlists in flight from before is dropped (`refreshSetlists`):
   // it would open what it saw, not the setlist made.
@@ -2934,7 +3028,7 @@ async function createSetlist() {
 // is not deleted (the agent refuses it too): Leave it first.
 async function deleteSetlist(name) {
   const ui = state.setlistUi;
-  if (ui.pending) return;
+  if (ui.pending || state.undo.pending) return;
   if (state.locked) { ui.said = { ok: false, title: "Not deleted", said: R.PLAY_HELD_WORDS, detail: playRefusal("setlist") }; render(); return; }
   ui.pending = "edit";
   // As a new setlist's: a read from before would open the setlist deleted.
@@ -3603,7 +3697,7 @@ function rigFileResult(result, dismiss) {
 
 function newRigView() {
   const nr = state.newRig;
-  return R.newRigView(nr, state.roles, state.rigs, state.health, nr.pending);
+  return R.newRigView(nr, state.roles, state.rigs, undoBusyHealth(), nr.pending);
 }
 
 // On the desk (`desk`, the panel's Rigs tab), the same form: the width's
@@ -4051,7 +4145,7 @@ function deskFrame() {
   regions.visKey = deskKey("desk-vis-key", "Visualiser", { onclick: deskVisKeyPress });
   // Mute all (#224), the rack's call: not behind the lock, one press either way.
   regions.mute = deskKey("desk-mute", "Mute", { "aria-pressed": "false",
-    onclick: () => setMuted(!R.muteView(state.health, state.live, state.heard).muted) });
+    onclick: () => setMuted(!R.muteView(state.health, state.live, state.heard, heldValue(state.muteUi)).muted) });
   // Play and Edit: the lock, on and off (R.modePress). Two presses of Edit
   // to edit, one of Play to play; each key at its final size whatever the mode.
   regions.play = deskKey("desk-play", "Play", { "aria-pressed": "false",
@@ -4319,12 +4413,12 @@ function deskLeftPlates(regions) {
 }
 
 function deskSongView() {
-  return R.deskSong(state.health, { control: R.nextControl(pedalBoard()), locked: state.locked,
+  return R.deskSong(undoBusyHealth(), { control: R.nextControl(pedalBoard()), locked: state.locked,
     pending: !!state.setlistUi.pending || !!state.pending, start: R.deskStartRig(state.health, lastRig, state.rigs).name });
 }
 
 function deskRecordView() {
-  return R.deskRecord(state.health, R.readsLive(state.health) ? state.record : null,
+  return R.deskRecord(undoBusyHealth(), R.readsLive(state.health) ? state.record : null,
     { pending: state.recordPending, locked: state.locked });
 }
 
@@ -7252,7 +7346,7 @@ function deskChannelDraw(regions, name) {
     loadResult: lu.result && lu.result.rig === view.rig ? lu.result : null,
     removeResult: ru.result && ru.result.rig === view.rig ? ru.result : null, midi: midiControls(),
     lifecycle: state.pending });
-  const agentBusy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
+  const agentBusy = R.agentBusy(undoBusyHealth());
   keys.reload = R.deskReloadKey(name, { locked: state.locked, rig: view.rig || null, look: state.reloadUi.look,
     pending: !!state.reloadUi.pending, arm: state.deskArm,
     busy: agentBusy ? R.busyWord(agentBusy) : state.pending || state.wiring.pending ? "Another change" : null });
@@ -7672,8 +7766,9 @@ function deskLibraryBody() {
   // line), last, so nothing above it moves for it: a row a key high, each
   // address a link, or a word where there is none (`R.deskPhone`).
   hp.phone = h("div", { class: "desk-lib-row desk-phone-row", role: "group", "aria-label": "Phone" });
+  hp.skin = deskSkinParts();
   hp.el = h("div", { class: "desk-lib-tab", "data-tab": "help" }, section("User guide", "guide", hp.list), hp.vis.el,
-    section("Phone", "phone", hp.phone));
+    hp.skin.el, section("Phone", "phone", hp.phone));
 
   lib.el = h("div", { class: "desk-lib", hidden: true }, r.el, s.el, g.el, t.el, d.el, m.el, hp.el);
   return lib;
@@ -7736,7 +7831,7 @@ function deskLibraryDraw(regions, tab, track) {
   else if (tab === "plugins") deskPluginsDraw(lib, views, track);
   else if (tab === "takes") deskTakesDraw(lib, views);
   else if (tab === "pedals") deskPedalsDraw(lib, views);
-  else if (tab === "help") { deskVisualiserDraw(lib.help.vis); deskPhoneDraw(lib.help.phone); }
+  else if (tab === "help") { deskVisualiserDraw(lib.help.vis); deskSkinDraw(lib.help.skin); deskPhoneDraw(lib.help.phone); }
   // Messages is drawn once the line's own are gathered (`deskMessagesDraw`,
   // at `renderDesk`'s end); Help's guide is built once and does not change.
   const shown = lib[tab].el;
@@ -7870,6 +7965,34 @@ function deskVisualiserDraw(v) {
   v.note.title = d.note.title || "What the visualiser last said: why it will not start, or what it heard.";
 }
 
+// The skin in Help (the plan's pull request 17; `R.deskSkinChoice`): Rack
+// and Glass, a key each, the one in use checked, under the Visualiser.
+// skin.js keeps the choice and links Glass (`window.sushiSkin`); a press
+// changes the paint and nothing's place or size. None while the desk is
+// stacked, which is always Rack, and none where skin.js did not run.
+function deskSkinParts() {
+  const s = {};
+  const choose = (skin) => {
+    if (window.sushiSkin) window.sushiSkin.choose(skin);
+    render();
+  };
+  s.keys = R.DESK_SKINS.map(([skin, label]) => deskKey("desk-skin-key", label,
+    { role: "radio", "aria-checked": "false", name: "desk-skin", "data-skin": skin, onclick: () => choose(skin) }));
+  s.el = h("section", { class: "desk-lib-section desk-lib-skin", "aria-label": "Skin" }, h("h3", {}, "Skin"),
+    h("div", { class: "desk-lib-row desk-skin-row", role: "radiogroup", "aria-label": "Skin" }, ...s.keys));
+  return s;
+}
+function deskSkinDraw(s) {
+  const choice = window.sushiSkin ? R.deskSkinChoice(window.sushiSkin.chosen(), deskIsStacked()) : null;
+  s.el.hidden = !choice;
+  if (!choice) return;
+  choice.forEach((c, i) => {
+    s.keys[i].setAttribute("aria-checked", String(c.checked));
+    s.keys[i].classList.toggle("lit", c.checked);
+    s.keys[i].title = c.title;
+  });
+}
+
 const deskLibSays = (el, text, title = "") => {
   deskText(el, text);
   el.title = title;
@@ -7882,7 +8005,7 @@ function deskRigsDraw(lib, views) {
   const r = lib.rigs;
   const key = lib.key;
   const dl = state.deskLib;
-  const list = R.deskRigRows(state.health, state.rigs, { byRig: state.rigChannels, locked: state.locked, pending: state.pending,
+  const list = R.deskRigRows(undoBusyHealth(), state.rigs, { byRig: state.rigChannels, locked: state.locked, pending: state.pending,
     arm: state.deskArm, deleting: state.bin.pending });
   // Rebuilt only when the rigs listed change; their words drawn in place, so
   // no key is rebuilt under a finger as each rig's channels are read.
@@ -7911,7 +8034,7 @@ function deskRigsDraw(lib, views) {
   // rig: the New rig screen's own form, in the panel, while it is open in
   // Edit (Play holds making a rig, and the form with it).
   const formOpen = dl.rigOpen === "new" && !state.locked;
-  const save = R.saveView(state.health, null, state.saving, state.log, clock);
+  const save = R.saveView(undoBusyHealth(), null, state.saving, state.log, clock);
   const file = R.deskRigFile(save, { locked: state.locked, name: dl.saveAs, newOpen: formOpen });
   views.set("r:newrig", { view: file.newRig, run: () => {
     dl.rigOpen = formOpen ? null : "new";
@@ -7991,6 +8114,10 @@ function deskSetlistsDraw(lib, views) {
 
   const pending = ui.pending === "song" || !!state.pending;
   const editing = ui.pending === "edit";
+  // An Undo in flight (#393): the agent is busy with it until it answers, so
+  // every setlist key waits for that, as for an edit. This page's, or
+  // another's, as /health says (`busy: "undo"`, the review of #410).
+  const undoing = !!state.undo.pending || R.agentBusy(state.health) === "undo";
   // Rebuilt only when the songs change, not as one becomes the current one.
   deskLibPatch(s.songs, JSON.stringify([open ? open.name : null, rows.map((x) => [x.rig, x.title, x.missing])]), () => rows.map((row) => h("li", {
     class: `desk-lib-song${row.missing ? " missing" : ""}`, "data-index": row.index, "data-rig": row.rig },
@@ -8001,7 +8128,7 @@ function deskSetlistsDraw(lib, views) {
   key(`s:down:${row.index}`, "desk-lib-step"), key(`s:rm:${row.index}`, "desk-lib-mid"))));
   rows.forEach((row, i) => {
     const k = R.deskSongKeys(row, { setlist: open.name, count: rows.length, locked: state.locked, running, playing,
-      pending, editing, reading });
+      pending, editing, reading, undoing });
     const li = s.songs.children[i];
     if (li) {
       li.classList.toggle("current", k.tag === "Now");
@@ -8034,7 +8161,7 @@ function deskSetlistsDraw(lib, views) {
 
   const taken = list && list.ok ? list.body.setlists.map((x) => x.name) : [];
   const keys = R.deskSetlistKeys({ open: open ? open.name : null, locked: state.locked, playing, pending, editing,
-    rig: dl.addRig || null, name: ui.newName, taken, kept: deskKeptSetlist() });
+    rig: dl.addRig || null, name: ui.newName, taken, kept: deskKeptSetlist(), undoing });
   if (document.activeElement !== s.name && s.name.value !== ui.newName) s.name.value = ui.newName;
   views.set("s:leave", { view: keys.leave, run: () => setlistLeave() });
   views.set("s:delete", { view: keys.del, run: async () => { await deleteSetlist(open.name); ui.focus = null; } });
@@ -8099,7 +8226,7 @@ function deskPluginsDraw(lib, views, track) {
   places.choices.length ? places.choices.map((c) => h("option", { value: c.value, selected: c.value === places.value,
     disabled: !!c.gone, title: c.gone ? places.gone.title : null }, c.label))
     : h("option", { value: "" }, "No chain")));
-  const blocked = run.changed || R.addBlocked({ health: state.health, track, slot: places.slot, locked: false });
+  const blocked = run.changed || R.addBlocked({ health: undoBusyHealth(), track, slot: places.slot, locked: false });
   const gone = blocked ? null : places.gone;
   // Said in the tab's own line while it stands, as "Rig changed" is, and by
   // Add's title and a press of it (on the message line and in Messages).
@@ -8286,7 +8413,7 @@ function deskMessagesDraw(regions, items) {
       h("span", { class: "desk-msg-words" }, h("strong", {}, r.title), r.text ? h("span", { class: "desk-msg-whole" }, r.text) : null),
       lib.key(`m:dis:${r.key}`, "desk-lib-mid")))));
   for (const r of pv.rows) views.set(`m:dis:${r.key}`, { view: r.dismiss, run: () => dismissKeys([r.key], r.from) });
-  const agentBusy = state.health && state.health.ok ? (state.health.body.agent || {}).busy || null : null;
+  const agentBusy = R.agentBusy(undoBusyHealth());
   const busy = state.pending ? R.busyWord({ start: "up", stop: "down" }[state.pending.op] || state.pending.op)
     : agentBusy ? R.busyWord(agentBusy) : null;
   const rows = R.deskMessageRows(items, state.activity.history, { locked: state.locked, arm: state.deskArm, busy });
@@ -8438,12 +8565,12 @@ async function deskAddPlugin(entry, track, slot) {
 // with none kept, it opens the Rigs tab to choose one.
 
 function deskPowerView() {
-  return R.deskPowerKey(state.health, { last: lastRig, rigs: state.rigs, pending: state.pending, arm: state.deskArm,
+  return R.deskPowerKey(undoBusyHealth(), { last: lastRig, rigs: state.rigs, pending: state.pending, arm: state.deskArm,
     locked: state.locked });
 }
 
 function deskSaveView(unsaved = null) {
-  return R.deskSaveKey(state.health, { unsaved, saving: state.saving, log: state.log, locked: state.locked,
+  return R.deskSaveKey(undoBusyHealth(), { unsaved, saving: state.saving, log: state.log, locked: state.locked,
     pending: state.pending, fmt: clock });
 }
 
@@ -8613,7 +8740,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   // With no rig up, the name the plate shows is the one Start starts.
   const start = R.deskStartRig(health, null, state.rigs);
   const rig = R.deskRig(health, live, { last: (start.kept ? start.name : null) || deskLastName || lastRig,
-    pending: state.pending, record });
+    pending: state.pending, record, held: heldValue(state.muteUi) });
   if (rigBody.config_name) deskLastName = rigBody.config_name;
   deskText(regions.rigName, rig.name);
   deskText(regions.rigWord, rig.word);
@@ -8644,7 +8771,7 @@ function renderDesk(regions, model = null, unsaved = null) {
   regions.loadWell.title = load.title;
   deskVisKeyDraw(regions.visKey, R.deskVisualiserKey(state.visualiser, stacked));
 
-  const mute = R.muteView(health, live, state.heard);
+  const mute = R.muteView(undoBusyHealth(health), live, state.heard, heldValue(state.muteUi));
   const ui = state.muteUi;
   regions.mute.disabled = ui.pending || !mute.can;
   regions.mute.setAttribute("aria-pressed", String(mute.muted));
@@ -8661,6 +8788,13 @@ function renderDesk(regions, model = null, unsaved = null) {
   if (ui.pending) {
     actResult({ id: actId(`mute sending ${ui.asked}`, "m"), ok: true, title: "Sending…",
       detail: `${ui.asked ? "Mute all" : "Unmute"}: waiting for the agent's answer.` });
+  }
+  // Live mode's press (`setLiveMode`), said the same way.
+  const lmUi = state.liveModeUi;
+  if (lmUi.said) actResult({ id: actId(lmUi.said, "lm"), ok: lmUi.said.ok, title: lmUi.said.title, detail: lmUi.said.detail });
+  if (lmUi.pending) {
+    actResult({ id: actId(`live mode sending ${lmUi.asked}`, "lm"), ok: true, title: "Sending…",
+      detail: `Live mode ${lmUi.asked ? "on" : "off"}: waiting for the agent's answer.` });
   }
 
   const mode = R.deskMode(state.locked, state.armed);
@@ -9012,13 +9146,18 @@ function setupSelect(id, label, { options = null, groups = null, value = null, o
     onchange: (event) => onchange(event.target.value) }, children);
 }
 
+// The live mode switch as the last poll read it (`R.liveModeView`).
+function setupLiveView() {
+  return R.liveModeView(state.health, state.heard, heldValue(state.liveModeUi));
+}
+
 function setupDraw(s) {
   const S = state.setup;
   s.el.hidden = !S.open;
   if (!S.open) { s.drawn = null; return; }
   const key = JSON.stringify([S.view, S.rig, S.draft, S.edit, S.check, S.layout, S.checking, S.said, S.ampSaid, S.saving, S.channel,
     S.device, S.form, S.reading, S.showAll, S.devicesAt, state.locked, S.machine && S.machine.hash, !!S.devices, S.models.length,
-    state.rigs && state.rigs.ok ? state.rigs.body.rigs : null]);
+    state.rigs && state.rigs.ok ? state.rigs.body.rigs : null, setupLiveView(), state.liveModeUi.pending]);
   if (s.drawn === key) return;
   s.drawn = key;
   const focused = document.activeElement && s.el.contains(document.activeElement)
@@ -9051,9 +9190,16 @@ function setupHead(S) {
     title: "Put back what was read: nothing is written.", onclick: () => setupRevert() });
   const close = deskKey("setup-close", "Close", { "data-setup": "close", title: "Close the set-up screens.",
     onclick: () => setupClose() });
-  // Live mode (Sonny, 24 Dec: a switch on the desk) is #400's and Lane 7's
-  // back end: its place is kept here, and nothing is built in it yet.
-  const live = h("span", { class: "desk-socket setup-live-slot", "data-slot": "live-mode", title: "Live mode: its switch comes with #400's back end." });
+  // Live mode (Sonny, 24 Dec: a switch on the desk): `setLiveMode`.
+  const lm = setupLiveView();
+  const ui = state.liveModeUi;
+  const held = R.playHeld(state.locked, "live_mode");
+  const live = deskKey(`setup-live-key${lm.live ? " lit" : ""}`, lm.label, {
+    "data-setup": "live-mode", "aria-label": lm.name, "aria-pressed": String(lm.live),
+    title: ui.pending ? `Sending: live mode ${ui.asked ? "on" : "off"}…` : lm.title,
+    disabled: ui.pending || !lm.can, onclick: () => { if (!held) setLiveMode(!lm.live); } });
+  // Live in Play, so never held; asked all the same, as every desk key is.
+  deskHold(live, held);
   return h("div", { class: "setup-head" },
     deskPlate("setup-views", "Set up", h("div", { class: "desk-row", role: "group", "aria-label": "Screens" }, views)),
     deskPlate("setup-rig-plate", "Rig", h("div", { class: "desk-row" }, rigPick)),
@@ -9495,7 +9641,7 @@ function renderOnce() {
     const rig = state.health && state.health.ok ? state.health.body.rig : null;
     const amp = state.amp && state.amp.ok ? state.amp.body : null;
     const unsaved = live ? R.unsavedChanges(state.log, live, rig, amp, state.plugins) : { items: [], partial: false };
-    const status = R.rigStatus(state.health, state.live);
+    const status = R.rigStatus(state.health, state.live, heldValue(state.muteUi));
     document.title = `${status.title} · sushi-rig`;
     renderDesk(state.regions, model, unsaved);
     setupDraw(state.regions.setup);

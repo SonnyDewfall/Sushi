@@ -37,8 +37,8 @@ Markdown left showing.
 ## Links
 
 Relative links are rewritten to where the agent serves them: `saving.md#x`
-to `/help/saving#x`, `README.md` to `/help/`, `img/rack.png` to
-`/help/img/rack.png`. A link out of the guide (`../reference/agent.md`) is
+to `/help/saving#x`, `README.md` to `/help/`, `img/desk.png` to
+`/help/img/desk.png`. A link out of the guide (`../reference/agent.md`) is
 not served, since only `docs/guide/` is, so it is shown as its text and the
 file's place in the checkout, not as a link that leads nowhere. Links out to
 the web are kept as they are (http, https and mailto; no other scheme).
@@ -108,7 +108,7 @@ def guide_dir() -> Path:
 
 
 def back_from(value: str | None) -> str | None:
-    """The screen a `from` names, or None for anything else. Pure."""
+    """The `from` as taken (one of `BACK`), or None for anything else. Pure."""
     return value if value in BACK else None
 
 
@@ -253,8 +253,8 @@ def _destination(text: str, i: int) -> tuple[str, int] | None:
 class Renderer:
     """One page's Markdown to HTML. `pages` is the guide's page names, for
     knowing which `.md` links lead to a page served; `images` its picture
-    names; `back` the screen the guide was opened from, carried on every
-    link to a page."""
+    names; `back` the `from` the guide was opened with (`desk` from the
+    page), carried on every link to a page."""
 
     def __init__(self, pages: set[str], images: set[str], back: str | None = None):
         self.pages = pages

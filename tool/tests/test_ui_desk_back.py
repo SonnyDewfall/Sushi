@@ -25,6 +25,8 @@ Not here: the real rig, a real FBV, a phone's own browser.
 from __future__ import annotations
 
 import re
+import threading
+from contextlib import contextmanager
 
 import pytest
 
@@ -37,6 +39,8 @@ from test_ui_song_band import freeze_health  # noqa: E402
 from test_ui_song_band import health as band_health  # noqa: E402
 
 from test_ui_desk import until  # noqa: E402
+
+from sushi_rig import agent_client  # noqa: E402
 
 SIZES = [pytest.param((1280, 800), id="1280"), pytest.param((390, 844), id="390")]
 
@@ -374,6 +378,89 @@ def test_the_focus_stays_on_back_while_it_redraws(browser):
         expect(p.locator(".desk-song-count")).to_have_text("1 / 12 · friday-crown")
         expect(key).to_have_attribute("aria-disabled", "true")
         expect(key).to_be_focused()
+        page.close()
+    finally:
+        s.close()
+
+
+# --------------------------------------------------------------------------- #
+# This page's Undo in flight (#393)
+# --------------------------------------------------------------------------- #
+
+def undoable_setlist_step(s, name="probe", rig="slapback"):
+    """A setlist made and given a song through the agent, so the newest Undo
+    step writes a setlist file back (`setlist.write`): Undo's own steps that
+    hold the agent, as a rig file's do."""
+    for path, body in (("/setlists/new", {"name": name}), (f"/setlists/{name}/songs", {"songs": [{"rig": rig}]})):
+        status, answer = agent_client.ask(s.url, "POST", path, body)
+        assert status == 200 and answer["ok"], (path, status, answer)
+
+
+@contextmanager
+def undo_held(monkeypatch):
+    """From here, a setlist file the agent writes stays held in it, under its
+    lock, until `release` is set: an Undo slow to answer once its file is
+    back, as on the rig. Yields `(written, release)`."""
+    from sushi_rig import setlist as setlist_module
+
+    written, release = threading.Event(), threading.Event()
+    write = setlist_module.write
+
+    def held_write(*args, **kwargs):
+        out = write(*args, **kwargs)
+        written.set()
+        release.wait(20)
+        return out
+
+    monkeypatch.setattr(setlist_module, "write", held_write)
+    try:
+        yield written, release
+    finally:
+        release.set()
+        monkeypatch.setattr(setlist_module, "write", write)
+
+
+def test_next_and_back_wait_while_this_pages_undo_runs_and_send_nothing(browser, monkeypatch):
+    """#393: the agent is busy with an Undo until it answers, and refuses a
+    song change sent meanwhile. While this page's Undo is in flight, Next
+    and Back wait as they do for another page's command: held, why in their
+    titles, a press sending nothing; once it has answered, one press of
+    Next goes on a song. /health is held as it was before the Undo (the
+    page between two polls), so the keys wait on the Undo in flight, not
+    on a poll that happens to see the agent busy."""
+    s = setlist_served()
+    try:
+        s.save.keep_setlist(("friday-crown", 2))
+        undoable_setlist_step(s)
+        page = left_page(browser, s, unlocked=True)
+        p = page.page
+        keys = {"Next": p.locator(".desk-next"), "Back": p.locator(".desk-back")}
+        for k in keys.values():
+            expect(k).not_to_have_attribute("aria-disabled", "true")
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Undo songs of probe")
+        sent = posts(p, "/rig/")
+        frozen = freeze_health(p)
+        with undo_held(monkeypatch) as (written, release):
+            undo.click()
+            assert written.wait(10), "the Undo never wrote the setlist back"
+            status, answer = agent_client.ask(s.url, "POST", "/rig/setlist/next", {})
+            assert status == 409 and answer.get("code") == "busy", (status, answer)
+            for word, k in keys.items():
+                expect(k).to_have_attribute("aria-disabled", "true")
+                expect(k).to_have_attribute("title", re.compile(rf"undo is running: {word} waits for it\.$"))
+                press_held(p, k)
+            settled(p)
+            assert sent == [], sent
+            assert playing(s) == {"name": "friday-crown", "song": 2}
+            release.set()
+            expect(undo).not_to_have_attribute("title", "Undoing…")
+            for k in keys.values():
+                expect(k).not_to_have_attribute("aria-disabled", "true")
+        p.unroute(frozen)
+        keys["Next"].click()
+        until(lambda: playing(s) == {"name": "friday-crown", "song": 3})
+        assert sent == [("rig/setlist/next", {})], sent
         page.close()
     finally:
         s.close()

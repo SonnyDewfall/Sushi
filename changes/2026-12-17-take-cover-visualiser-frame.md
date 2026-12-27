@@ -37,7 +37,9 @@ copying it in the same task (`snapshot`); read at any other moment it is
 blank, which a test shows. **Shown:** the Record plate's well takes the last
 take's cover as its ground under a shade (GET /record's `last_take`), so
 nothing in it moves (a box of its own beside the clock left a ten-minute
-take's clock no room), and Takes shows the chosen take's (GET /takes's
+take's clock no room); the cover and its shade are the skin's paint, the
+ground's in Rack (`--cover-shade`, `skins/rack.css`) and the lens's, deeper,
+in Glass (`--lens-cover`), and how it fills the well is `style.css`'s. Takes shows the chosen take's (GET /takes's
 `cover`). `take check` and `take repair` read only what take.yaml names, so
 they needed no change to accept the file; a test holds that. Tests: the PNG
 check, one write of many at once, the folder and the take the agent chooses,

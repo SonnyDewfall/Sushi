@@ -72,7 +72,11 @@ From the top:
   whenever a rig is up and the recorder cannot record: no recorder, one not
   answering, a run started before recording from the web UI existed (an old
   run), or no take that can be planned, by the owner's decision of 2 Dec;
-  dark only with no rig, or before GET /record is read). The agent's last error lights a lamp only for a kind the
+  dark only with no rig, before GET /record is read, or in live mode, by
+  Sonny's decision of 26 Dec 2026, which narrows that of 2 Dec: live mode
+  is chosen, not a fault, so red keeps meaning something is wrong. In live
+  mode it is red only where the agent has a problem with it to say, its
+  state file not read or written). The agent's last error lights a lamp only for a kind the
   agent clears once it is over, while it holds: a failed start, stop or
   switch (Agent), a failed call to Sushi (Engine) or the recorder (Record),
   the master left down (Engine). One it keeps until another replaces it
@@ -111,17 +115,24 @@ From the top:
   have limits (`R.requestTimeout`): /health 15 s, /live and /live/plugins
   45 s (longer than the agent's 20 s to reach Sushi and 20 s for its
   snapshot, so a slow Sushi is said in the agent's words), any other 30 s;
-  Mute all's press 15 s; any other write has none, and nor has the
+  Mute all's press 15 s, live mode's 30 s (longer than the recorder's
+  20 s to stop a take, which turning it on waits for; a press that also
+  waits on the agent's record lock past that is "Not confirmed", and the
+  switch shows what each poll after reads); any other write has none, and
+  nor has the
   visualiser's one read of the roles
   for its input (the Help pages open as pages of their own). While the agent is not answering,
   every key that writes is faded, as the agent being gone has always made
-  it, except Mute all: it stays lit as the agent last said and a press is
-  still sent, never faded or unlit on a timeout alone. A press of Mute all
-  says "Sending…" on the line while it waits, and is given up at 15 s as
-  "Not confirmed": it may or may not have landed, and the key shows what
-  the agent says next. So the line says it only until a poll begun after
-  the press has /health answered, and Messages keeps it
-  (`R.unconfirmedOver`). A
+  it, except Mute all and live mode's **Live** on the set-up screens: each
+  stays lit as the agent last said and a press is still sent, never faded
+  or unlit on a timeout alone. A press of either says "Sending…" on the
+  line while it waits, and is given up (Mute all's at 15 s, Live's at
+  30 s) as "Not confirmed": it may or may not have landed, and the key
+  shows what the agent says next. So the line says it only until a poll
+  begun after the press has /health answered, and Messages keeps it
+  (`R.unconfirmedOver`). A press answered shows its answer on the key
+  until such a poll too, so a second press made before it turns the
+  first back rather than sending it again (#482's review). A
   child of the run that is gone with no crash record (an agent restarted
   and adopting the rig) is red on its lamp, laid out for a laptop or a
   phone alike (B2b).
@@ -169,7 +180,7 @@ From the top:
 
   | In Play | Actions |
   |---|---|
-  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), Back (a song back, one press, as Next), picking a song from a setlist (the library's Go: one press, even where it switches rig, the owner's of 3 Dec 2026), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist, opening the library (looking changes nothing) |
+  | Live, as in Edit | a dial (a plugin's or the amp's levels), a plugin's light, Mute, live mode's **Live** switch, the master, Undo, Record and Stop the take, the tuner, Next (pedal C's job, which never asks twice), Back (a song back, one press, as Next), picking a song from a setlist (the library's Go: one press, even where it switches rig, the owner's of 3 Dec 2026), Save, Start, Stop (which asks on its own key), dismissing a problem, leaving a setlist, opening the library (looking changes nothing) |
   | Held | adding, removing or moving a plugin; a pedal's assignment; the amp's model, turning it on, adding one; a channel's volume; a plugin's other controls (#280.3); a pedal's blend; adding, loading, removing or moving a channel, or changing its input; a reload; a setlist's edits; switching rig from the rigs; Revert; New rig, Save as, rename and Delete |
 
   An action not in the table is held. Play holds everything the old lock
@@ -911,10 +922,126 @@ takes it again when shown: a stream is one of the six connections a browser
 keeps to the agent over HTTP/1.1, which all its tabs of the page share. A
 page of another site cannot open one (the cross-site guard, 403).
 
+## Skins
+
+A skin is a stylesheet chosen per browser, loaded after `style.css` (the UI
+plan's pull request 16). Rack, the desk as the mock-up "Rack" drew it, is
+the default: `skins/rack.css`. A skin holds what a skin changes: the
+palette, every colour either sheet uses, by name (below), and the desk's
+paint, each surface's ground and shading in its states (`background`,
+`box-shadow` and `filter`, under the same selectors as in `style.css` and
+in the same order). `style.css` keeps where everything is and how big, the
+type, the scale, and the comments that say what each rule is for; its
+colours are the skin's names. The page's other sheet, the guide's
+`guide.css`, is not skinned. The choice is `sushi-rig.skin` in the
+browser's storage, read by `skin.js`, a plain script `index.html` runs
+before the body is drawn, so a choice is the page's from its first paint;
+one the page does not know is Rack, and so is storage that refuses. It is
+said on `<html>` as `data-skin`. Moving the paint into Rack's sheet changed
+nothing drawn: over ten states of the desk (Play, Edit, Messages, the
+Setlists, Rigs and plugins panels, the Pedals list, muted, a plugin off and
+the engine down) at seven sizes (1280x800, 1440x900, 320, 360, 390, 430
+and 844 sideways), every element's computed style was the same before and
+after, none of 29.4 million values differing, and 60 of the 70 screenshots
+were the same bytes, the other ten differing by at most 5 in 255 on a
+channel, less than two runs of the same page differ.
+
+**Glass** (the plan's pull request 17), the mock-up "Glass on the sea":
+glass plates, gel keys and lit lenses over a photo of the sea. Chosen in
+Help, under Visualiser: **Skin**, Rack or Glass, a key each, the one in use
+lit (`R.deskSkinChoice`), kept in this browser. Offered on a laptop's width
+only: the desk stacked (a phone, or a window 932 px wide or under) has no
+Skin in Help and is always Rack (the owner: "a phone always gets Option 1,
+stacked"), whatever was chosen, and widened again is Glass.
+
+- *Laid over Rack.* `skins/glass.css` is linked after `rack.css`, which
+  stays; what Glass does not paint is Rack's, so a part added to the desk
+  later is drawn in Rack's paint until Glass gives it its own. Its link's
+  media is `not all and (max-width: 932px)`, the complement of
+  `R.deskPhoneQuery`, so the browser applies it only where the desk is not
+  stacked.
+- *Paint only.* Glass sets a surface's `background` (and its attachment),
+  `box-shadow`, `filter`, `backdrop-filter`, `border-color`, `color`,
+  `text-shadow` and a focus ring's `outline-color`, and one name of its own
+  in a rule, `--glass-ring`, used only in a shadow; never a size, a place,
+  a border's width, a face or a transform (`test_ui_tokens.py` holds the
+  list), so nothing on the desk is
+  anywhere else in Glass. The desk's layout tests, the 32 that walk the
+  laptop's desk with `assert_holds` (all but the visualiser key's, which
+  runs in a browser of its own), run once in each skin (`[rack]` and `[glass]`,
+  the `desk_skin` fixture in `tests/conftest.py`, which fails a Glass run
+  whose desk was not drawn in Glass's sheet, its sea's gradient on the
+  page, as well as one that never asked for it), and changing the skin in
+  Help moves nothing on the desk or in Help. Its type is the page's own: the
+  mock-up's faces would have to be bundled, and are not.
+- *Its colours* are named in its own `:root`, beside Rack's and never
+  Rack's again: lime for going and on, coral for what stops or is armed,
+  sun for what is lit, aqua for what is open or shown, the gel's ink and
+  rim, the lens and the glass. A lamp's word is the lens's light where it
+  is on and a dimmer blue where it is off (`--lens-text-dim`).
+- *The focus ring* is three bands, 2 px each, white, orchid (`--orchid`)
+  and near-black (`--orchid-ink`) from the control outward, where the
+  page's is an outline in the amber accent, which a key lit in the sun hid,
+  and where orchid alone was lost in a lit key's glow and on the glass
+  (about 1:1 against both, measured). At every point round a focused
+  control, one band or another, as drawn, is 3:1 or more against what it
+  covers there, the glass, a lens, a key's face or a lit key's glow:
+  measured band by band, each band's own pixels against the same pixels
+  unfocused, on Play lit, Start lit, Mute lit, a plain key, a lens, a dial
+  and a key in the mix, 3.41 at the worst (Play lit, beside Edit), 4.1 or
+  more on the rest. The orchid between is 3:1 or more against the white
+  and the near-black. A focused desk key, well, tab, dial, unit key or
+  light is raised above its neighbours (`z-index: 1` in `style.css`, which
+  moves nothing), since a key 4 px away would otherwise cover the outer
+  band, Play's under Edit. Below 3:1 at some point, or with points where
+  no band shows, measured over all 50 controls the desk draws and not
+  fixed: Next, Back and Record held and a pedal's faded keys (about 1.13);
+  the Visualiser key, faded (no band's own pixel found); a unit's lights
+  (1.07 to 1.1); its round remove keys (1.12 to 1.16); the rack's "board"
+  tab (2.71, points missing); a unit's dials (1.16 to 1.17, the ring cut
+  top and bottom by the unit's frame); `.desk-hit` (2.2, clipped); and a
+  unit's ears, `.desk-handle-left` (1.0, points missing). On screen most
+  of these bands are visible: they fall short where a frame cuts or covers
+  the ring, or the control is faded. The help link,
+  `a.desk-key.desk-help-link`, is static inside `li.desk-help-item`, so
+  the raise does nothing there and its ring is not raised. It is drawn as
+  shadows, so nothing moves, the control's outline made transparent (forced colours, which drop
+  shadows, repaint the outline: not tested). The focus never writes `box-shadow`:
+  it sets `--glass-ring`, and each focusable control's shadow in Glass
+  names it first, before its own shadows, so a key keeps its drop and its
+  glow under the ring; a control whose shadow is Rack's or `style.css`'s
+  has it repeated in Glass with the ring first. Where `style.css` draws the
+  ring inside a control (a negative offset: a key in the mix, whose frame
+  cuts what passes its edge, a rack unit's ear), the bands are inside too,
+  the near-black at the edge. `test_ui_skins.py` focuses every such
+  control the desk draws, its panel at each tab and on each unit, Play,
+  Mute lit and the rig down, and checks its shadow is the bands and then
+  its own, and that no other shadow and no box changes. A value field's
+  focus is its border, orchid.
+- *First paint.* `skin.js` writes Glass's link with `document.write`, the
+  one way of adding it that holds the first paint until the sheet is in (a
+  link added as a node, or its media changed, does not, in Chromium); on a
+  phone, whose link's media is unmet, nothing waits for it. A choice made in
+  Help links or unlinks it at once.
+- *The sea* is a photograph bundled with the page (`skins/sea/sea.jpg`,
+  1920x1080, 97 KB), so the rig needs no internet, and asked for only where
+  Glass is drawn. `skins/sea/SOURCE.txt` says whose it is (Angelo Pantazis,
+  on Unsplash, under the Unsplash License), where it came from, how it was
+  made and its checksum, which `test_ui_skins.py` holds. The mock-up's own
+  photo could not be traced to a source or a licence, so it is not used;
+  this is the nearest found that can be bundled, and a dark wash is laid
+  over it, as it is lighter than the mock-up's. Until it has loaded the sea
+  is its deep blue.
+
+`test_ui_skins.py` holds the link and the choice, Glass where it is drawn
+and where it is not, its first paint, Help's Skin, and the sea; the layout
+tests hold where everything is.
+
 ## The named values
 
-Every colour in `style.css` is named in its `:root`, once, and a rule names
-a colour, never writes one (#232): no hex, `rgb()`, `rgba()`, `hsl()` or
+Every colour the page's sheets use is named in the skin's `:root`
+(`skins/rack.css`), once, and a rule in either sheet names a colour, never
+writes one (#232): no hex, `rgb()`, `rgba()`, `hsl()` or
 `hsla()`, and no colour by its CSS name, outside `:root`. The page's scripts
 are not held to it and set a few colours of their own: app.js a unit's
 swatch (`SWATCHES`, and the amp card's), visualiser-eq.js its drawing. Until
@@ -940,7 +1067,7 @@ nine declarations that changed computed the same on its own. `--ok` is green
 for a part that is up with nothing wrong, the owner's decision of 2 Dec: the desk's lamps, the rig's state word, its Start key, a pedal's light and
 the Visualiser switch use it.
 
-`:root` also holds **the scale** the review set, for rules written from now
+`style.css`'s `:root` holds **the scale** the review set, for rules written from now
 on: five type sizes (`--size-small` 12 px, `--size-body` 14, `--size-strong`
 16, `--size-name` 20, `--size-title` 28), four steps of space (`--space-1`
 to `--space-4`: 4, 8, 12, 16 px), two corners (`--radius-box` 10 px,
@@ -951,7 +1078,8 @@ their 22 type sizes and ten control heights, and move onto the scale as each
 screen is rebuilt; rewriting them in place would have changed how the page
 looks, which this change set out not to do.
 
-`tests/test_ui_tokens.py` holds it, reading the sheet as text: no colour
+`tests/test_ui_tokens.py` holds it, reading both sheets as text: no colour
+in `style.css`'s `:root`, every name in the skin's a colour, no colour
 written in a declaration outside `:root` (a hex, `rgb()`, `rgba()`, `hsl()`,
 `hsla()` or a newer colour function, or a colour's CSS name in a property
 that takes a colour; `transparent`, `currentColor`, `inherit` and `none` are
@@ -1391,7 +1519,8 @@ of the visualiser, 512 px square, the middle of what it showed, scaled.
   are refused (`409 cover_exists`). No page open, or none with the
   visualiser on during the take: no cover, and nothing fails.
 - **Shown.** The Record plate's well takes the last take's cover as its
-  ground, under a shade, from the take's stop until the next take starts
+  ground, under a shade (the skin's paint: Rack's is the ground's, Glass's
+  the lens's, deeper), from the take's stop until the next take starts
   (GET /record's `last_take`): nothing in the well moves for it, and its
   title names it. In Takes, the chosen take's cover is shown over its stems
   where it has one (GET /takes's `cover`). Each is at an address that

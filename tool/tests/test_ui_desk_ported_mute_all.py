@@ -178,9 +178,16 @@ def hold_health(p):
     "Not confirmed" stays on the line only until a later poll reads the
     agent (`R.unconfirmedOver`), so a test reads it while none can. Returns
     what lets them go. Pumped by waiting, not `pumped_until`, whose round
-    trip is a /health this would hold."""
+    trip is a /health this would hold.
+
+    The route stays while it lets them go, passing every /health on from
+    then: an unroute of the last route turns interception off, and the
+    browser answers a held request itself, so continuing it fails ("Route
+    is already handled"; #482's review). A test's `unroute_all` takes it
+    away at the end."""
     held = []
-    p.route("**/health", lambda route: held.append(route))
+    holding = [True]
+    p.route("**/health", lambda route: held.append(route) if holding[0] else route.continue_())
     for _ in range(50):
         if held:
             break
@@ -188,7 +195,7 @@ def hold_health(p):
     assert held
 
     def release():
-        p.unroute("**/health")
+        holding[0] = False
         for route in held:
             route.continue_()
     return release

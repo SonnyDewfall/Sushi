@@ -26,9 +26,11 @@ from test_ui_desk import until  # noqa: E402
 from test_ui_desk_library import key, lib_page, open_tab, panel, tab  # noqa: E402
 from test_ui_desk_phone import phone_page  # noqa: E402
 from test_ui_setlists import FRIDAY, OTHER_RIGS, Hold  # noqa: E402
+from test_ui_desk_left import posts, settled  # noqa: E402
 from ui_fake import RIG_FILE, Served  # noqa: E402
 
 ORIGINAL = ["electric_board", "clean", "electric-delay"]
+READING = "Reading the setlist again: it may have changed since it was shown."
 
 
 @pytest.fixture
@@ -236,7 +238,12 @@ def test_a_deleted_rig_is_missing_from_the_setlist_and_its_delete_names_the_setl
     page.close()
 
 
-def test_an_edit_right_after_an_undo_is_refused_not_made_on_the_list_undone(browser, served):
+def test_an_edit_right_after_an_undo_waits_for_the_list_undone_to_be_read(browser, served):
+    """Until #410's review an edit made here, on the list the Undo took
+    back, was sent and refused "Changed elsewhere". Now, as the Undo
+    answers, the setlist is read again (as when the tab opens) and its keys
+    say "Reading…" until it lands: a press sends nothing. Read, the list is
+    the one put back, and one Remove goes through."""
     page = open_page(browser, served)
     p = page.page
     expect(names(p)).to_have_count(3)
@@ -248,17 +255,28 @@ def test_an_edit_right_after_an_undo_is_refused_not_made_on_the_list_undone(brow
     until(lambda: songs_of(served) == ORIGINAL)
     expect(line(p)).to_have_text("Undone: songs of friday")
     # Not read again yet: the page still shows the move the Undo took back,
-    # and an edit made on it would have put the move back.
+    # and its keys wait for the read rather than edit that list.
     expect(names(p)).to_have_text(["Opener", "electric-delay", "clean"])
-    expect(key(p, "s:rm:0")).to_have_attribute("aria-label", "Remove song 1, Opener, from friday")
-    key(p, "s:rm:0").click()
-    expect(line(p)).to_have_text("Changed elsewhere")
-    expect(msg(p)).to_have_attribute("title", re.compile(r"\nNot removed: config/setlists/friday\.yaml has changed since"))
+    remove = key(p, "s:rm:0")
+    expect(remove).to_have_attribute("aria-disabled", "true")
+    expect(remove).to_have_attribute("title", re.compile(re.escape(READING)))
+    sent = posts(p, "/setlists")
+    remove.click(force=True)
+    expect(line(p)).to_have_text("Reading…")
+    settled(p)
+    assert sent == [], sent
     assert songs_of(served) == ORIGINAL
     held.release()
     expect(names(p)).to_have_text(["Opener", "clean", "electric-delay"])
+    expect(remove).not_to_have_attribute("aria-disabled", "true")
     p.wait_for_timeout(500)
-    assert songs_of(served) == ORIGINAL, "not sent again by itself"
+    assert songs_of(served) == ORIGINAL, "not sent by itself once read"
+    expect(remove).to_have_attribute("aria-label", "Remove song 1, Opener, from friday")
+    remove.click()
+    until(lambda: songs_of(served) == ["clean", "electric-delay"])
+    settled(p)
+    assert [x[0] for x in sent] == ["setlists/friday/songs"], sent
+    expect(line(p)).not_to_have_text(re.compile("Changed elsewhere"))
     page.close()
 
 
