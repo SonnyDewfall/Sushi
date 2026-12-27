@@ -180,7 +180,7 @@ const state = {
   // The meters (#139): each stem's step (R.meterStep), the read in flight
   // and its timer, and whether the last read failed (drawn faded, not said:
   // the record bar says what is wrong with the recorder).
-  meter: { steps: null, timer: null, reading: false, stale: false },
+  meter: { steps: null, timer: null, reading: false, stale: false, gen: 0 },
   // The guitar's tuner (#58): GET /tuner's last answer, the read in flight
   // and its timer. Asked ten times a second while a tuner is on screen.
   tuner: { answer: null, shown: false, timer: null, reading: false },
@@ -3178,20 +3178,34 @@ function metersWanted() {
   return state.screen === "desk" && document.visibilityState !== "hidden" && !!body && body.state === "recording";
 }
 
+// The meters no longer wanted (the take stopped, the desk left or hidden):
+// nothing of theirs is kept, and the reads begin a new generation, so a read
+// still in flight is no longer this generation's. It does not hold back the
+// next take's first read (`reading` is let go), and its answer, whenever it
+// lands, is dropped and schedules nothing: a failed one would fade the next
+// take's meters, and one that worked would draw the last take's stems
+// (#493's review, L1, and its follow-up).
+function metersOff(m) {
+  clearTimeout(m.timer);
+  m.timer = null;
+  m.steps = null;
+  m.stale = false;
+  m.reading = false;
+  m.gen += 1;
+}
+
 function meterTick() {
   const m = state.meter;
   clearTimeout(m.timer);
   m.timer = null;
-  if (!metersWanted()) { m.steps = null; m.stale = false; return; }
+  if (!metersWanted()) { metersOff(m); return; }
   if (m.reading) return;
   m.reading = true;
+  const gen = m.gen;
   request("GET", "/record/levels").then((answer) => {
+    if (gen !== m.gen) return;  // a read of meters that stopped being wanted since
     m.reading = false;
-    // An answer that lands once the meters are no longer wanted (the take
-    // stopped, the desk left or hidden) is the take's that was: kept, a
-    // failed one would fade the next take's meters until its first read
-    // (#493's review, L1).
-    if (!metersWanted()) { m.steps = null; m.stale = false; drawMeters(); return; }
+    if (!metersWanted()) { metersOff(m); drawMeters(); return; }
     const body = answer.ok ? answer.body : null;
     if (body && body.state === "recording") {
       m.steps = R.meterStep(m.steps, body.stems, performance.now());
@@ -3208,7 +3222,7 @@ function meterTick() {
 function metersFollow() {
   const m = state.meter;
   if (metersWanted() && !m.timer && !m.reading) meterTick();
-  if (!metersWanted()) { clearTimeout(m.timer); m.timer = null; m.steps = null; m.stale = false; }
+  if (!metersWanted()) metersOff(m);
 }
 
 function drawMeters() {
