@@ -18,7 +18,8 @@ with the pickup or on the rig. After review: the prompt's "At the end"
 asks about putting plugin-ports.txt back, now the only point where the day
 asks about that file. Its yes is said once. The rig file reference gains
 "Recording groups (#400, #416)", which the prompt now cites for a stem per
-channel. The playing-live guide says that a switch between rigs whose
+channel: 0 to 3 groups, none at all being the master alone, and only a
+grouped rig's own group track names reserved. The playing-live guide says that a switch between rigs whose
 channels differ still restarts, and that what has been live since #428 is
 a channel added to the running rig or taken out of it, an added one a chunk
 late until the next start. *(2026-12-27)*

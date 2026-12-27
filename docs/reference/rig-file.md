@@ -184,20 +184,24 @@ file compiles exactly as it did before groups.
 
 ```yaml
 recording:
-  groups: [a, b, c]      # 1 to 3 names, in output order: out 2-3, 4-5, 6-7
+  groups: [a, b, c]      # 0 to 3 names, in output order: out 2-3, 4-5, 6-7
 channels:
 - name: board
   input: guitar-in
   group: a               # one of the rig's groups, or none
 ```
 
-With `recording:`, no channel has an output of its own. Each group is a track
+With `recording:`, no channel has an output of its own. `groups: []`, no
+group at all, is a rig recorded as its master alone. Each group is a track
 of the compiler's, `group_<name>`, which its channels' sends reach in place
 of the master's, and which sends on, at unity, into the master. Its own
 output is the group's stem: what the master hears of its channels, at their
 level, pan and mute. A channel with no `group:` is heard only in the master.
 A group no channel is in keeps its track and outputs, silent, and a take
-does not record it. `group_*` names are the compiler's. The tuner (#58) is
+does not record it. In a rig with recording groups, each group's
+`group_<name>`, `group_<name>_return` and `group_<name>_send` belong to the
+compiler, and a channel whose name would collide with one is refused by
+name; other names starting `group_` are a channel's to use. The tuner (#58) is
 never in a group.
 
 The group tracks come after every channel and the tuner, before the master:
