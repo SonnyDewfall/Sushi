@@ -199,11 +199,14 @@ def test_every_control_on_the_set_up_screens_is_where_a_click_at_its_centre_land
     page.close()
 
 
+@pytest.mark.usefixtures("desk_skin")
 @pytest.mark.parametrize("size", SIZES)
 def test_a_focus_ring_in_a_set_up_list_is_not_cut_off(browser, setup_served, size):
     """Each control in a list (`.setup-rows`, a channel's `.setup-channel`),
     focused as the keyboard focuses it: its ring whole, inside every box
-    that clips, the list's own scroll box first."""
+    that clips, the list's own scroll box first. In each skin (`desk_skin`):
+    Rack's outline reaches 4 px, Glass's three bands of shadow 6, which is
+    the room the lists give it; at a phone's width Glass is drawn as Rack."""
     page, p = opened(browser, setup_served, size)
     found, missed = {}, {}
     for state, must in each_state(p):
