@@ -23,4 +23,10 @@ those three. The rest of the branch is kept as it was:
 - the `pumped_until` waits of the two Undo-key tests;
 - the profile tests' names read once drawn;
 - the meters counted by the page's clock;
-- the visualiser's clock paused at install. *(2026-12-26)*
+- the visualiser's clock paused at install.
+
+One fix the merge needed: `test_ui_pages_end.py`'s silent server is shut
+down before it is closed, and its thread is waited for. Closed alone, the
+socket went on listening, held by its thread's `accept`. With the chain's
+desk tests after it, a page then failed to load from `page_files_origin`
+(net::ERR_SOCKET_NOT_CONNECTED), in five runs of six. *(2026-12-26)*

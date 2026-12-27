@@ -35,7 +35,8 @@ from ui_fake import Served  # noqa: E402
 
 def silent_server():
     """A socket that takes connections and never answers: a fetch to it
-    waits until it is given up."""
+    waits until it is given up. And `end`, which closes it and what it
+    took."""
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     sock.listen(8)
@@ -48,8 +49,24 @@ def silent_server():
             except OSError:
                 return
 
-    threading.Thread(target=take, daemon=True).start()
-    return sock, taken
+    taker = threading.Thread(target=take, daemon=True)
+    taker.start()
+
+    def end():
+        """Shut the socket down before closing it. Closed alone, it went on
+        listening (Linux): its thread's `accept` held it, and both stayed
+        for the rest of the session. So left, a later module's pages failed
+        to load from conftest's `page_files_origin`
+        (net::ERR_SOCKET_NOT_CONNECTED) in five runs of six; shut down, in
+        none of three."""
+        sock.shutdown(socket.SHUT_RDWR)  # ends the thread's accept
+        sock.close()
+        taker.join(10)
+        assert not taker.is_alive(), "the silent server's thread did not end"
+        for conn in taken:
+            conn.close()
+
+    return sock, end
 
 
 def next_tests_first_call(browser):
@@ -72,7 +89,7 @@ def fetching_forever(routed, port):
 
 
 def test_a_page_closed_while_its_route_handler_fetches_leaves_nothing_to_the_next_test(browser):
-    sock, taken = silent_server()
+    sock, end = silent_server()
     port = sock.getsockname()[1]
     try:
         with Served() as s:
@@ -87,9 +104,7 @@ def test_a_page_closed_while_its_route_handler_fetches_leaves_nothing_to_the_nex
             page.close()
         next_tests_first_call(browser)
     finally:
-        sock.close()
-        for conn in taken:
-            conn.close()
+        end()
 
 
 def test_a_page_left_open_with_a_route_event_held_ends_with_its_test(browser):
@@ -115,7 +130,7 @@ def test_a_context_closed_while_a_route_handler_fetches_leaves_nothing_to_the_ne
     """Its context closed, not its page (as `end_contexts_left_open` does,
     and a test that made a context of its own): the handlers of its pages,
     and its own, are ended first."""
-    sock, taken = silent_server()
+    sock, end = silent_server()
     port = sock.getsockname()[1]
     try:
         with Served() as s:
@@ -131,9 +146,7 @@ def test_a_context_closed_while_a_route_handler_fetches_leaves_nothing_to_the_ne
             context.close()
         next_tests_first_call(browser)
     finally:
-        sock.close()
-        for conn in taken:
-            conn.close()
+        end()
 
 
 def test_a_context_closes_where_playwright_cannot_say_a_context_is_closed(browser, monkeypatch):
