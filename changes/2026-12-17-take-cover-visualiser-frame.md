@@ -23,7 +23,11 @@ touch puts away, and Stop on the laptop is pressed after the touch that put it
 away, so a page asked only for "a frame if it is drawing now" would give none
 in the usual case. So the visualiser keeps the frame it showed as it went (a
 close, or its tab hidden), and gives that for a take that was running when it
-went; drawing at the stop, it gives the frame it draws. Drawing one afresh
+went; drawing at the stop, it gives the frame it draws. Only a frame drawn
+hearing the input counts: a take a restart, a switch or an amp change
+finished is seen to stop only once the rig is back, and the showing for the
+rig being brought up draws on silence, so it gives none; one listening as
+the restart began keeps the frame it drew then. Drawing one afresh
 offscreen for a visualiser not shown during the take was rejected: it would
 load butterchurn and a WebGL context and open the input at the end of a take,
 for a picture of nothing heard. Not shown during the take, switched off, or
@@ -41,7 +45,8 @@ the caps and how far a body is read, the write off the loop, a take started
 or started and stopped while a cover arrived, the frame not blank, the frame
 kept and when it is given (as it closes, and as its tab is hidden), the
 page's own Stop, two pages, a retake under the same name on a page left
-open, a poll the recorder missed mid-take, Takes read again once the cover is written, the visualiser off, and
+open, a poll the recorder missed mid-take, a take a restart finished (not
+shown during it, and shown and listening), Takes read again once the cover is written, the visualiser off, and
 the plate held in place; each shown failing with its change taken out, but
 the take check one, which passes either way. **Not run** on the rig, a real
 GPU or a phone: Chromium with SwiftShader passed off as a GPU, a chord for the

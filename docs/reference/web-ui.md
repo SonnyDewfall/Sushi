@@ -1370,6 +1370,11 @@ of the visualiser, 512 px square, the middle of what it showed, scaled.
   none, and there is no cover: that was chosen over drawing a frame
   offscreen, which would need butterchurn loaded, a WebGL context and the
   input heard, at the end of a take, for a picture of nothing heard.
+  Only a frame drawn as it heard the input counts. A take a restart, a
+  switch or an amp change finished is seen to stop only once the rig is
+  back, and the showing for the rig being brought up draws on silence: it
+  gives no frame. One that was listening as the restart began keeps the
+  frame it drew then, as it lets the input go, and gives that.
 - **The frame itself.** butterchurn's canvas is WebGL without
   `preserveDrawingBuffer`, so once a frame is on the screen its buffer
   reads as blank. The session's `snapshot` renders a frame and copies it

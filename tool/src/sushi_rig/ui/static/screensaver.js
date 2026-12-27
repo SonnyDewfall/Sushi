@@ -321,14 +321,24 @@ async function start(now = false, cause = now ? "now" : "idle") {
 // went, if that was during the take (`since`, by Date.now). Nothing is drawn
 // for it that was not already on the screen: a visualiser that did not show
 // during the take, or is switched off, gives none, and there is no cover.
+// Only a frame drawn as it heard the input is one: a showing for a rig being
+// brought up (#230) draws on silence, after the take that the restart
+// finished, so it gives none, and one that was listening as the restart
+// began keeps its frame from then (the "sushi-rig:health" handler).
 
 function drawing() {
   return state.phase === "shown" && !!state.session && state.session.stats().drawing;
 }
 
-// The frame showing, kept as the visualiser goes (a close, a tab hidden).
+// Drawing what it hears: not a rig being brought up, nor a showing for one.
+function hearing() {
+  return drawing() && !state.restarting && state.cause !== "restart" && state.session.stats().listening;
+}
+
+// The frame showing, kept as the visualiser goes (a close, a tab hidden, a
+// restart beginning).
 function keepFrame() {
-  if (!drawing()) return;
+  if (!hearing()) return;
   try {
     const canvas = state.session.snapshot(R.COVER_SIDE);
     if (canvas) state.kept = { canvas, at: Date.now() };
@@ -337,7 +347,7 @@ function keepFrame() {
 
 function coverFrame(since) {
   if (!state.settings.on) return null;
-  if (drawing()) {
+  if (hearing()) {
     try {
       const canvas = state.session.snapshot(R.COVER_SIDE);
       if (canvas) return canvas;
@@ -506,6 +516,9 @@ document.addEventListener("sushi-rig:health", (event) => {
   const running = !!(event.detail && event.detail.running);
   const restarting = !!(event.detail && event.detail.restarting);
   if (restarting && !state.restarting) {
+    // Its frame as it last heard the input, for the take the restart
+    // finished: what it draws from now is silence.
+    keepFrame();
     state.restarting = true;
     state.restartSince = performance.now();
     state.restartLeft = false;

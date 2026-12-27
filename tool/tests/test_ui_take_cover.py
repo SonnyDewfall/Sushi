@@ -37,6 +37,7 @@ from test_take_cover import png  # noqa: E402
 from test_ui import FIRST, blank, browser, expect, record_served, rigjs  # noqa: E402,F401
 from test_ui_desk_ported_takes import DeskPage  # noqa: E402
 from test_ui_visualiser import CHORD, VPage, media_browser, opened, served  # noqa: E402,F401
+from test_ui_visualiser import _set_busy, drawing_unheard, held_up, on_loop  # noqa: E402
 
 COVER = "cover.png"
 
@@ -457,6 +458,65 @@ def test_a_visualiser_put_away_before_the_take_began_gives_no_cover(vrec, record
     assert cover_posts(v) == [] and v.state()["covers"] == 0
     assert not (record_served.recorder.takes / FIRST / COVER).exists()
 
+
+def a_take_a_restart_finishes(s, p):
+    """A take running, then a rig brought up that finishes it, as the agent
+    does: the command begun (the page reads no GET /record while one runs,
+    so it does not see the stop), the take stopped, the rig down. Returns
+    the take's name and what puts the rig back up; the page sees the take
+    stopped only then."""
+    assert agent_client.ask(s.url, "POST", "/record/start", {})[0] == 200
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+    p.wait_for_timeout(300)
+    on_loop(s, _set_busy(s.agent, "restart"))
+    p.wait_for_timeout(1500)  # a poll that began before the command has answered
+    status, body = agent_client.ask(s.url, "POST", "/record/stop")
+    assert status == 200, body
+    return body["name"], held_up(s)
+
+
+def test_a_take_a_restart_finished_gets_no_cover_from_the_restarts_own_showing(vrec, record_served):
+    """Not shown during the take: the showing for the rig being brought up
+    draws on silence, after the take stopped, and gives no frame, drawing
+    or kept as it goes, when the page sees the take stopped once the rig is
+    back (#383's review)."""
+    v = vrec(width=1280, height=800, settings={"look": "Embers", "idle": 600}, init=[CHORD])
+    p = v.page
+    name, end = a_take_a_restart_finishes(record_served, p)
+    drawing_unheard(v)
+    p.wait_for_timeout(1000)
+    assert v.state()["covers"] == 0 and v.state()["kept"] is None
+    end()
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
+    p.wait_for_timeout(1500)  # a poll or two after it saw the stop
+    state = v.state()
+    assert state["covers"] == 0 and state["kept"] is None, state["kept"]
+    assert cover_posts(v) == []
+    assert not (record_served.recorder.takes / name / COVER).exists()
+
+
+def test_a_take_a_restart_finished_while_the_visualiser_heard_it_gets_the_frame_from_before_the_restart(
+        vrec, record_served):
+    """Shown and listening during the take: as the restart begins it keeps
+    the frame it drew hearing the take, then draws on silence. That frame
+    is the cover, not one of the silence after (#383's review)."""
+    v = vrec(width=1280, height=800, settings={"look": "Embers"}, init=[CHORD])
+    first = v.shown()
+    assert first["cause"] == "idle" and first["session"]["listening"]
+    p = v.page
+    name, end = a_take_a_restart_finishes(record_served, p)
+    v.until("() => { const v = sushiRigVisualiser(); return v.restarting && v.phase === 'shown' && !v.session.listening; }")
+    kept = v.state()["kept"]
+    assert kept and kept["side"] == 512, "kept as the restart began, still hearing"
+    frames = v.state()["session"]["frames"]
+    v.until(f"() => sushiRigVisualiser().session.drawing && sushiRigVisualiser().session.frames > {frames + 2}")
+    end()
+    v.off()
+    png = cover_of(record_served, name)
+    assert size_of(png) == (512, 512)
+    v.until("() => sushiRigVisualiser().covers === 1")
+    assert v.state()["kept"] == kept, "no frame of the silence kept after it"
+    assert len(cover_posts(v)) == 1
 
 def test_the_cover_box_holds_its_place_with_a_cover_and_without(browser, record_served):
     """Nothing on the Record plate moves, comes or goes as a cover comes and
