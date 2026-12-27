@@ -920,14 +920,17 @@ KEY_PAINT = """(e) => { const s = getComputedStyle(e);
   return [s.backgroundColor, s.backgroundImage, s.color, s.textShadow, s.borderTopColor, s.boxShadow]; }"""
 
 
-# Each surface on the set-up screens, its ground and the colour of each
-# edge it draws.
+# Each surface on the set-up screens, its ground, the colour of each edge
+# it draws, and of its words where it draws words of its own (a select's
+# value, a field's, its own text).
 PAINTED = """(sel) => {
   const out = [];
   for (const e of [document.querySelector(sel), ...document.querySelectorAll(sel + ' *')]) {
     if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') continue;
     const cs = getComputedStyle(e), name = e.tagName.toLowerCase() + '.' + [...e.classList].join('.');
     out.push([name, 'ground', cs.backgroundColor]);
+    const words = e.matches('select, input') || [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+    if (words) out.push([name, 'words', cs.color]);
     for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
       if (parseFloat(cs['border' + side + 'Width']) > 0) out.push([name, 'edge', cs['border' + side + 'Color']]);
     }
