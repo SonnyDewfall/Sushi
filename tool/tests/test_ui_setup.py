@@ -34,7 +34,7 @@ import yaml
 
 pytest.importorskip("aiohttp")
 
-from test_ui import blank, browser, expect, rigjs  # noqa: E402,F401
+from test_ui import blank, browser, expect, press, rigjs  # noqa: E402,F401
 from test_ui_desk import desk_page, until  # noqa: E402
 from test_ui_desk_left import settled  # noqa: E402
 from ui_fake import RIG_FILE, Served, nam  # noqa: E402
@@ -729,7 +729,7 @@ def test_play_holds_save_and_says_why(browser, setup_served):
     checked(p)
     save = p.locator(f'{SETUP} [data-setup="save"]')
     expect(save).to_have_attribute("aria-disabled", "true")
-    save.click(force=True)  # aria-disabled: Playwright's click would wait for it
+    press(save)  # aria-disabled: Playwright's click would wait for it
     expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
     assert rig_file(setup_served).read_bytes() == before
     page.close()

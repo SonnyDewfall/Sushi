@@ -33,7 +33,7 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
-from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
+from test_ui import Page, blank, browser, expect, press, rigjs, served  # noqa: E402,F401
 from test_ui_desk import LONG_ARM_MS, until  # noqa: E402
 from test_ui_desk_left import posts, press_held, settled  # noqa: E402
 from ui_fake import MDA_DELAY, RIG_FILE, Served, fixture_library  # noqa: E402
@@ -1171,7 +1171,7 @@ def test_create_pressed_straight_after_undo_waits_for_its_answer_and_is_never_re
                 expect(key(p, k)).to_have_attribute("title", re.compile(re.escape(wait)))
             create.click(force=True)
             key(p, "s:add").click(force=True)
-            key(p, "s:go:0").click(force=True)
+            press(key(p, "s:go:0"))
             settled(p)
             assert sent == [] and songs_sent == [], (sent, songs_sent)
             expect(line(p)).not_to_have_text(re.compile("Not created"))
@@ -1183,7 +1183,7 @@ def test_create_pressed_straight_after_undo_waits_for_its_answer_and_is_never_re
         down = key(p, "s:down:0")
         expect(down).to_have_attribute("aria-disabled", "true")
         expect(down).to_have_attribute("title", re.compile(re.escape("Reading the setlist again: it may have changed since it was shown.")))
-        down.click(force=True)
+        press(down)
         expect(line(p)).to_have_text("Reading…")
         settled(p)
         assert sent == [], sent
@@ -1980,7 +1980,7 @@ def test_an_undo_that_fails_after_its_file_is_back_reads_the_setlist_before_its_
         expect(down).to_have_attribute("aria-disabled", "true")
         expect(down).to_have_attribute("title", re.compile(re.escape(
             "Reading the setlist again: it may have changed since it was shown.")))
-        down.click(force=True)
+        press(down)
         expect(line(p)).to_have_text("Reading…")
         settled(p)
         assert sent == [], sent

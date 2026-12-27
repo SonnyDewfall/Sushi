@@ -35,7 +35,7 @@ pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
 from old_rack_values import RECORDED, plain  # noqa: E402
-from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
+from test_ui import Page, blank, browser, expect, press, rigjs, served  # noqa: E402,F401
 from test_ui_desk import LONG_ARM_MS, desk_page, until  # noqa: E402
 from test_ui_desk_rack import PROFILED, RACK, boxes, dial_names, held, rack_drawn, watched, who  # noqa: E402
 from ui_fake import Served, harder_rig  # noqa: E402
@@ -747,7 +747,7 @@ def test_in_play_the_ears_remove_and_the_pedal_are_held_and_in_edit_they_work(br
             expect(k).to_have_attribute("aria-disabled", "true")
             expect(k).to_have_attribute("title", re.compile(f"Held in Play: {why} .*Edit to change it"))
             assert css(k, "opacity") == "0.45"
-            k.click(force=True)
+            press(k)
             expect(p.locator(".desk-msg-text")).to_have_text("Edit first")
             expect(p.locator(".desk-msg")).to_have_attribute("title", re.compile(f"Held in Play: {why}"))
         for side in ("left", "right"):
