@@ -15080,6 +15080,10 @@ class Agent:
         # Counts each change of `_last_take` (a start, a stop), so a cover
         # sent for one stop is told from another of the same name (#228).
         self._last_take_run = 0
+        # That take's start (the recorder's `take_id` for it, None where its
+        # stop said none), which a page's cover may name to say which take of
+        # that name it means.
+        self._last_take_id: str | None = None
         # Keep that (#225): the arm loop's wake-up, whether the machine file
         # said keep was on at the last arm sent, what that arm answered, and
         # the last keep. The loop runs only in an agent `serve` starts.
@@ -15317,6 +15321,7 @@ class Agent:
                 # A take starting: the one before it is no longer the one a
                 # cover is for (it may be this take's name, archived now).
                 self._last_take, self._last_take_run = None, self._last_take_run + 1
+                self._last_take_id = None
                 amp, amp_said = await self._take_amp()
                 run = recorder_run(state, self._midi_root(), self.takes_dir)
                 answer = await self._recorder_call(
@@ -15364,13 +15369,16 @@ class Agent:
         return {"name": name, "cover": _cover_address(name, version), "cover_v": version}
 
     async def record_cover_route(self, request):
-        """`POST /record/cover?take=NAME` with a PNG as the body (#228): the
-        cover of the take that has just stopped, a frame of the visualiser
-        a page had drawing. Written as cover.png in that take's folder, which
-        is the agent's own: the takes folder and the name of the take it
-        last stopped (`_last_take`). `take` names the take the page means,
-        and is only compared with that, so a cover sent for an earlier take
-        is refused rather than put on the next. The bytes are checked as a
+        """`POST /record/cover?take=NAME[&take_id=ID]` with a PNG as the
+        body (#228): the cover of the take that has just stopped, a frame of
+        the visualiser a page had drawing. Written as cover.png in that
+        take's folder, which is the agent's own: the takes folder and the
+        name of the take it last stopped (`_last_take`). `take` names the
+        take the page means, and is only compared with that, so a cover sent
+        for an earlier take is refused rather than put on the next.
+        `take_id`, where the page says it and the stop said one
+        (`_last_take_id`), is compared too: a take of the same name started
+        and stopped since is another take, refused `not_latest`. The bytes are checked as a
         PNG (`take.check_cover`), read up to `COVER_MAX_BYTES` and no
         further, and written atomically in a thread (`take.write_cover`),
         holding the record lock for the write alone, so no take starts under
@@ -15385,13 +15393,17 @@ class Agent:
         from .take import COVER_MAX_BYTES, TakeError, check_cover, cover_version, write_cover
 
         meant = request.query.get("take")
-        latest, run = self._last_take, self._last_take_run
+        meant_id = request.query.get("take_id") or None
+        latest, run, latest_id = self._last_take, self._last_take_run, self._last_take_id
         if latest is None:
             raise _conflict("no take has stopped here since the agent started, or another has started since: "
                             "a cover is only for the take that has just stopped", "no_take")
         if meant != latest:
             raise _conflict(f"{meant!r} is not the take that has just stopped ({latest}): a cover is only for that "
                             "one", "not_latest")
+        if meant_id is not None and latest_id is not None and meant_id != latest_id:
+            raise _conflict(f"{meant!r} as sent is another take of that name than the one that has just stopped: a "
+                            "cover is only for that one", "not_latest")
         data = await _read_body(request, COVER_MAX_BYTES, "a cover")
         problems = check_cover(data)
         if problems:
@@ -15656,6 +15668,8 @@ class Agent:
 
         self._last_take = None if check_name(answer["name"]) else answer["name"]
         self._last_take_run += 1
+        take_id = answer.get("take_id")
+        self._last_take_id = take_id if isinstance(take_id, str) and take_id else None
         entry = self._record("record", {
             "action": "stop", "name": answer["name"], "seconds": answer.get("seconds"),
             "problems": len(answer.get("problems") or []), "by": by,

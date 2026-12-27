@@ -3351,8 +3351,9 @@ export const COVER_FILE = "cover.png";
 // The square a frame is scaled to: small, and a picture the agent takes.
 export const COVER_SIDE = 512;
 
-export function coverCall(take) {
-  return `/record/cover?take=${encodeURIComponent(take)}`;
+export function coverCall(take, takeId) {
+  const id = typeof takeId === "string" && takeId ? `&take_id=${encodeURIComponent(takeId)}` : "";
+  return `/record/cover?take=${encodeURIComponent(take)}${id}`;
 }
 
 // A take's cover as the agent serves it, with which cover it is (`?v=`, the

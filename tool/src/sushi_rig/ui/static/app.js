@@ -896,7 +896,8 @@ function heldValue(ui) {
 
 // GET /record's answer, and the base the elapsed time counts on from.
 function noteRecord(record) {
-  const ended = R.takeEnded(state.takeRunning, record);
+  const was = state.takeRunning;
+  const ended = R.takeEnded(was, record);
   state.record = record;
   const body = record && record.ok ? record.body : null;
   state.recordBase = body && body.state === "recording"
@@ -904,7 +905,12 @@ function noteRecord(record) {
     : null;
   if (state.recordBase) state.takeRunning = state.recordBase;
   else if (ended) state.takeRunning = null;
-  if (ended) takeStopped(ended);
+  // Only a take seen ending to no take asks for its cover. One seen ending
+  // as another take records (started from another page between two polls)
+  // asks for none: a start leaves the agent no take to give a cover, so the
+  // ask could only be refused, or, were that take stopped before it came,
+  // put on its folder and refuse its own (#508's review).
+  if (ended && !(body && body.state === "recording")) takeStopped(ended, was.take_id);
 }
 
 // A take's cover (#228). When a take stops, however it stopped and from
@@ -919,7 +925,7 @@ function noteRecord(record) {
 // too; never in the way of anything: nothing waits for it and nothing is
 // said of it, only kept (`state.cover`) for the tests.
 const coversAsked = new Set();
-function takeStopped({ name, since, run }) {
+function takeStopped({ name, since, run }, takeId) {
   const key = JSON.stringify([name, run]);
   if (coversAsked.has(key)) return;
   coversAsked.add(key);
@@ -928,14 +934,14 @@ function takeStopped({ name, since, run }) {
   if (!frame) { state.cover = { name, status: null, code: "no_frame" }; return; }
   frame.toBlob((blob) => {
     if (!blob) { state.cover = { name, status: null, code: "no_png" }; return; }
-    sendCover(name, blob);
+    sendCover(name, blob, takeId);
   }, "image/png");
 }
 
-async function sendCover(name, blob) {
+async function sendCover(name, blob, takeId) {
   let status = 0, code = null;
   try {
-    const response = await fetch(R.coverCall(name), { method: "POST", cache: "no-store", body: blob,
+    const response = await fetch(R.coverCall(name, takeId), { method: "POST", cache: "no-store", body: blob,
       headers: { "x-sushi-rig-page": PAGE_ID, "content-type": "image/png" } });
     status = response.status;
     try { code = (await response.json()).code || null; } catch { /* not JSON */ }
