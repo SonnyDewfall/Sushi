@@ -1500,7 +1500,9 @@ export function streamHeard({ open = false, heardAt = null, since = 0, now = 0 }
 // not (#111: the two looked the same, and the first is no error).
 // `health` and `live` are the page's last answers: {ok, status, body, reason};
 // `live` is null when it was not asked (`readsLive`).
-export function rigStatus(health, live) {
+// `held`, a boolean: Mute all's press answered, until a poll begun after it
+// reads the rig again, as the Mute key shows it (`muteView`'s `asked`).
+export function rigStatus(health, live, held = null) {
   if (!health || !health.ok) {
     return { tone: "down", title: "Agent not answering", detail: (health && health.reason) || "no answer yet", measured: false };
   }
@@ -1514,7 +1516,7 @@ export function rigStatus(health, live) {
   const up = duration(rig.uptime_seconds);
   // Mute all (#224): said first, in a word, and the dot red, so a silent
   // rig is never read as a healthy one. Sushi's own word (`mutedNow`).
-  if (mutedNow(health, live)) {
+  if (typeof held === "boolean" ? held : mutedNow(health, live)) {
     return { tone: "muted", title: name, detail: `Muted · Up${up ? " " + up : ""} · sound not measured`, measured: false };
   }
   return { tone: "up", title: name, detail: `Up${up ? " " + up : ""} · sound not measured`, measured: false };
@@ -1526,6 +1528,15 @@ export function rigStatus(health, live) {
 // (`rig.muted`, the state file's) and its last change (`agent.mute`: muted,
 // by "page" or the control pressed, at). Not an Undo step, and not behind
 // the page's lock: Unmute is one tap, locked or not.
+
+// What a key says while the agent is not answering and it shows the last
+// answer (`muteView`, `liveModeView`), and while it shows a press's answer
+// (their `asked`): both where both hold (#482's review).
+const UNHEARD_NOTE = " The agent is not answering: this is as it last said, and a press is still sent.";
+const HELD_NOTE = "As the agent answered this page: the next poll reads it again.";
+function unheardNote(health, kept) {
+  return agentUnheard(health) && kept && kept.health && kept.health.ok ? UNHEARD_NOTE : "";
+}
 
 const MUTED_TITLE = "Muted: the monitors hear nothing from the master, and takes keep recording every channel. Unmute brings it back.";
 export const MUTE_TITLE = "Mute all: mutes the master out to the monitors. Takes keep recording every channel, and a channel muted on its own stays muted after Unmute. Held through a rig switch and a restart. Not an Undo step: Unmute, or D on the board, brings it back.";
@@ -1556,7 +1567,7 @@ export function muteView(health, live = null, kept = null, asked = null) {
     const v = muteView(health, live, kept);
     if (!v.can || v.muted === asked) return v;
     return { ...v, muted: asked, by: null, since: null, file: null, label: asked ? "Unmute" : "Mute all",
-      title: `${asked ? MUTED_TITLE : MUTE_TITLE} As the agent answered this page: the next poll reads it again.` };
+      title: `${asked ? MUTED_TITLE : MUTE_TITLE} ${HELD_NOTE}${unheardNote(health, kept)}` };
   }
   // Never faded or unlit on the agent not answering alone (review of #345):
   // as it last said (`kept`: the last answered poll's {health, live}), and
@@ -1564,7 +1575,7 @@ export function muteView(health, live = null, kept = null, asked = null) {
   if (agentUnheard(health) && kept && kept.health && kept.health.ok) {
     const was = muteView(kept.health, kept.live);
     return { ...was,
-      title: `${was.title} The agent is not answering: this is as it last said, and a press is still sent.` };
+      title: `${was.title}${UNHEARD_NOTE}` };
   }
   const rig = health && health.ok ? health.body.rig || {} : {};
   const agent = health && health.ok ? health.body.agent || {} : {};
@@ -1659,11 +1670,11 @@ export function liveModeView(health, kept = null, asked = null) {
     const v = liveModeView(health, kept);
     if (!v.known || v.live === asked) return v;
     const w = liveModeWords(asked, null, v.problem);
-    return { ...w, can: v.can, title: `${w.title}\nAs the agent answered this page: the next poll reads it again.` };
+    return { ...w, can: v.can, title: `${w.title}\n${HELD_NOTE}${unheardNote(health, kept)}` };
   }
   if (agentUnheard(health) && kept && kept.health && kept.health.ok) {
     const was = liveModeView(kept.health);
-    return { ...was, title: `${was.title} The agent is not answering: this is as it last said, and a press is still sent.` };
+    return { ...was, title: `${was.title}${UNHEARD_NOTE}` };
   }
   const agent = health && health.ok ? health.body.agent || {} : null;
   if (!agent || typeof agent.live !== "boolean") {
@@ -6114,7 +6125,7 @@ const AMP_GONE = /NO AMP|^amp did not start|^amp exited/i;
 // or the agent does not answer, it is the rig switched to when this page
 // asked for it (`pending`), else the last one seen (`last`), else a dash.
 // `record` is GET /record's answer, for the lamps (`deskLamps`).
-export function deskRig(health, live = null, { last = null, pending = null, record = null } = {}) {
+export function deskRig(health, live = null, { last = null, pending = null, record = null, held = null } = {}) {
   const lamps = deskLamps(health, live, record);
   const bad = lamps.some((l) => l.state === "bad");
   const known = (name) => (typeof name === "string" && name ? name : null);
@@ -6125,7 +6136,7 @@ export function deskRig(health, live = null, { last = null, pending = null, reco
   }
   const rig = health.body.rig || {};
   const agent = health.body.agent || {};
-  const status = rigStatus(health, live);
+  const status = rigStatus(health, live, held);
   if (agent.busy) {
     const to = pending && (pending.op === "switch" || pending.op === "start") ? known(pending.name) : null;
     const from = known(rig.config_name) || known(last);
@@ -6142,7 +6153,7 @@ export function deskRig(health, live = null, { last = null, pending = null, reco
   const title = `${known(rig.config_name) || "The rig"}: ${status.detail}`;
   if (live && !live.ok) return { name, word: "No sound", tone: "bad", title };
   const up = duration(rig.uptime_seconds);
-  return { name, word: up ? `Up ${up}` : "Up", tone: bad ? "bad" : mutedNow(health, live) ? "muted" : "ok", title };
+  return { name, word: up ? `Up ${up}` : "Up", tone: bad ? "bad" : status.tone === "muted" ? "muted" : "ok", title };
 }
 
 // Beside Up on the Rig plate, what the old glance said after it ("Up 12 min
