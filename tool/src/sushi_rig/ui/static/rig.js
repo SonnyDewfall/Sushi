@@ -3335,6 +3335,71 @@ export function takeFileUrl(take, file, download = false) {
   return `/takes/${encodeURIComponent(take)}/${encodeURIComponent(file)}${download ? "?download=1" : ""}`;
 }
 
+// ---------------------------------------------------------------- a take's cover (#228)
+// A frame of the visualiser, as cover.png in the take's folder. When a take
+// stops, a page that has the visualiser drawing, or drew it during the
+// take, sends one (app.js `takeStopped`, screensaver.js `coverFrame`); the
+// agent keeps the first (POST /record/cover). No page, or no visualiser
+// during the take, is no cover, and nothing is said of it.
+
+export const COVER_FILE = "cover.png";
+// The square a frame is scaled to: small, and a picture the agent takes.
+export const COVER_SIDE = 512;
+
+export function coverCall(take) {
+  return `/record/cover?take=${encodeURIComponent(take)}`;
+}
+
+// A take's cover as the agent serves it, with which cover it is (`?v=`, the
+// agent's `cover_v`): a retake under the same name, the earlier one
+// archived, has another cover at another address, so a page that showed
+// the first shows the second, not the picture it has already.
+export function coverUrl(take, version) {
+  const url = takeFileUrl(take, COVER_FILE);
+  return typeof version === "string" && version ? `${url}?v=${encodeURIComponent(version)}` : url;
+}
+
+// When the take a GET /record answer said was running began, by this
+// page's clock (`base` is app.js's `recordBase`: the recorder's `elapsed`
+// and when this page read it), for a frame kept since then. Null for none.
+export function takeBegan(base) {
+  if (!base || !isNumber(base.elapsed) || !isNumber(base.at)) return null;
+  return base.at - base.elapsed * 1000;
+}
+
+// The take that has just stopped, from what this page held of GET /record
+// before (`was`, its `recordBase`: the take running and its time) and the
+// answer now: `{name, since, run}` when the take running before is running
+// no longer, by an answer that says so; null otherwise. `run` is which take
+// of that name it was (the recorder's `started_at`), so a retake under the
+// same name is another take, not one already seen. An answer that failed
+// (the agent not answering) says nothing of the take, so is not a stop; nor
+// is one that says the recorder did not answer (`RECORDER_SILENT`): the take
+// may be running still, and a page that took a missed poll for a stop sent
+// its cover early, was refused, and was not asked again at the real stop.
+// The other `unavailable` answers are the run's own (no rig, an old run),
+// which no take outlives: the agent finishes one before the rig goes down.
+export const RECORDER_SILENT = ["no_recorder", "recorder_timeout"];
+export function takeEnded(was, answer) {
+  if (!was || typeof was.name !== "string" || !was.name) return null;
+  if (!answer || !answer.ok || !answer.body) return null;
+  const body = answer.body;
+  if (body.state === "unavailable" && RECORDER_SILENT.includes(body.code)) return null;
+  if (body.state === "recording" && body.name === was.name) return null;
+  return { name: was.name, since: takeBegan(was), run: typeof was.started_at === "string" ? was.started_at : null };
+}
+
+// The last take's cover, for the Record plate while the recorder is idle:
+// GET /record's `last_take` (the take this agent last stopped) once the
+// agent says it has one. Null otherwise: no take stopped yet, one
+// recording, or none was sent.
+export function takeCover(body) {
+  const last = body && body.state === "idle" ? body.last_take : null;
+  if (!last || typeof last.name !== "string" || !last.name || !last.cover) return null;
+  return { src: coverUrl(last.name, last.cover_v), name: last.name,
+    title: `${last.name}: a frame of the visualiser as the take stopped` };
+}
+
 // The takes the player offers (GET /takes's answer, newest first): each
 // one's name, a few words (its length, whole or not), and its stems, each
 // to play and to save. `recording` is the name of the take running now,
@@ -3350,6 +3415,7 @@ export function takeChoices(answer, recording = null) {
       title: [t.folder, (t.problems || [])[0]].filter(Boolean).join(" · ") || null,
       stems: (t.stems || []).map((file) => ({ file, label: stemLabel(file), src: takeFileUrl(t.name, file),
         save: takeFileUrl(t.name, file, true) })),
+      cover: t.cover === true ? coverUrl(t.name, t.cover_v) : null,
     };
   });
 }
@@ -7389,6 +7455,7 @@ export function deskRecord(health, answer, { pending = null, locked = false } = 
   const footTitle = [bar.stems || null, space ? space.title : null].filter(Boolean).join("\n");
   const out = (state, word, tone, title, key) => ({ state, word, tone, title, recording: state === "recording",
     foot, footTone: space && space.tone ? space.tone : "", footTitle,
+    cover: state === "idle" ? takeCover(body) : null,
     key: { held: null, busy: false, lit: false, op: null, ...key, held: play || key.held || null,
       title: play ? `${key.title}\n${play.title}` : key.title } });
   if (bar.state === "recording") {

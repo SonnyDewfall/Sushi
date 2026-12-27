@@ -77,6 +77,7 @@ curl -X POST localhost:8029/rigs/electric_board/revert -d '{"save": "<an id from
 curl localhost:8029/record           # recording, idle, or why recording is off (S7)
 curl -X POST localhost:8029/record/start -d '{"name": "riff-idea"}'   # a take; no name is <rig>-<date>-take-<nn>
 curl -X POST localhost:8029/record/stop                              # finish it: take check's verdict in the answer
+curl -X POST 'localhost:8029/record/cover?take=riff-idea' -H 'Content-Type: image/png' --data-binary @frame.png   # the cover of the take just stopped (#228)
 curl localhost:8029/record/levels    # the running take's levels: each stem's peak per channel in dBFS since the last read (#139)
 curl -X POST localhost:8029/record/keep -d '{}'   # Keep that: the last minute or so played, as a take (#225); off unless the machine file turns it on
 curl localhost:8029/takes            # the takes, newest first, each with take check's verdict
@@ -3043,11 +3044,41 @@ it (`?download=1`). The take must be a plain name directly in the takes
 folder and the file a plain name directly in it (no slash, no `..`, nothing
 starting with `.`, no `_archive`), and both are checked again once resolved,
 so a link that leads out is refused too: anything else is `404`
-(`take_file`). `.wav` is `audio/wav`, the take's text files plain text, any
-other file only a download; every answer is `nosniff` with a sandboxing CSP,
+(`take_file`). `.wav` is `audio/wav`, `.png` (a cover) `image/png`, the take's
+text files plain text, any other file only a download; every answer is `nosniff` with a sandboxing CSP,
 so nothing in a take runs as the agent's page. Its reads are refused to
 another site's page (`403 cross_site`), as writes are. No rig is needed, and
 the recorder is not asked.
+
+**A take's cover (#228).** `POST /record/cover?take=NAME`, with a PNG as the
+body, is how a page sends the cover of the take that has just stopped: a
+frame of its visualiser ([the web UI](web-ui.md#a-takes-cover)). The agent
+writes it as `cover.png` in the folder of **the take it last stopped** (by
+request, or finished by a stop, restart, switch or model change), the
+takes folder and that take's name: the folder is never one from the request,
+and `take` is only compared with that name, so a cover sent for another take
+is refused (`409 not_latest`), as is one before any take has stopped here or
+after the next has started (`409 no_take`). That is asked again, by the
+stop and not the name, under the record lock just before the write: a take
+started, or started and stopped, under the same name while the body was
+still arriving makes it `409 no_take`, and neither take gets that cover. The body is checked as a PNG
+(its signature, header and end; at most 1024 px a side: `take.check_cover`)
+and read no further than 2 MiB (`413 too_large`, by its `Content-Length`
+before reading where it has one); `400 not_png` says what is wrong with it.
+Written atomically and in a thread (`take.write_cover`), after the take is
+finished and in the agent, never the recorder. **One cover a take**: the
+first written stays and any later one is `409 cover_exists`, so with several
+pages open the first to send wins. `409 no_folder` when the take's folder has
+gone. `200` with `name`, `cover` (its address), `cover_v` and `said`. `GET
+/record`'s idle answer carries `last_take`, `{name, cover, cover_v}`, the
+take this agent last stopped and its cover's address once it has one (`null`
+before any stop and while a take runs), and `GET /takes` says `cover: true`
+and `cover_v` of each take that has one. `cover_v` says which cover it is
+(the file's inode and modification time, `take.cover_version`), and the
+address carries it (`/takes/{take}/cover.png?v=…`), so a retake's cover
+under the same name is another address and a page shows it. The cover is served by `GET /takes/{take}/cover.png` as `image/png`,
+with the `nosniff` and sandboxing CSP of every take file. No page open, or
+the visualiser off: no cover, and nothing fails.
 
 `POST /takes/open {}` (#189) opens the takes folder in this machine's file
 manager: the Takes tab's **Open folder** on the laptop. **Only for a loopback
