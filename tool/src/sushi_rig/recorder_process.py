@@ -101,7 +101,8 @@ import socketserver
 import sys
 import threading
 import time
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -318,6 +319,10 @@ class _Take:
     rate: int | None = None
     bytes_per_second: int | None = None
     trouble_said: bool = False  # the writer's failure, said once in the recorder's log
+    # This start's own, as neither the name (a start may replace a take of
+    # the same name) nor `started_at` (to the second) is: the page tells one
+    # take's reads of its levels from the next's by it.
+    take_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
 class RecorderCore:
@@ -400,14 +405,16 @@ class RecorderCore:
             return refusal("failed", f"the recorder failed unexpectedly: {reason}")
 
     def status(self, run: Run | None = None) -> dict[str, Any]:
-        """Recording (`name`, `started_at`, `elapsed` in seconds, `stems`,
-        and what has gone wrong so far: `error`, `lost_frames`), or
+        """Recording (`name`, `started_at`, `take_id` (this start's own),
+        `elapsed` in seconds, `stems`, and what has gone wrong so far:
+        `error`, `lost_frames`), or
         idle with whether a take of `run` could be made now: `idle` with the
         stems it would record, or `unavailable` with why. `doing` while a
         start or stop is under way. Never waits for one."""
         take = self._take
         if take is not None:
             return {"ok": True, "state": "recording", "name": take.name, "started_at": take.started_at,
+                    "take_id": take.take_id,
                     "elapsed": round(self.clock() - take.started, 3), "stems": take.stems,
                     "takes_dir": str(take.takes_dir), "said": take.said, "doing": self.doing,
                     "rate": take.rate, "bytes_per_second": take.bytes_per_second,
@@ -581,7 +588,8 @@ class RecorderCore:
     def levels(self) -> dict[str, Any]:
         """The running take's levels (`TakeSession.levels`): each stem's
         peak per channel in dBFS since the last read, measured in the
-        writer thread only while asked (`recorder.Meter`). Idle when no take
+        writer thread only while asked (`recorder.Meter`), with the take's
+        `name` and `take_id`, as `status` says them. Idle when no take
         runs; never waits for a start or stop. Refused (`no_levels`) by a
         session that measures none."""
         take = self._take
@@ -596,7 +604,7 @@ class RecorderCore:
             levels = read()
         except TransportError:  # stopped between the look and the read
             return {"ok": True, "state": "idle"}
-        return {"ok": True, "state": "recording", "name": take.name,
+        return {"ok": True, "state": "recording", "name": take.name, "take_id": take.take_id,
                 "elapsed": round(self.clock() - take.started, 3), **levels}
 
     def stop(self, by: str = "request") -> dict[str, Any]:
