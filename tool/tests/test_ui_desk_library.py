@@ -2008,8 +2008,7 @@ PANEL_KEYS = """() => [...document.querySelectorAll('#desk-panel button, #desk-p
   .map((b) => ({ key: b.dataset.key || b.dataset.tab || b.className, words: b.textContent.trim(),
     needs: b.scrollWidth, has: b.clientWidth, tall: b.getBoundingClientRect().height }))"""
 SIZES = {"laptop": (1280, 800), "phone": (390, 844)}
-# The other tabs, as each opens. Help on a phone is left out: its
-# "Switching rigs" link needs 111 px of its 108 (found here, not fixed).
+# The other tabs, as each opens.
 OTHER_TABS = ("setlists", "plugins", "takes", "pedals", "messages", "help")
 
 
@@ -2028,7 +2027,9 @@ def cut_keys(p, state):
 def test_every_key_on_the_rigs_tab_and_the_others_shows_its_whole_label(browser, size):
     """The Rigs tab's Set up key read "Set up inputs …": its 120 px
     (`.desk-lib-wide`) held 118 of the 199 its words need, and the guides and
-    pickup day tell the user to press "Set up inputs and devices…". Every
+    pickup day tell the user to press "Set up inputs and devices…". On a
+    phone, Help's "Switching rigs" needed 111 px of its 108 (drawn whole
+    only by spilling into the key's sides). Every
     key on the Rigs tab, shut and with New rig, Save as… and Revert… each
     open, and then on each other tab, shows all its words, and none is under
     24 px tall: at a laptop's size and a phone's, in Rack and Glass."""
@@ -2053,8 +2054,6 @@ def test_every_key_on_the_rigs_tab_and_the_others_shows_its_whole_label(browser,
             key(p, opener).click()
             expect(panel(p).locator(part)).to_be_hidden()
         for name in OTHER_TABS:
-            if name == "help" and size == "phone":
-                continue
             tab(p, name).click()
             expect(tab(p, name)).to_have_attribute("aria-selected", "true")
             cut += cut_keys(p, name)

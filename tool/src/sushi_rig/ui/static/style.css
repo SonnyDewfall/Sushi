@@ -1318,9 +1318,13 @@ a.desk-key { display: inline-flex; align-items: center; justify-content: center;
 .desk-msg-from { font-size: var(--size-small); line-height: 16px; color: var(--dim); }
 .desk-msg-gap { width: 80px; height: var(--control); }
 .desk-msg-none { padding: 0 var(--space-2); }
-/* Help: the guide's pages, keys in a grid of three. */
+/* Help: the guide's pages, keys in a grid of three. Their words centred
+   with a 4 px side, as the Rigs tab's row of three: on a phone a key is
+   108 px, and with 8 px a side "Switching rigs" (95 px) was wider than the
+   92 inside it, drawn whole only by spilling into its sides (the review of
+   #510). */
 .desk-help-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
-.desk-help-link { width: 100%; height: var(--control); }
+.desk-help-link { width: 100%; height: var(--control); padding-inline: var(--space-1); }
 /* Help's Phone row (PHONEURL): a key high whatever it says, each address a
    link a key high, past what fits scrolling in the row itself. */
 .desk-phone-row { overflow-x: auto; scrollbar-width: none; }

@@ -21,9 +21,12 @@ It is now as wide as its words, 201 px, on its own line under New rig,
 Save as… and Revert…, with nothing else on the Rigs tab moved. A browser
 test checks that every key on the Rigs tab, shut and with each of its
 parts open, and on the other tabs, shows all its words and is at least
-24 px tall, at 1280x800 and 390x844, in Rack and Glass. It found one more
-cut label, not fixed here: on a phone, the Help tab's "Switching rigs"
-link needs 111 px and has 108.
+24 px tall, at 1280x800 and 390x844, in Rack and Glass. It found one
+more: on a phone, the Help tab's "Switching rigs" link needed 111 px and
+had 108. Its words were wider than the inside of the key, and showed whole
+only by spilling into its 8 px sides. The Help keys now have 4 px sides, as
+the Rigs tab's row of three has, so the words fit inside. They look the
+same, and no key moves.
 
 The alt texts that named the **SONG** plate, or left out the new key and
 list, say what their pictures show, and the Setlists guide says when the
