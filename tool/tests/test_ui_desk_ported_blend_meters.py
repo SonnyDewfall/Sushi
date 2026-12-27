@@ -413,3 +413,59 @@ def test_a_take_after_one_whose_reads_failed_starts_unfaded(browser, playing, la
     p.locator(".desk-rec").click()
     expect(p.locator(".desk-rec")).to_have_text("Record")
     page.close()
+
+
+@pytest.mark.parametrize("landed", ["failed", "worked"])
+def test_a_read_of_the_last_take_that_lands_in_the_next_is_not_the_next_ones(browser, playing, landed):
+    """#493's follow-up: a read of take 1 is held across its stop and the
+    start of take 2, then lands, failed or with take 1's levels. It is
+    take 1's: take 2's meters are neither faded by it nor drawn from it,
+    and take 2's own first read, asked while take 1's was still out, draws
+    them."""
+    phase = {"now": "through"}
+    held, second = [], []
+
+    def levels(route):
+        if phase["now"] == "through":
+            route.continue_()
+        elif phase["now"] == "take 1":
+            held.append(route)
+        else:
+            second.append(route)
+
+    page = recording(browser, playing, levels=levels)
+    p = page.page
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))  # take 1's meters drawn from a read
+    phase["now"] = "take 1"
+    late = _first_asked(p, held)  # take 1's read, held across its stop and take 2's start
+    if landed == "worked":
+        answer = late.fetch()  # take 1's own levels, asked of the agent while it runs
+        assert answer.ok and answer.json()["state"] == "recording", answer.status
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Record")
+    expect(meters(p)).to_have_class(re.compile(r"\bidle\b"))
+    phase["now"] = "take 2"
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Stop")
+    p.wait_for_timeout(300)
+    asked_before = len(second)
+    if landed == "worked":
+        late.fulfill(response=answer)
+    else:
+        late.fulfill(**NO_RECORDER)
+    p.wait_for_timeout(300)  # the late answer handled, and anything it would draw drawn
+    drawn = meters(p).get_attribute("class")
+    assert not re.search(r"\bstale\b", drawn), f"take 1's failed read faded take 2's meters: {drawn}"
+    assert re.search(r"\bidle\b", drawn), f"take 2's meters drawn from take 1's read: {drawn}"
+    assert asked_before >= 1, "take 2's first read waited for take 1's to land"
+    first = _first_asked(p, second)
+    first.continue_()
+    phase["now"] = "through"
+    for route in second[1:]:
+        route.continue_()
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
+    expect(meters(p)).not_to_have_class(re.compile(r"\bstale\b"))
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Record")
+    page.close()

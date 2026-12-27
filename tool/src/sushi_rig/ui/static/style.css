@@ -1634,6 +1634,9 @@ html.desk-still { overflow: hidden; }
 }
 .setup-said.refused { color: var(--refused); border-color: var(--refused-edge); }
 .setup-said p { margin: 0; }
+/* "Read again", under a Save refused as stale: a line's key height (it was
+   its words', 16 px, under a hand's least target), a gap below the words. */
+.setup-said .desk-key { height: 32px; margin-top: var(--space-1); }
 .setup-screen { flex: 1; min-height: 0; display: flex; gap: var(--space-2); }
 .setup-screen[hidden] { display: none; }
 .setup-screen .desk-plate { min-height: 0; padding: var(--space-2) var(--space-3); }
@@ -1671,6 +1674,13 @@ button.setup-row:focus-visible { outline: 2px solid var(--accent); outline-offse
 .setup-line { display: flex; align-items: center; gap: var(--space-2); font-size: var(--size-small); color: var(--muted); }
 .setup-line > label { flex: none; }
 .setup-line .desk-lib-select, .setup-line .desk-lib-field { height: 32px; }
+/* A key on a line, "+ Group" and a group's "Remove", the height of the
+   field beside it: a key is its words' height otherwise (16 px), under a
+   hand's least target (24). A box to tick on a line, "Show devices with
+   nothing named", is that target's size (it was 13 px), ticked in the
+   accent, not the browser's own blue. */
+.setup-line .desk-key { height: 32px; }
+.setup-line > input[type="checkbox"] { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
 .setup-line.warn { color: var(--accent); }
 .setup-line.refused { color: var(--refused); }
 .setup-stale { opacity: var(--fade); }
@@ -1694,6 +1704,9 @@ button.setup-row:focus-visible { outline: 2px solid var(--accent); outline-offse
 .setup-port .setup-alias { font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setup-port .setup-picks { display: flex; flex-direction: column; gap: 2px; }
 .setup-port .desk-lib-select, .setup-port .desk-lib-field { height: 30px; }
+/* A port's label over its name: a field's own `flex: 1` in that column took
+   no height of its own, so it was drawn the words' height (20 px), not 30. */
+.setup-port .setup-picks > .desk-lib-field { flex: none; }
 .setup-port.paired { color: var(--dim); }
 /* The port's picks, its kind and whether it pairs ("Stereo, with the next
    port"), across the last two columns: the fifth is an empty cell on every
