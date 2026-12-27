@@ -14,4 +14,11 @@ files and sections it sends the session to were checked against master's
 code, docs and help. ksvoice and ksvoice-midi were built here and probed,
 and match their ports lines. The three amp refusals were compiled, and match.
 string-machine was not built (it needs the network), and nothing was tried
-with the pickup or on the rig. *(2026-12-27)*
+with the pickup or on the rig. After review: the prompt's "At the end"
+asks about putting plugin-ports.txt back, now the only point where the day
+asks about that file. Its yes is said once. The rig file reference gains
+"Recording groups (#400, #416)", which the prompt now cites for a stem per
+channel. The playing-live guide says that a switch between rigs whose
+channels differ still restarts, and that what has been live since #428 is
+a channel added to the running rig or taken out of it, an added one a chunk
+late until the next start. *(2026-12-27)*

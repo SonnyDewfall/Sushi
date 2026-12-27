@@ -167,6 +167,14 @@ about five seconds of silence. That happens when the two rigs differ in ways
 that cannot be changed on the fly: different channels, a different amp model,
 or an amp on one and not the other.
 
+A switch between rigs whose channels differ still restarts. What can change
+on the fly since #428 is a channel added to the rig that is up, or taken out
+of it: the agent's `POST /rig/channels/add` and the desk's **Remove**, where
+the rest allows ([Building a rig](building-a-rig.md)). A channel added that
+way reaches the mix one chunk (64 samples, 1.3 ms at 48 kHz) later than the
+channels the rig started with, until the rig next starts
+([the agent](../reference/agent.md#adding-and-removing-a-channel-live)).
+
 In Play, a rig is changed from the board, with **C**, or by a song: **Go**,
 **Next** and **Back** switch to a song's rig with one press, in Play too
 ([Setlists](setlists.md)).
