@@ -5,8 +5,8 @@ group's "Remove" key was the same. Both are now 32 px, the height of the
 field beside them, centred on the same line, so the line itself does not
 move. A browser test found two more on the devices screen, fixed the same
 way. "Show devices with nothing named" had a 13 px box to tick, and it is
-now 24 px, ticked in the skin's own colour (Rack's amber, Glass's sun)
-rather than the browser's pale blue. A named port's label field was
+now 24 px, ticked in the desk's accent, the amber that Glass also uses for a
+chosen tab, rather than the browser's pale blue. A named port's label field was
 20 px, because its `flex: 1` in a column gave it no height of its own; it
 is now the 30 px its rule asks for. A named port's row is 8 px taller on
 the laptop (44 to 52 px) where the label sets its height, and 10 px

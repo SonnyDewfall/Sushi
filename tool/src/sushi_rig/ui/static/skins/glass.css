@@ -279,8 +279,6 @@ button.setup-row, button.setup-dev { border-color: var(--glass-light-side); colo
   color: var(--lens-text-quiet); text-shadow: none;
 }
 button.setup-row.open, button.setup-dev.open { border-color: var(--aqua); }
-/* A box ticked on a line is chosen: sun, as a lit key is here. */
-.setup-line > input[type="checkbox"] { accent-color: var(--sun); }
 
 /* The focus ring, wherever style.css draws it in the accent: three bands
    of shadow, 6 px, outside the control (`--orchid`), its outline made
