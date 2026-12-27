@@ -21,7 +21,7 @@ import yaml
 
 pytest.importorskip("aiohttp")
 
-from test_ui import browser, expect, post  # noqa: E402,F401
+from test_ui import browser, expect, post, press  # noqa: E402,F401
 from test_ui_desk import until  # noqa: E402
 from test_ui_desk_library import key, lib_page, open_tab, panel, tab  # noqa: E402
 from test_ui_desk_phone import phone_page  # noqa: E402
@@ -261,7 +261,7 @@ def test_an_edit_right_after_an_undo_waits_for_the_list_undone_to_be_read(browse
     expect(remove).to_have_attribute("aria-disabled", "true")
     expect(remove).to_have_attribute("title", re.compile(re.escape(READING)))
     sent = posts(p, "/setlists")
-    remove.click(force=True)
+    press(remove)
     expect(line(p)).to_have_text("Reading…")
     settled(p)
     assert sent == [], sent
