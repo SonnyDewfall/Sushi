@@ -824,7 +824,7 @@ class UiSave:
         lifecycle.on_down = self.went_down
         # Recording (`UiRecorder`): a machine file and the config `up --rig`
         # compiles, at real paths the state file names, and a recorder.
-        self.recorder = UiRecorder(self.root, self.state) if record else None
+        self.recorder = UiRecorder(self.root, self.state, self.machine.read_text()) if record else None
 
     def compile_running(self):
         """The running rig's config, as `up --rig` compiles its file now."""
@@ -1267,15 +1267,17 @@ class UiRecorder:
     """The recorder a page reaches through the agent (module docstring):
     writes a machine file and the compiled config into `root`, names both in
     `state` (UiSave's state file, in memory), and makes takes in
-    `root/takes` through a real `RecorderCore` over `Pushing`."""
+    `root/takes` through a real `RecorderCore` over `Pushing`. `machine`:
+    the machine file's text, UiSave's own, so a stand-in with pedals keeps
+    its FBV controllers when it records too."""
 
-    def __init__(self, root: Path, state: dict):
+    def __init__(self, root: Path, state: dict, machine: str = MACHINE_FILE):
         from sushi_rig.recorder_process import RecorderCore
         from sushi_rig.rigfile import compile_rig, emit_compiled, load_rig
 
         machines = root / "machines"
         machines.mkdir(exist_ok=True)
-        (machines / "fake.yaml").write_text(MACHINE_FILE)
+        (machines / "fake.yaml").write_text(machine)
         rig = load_rig(root / "config" / "rigs" / "electric_board.yaml")
         compiled = emit_compiled(rig, *compile_rig(rig))
         compiled.setdefault("_meta", {})["source"] = "config/rigs/electric_board.yaml"
