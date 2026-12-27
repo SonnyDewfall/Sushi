@@ -648,7 +648,7 @@ class RecorderCore:
             answer = {
                 "ok": error is None and "error" not in summary, "stopped": True, "state": "idle",
                 "name": take.name, "folder": summary["folder"],
-                "started_at": take.started_at, "seconds": summary["seconds"],
+                "started_at": take.started_at, "take_id": take.take_id, "seconds": summary["seconds"],
                 "complete": summary["complete"], "problems": summary["problems"],
                 "stems": take.stems, "said": said, "by": by,
             }

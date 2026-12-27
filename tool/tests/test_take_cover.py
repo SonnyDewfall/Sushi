@@ -285,6 +285,48 @@ def test_once_another_take_starts_the_last_one_gets_no_cover(root):
     assert sorted(p.name for p in root.rglob(COVER_FILE)) == []
 
 
+def test_a_cover_naming_another_start_of_the_same_name_is_refused_and_one_naming_none_is_kept(root):
+    """`take_id`, where the page sends it, says which take of that name it
+    means: the one stopped before a take of the same name was started and
+    stopped is refused, never put on the later one's folder (#508's
+    review). The later one's own is kept, and a cover naming no start is
+    taken for the last stopped, as before."""
+    agent, _, _, _ = record_agent(root)
+    (_, one), _, (_, two), (_, stopped) = calls(agent, START, STOP, START, STOP)
+    assert one["take_id"] and two["take_id"] and one["take_id"] != two["take_id"], (one, two)
+    assert stopped["take_id"] == two["take_id"], "the stop says which take it was"
+    named = lambda take_id: cover(f"riff-idea&take_id={take_id}")  # noqa: E731
+    (status, said), = calls(agent, named(one["take_id"]))
+    assert (status, said["code"]) == (409, "not_latest"), said
+    assert sorted(p.name for p in root.rglob(COVER_FILE)) == []
+    (status, said), = calls(agent, named(two["take_id"]))
+    assert status == 200, said
+    (status, said), = calls(agent, cover())
+    assert (status, said["code"]) == (409, "cover_exists"), "no take_id: the last stopped, as before"
+
+
+def test_a_cover_naming_a_start_is_kept_where_the_stop_named_none(root, monkeypatch):
+    """A recorder from before `take_id` (#506) says none at its stop, so the
+    agent has none to compare: a page's cover naming one is taken for the
+    last stopped take, as one naming none is (#508's re-review)."""
+    from sushi_rig.recorder_process import RecorderCore
+
+    stop = RecorderCore.stop
+
+    def older(self, *args, **kwargs):
+        answer = stop(self, *args, **kwargs)
+        answer.pop("take_id", None)
+        return answer
+
+    monkeypatch.setattr(RecorderCore, "stop", older)
+    agent, _, _, _ = record_agent(root)
+    (_, started), (_, stopped) = calls(agent, START, STOP)
+    assert started["take_id"] and "take_id" not in stopped, (started, stopped)
+    (status, said), = calls(agent, cover(f"riff-idea&take_id={started['take_id']}"))
+    assert status == 200, said
+    assert (root / "takes" / "riff-idea" / COVER_FILE).read_bytes() == png()
+
+
 @pytest.mark.parametrize("meanwhile", [(START,), (START, STOP)], ids=["started", "started and stopped"])
 def test_a_take_started_while_a_cover_was_coming_in_does_not_get_it(root, meanwhile):
     """The cover's body is still arriving when the next take starts, under

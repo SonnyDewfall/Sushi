@@ -896,14 +896,21 @@ function heldValue(ui) {
 
 // GET /record's answer, and the base the elapsed time counts on from.
 function noteRecord(record) {
-  const ended = R.takeEnded(state.takeRunning, record);
+  const was = state.takeRunning;
+  const ended = R.takeEnded(was, record);
   state.record = record;
   const body = record && record.ok ? record.body : null;
   state.recordBase = body && body.state === "recording"
-    ? { elapsed: body.elapsed, at: Date.now(), name: body.name, started_at: body.started_at } : null;
+    ? { elapsed: body.elapsed, at: Date.now(), name: body.name, started_at: body.started_at, take_id: body.take_id }
+    : null;
   if (state.recordBase) state.takeRunning = state.recordBase;
   else if (ended) state.takeRunning = null;
-  if (ended) takeStopped(ended);
+  // Only a take seen ending to no take asks for its cover. One seen ending
+  // as another take records (started from another page between two polls)
+  // asks for none: a start leaves the agent no take to give a cover, so the
+  // ask could only be refused, or, were that take stopped before it came,
+  // put on its folder and refuse its own (#508's review).
+  if (ended && !(body && body.state === "recording")) takeStopped(ended, was.take_id);
 }
 
 // A take's cover (#228). When a take stops, however it stopped and from
@@ -918,7 +925,7 @@ function noteRecord(record) {
 // too; never in the way of anything: nothing waits for it and nothing is
 // said of it, only kept (`state.cover`) for the tests.
 const coversAsked = new Set();
-function takeStopped({ name, since, run }) {
+function takeStopped({ name, since, run }, takeId) {
   const key = JSON.stringify([name, run]);
   if (coversAsked.has(key)) return;
   coversAsked.add(key);
@@ -927,14 +934,14 @@ function takeStopped({ name, since, run }) {
   if (!frame) { state.cover = { name, status: null, code: "no_frame" }; return; }
   frame.toBlob((blob) => {
     if (!blob) { state.cover = { name, status: null, code: "no_png" }; return; }
-    sendCover(name, blob);
+    sendCover(name, blob, takeId);
   }, "image/png");
 }
 
-async function sendCover(name, blob) {
+async function sendCover(name, blob, takeId) {
   let status = 0, code = null;
   try {
-    const response = await fetch(R.coverCall(name), { method: "POST", cache: "no-store", body: blob,
+    const response = await fetch(R.coverCall(name, takeId), { method: "POST", cache: "no-store", body: blob,
       headers: { "x-sushi-rig-page": PAGE_ID, "content-type": "image/png" } });
     status = response.status;
     try { code = (await response.json()).code || null; } catch { /* not JSON */ }
@@ -3194,26 +3201,15 @@ function metersOff(m) {
   m.gen += 1;
 }
 
-// The take the page shows running, as GET /record says it: `name`,
-// `started_at`, and `take_id`, the start's own (a start may replace a take
-// of the same name, and `started_at` is to the second). Two takes are
-// different when a field said on both sides differs; one missing on either
-// side, as a recorder that says none would leave it, is no difference: the
-// reads go on as they did before takes were told apart.
-const TAKE_FIELDS = ["name", "started_at", "take_id"];
-
+// The take the page shows running, as GET /record says it, by the fields
+// that tell takes apart (`R.TAKE_FIELDS`, compared by `R.otherTake`).
 function takeOf(body) {
   return body && body.state === "recording" ? body : null;
 }
 
 function shownTake() {
   const body = takeOf(state.record && state.record.ok ? state.record.body : null);
-  return body ? Object.fromEntries(TAKE_FIELDS.map((k) => [k, body[k]])) : null;
-}
-
-function otherTake(one, two) {
-  const said = (v) => typeof v === "string" && v !== "";
-  return !!one && !!two && TAKE_FIELDS.some((k) => said(one[k]) && said(two[k]) && one[k] !== two[k]);
+  return body ? Object.fromEntries(R.TAKE_FIELDS.map((k) => [k, body[k]])) : null;
 }
 
 function meterTick() {
@@ -3237,7 +3233,7 @@ function meterTick() {
     // state, so the meters were never unwanted between them. Nothing of the
     // read is drawn, nothing of the last take's is kept, and the reads go on
     // afresh for the take shown.
-    if (otherTake(take, shownTake()) || otherTake(takeOf(body), shownTake())) {
+    if (R.otherTake(take, shownTake()) || R.otherTake(takeOf(body), shownTake())) {
       metersOff(m);
       drawMeters();
       m.timer = setTimeout(meterTick, METER_MS);
