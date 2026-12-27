@@ -20,5 +20,7 @@ the heel's check now allows for where the pedal comes to rest, since Sushi
 maps the whole 0 to 127. A mapping that can't be taken live now moves the
 steps that need it after the restart. Every change of rig or of the test
 rig's file is now asked or announced first. A setlist that was playing is
-offered back at the end.
+offered back at the end. In Part 2 only a Save is offered, never a
+discard, and the session first checks that the Save is of the test rig and
+wrote its file. A setlist kept with no rig up is offered back as well.
 *(2026-12-27)*
