@@ -3063,7 +3063,9 @@ writes it as `cover.png` in the folder of **the take it last stopped** (by
 request, or finished by a stop, restart, switch or model change), the
 takes folder and that take's name: the folder is never one from the request,
 and `take` is only compared with that name, so a cover sent for another take
-is refused (`409 not_latest`), as is one before any take has stopped here or
+is refused (`409 not_latest`). So is one whose `take_id`, where the page
+sends one and the stop said one, is not that take's: another take of the
+same name, started and stopped since. So is one before any take has stopped here or
 after the next has started (`409 no_take`). That is asked again, by the
 stop and not the name, under the record lock just before the write: a take
 started, or started and stopped, under the same name while the body was
