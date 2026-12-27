@@ -6080,14 +6080,15 @@ class Agent:
         from .ui import panel_profiles
 
         directory = (self.root or checkout_root()) / library_module.PROFILES_DIR
-        return panel_profiles(*library_module.load_profiles(directory))
+        return panel_profiles(*library_module.PROFILE_CACHE.load(directory))
 
     async def profiles_route(self, request):
         """Every profile under tool/examples/profiles/, flattened for the
         browser (`ui.panel_profile`), and the problems loading them met. Needs
-        no rig. Read on every request, not kept as the library is: it is a
-        handful of small files, the page asks once, and a profile being written
-        then shows on a reload without restarting the agent."""
+        no rig. Looked at on every request, each file parsed again only once
+        it changed (`library.ProfileCache`): a profile being written shows on
+        a reload without restarting the agent, and the rest are not parsed
+        again, which took seconds under load."""
         answer = await asyncio.to_thread(self._read_profiles)
         return web.json_response({"ok": True, **answer})
 
@@ -12807,7 +12808,7 @@ class Agent:
     def _preset_profile(self, uri: str) -> dict[str, Any] | None:
         """The profile for plugin `uri`, or None; off the loop (files)."""
         directory = self._midi_root() / library_module.PROFILES_DIR
-        profiles, _ = library_module.load_profiles(directory)
+        profiles, _ = library_module.PROFILE_CACHE.load(directory)
         return profiles.get(uri)
 
     async def presets_route(self, request):
