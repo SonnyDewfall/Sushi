@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 import rig_fixtures
+import ui_wait
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 
@@ -97,6 +98,90 @@ def _no_test_reads_the_live_graph(monkeypatch):
     from sushi_rig import transport
 
     monkeypatch.setattr(transport, "_live_jack_names", lambda: GraphAsWritten())
+
+
+def _closed(target):
+    """Whether a Playwright Page or BrowserContext is closed. A context says
+    so itself (`is_closed`) from Playwright 1.59 on, and pyproject allows
+    1.49: before it, a context is closed once its browser no longer lists
+    it (a persistent context, which has no browser, counts as open)."""
+    is_closed = getattr(target, "is_closed", None)
+    if is_closed is not None:
+        return is_closed()
+    owner = target.browser
+    return owner is not None and target not in owner.contexts
+
+
+def _ending_routes_first(close, of):
+    """`close` of a Playwright Page or BrowserContext that first ends the
+    route handlers of each page `of` gives (and a context's own), ignoring
+    what they raise from then on (`unroute_all(behavior="ignoreErrors")`,
+    as Playwright's own hint says). Without it a handler still inside a
+    `route.fetch` when its page closed raised "Route.fetch: Request context
+    disposed" in the next test's first Playwright call, though this test
+    had passed and closed its page."""
+
+    def closing(self, *args, **kwargs):
+        if not _closed(self):
+            for routed in of(self):
+                if not _closed(routed):
+                    routed.unroute_all(behavior="ignoreErrors")
+        return close(self, *args, **kwargs)
+
+    closing.ends_routes_first = True
+    return closing
+
+
+def end_contexts_left_open(module_browser, before):
+    """Close each context of `module_browser` not in `before`: those a test
+    opened and left open, its route handlers ended first."""
+    for context in [c for c in module_browser.contexts if c not in before]:
+        context.close()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _closes_end_routes_first():
+    """Every close of a page or a context, all session long, ends its route
+    handlers first, their errors ignored (`_ending_routes_first`), however
+    it is closed (the `Page` helper, `p.close()`, a context's close). For
+    the session, not the test: a module's own page or context (a
+    module-scoped fixture's) is closed after each test's monkeypatch is
+    undone, and its handlers would not be ended."""
+    try:
+        from playwright.sync_api import BrowserContext, Page
+    except ImportError:  # the browser tests skip
+        yield
+        return
+    patch = pytest.MonkeyPatch()
+    patch.setattr(Page, "close", _ending_routes_first(Page.close, lambda page: [page]))
+    patch.setattr(BrowserContext, "close",
+                  _ending_routes_first(BrowserContext.close, lambda context: [*context.pages, context]))
+    yield
+    patch.undo()
+
+
+@pytest.fixture(autouse=True)
+def _a_browser_tests_pages_end_with_it(request):
+    """A browser test's route handlers end with its pages, so none runs in
+    the next test against a server already closed.
+
+    Every close ends its page's handlers first (`_closes_end_routes_first`).
+    And a test that fails before its `page.close()` leaves its page open on
+    the module's browser, its handlers with it: one whose event Playwright
+    still held ran inside the next test (`Route.fetch: connect
+    ECONNREFUSED`, #366's and #371's CI runs), so each context the test
+    opened and left open is closed once it is over."""
+    if "browser" not in request.fixturenames:
+        yield
+        return
+    module_browser = request.getfixturevalue("browser")  # skips where playwright is not installed
+    before = set(module_browser.contexts)
+    ui_wait.BROWSERS[:] = [module_browser]  # the waits pump through its pages
+    try:
+        yield
+    finally:
+        ui_wait.BROWSERS.clear()
+    end_contexts_left_open(module_browser, before)
 
 
 @pytest.fixture(autouse=True)

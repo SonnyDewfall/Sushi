@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pytest
 
+import ui_wait
 from layout_hold import assert_holds
 from test_ui import Page, blank, browser, count_fetches, expect, pause_ahead, rigjs, run_clock, served  # noqa: F401
 from ui_fake import Served, harder_rig
@@ -662,10 +663,14 @@ REGIONS = ["Tuner", "Song", "Record", "Rack", "Mix"]
 
 
 def until(check, timeout=10.0):
+    """Wait for `check`, on the agent's state or on what a Playwright handler
+    fills (a `page.on("request")` list, a route's): each pause waits in a
+    page still open, so Playwright delivers what it holds, and sends no
+    request (`ui_wait.moment`)."""
     deadline = time.monotonic() + timeout
     while not check():
         assert time.monotonic() < deadline, "not within the time"
-        time.sleep(0.05)
+        ui_wait.moment(0.05)
 
 
 # Edit's first press held this long (ms) where a test asks: longer than any
@@ -1249,7 +1254,11 @@ def test_where_undo_must_ask_its_key_asks_and_a_second_press_answers(browser):
         assert undo.bounding_box()["width"] == width
         expect(p.locator(".desk-msg-text")).to_have_text("Undo again drops the unsaved changes")
         undo.click()
-        until(lambda: len(sent) == 2)
+        # `held` runs only while Playwright is pumped: the click can return
+        # before the second POST reaches it, and `until` only sleeps.
+        # Imported here: test_ui_desk_library imports this module.
+        from test_ui_desk_library import pumped_until
+        pumped_until(p, lambda: len(sent) == 2)
         assert sent[0] == {"restart": False, "seq": 1}
         assert sent[1] == {"restart": False, "seq": 1, "discard": True}
         until(lambda: s.rig.bypassed["delay"] is False)
@@ -1304,7 +1313,10 @@ def test_a_held_undo_answers_for_the_step_it_held_never_a_newer_one(browser):
         p.wait_for_timeout(1500)  # a poll or two, with the next step held still
         expect(undo).to_have_text("Undo?")
         undo.click()
-        until(lambda: len(sent) == 2)
+        # `sent` is filled by `hold_undo`'s handler, which runs only while
+        # Playwright is pumped, as in the test above.
+        from test_ui_desk_library import pumped_until
+        pumped_until(p, lambda: len(sent) == 2)
         assert sent[1] == {"restart": False, "seq": 1, "discard": True}
         expect(p.locator(".desk-msg-text")).to_have_text("Changed: press again")
         assert s.rig.bypassed["overdrive"] is True and s.rig.bypassed["delay"] is True, "nothing undone"

@@ -24,6 +24,7 @@ pytest.importorskip("aiohttp")
 
 from test_ui import Page, blank, browser, expect, rigjs  # noqa: E402,F401
 from test_ui_tabs import unit  # noqa: E402
+import ui_wait  # noqa: E402
 from ui_fake import RIG_FILE, Served  # noqa: E402
 
 from sushi_rig import agent_client  # noqa: E402
@@ -37,11 +38,12 @@ def served():
 
 
 def until(check, timeout=8.0):
+    """Each pause lets Playwright deliver what it holds (`ui_wait.moment`)."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if check():
             return
-        time.sleep(0.05)
+        ui_wait.moment(0.05)
     assert check()
 
 
