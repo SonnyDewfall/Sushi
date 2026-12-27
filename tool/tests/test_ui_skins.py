@@ -1040,19 +1040,26 @@ def as_drawn(p, items, hide):
     """Each of `items` (its colour, how faded, its boxes), the lowest
     contrast it is drawn at: its colour, faded as it is, over each pixel of
     the ground under its glyphs (the pixels a screenshot with `hide` laid
-    on differs at), as drawn."""
+    on differs at), as drawn. The boxes are CSS pixels and a screenshot is
+    the device's, `devicePixelRatio` to one. An item none of whose pixels
+    differ, hidden or covered, is not drawn: its `ratio` is None, never a
+    contrast (`reads_low` says so)."""
+    scale = p.evaluate("devicePixelRatio")
     drawn = png_rows(p.screenshot())
     style = p.add_style_tag(content=hide)
     ground = png_rows(p.screenshot())
     style.evaluate("(e) => e.remove()")
+    size = p.evaluate("[innerWidth, innerHeight]")
+    assert (len(drawn[0]), len(drawn)) == (round(size[0] * scale), round(size[1] * scale)), \
+        f"a screenshot of {len(drawn[0])}x{len(drawn)} is not the window, {size[0]}x{size[1]}, at {scale}"
     out = []
     for item in items:
         r, g, b, *alpha = item["colour"]
         a = (alpha[0] if alpha else 1) * item["opacity"]
         worst = None
         for left, top, right, bottom in item["boxes"]:
-            for y in range(math.floor(top), math.ceil(bottom)):
-                for x in range(math.floor(left), math.ceil(right)):
+            for y in range(max(0, math.floor(top * scale)), min(len(drawn), math.ceil(bottom * scale))):
+                for x in range(max(0, math.floor(left * scale)), min(len(drawn[0]), math.ceil(right * scale))):
                     under = ground[y][x]
                     if sum(abs(i - j) for i, j in zip(drawn[y][x], under)) <= 8:
                         continue  # no glyph here
@@ -1060,8 +1067,18 @@ def as_drawn(p, items, hide):
                     ratio = contrast(hex_of(ink), hex_of(under))
                     if worst is None or ratio < worst[0]:
                         worst = (ratio, hex_of(ink), hex_of(under))
-        out.append({**item, "ratio": worst[0] if worst else 1.0, "ink": worst and worst[1], "under": worst and worst[2]})
+        out.append({**item, "ratio": worst and worst[0], "ink": worst and worst[1], "under": worst and worst[2]})
     return out
+
+
+def reads_low(item):
+    """What is wrong with how `item` (`as_drawn`'s) is drawn, or None: not
+    drawn at all, hidden or covered, or under the contrast it needs."""
+    if item["ratio"] is None:
+        return "nothing drawn: hidden or covered"
+    if item["ratio"] < item["need"]:
+        return round(item["ratio"], 2)
+    return None
 
 
 def words_as_drawn(p):
@@ -1084,8 +1101,8 @@ def test_every_word_on_the_set_up_screens_in_glass_reads_at_4_5_to_1_as_drawn(br
     for state in setup_states(p):
         for word in words_as_drawn(p):
             seen.add(word["what"])
-            if word["ratio"] < word["need"]:
-                low.append((state, word["text"], word["what"], round(word["ratio"], 2), word["ink"], word["under"]))
+            if reads_low(word):
+                low.append((state, word["text"], word["what"], reads_low(word), word["ink"], word["under"]))
     assert low == []
     for kind in ("setup-row.free", "setup-row.unused", "setup-port.paired", "setup-said", "setup-fit", "setup-why",
                  "setup-field", "setup-line"):
@@ -1235,10 +1252,10 @@ DESK_FIELDS = {
 }
 
 
-def each_desk_field(browser, s, skin):
+def each_desk_field(browser, s, skin, width=1280, height=800):
     """Each field `fields_as_drawn` finds, in each of `desk_states`, and the
     names of `DESK_FIELDS` none matched."""
-    page = glass_desk(browser, s, skin=skin)
+    page = glass_desk(browser, s, width=width, height=height, skin=skin)
     p = page.page
     found = []
     for state in desk_states(p):
@@ -1249,20 +1266,56 @@ def each_desk_field(browser, s, skin):
     return found, unseen
 
 
+# The windows a laptop's desk is drawn in: what is behind a lens, the sea in
+# Glass, moves with the window's size.
+WINDOWS = [(1280, 800), (1440, 900), (1920, 1080), (2560, 1440)]
+
+
+@pytest.mark.parametrize("window", WINDOWS, ids=[f"{w}x{h}" for w, h in WINDOWS])
 @pytest.mark.parametrize("skin", ["rack", "glass"])
-def test_every_field_on_the_desk_reads_at_4_5_to_1_as_drawn(browser, tmp_path, skin):  # noqa: F811
+def test_every_field_on_the_desk_reads_at_4_5_to_1_as_drawn(browser, tmp_path, skin, window):  # noqa: F811
     """#501's review: Master's dB in Glass, Rack's near-white over the
     plate's sandy lit top, read at 4.2:1; a placeholder, Chromium's grey,
-    at 3.5:1 in Glass and 4.1:1 in Rack. Every field on the desk, its
-    panel at each tab, a new rig's form, each unit's panel and Help, in
-    each skin: its value, or its placeholder where it is empty, at 4.5:1 or
-    more (3:1 for large text) against each pixel under its glyphs, as drawn."""
+    at 3.5:1 in Glass and 4.1:1 in Rack. #505's: Master's, in the lens's
+    words over the sea through the plate, read 4.52:1 at 1280x800 only, the
+    sea behind it moving with the window, 3.94:1 at 2560x1440. Every field
+    on the desk, its panel at each tab, a new rig's form, each unit's panel
+    and Help, in each skin and each window: its value, or its placeholder
+    where it is empty, drawn, at 4.5:1 or more (3:1 for large text) against
+    each pixel under its glyphs, as drawn."""
     with Served(root=delay_root(tmp_path)) as s:
-        found, unseen = each_desk_field(browser, s, skin)
+        found, unseen = each_desk_field(browser, s, skin, *window)
     assert unseen == [], "checked too little"
-    low = [(state, f["what"].split(" < ")[0], f["text"], round(f["ratio"], 2), f["ink"], f["under"])
-           for state, f in found if f["ratio"] < f["need"]]
+    low = [(state, f["what"].split(" < ")[0], f["text"], reads_low(f), f["ink"], f["under"])
+           for state, f in found if reads_low(f)]
     assert low == [], "\n".join(map(str, low))
+
+
+@pytest.mark.parametrize("skin", ["rack", "glass"])
+def test_a_refused_level_on_the_desk_is_in_the_refused_tone(browser, tmp_path, skin):  # noqa: F811
+    """#505's review: Glass's lens words on a strip's dB match style.css's
+    own rule for it, one more class than `.value-field.bad`, so a refused
+    level kept its tone only by Glass's rule for a refused strip, which no
+    test held. Something unreadable typed into a strip's dB and Master's
+    and entered, in each skin: the field refused, its words the refused
+    tone."""
+    refused = rgb(declared(sheet("skins/rack.css"))["--refused"].strip())
+    with Served(root=delay_root(tmp_path)) as s:
+        page = glass_desk(browser, s, skin=skin)
+        p = page.page
+        got = {}
+        for name, sel in (("a strip's dB", ".desk-strip .desk-strip-db.value-field"),
+                          ("Master's", ".volume-desk .value-field")):
+            field = p.locator(sel).first
+            field.click()
+            field.fill("abc")
+            field.press("Enter")
+            expect(field).to_have_class(re.compile(r"\bbad\b"))
+            expect(field).to_have_attribute("aria-invalid", "true")
+            got[name] = field.evaluate("(e) => getComputedStyle(e).color")
+            field.press("Escape")
+        page.close()
+    assert got == {"a strip's dB": refused, "Master's": refused}
 
 
 def test_the_desk_s_fields_in_glass_are_in_glass_s_words(browser, tmp_path):  # noqa: F811
