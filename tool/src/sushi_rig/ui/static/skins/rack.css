@@ -311,8 +311,7 @@ html, body { background: var(--ground); }
 .desk-vis-pick, .desk-vis-idle { background: var(--ground); box-shadow: inset 0 2px 5px var(--well-shade); }
 /* The set-up screens (#408): their ground over the desk's body, a fit
    past Sushi's, Save with a change to write and not held, the line
-   under the head. Before the phone's held keys, as style.css's rules
-   were. */
+   under the head. */
 .desk-setup { background: var(--ground); }
 .setup-fit.over { background: var(--refused-ground); }
 .desk-key.setup-save:not(:disabled):not(.held) { background: var(--accent); }
