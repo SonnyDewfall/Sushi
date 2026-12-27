@@ -207,7 +207,9 @@ def test_a_file_that_cannot_be_read_is_asked_again(folder):
     cache = ProfileCache(clock=later, read_text=read)
     profiles, problems = cache.load(folder)
     assert "urn:a" not in profiles
-    # `load_profile`'s words exactly, the folder's own spelling of the path.
+    # The hook raises with the real path, which here is the folder's own
+    # spelling, so this does not pin the rebuild of the OSError by the name
+    # asked: the broken symlink's test does.
     shown = folder / "a.yaml"
     assert problems[0] == (f"profile a.yaml cannot be loaded: cannot read {shown}: "
                            f"[Errno 13] Permission denied: '{shown}'")
@@ -229,6 +231,35 @@ def test_a_file_written_inside_the_racy_window_is_parsed_again(folder):
     cache.load(folder)
     cache.load(folder)
     assert counts == {"a.yaml": 3, "b.yaml": 3}
+
+
+def test_a_broken_symlink_is_the_problem_load_profiles_gives_naming_the_link(folder):
+    """`b.yaml -> missing.yaml`: the read fails on the resolved path, and the
+    problem must still name `.../b.yaml`, as `load_profile` words it."""
+    (folder / "b.yaml").unlink()
+    (folder / "b.yaml").symlink_to("missing.yaml")
+    cache = ProfileCache(clock=later)
+    plain = load_profiles(folder)
+    assert plain[1] == [f"profile b.yaml cannot be loaded: cannot read {folder / 'b.yaml'}: "
+                        f"[Errno 2] No such file or directory: '{folder / 'b.yaml'}'"]
+    assert cache.load(folder) == plain
+    assert cache.load(folder) == plain
+
+
+def test_a_symlink_loop_is_one_problem_line_not_the_end_of_the_load(folder):
+    """A link to itself and a two-link loop: on Python 3.11 and 3.12
+    `Path.resolve()` raises RuntimeError for them, which would take every
+    profile with it; each is its own problem, as uncached."""
+    (folder / "l.yaml").symlink_to("l.yaml")
+    (folder / "m.yaml").symlink_to("n.yaml")
+    (folder / "n.yaml").symlink_to("m.yaml")
+    cache = ProfileCache(clock=later)
+    plain = load_profiles(folder)
+    assert set(plain[0]) == {"urn:a", "urn:b"}
+    assert [p.split(" cannot be loaded: ")[0] for p in plain[1]] == ["profile l.yaml", "profile m.yaml",
+                                                                     "profile n.yaml"]
+    assert cache.load(folder) == plain
+    assert cache.load(folder) == plain
 
 
 def test_a_file_changed_just_now_with_an_old_mtime_is_parsed_again(folder):

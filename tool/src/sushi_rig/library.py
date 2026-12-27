@@ -62,6 +62,7 @@ addable either.
 from __future__ import annotations
 
 import copy
+import os
 import re
 import threading
 import time
@@ -672,7 +673,7 @@ class ProfileCache:
     the same size, leaves the stat as it was (git's "racy" files), and its
     first parse would be stale.
 
-    The file read is the real one (`real`), never the name it was asked by,
+    The file read is the real one (`_real`), never the name it was asked by,
     so a symlink retargeted between `resolve()` and the read cannot put the
     new target's parse under the old target's key. A file that does not
     parse is kept as its error without any path, and answered with the path
@@ -708,14 +709,14 @@ class ProfileCache:
             seen: set[Path] = set()
             found = load_profiles(directory, read=lambda path: self._one(path, seen))
             # A profile removed is let go of, with whatever else that folder had.
-            for gone in [p for p in self._kept if p.parent == Path(directory).resolve() and p not in seen]:
+            for gone in [p for p in self._kept if p.parent == _real(Path(directory)) and p not in seen]:
                 del self._kept[gone]
             return found
 
     def _one(self, path: Path, seen: set[Path]) -> dict[str, Any]:
         from .profile import ProfileError, load_profile_text
 
-        real = path.resolve()
+        real = _real(path)
         seen.add(real)
         try:
             st = real.stat()
@@ -745,6 +746,14 @@ class ProfileCache:
         if isinstance(result, ProfileError):
             raise ProfileError(f"{path}: {result}") from result
         return copy.deepcopy(result)
+
+
+def _real(path: Path) -> Path:
+    """`path` with every symlink followed, as far as they go. Not
+    `Path.resolve()`, which on Python 3.11 and 3.12 raises RuntimeError for a
+    symlink loop: a looped profile must be the one problem line it is to
+    `load_profiles`, not the end of GET /profiles."""
+    return Path(os.path.realpath(path))
 
 
 # The agent's (`Agent._read_profiles`, `_preset_profile`): one for the

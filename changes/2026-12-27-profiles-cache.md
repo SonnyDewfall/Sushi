@@ -15,7 +15,9 @@ agent's other requests meanwhile.
   its ctime. A second write in the same filesystem tick, at the same size,
   would leave its stat as it was.
 - **The file read is the resolved one**, so a symlink retargeted mid-read
-  cannot put one file's parse under another's key.
+  cannot put one file's parse under another's key. It is resolved with
+  `os.path.realpath`, so a symlink loop stays one problem line on every
+  Python.
 - **A bad file gives the same problem as before.** A parse that fails is
   kept as its error without a path, and each answer names the file it was
   asked by, so a symlink, or a folder reached by two spellings, names its
