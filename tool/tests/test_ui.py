@@ -1221,6 +1221,19 @@ def slider(page, name):
     return page.get_by_role("slider", name=name, exact=True)
 
 
+# Read by `press`: a listener, put in the page once, that answers an event
+# sent to a key with the key's place and what is drawn at its middle. The
+# event is sent by `dispatch_event`, which finds the key and sends it in
+# one step in the page, so the place read is that of a key in the page then.
+PLACE_LISTENER = """() => { if (window.__pressPlace) return; window.__pressPlace = true;
+  window.addEventListener('test:press-place', (ev) => { const e = ev.target; ev.stopImmediatePropagation();
+    e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const r = e.getBoundingClientRect();
+    const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    window.__pressRead = { x: r.x, y: r.y, width: r.width, height: r.height, hit: !!top && e.contains(top),
+                           over: top ? top.outerHTML.slice(0, 120) : null }; }, true); }"""
+
+
 def press(locator, timeout=10.0):
     """A press of the pointer where `locator` is drawn, for a key that
     Playwright's own `click` waits on (`aria-disabled`, held or disabled):
@@ -1230,33 +1243,47 @@ def press(locator, timeout=10.0):
     the old one's place between Playwright finding it and pressing it, and a
     forced click on the old one, or on the new one before Chromium has laid
     it out, fails "Element is not visible" and is not tried again. Here the
-    key is scrolled to and its place read in one step in the page, read
-    again where the key found had been replaced by then (no longer in the
-    page, so it has no place), and the mouse pressed at that place: a key
-    drawn again in its place takes the press, as it would take a finger's."""
-    deadline = time.monotonic() + timeout
-    while True:
-        place = locator.evaluate("""(e) => { if (!e.isConnected) return null;
-          e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-          const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }""",
-                                 timeout=timeout * 1000)
-        if place is not None:
-            break
-        assert time.monotonic() < deadline, "the key was replaced each time its place was read"
+    key is found, scrolled to and its place read in one step in the page
+    (`PLACE_LISTENER`), and the mouse pressed at that place: a key drawn
+    again in its place takes the press, as it would take a finger's. What
+    is at the key's middle is checked to be the key, as hit-tested in that
+    same step, so the press is known to reach it, and a test that then
+    finds nothing happened knows the key it names was pressed. (Reading the
+    place with `locator.evaluate` finds the key and reads it in two steps,
+    and a key rebuilt often enough is never still in the page by the
+    second.)"""
+    page = locator.page
+    page.evaluate(PLACE_LISTENER)
+    page.evaluate("() => { window.__pressRead = null; }")
+    locator.dispatch_event("test:press-place", timeout=timeout * 1000)
+    place = page.evaluate("() => window.__pressRead")
+    assert place is not None, "the key's place was not read"
     assert place["width"] > 0 and place["height"] > 0, f"the key is not drawn to be pressed: {place}"
-    locator.page.mouse.click(place["x"] + place["width"] / 2, place["y"] + place["height"] / 2)
+    assert place["hit"], f"the key's middle is under something else: {place['over']}"
+    page.mouse.click(place["x"] + place["width"] / 2, place["y"] + place["height"] / 2)
 
 
 REDRAWN = """() => { const box = document.createElement('div'); document.body.append(box); window.pressed = 0;
   const draw = () => { const b = document.createElement('button'); b.textContent = 'Save'; b.setAttribute('aria-disabled', 'true');
     b.style.cssText = 'position: absolute; left: 40px; top: 40px; width: 120px; height: 40px';
     b.addEventListener('click', () => { window.pressed += 1; }); box.replaceChildren(b); };
-  draw(); window.redraws = setInterval(draw, 2); }"""
+  const run = () => { window.redraws = setInterval(draw, 2); };
+  // Held from the pointer going down to its click, so a rebuild between
+  // down and up does not send the click to the box around the key: what
+  // is tested is a key replaced between being found and being pressed.
+  box.addEventListener('pointerdown', () => clearInterval(window.redraws), true);
+  box.addEventListener('click', run);
+  draw(); run(); }"""
 
 
 def test_a_press_lands_on_a_key_drawn_again_in_its_place(blank):
     """`press`: a held key rebuilt in its place every 2 ms, as a region the
-    page patches can be, takes every press, each once."""
+    page patches can be, takes every press, each once. The rebuilds stop
+    from the pointer going down to its click, as no region of the page is
+    rebuilt under a press held that briefly; between the key being found
+    and being pressed they go on, which is the race `press` closes (a
+    forced click fails it, "Element is not visible", before the pointer
+    goes down)."""
     blank.evaluate(REDRAWN)
     key = blank.locator("button", has_text="Save")
     for _ in range(20):
