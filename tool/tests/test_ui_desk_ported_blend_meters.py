@@ -481,13 +481,25 @@ def _post(p, path, json):
     }""", [path, json])
 
 
+def _shown_name(p):
+    """The running take's name, as GET /record says it to anyone."""
+    return p.evaluate("() => fetch('/record').then((r) => r.json())")["name"]
+
+
+# Take 2's name: another, or take 1's own, as a start may replace a take
+# (`replaced`), so only the start tells them apart.
+SECOND = ["another", "the same"]
+
+
+@pytest.mark.parametrize("named", SECOND)
 @pytest.mark.parametrize("landed", ["failed", "worked"])
-def test_a_read_of_one_take_that_lands_once_another_is_shown_is_dropped(browser, playing, landed):
+def test_a_read_of_one_take_that_lands_once_another_is_shown_is_dropped(browser, playing, landed, named):
     """#502's follow-up: another page stops take 1 and starts take 2 between
     two of this page's reads of GET /record, so this page never shows no
     take running. A read of take 1 out across both then lands, failed or
     with take 1's own levels: nothing of it, or of take 1's meters, is
-    drawn on take 2, and take 2's own reads go on and draw it."""
+    drawn on take 2, and take 2's own reads go on and draw it. Take 2 is
+    named another name, or take 1's own (#506's review)."""
     phase = {"levels": "through", "polls": "through"}
     held, second, polls = [], [], []
 
@@ -505,6 +517,7 @@ def test_a_read_of_one_take_that_lands_once_another_is_shown_is_dropped(browser,
     p = page.page
     p.route("**/record", record)
     expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))  # take 1's meters drawn from a read
+    second_name = _shown_name(p) if named == "the same" else "second-take"
     phase["levels"] = "take 1"
     late = _first_asked(p, held)  # a read of take 1, held across its stop and take 2's start
     if landed == "worked":
@@ -514,8 +527,8 @@ def test_a_read_of_one_take_that_lands_once_another_is_shown_is_dropped(browser,
     phase["polls"] = "hold"
     _first_asked(p, polls)  # this page's next read of GET /record, held: none is out
     assert _post(p, "/record/stop", {})["status"] == 200
-    started = _post(p, "/record/start", {"name": "second-take"})
-    assert started["status"] == 200, started
+    started = _post(p, "/record/start", {"name": second_name})
+    assert started["status"] == 200 and started["body"]["replaced"] is (named == "the same"), started
     phase["levels"] = "take 2"
     phase["polls"] = "through"
     with p.expect_response(lambda r: r.url.endswith("/record") and r.request.method == "GET"):
@@ -534,7 +547,7 @@ def test_a_read_of_one_take_that_lands_once_another_is_shown_is_dropped(browser,
     assert re.search(r"\bidle\b", drawn), f"take 2's meters drawn from take 1's: {drawn}"
     first = _first_asked(p, second)  # take 2's own read goes on
     own = first.fetch()
-    assert own.json().get("name") == "second-take", own.json()
+    assert own.json().get("name") == second_name, own.json()
     first.fulfill(response=own)
     phase["levels"] = "through"
     for route in second[1:]:
@@ -546,13 +559,14 @@ def test_a_read_of_one_take_that_lands_once_another_is_shown_is_dropped(browser,
     page.close()
 
 
-def test_reads_of_a_take_this_page_does_not_show_yet_are_dropped_until_it_does(browser, playing):
+@pytest.mark.parametrize("named", SECOND)
+def test_reads_of_a_take_this_page_does_not_show_yet_are_dropped_until_it_does(browser, playing, named):
     """The other way round: another page stops take 1 and starts take 2, and
     this page's GET /record has not caught up, so it still shows take 1
     while its reads of the levels answer take 2's. They are not drawn on
     take 1's meters, whose peaks would then carry into take 2's: the meters
     are emptied and the reads go on, and once this page shows take 2 they
-    draw it."""
+    draw it. Take 2 is named another name, or take 1's own."""
     phase = {"polls": "through"}
     polls = []
 
@@ -566,11 +580,12 @@ def test_reads_of_a_take_this_page_does_not_show_yet_are_dropped_until_it_does(b
     p = page.page
     p.route("**/record", record)
     expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))  # take 1's meters drawn from a read
+    second_name = _shown_name(p) if named == "the same" else "second-take"
     phase["polls"] = "hold"
     _first_asked(p, polls)  # this page's next read of GET /record, held: none is out
     assert _post(p, "/record/stop", {})["status"] == 200
-    started = _post(p, "/record/start", {"name": "second-take"})
-    assert started["status"] == 200, started
+    started = _post(p, "/record/start", {"name": second_name})
+    assert started["status"] == 200 and started["body"]["replaced"] is (named == "the same"), started
     expect(p.locator(".desk-rec")).to_have_text("Stop")
     expect(meters(p)).to_have_class(re.compile(r"\bidle\b"))  # take 2's reads, dropped
     page.asked.clear()
@@ -590,13 +605,14 @@ def test_reads_of_a_take_this_page_does_not_show_yet_are_dropped_until_it_does(b
 
 @pytest.mark.parametrize("unnamed", ["levels", "record"])
 def test_a_take_with_no_name_said_is_still_drawn(browser, playing, unnamed):
-    """Takes are told apart by name only where both sides say one: an
-    answer of GET /record/levels, or of GET /record, with no `name` does not
-    keep the meters from drawing."""
+    """Takes are told apart only by what both sides say of them: an answer
+    of GET /record/levels, or of GET /record, with no `name`, `started_at`
+    or `take_id` does not keep the meters from drawing."""
     def nameless(route):
         answer = route.fetch()
         body = answer.json()
-        body.pop("name", None)
+        for field in ("name", "started_at", "take_id"):
+            body.pop(field, None)
         route.fulfill(response=answer, json=body)
 
     page = Page(browser, f"{playing.url}/#desk", width=390, height=844)
