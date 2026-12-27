@@ -6,18 +6,22 @@ Two parts, as the desk's other tests are laid out. First rig.js's decisions
 Chromium against a real agent (`ui_fake.Served(save=True)`): its real
 set-up routes, its real rig files write, over a temporary checkout whose
 machine file is a copy of the frozen laptop's (`FROZEN_LAPTOP`: the iD14's
-and the RØDE's real port names), with invented amp models
+real port names; it names no other device), with invented amp models
 (`ui_fake.nam`), and the rig's pw-dump capture handed to
 `patchbay.read_pw_dump` (nothing runs pw-dump). No test reads or writes
 machines/ or config/rigs/ of the checkout.
 
 Every choice on the two screens is a native select (Sonny, 24 Dec); free
-text only for a port's label and a new group's name.
+text only for a port's label and a group's name, new or renamed.
 
-NOT shown: any of it on the rig, against a live graph, with a MIDI device
-plugged in (the capture has none), or in the glass skin, which is on
-another branch: the screens are built of the desk's own plates, wells,
-keys and selects, which a skin restyles.
+The screens' layout as a hand meets it (where a click lands, rows that do
+not run into each other, a focus ring not cut off) is
+test_ui_setup_layout.py's; in the Glass skin, their paint, the contrast of
+their words as drawn and their focus ring are test_ui_skins.py's. Both run
+over this file's agent and capture (`setup_served`).
+
+NOT shown: any of it on the rig, against a live graph, or with a MIDI
+device plugged in (the capture has none: only the system's MIDI bridges).
 """
 
 from __future__ import annotations
@@ -261,7 +265,7 @@ def test_what_save_will_do_is_said_before_it_is_pressed_and_play_holds_it(blank)
 @pytest.fixture
 def setup_served(monkeypatch):
     """The fake rig up from its rig file, on the frozen laptop's machine
-    file, with three invented models and the rig's pw-dump capture."""
+    file, with two invented models and the rig's pw-dump capture."""
     monkeypatch.setattr(patchbay, "read_pw_dump", lambda timeout=None: CAPTURED)
     with Served(save=True) as served:
         served.save.machine.write_text(FROZEN_LAPTOP.read_text())
@@ -302,6 +306,17 @@ def pick(p, which, value=None, label=None):
 def checked(p):
     """The check answered for the last change: Save no longer saying it is checking."""
     expect(p.locator(f'{SETUP} [data-setup="save"]')).not_to_have_attribute("title", "Checking the change…")
+
+
+def test_the_docstring_names_each_file_shown_over_this_ones_agent_and_capture():
+    """The skins review (#362) found this file saying the screens were not
+    shown in Glass, "on another branch", once they were: each test file
+    that runs over `setup_served` is named above, so what is shown of the
+    screens, and where, is said here."""
+    here = Path(__file__)
+    users = sorted(f.name for f in here.parent.glob("test_*.py")
+                   if f != here and re.search(r"^from test_ui_setup import .*\bsetup_served\b", f.read_text(), re.M))
+    assert users and [name for name in users if name not in __doc__] == []
 
 
 def test_every_choice_on_both_screens_is_a_dropdown(browser, setup_served):

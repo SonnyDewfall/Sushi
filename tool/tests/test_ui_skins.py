@@ -12,10 +12,13 @@ skin.js before its modules. Then Chromium against a real agent over
 and for a choice the page does not know or storage that refuses, which are
 Rack too. Then Glass: drawn where chosen, from the first paint, on a
 laptop's width and never on a phone's or as narrow a window, the choice in
-Help, and skin.js's list and width agreeing with rig.js's. That moving the
-paint into the skin changed no pixel was checked once, by screenshots and
-every element's computed style before and after (MANIFEST.md), and is not
-something a test here holds; the desk's layout tests hold where everything
+Help, and skin.js's list and width agreeing with rig.js's; and the set-up
+screens (#408) in Glass, over test_ui_setup.py's agent and capture: painted
+Glass's own, every word at its contrast as drawn, and their controls in the
+focus ring's check. That moving the paint into the skin changed no pixel
+was checked once, by screenshots and every element's computed style before
+and after (MANIFEST.md; the set-up screens' paint, moved later, by their
+computed styles: changes/), and is not something a test here holds; the desk's layout tests hold where everything
 is, and those marked so (conftest.py, `desk_skin`) hold it in each skin.
 """
 
@@ -38,6 +41,11 @@ from sushi_rig import agent_client  # noqa: E402
 from test_ui import Page, blank, browser, call, expect, rigjs, served, ui_agent  # noqa: E402,F401
 from test_ui_desk_panel import delay_root  # noqa: E402
 from ui_fake import Served, UiRig  # noqa: E402
+
+from test_ui_desk import desk_page  # noqa: E402
+from test_ui_setup import SAID, SETUP, checked, pick, setup_served  # noqa: E402,F401
+from test_ui_setup_layout import each_state  # noqa: E402
+from test_ui_tokens import canonical, declared, sheet  # noqa: E402
 
 GROUND = "rgb(15, 16, 18)"  # --ground, #0F1012
 PANEL = "rgb(20, 21, 25)"  # --panel, #141519: a plate's face
@@ -570,7 +578,7 @@ class ScaledPage(Page):
         self.page.goto(url)
 
 
-def glass_desk(browser, s, width=1280, height=800, scale=1):  # noqa: F811
+def glass_desk(browser, s, width=1280, height=800, scale=1, units=("overdrive", "octave", "delay")):  # noqa: F811
     page = ScaledPage(browser, s.url + "/#desk", width, height, scale)
     p = page.page
     p.evaluate("""() => { localStorage.setItem('sushi-rig.skin', 'glass');
@@ -578,7 +586,8 @@ def glass_desk(browser, s, width=1280, height=800, scale=1):  # noqa: F811
       localStorage.setItem('sushi-rig.locked', 'off'); }""")
     p.reload()
     expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
-    expect(p.locator(".desk-unit .desk-unit-name")).to_have_text(["overdrive", "octave", "delay"])
+    if units:
+        expect(p.locator(".desk-unit .desk-unit-name")).to_have_text(list(units))
     assert "sea.jpg" in p.evaluate("() => getComputedStyle(document.documentElement).backgroundImage")
     p.add_style_tag(content="*, *::before, *::after { transition: none !important; }")
     return page
@@ -794,23 +803,28 @@ KEEPS = """async ([sel, ring, inset]) => {
 }"""
 
 
-def test_a_focused_control_in_glass_is_the_ring_over_its_own_shadows_and_nothing_moves(browser, tmp_path):  # noqa: F811
+def test_a_focused_control_in_glass_is_the_ring_over_its_own_shadows_and_nothing_moves(browser, tmp_path,  # noqa: F811
+                                                                                       setup_served):  # noqa: F811
     """Every control the desk draws that style.css rings in the accent,
     focused from the keyboard in Glass: its shadow is the ring's bands and
     then its own shadows as they were unfocused (a lit key's glow, a key's
     drop, a lens's shade), the bands inside it where style.css rings it
     inside; its outline transparent; and no element's shadow but its own,
     nor any element's box, changes. Over the desk as drawn, its panel at
-    each tab, Mute lit and the rig down."""
+    each tab, Mute lit and the rig down; and the set-up screens (#408; the
+    skins review, #362, found them not looked at) in each of
+    `setup_states`: a row, a free one and an open one, a device, Save with
+    a change to save, the screens' selects and fields."""
     names = glass_names() | rack_names()
     ring, inset = ring_layers(names), ring_layers(names, inset=True)
-    bad, seen = [], set()
+    bad, seen, set_up = [], set(), set()
 
     def check(p, state):
         p.keyboard.press("Shift")
         got, kinds = p.evaluate(KEEPS, [FOCUSABLE, ring, inset])
         bad.extend([state, *b] for b in got)
         seen.update(kinds)
+        return kinds
 
     with Served(root=delay_root(tmp_path)) as s:
         page = glass_desk(browser, s)
@@ -847,9 +861,273 @@ def test_a_focused_control_in_glass_is_the_ring_over_its_own_shadows_and_nothing
         expect(p.locator(".desk-power")).to_have_class(re.compile(r"\bgo\b"))
         check(p, "the rig down")
         page.close()
+    page = glass_setup(browser, setup_served)
+    p = page.page
+    for state in setup_states(p):
+        set_up.update(check(p, f"set up, {state}"))
+    page.close()
     assert bad == []
+    assert set_up >= {"button.desk-well.setup-row", "button.desk-well.setup-row.free", "button.desk-well.setup-row.open",
+                      "button.desk-well.setup-dev.open", "button.desk-key.setup-save", "button.desk-key.setup-view.lit",
+                      "select.desk-lib-select", "input.desk-lib-field"}, " ".join(sorted(set_up))
     kinds = {".".join(kind.split(".")[:2]).rstrip(".") for kind in seen}
     assert kinds >= {"a.desk-key", "button.desk-key", "button.desk-well", "button.desk-tab", "span.desk-dial",
                      "button.desk-unit-key", "span.desk-ear", "div.desk-fader", "button.desk-panel-tab",
                      "button.desk-hit", "button.desk-light", "button.switch", "select", "select.desk-lib-select",
                      "input.desk-lib-field", "select.desk-vis-pick", "input.desk-vis-idle"}, " ".join(sorted(kinds))
+
+
+# --------------------------------------------------------------------------- #
+# The set-up screens (#408) in Glass, over test_ui_setup.py's agent and capture
+# --------------------------------------------------------------------------- #
+
+def glass_setup(browser, served, width=1280, height=800, scale=1):  # noqa: F811
+    """The rig's set-up screen in Glass, its first check answered."""
+    page = glass_desk(browser, served, width, height, scale, units=None)
+    p = page.page
+    p.locator('[data-opener="rig"]').click()
+    p.locator('#desk-panel [data-key="r:setup"]').click()
+    expect(p.locator(SETUP)).to_be_visible()
+    expect(p.locator(f'{SETUP} .setup-fit[data-fit="tracks"] b')).to_have_text("4 / 32", timeout=10000)
+    return page
+
+
+def setup_states(p):
+    """test_ui_setup_layout.py's states (both screens, a channel open, each
+    device's ports), then the rig's screen with a change to save, and with
+    a layout past Sushi's, refused: each named, once it is drawn."""
+    yield from (state for state, _ in each_state(p))
+    p.locator(f'{SETUP} [data-setup="view:io"]').click()
+    p.locator(f'{SETUP} [data-setup="done"]').click()  # the board channel, left open
+    p.locator(f'{SETUP} [data-track="vocal"]').click()
+    pick(p, "ch-input:vocal", "guitar-in")
+    checked(p)
+    expect(p.locator(f'{SETUP} [data-setup="save"]')).to_be_enabled()
+    yield "a change to save"
+    p.locator(f'{SETUP} [data-setup="revert"]').click()
+    checked(p)
+    for _ in range(2):
+        p.locator(f'{SETUP} [data-setup="add-channel"]').click()
+        p.locator(f'{SETUP} [data-setup="done"]').click()
+    checked(p)
+    expect(p.locator(SAID)).to_have_attribute("data-setup-said", "refused")
+    yield "a layout past Sushi's, refused"
+
+
+# A key's paint as drawn: its ground's colour and image, its words', their
+# shadow, its edge and its shadows.
+KEY_PAINT = """(e) => { const s = getComputedStyle(e);
+  return [s.backgroundColor, s.backgroundImage, s.color, s.textShadow, s.borderTopColor, s.boxShadow]; }"""
+
+
+# Each surface on the set-up screens, its ground and the colour of each
+# edge it draws.
+PAINTED = """(sel) => {
+  const out = [];
+  for (const e of [document.querySelector(sel), ...document.querySelectorAll(sel + ' *')]) {
+    if (!e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') continue;
+    const cs = getComputedStyle(e), name = e.tagName.toLowerCase() + '.' + [...e.classList].join('.');
+    out.push([name, 'ground', cs.backgroundColor]);
+    for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
+      if (parseFloat(cs['border' + side + 'Width']) > 0) out.push([name, 'edge', cs['border' + side + 'Color']]);
+    }
+  }
+  return out;
+}"""
+
+
+def glass_colours():
+    """Every colour Glass paints with, as a value: its own names' and those
+    of Rack's its rules use (a near-black shade, white), and transparent."""
+    css = re.sub(r"/\*.*?\*/", "", (UI_DIR / "skins" / "glass.css").read_text(encoding="utf-8"), flags=re.S)
+    names = glass_names() | rack_names()
+    used = set(glass_names()) | set(re.findall(r"var\(\s*(--[\w-]+)", css))
+    return {canonical(names[n]) for n in used if n in names and canonical(names[n])} | {canonical("rgba(0, 0, 0, 0)")}
+
+
+def test_the_set_up_screens_in_glass_are_painted_glass_s_own(browser, setup_served):  # noqa: F811
+    """The skins review (#362): the set-up screens in Glass showed Rack's
+    paint, set in style.css where Glass could not reach it or under a
+    selector Glass did not repaint: Rack's near-black ground over the sea,
+    the line under the head Rack's panel (and red, refused), a row's edge
+    and a select's Rack's shade, Save with a change Rack's orange key. Every
+    surface on them, in each state: its ground and each edge it draws one
+    of the colours Glass paints with; an open row's and device's edge
+    Glass's aqua, as what is open is, not the accent Rack opens them in;
+    and Save with a change to write a lit key, Glass's sun gel, as the
+    screen chosen is (#498's review: the colours' check counted Rack's
+    accent, which Glass names too, and read a ground's colour only, so a
+    Save left Rack's orange passed)."""
+    page = glass_setup(browser, setup_served)
+    p = page.page
+    own, bad, seen = glass_colours(), [], set()
+    aqua, sun = rgb(glass_names()["--aqua"]), rgb(glass_names()["--sun"])
+    for state in setup_states(p):
+        got, lit = p.evaluate(f"""(sels) => sels.map((sel) => document.querySelector(sel))
+          .map((e) => e && !e.disabled ? ({KEY_PAINT})(e) : null)""", [f'{SETUP} [data-setup="save"]', f"{SETUP} .setup-view.lit"])
+        if state == "a change to save" and not got:
+            bad.append((state, "Save not to be pressed"))
+        if got and (got != lit or sun not in got[1]):
+                bad.append((state, "Save lit, not the lit key's sun gel", got, lit))
+        for opened in p.locator(f"{SETUP} button.setup-row.open, {SETUP} button.setup-dev.open").all():
+            edge = opened.evaluate("(e) => getComputedStyle(e).borderTopColor")
+            if edge != aqua:
+                bad.append((state, "open", edge))
+        for name, part, colour in p.evaluate(PAINTED, SETUP):
+            seen.add(name)
+            if canonical(colour) not in own:
+                bad.append((state, name, part, colour))
+    assert bad == []
+    for kind in ("setup-said", "setup-said.refused", "setup-row.open", "setup-dev.open", "setup-save"):
+        assert any(re.search(rf"\.{re.escape(kind)}(\.|$)", name) for name in seen), kind
+    page.close()
+
+
+# Each word on the set-up screens a hand could read: what it is in (its
+# element and theirs, out to its plate), its boxes, cut to what
+# its scroll boxes and the window show, its colour and how faded it is, and
+# the contrast it needs (WCAG's 3:1 for large text, 4.5:1 for the rest). A
+# word greyed off is not held to it (WCAG's own exemption): on a control
+# disabled or held, or in a list faded while no check says what it will be
+# (`.setup-stale`: a change refused, or not yet checked). Nor is a plate's
+# name (`.desk-legend`), the desk's own on every plate.
+WORDS = r"""(sel) => {
+  const out = [], root = document.querySelector(sel);
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const e = n.parentElement;
+    if (!n.textContent.trim() || e.closest('[hidden], select, :disabled, [aria-disabled="true"], .setup-stale, .desk-legend')) {
+      continue;
+    }
+    const cs = getComputedStyle(e);
+    if (cs.visibility === 'hidden') continue;
+    let view = [0, 0, innerWidth, innerHeight], opacity = 1;
+    for (let a = e; a; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      opacity *= parseFloat(s.opacity);
+      if (a !== e && s.overflowY !== 'visible') {
+        const r = a.getBoundingClientRect();
+        view = [Math.max(view[0], r.left), Math.max(view[1], r.top), Math.min(view[2], r.right), Math.min(view[3], r.bottom)];
+      }
+    }
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const boxes = [...range.getClientRects()].map((r) => [Math.max(r.left, view[0]), Math.max(r.top, view[1]),
+      Math.min(r.right, view[2]), Math.min(r.bottom, view[3])]).filter(([l, t, r, b]) => r - l >= 1 && b - t >= 1);
+    if (!boxes.length) continue;
+    const size = parseFloat(cs.fontSize), bold = parseInt(cs.fontWeight, 10) >= 700;
+    const what = [];
+    for (let a = e; a && a !== root && !a.classList.contains('desk-plate'); a = a.parentElement) {
+      what.push(a.tagName.toLowerCase() + '.' + [...a.classList].join('.'));
+    }
+    out.push({ text: n.textContent.trim().slice(0, 32), what: what.join(' < '),
+               colour: cs.color.match(/[\d.]+/g).map(Number), opacity, boxes,
+               need: size >= 24 || (size >= 18.66 && bold) ? 3 : 4.5 });
+  }
+  return out;
+}"""
+
+# The words taken away and nothing else: each glyph's shadow (a lens's glow)
+# is still drawn, so what is under a word is what it is read against.
+NO_WORDS = f"{SETUP}, {SETUP} * {{ color: transparent !important; -webkit-text-fill-color: transparent !important; }}"
+
+
+def words_as_drawn(p):
+    """Each word, the lowest contrast it is drawn at: its colour, faded as
+    it is, over each pixel of the ground under its glyphs (the pixels a
+    screenshot with the words taken away differs at), as drawn."""
+    words = p.evaluate(WORDS, SETUP)
+    drawn = png_rows(p.screenshot())
+    style = p.add_style_tag(content=NO_WORDS)
+    ground = png_rows(p.screenshot())
+    style.evaluate("(e) => e.remove()")
+    out = []
+    for word in words:
+        r, g, b, *alpha = word["colour"]
+        a = (alpha[0] if alpha else 1) * word["opacity"]
+        worst = None
+        for left, top, right, bottom in word["boxes"]:
+            for y in range(math.floor(top), math.ceil(bottom)):
+                for x in range(math.floor(left), math.ceil(right)):
+                    under = ground[y][x]
+                    if sum(abs(i - j) for i, j in zip(drawn[y][x], under)) <= 8:
+                        continue  # no glyph here
+                    ink = tuple(round(c * a + u * (1 - a)) for c, u in zip((r, g, b), under))
+                    ratio = contrast(hex_of(ink), hex_of(under))
+                    if worst is None or ratio < worst[0]:
+                        worst = (ratio, hex_of(ink), hex_of(under))
+        out.append({**word, "ratio": worst[0] if worst else 1.0, "ink": worst and worst[1], "under": worst and worst[2]})
+    return out
+
+
+def test_every_word_on_the_set_up_screens_in_glass_reads_at_4_5_to_1_as_drawn(browser, setup_served):  # noqa: F811
+    """The skins review (#362): a free input, an output no track uses and a
+    paired port, Rack's grey in Glass, read at 1.5 to 2.6:1 as drawn, the
+    lens's glow lighting what is under them, and a row's second line, a
+    field's name and the screens' own words at 3.4 to 4.2:1, where a
+    plate's glass is lit along its top. Every word on the screens (but
+    those `WORDS` leaves), in each state, at its contrast or more (3:1 for
+    large text, 4.5:1 for the rest) against each pixel of what is under its
+    glyphs, as drawn: the lens, the glass, its light and the glow."""
+    page = glass_setup(browser, setup_served)
+    p = page.page
+    low, seen = [], set()
+    for state in setup_states(p):
+        for word in words_as_drawn(p):
+            seen.add(word["what"])
+            if word["ratio"] < word["need"]:
+                low.append((state, word["text"], word["what"], round(word["ratio"], 2), word["ink"], word["under"]))
+    assert low == []
+    for kind in ("setup-row.free", "setup-row.unused", "setup-port.paired", "setup-said", "setup-fit", "setup-why",
+                 "setup-field", "setup-line"):
+        assert any(re.search(rf"\.{re.escape(kind)}(\.| |$)", what) for what in seen), kind
+    page.close()
+
+
+@pytest.mark.usefixtures("desk_skin")
+@pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["laptop", "phone"])
+def test_save_held_in_play_is_a_held_key_never_lit(browser, setup_served, size):  # noqa: F811
+    """#498's review: in Play, Save is held whether or not there is a change
+    (a press says "Edit first"), and a held key is not disabled, so the
+    rule lighting Save with a change to write (`:not(:disabled)`) lit it
+    held: on a laptop Rack's accent at the fade and Glass's sun key faded,
+    with nothing to write; on a phone the accent's dark ink on a held key's
+    ground. Lit is a press that writes. Held, with nothing changed and with
+    a change, in each skin: on a laptop painted as Close is beside it,
+    faded; on a phone as the desk's held keys are (skins/rack.css: a card's
+    ground and muted words), which also holds the skin's rules for the
+    set-up screens before the phone's held keys, as style.css's were."""
+    page = desk_page(browser, setup_served, width=size[0], height=size[1])
+    p = page.page
+    p.add_style_tag(content="*, *::before, *::after { transition: none !important; }")
+    p.locator('[data-opener="rig"]').click()
+    p.locator('#desk-panel [data-key="r:setup"]').click()
+    expect(p.locator(f'{SETUP} .setup-fit[data-fit="tracks"] b')).to_have_text("4 / 32", timeout=10000)
+    save, close = f'{SETUP} [data-setup="save"]', f'{SETUP} [data-setup="close"]'
+
+    def paint(sel):  # the key drawn now: the screens are drawn again as answers come
+        return p.evaluate(f"(sel) => ({KEY_PAINT})(document.querySelector(sel))", sel)
+
+    names, bad = declared(sheet("skins/rack.css")), []
+    for state in ("nothing changed", "a change to save"):
+        if state == "a change to save":
+            p.locator(f'{SETUP} [data-track="vocal"]').click()
+            pick(p, "ch-input:vocal", "guitar-in")
+            checked(p)
+            expect(p.locator(f'{SETUP} [data-setup="revert"]')).to_be_enabled()
+        expect(p.locator(save)).to_have_class(re.compile(r"\bheld\b"))
+        expect(p.locator(save)).to_have_attribute("aria-disabled", "true")
+        got = paint(save)
+        if size[0] > 932:
+            want = paint(close)
+            if got != want:
+                bad.append((state, "not Close's paint", got, want))
+            if p.evaluate("(sel) => getComputedStyle(document.querySelector(sel)).opacity", save) != "0.45":
+                bad.append((state, "not faded"))
+        else:
+            if got[0] != rgb(names["--card"].strip()):
+                bad.append((state, "ground", got[0]))
+            if got[2] != rgb(names["--muted"].strip()):
+                bad.append((state, "words", got[2]))
+    assert bad == [], "\n".join(map(str, bad))
+    page.close()
