@@ -1046,9 +1046,11 @@ button.desk-well.open { border-color: var(--accent); }
    part, 12 px shorter (the review of #316). */
 .desk-strip-db.value-field { width: 100%; text-align: center; color: var(--text); }
 .desk-strip-db.value-field:focus { border-color: var(--accent); }
-/* A refused level keeps the refused tone: the rule above, one class more
-   than `.value-field.bad` and after it, would draw it in the words' colour. */
-.desk-strip-db.value-field.bad { color: var(--refused); }
+/* A refused level keeps the refused tone, its words and its edge: the
+   rules above, one class more than `.value-field.bad` and after it, would
+   draw it in the words' colour and, while typed into (a field is refused
+   only then), the accent's edge. */
+.desk-strip-db.value-field.bad { border-color: var(--refused); color: var(--refused); }
 .desk-strip-more { width: 100%; height: var(--control); padding: 0; }
 .desk-strip-more.open { border-color: var(--accent); color: var(--accent); }
 /* The frame cuts what passes its edges: a key's ring drawn inside it. */
