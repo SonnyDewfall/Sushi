@@ -305,6 +305,28 @@ def test_a_cover_naming_another_start_of_the_same_name_is_refused_and_one_naming
     assert (status, said["code"]) == (409, "cover_exists"), "no take_id: the last stopped, as before"
 
 
+def test_a_cover_naming_a_start_is_kept_where_the_stop_named_none(root, monkeypatch):
+    """A recorder from before `take_id` (#506) says none at its stop, so the
+    agent has none to compare: a page's cover naming one is taken for the
+    last stopped take, as one naming none is (#508's re-review)."""
+    from sushi_rig.recorder_process import RecorderCore
+
+    stop = RecorderCore.stop
+
+    def older(self, *args, **kwargs):
+        answer = stop(self, *args, **kwargs)
+        answer.pop("take_id", None)
+        return answer
+
+    monkeypatch.setattr(RecorderCore, "stop", older)
+    agent, _, _, _ = record_agent(root)
+    (_, started), (_, stopped) = calls(agent, START, STOP)
+    assert started["take_id"] and "take_id" not in stopped, (started, stopped)
+    (status, said), = calls(agent, cover(f"riff-idea&take_id={started['take_id']}"))
+    assert status == 200, said
+    assert (root / "takes" / "riff-idea" / COVER_FILE).read_bytes() == png()
+
+
 @pytest.mark.parametrize("meanwhile", [(START,), (START, STOP)], ids=["started", "started and stopped"])
 def test_a_take_started_while_a_cover_was_coming_in_does_not_get_it(root, meanwhile):
     """The cover's body is still arriving when the next take starts, under

@@ -40,11 +40,14 @@ naming its `take_id`, and is written.
 stops and starts "riff" twice in one second, and each take is asked its
 own cover. `test_a_cover_naming_another_start_of_the_same_name_is_refused_and_one_naming_none_is_kept`
 checks the agent's side.
+`test_a_cover_naming_a_start_is_kept_where_the_stop_named_none` checks an
+older recorder whose stop says no `take_id`: a cover naming one is kept.
 
 With master's page all four page tests fail: under another name it asks at
 the switch, and it never names `take_id`. With the run kept by
 `started_at`, the unit test and the same-second retake fail. Asking at
 the switch fails both switch cases. Not sending `take_id` fails both
 switch cases and the retake. Without the agent's comparison, the agent
-test fails.
+test fails. Comparing even where the stop said none fails the older
+recorder's.
 *(2026-12-27)*
