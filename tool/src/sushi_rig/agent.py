@@ -15138,12 +15138,18 @@ class Agent:
     def _recorder_gone(self, state: dict[str, Any], described: dict[str, Any]) -> str | None:
         """Why this run has no recorder, as the state file and the supervisor
         say it without asking one: never started for this run, or crashed
-        (and not restarted, principle 9). None where one should be running."""
+        (and not restarted, principle 9). None where one should be running.
+        A crash is this run's only (`same_run`, as doctor reads them): the
+        supervisor keeps an earlier run's until it starts another itself,
+        and in live mode nothing asks the recorder that is up."""
+        from .supervisor import same_run
+
         children = state.get("children") or {}
         if "recorder" not in children:
             return ("this run has no recorder: it was started before recording from the web UI existed. "
                     "Restart the rig (POST /rig/restart) to record from here")
-        crashed = next((c for c in reversed(self.supervisor.crashed) if c.get("name") == "recorder"), None)
+        crashed = next((c for c in reversed(self.supervisor.crashed)
+                        if c.get("name") == "recorder" and same_run(c, state)), None)
         child = (described.get("children") or {}).get("recorder") or {}
         if crashed is not None or child.get("alive") is False:
             pid = crashed["pid"] if crashed else child.get("pid", children.get("recorder"))

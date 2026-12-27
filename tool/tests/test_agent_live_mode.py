@@ -80,7 +80,8 @@ def test_in_live_mode_a_run_with_no_recorder_is_said_as_no_recorder_still(root, 
     agent, world, link, _ = kept_agent(root, world)
     link.down = "no recorder is listening on /run/recorder.sock (Connection refused)"
     if gone == "exited":
-        agent.supervisor.crashed.append({"name": "recorder", "pid": 13, "log": "/run/logs/recorder.log"})
+        agent.supervisor.crashed.append({"name": "recorder", "pid": 13, "log": "/run/logs/recorder.log",
+                                         "pgid": world.state["pgid"], "started_at": world.state["started_at"]})
     (_, before), (status, on) = calls(agent, STATUS, ON)
     assert status == 200 and on["live"] is True
     asked = len(link.asked)
@@ -89,6 +90,22 @@ def test_in_live_mode_a_run_with_no_recorder_is_said_as_no_recorder_still(root, 
     assert now == before, "said as it was before live mode"
     assert link.asked[asked:] == [], "the recorder is not asked in live mode"
 
+
+
+def test_in_live_mode_an_earlier_runs_recorder_crash_is_not_this_runs(root):
+    """The supervisor keeps a crash until it starts a run itself, so a run
+    it did not start (another group, another start) can be up beside an
+    earlier run's recorder crash. That crash is not this run's (`same_run`,
+    as doctor reads them): live mode is said, not no_recorder, and off
+    again the recorder that is up is asked and answers."""
+    agent, world, link, _ = kept_agent(root)
+    agent.supervisor.crashed.append({"name": "recorder", "pid": 99, "log": "/run/logs/recorder.log",
+                                     "pgid": world.state["pgid"] + 1, "started_at": "2026-11-01T09:00:00+00:00"})
+    (_, on), = calls(agent, ON)
+    assert on["live"] is True
+    (_, now), (_, _), (_, after) = calls(agent, STATUS, OFF, STATUS)
+    assert now == {"ok": True, "state": "unavailable", "code": "live", "reason": LIVE_MODE_REFUSAL}
+    assert after["state"] == "idle", after
 
 def test_in_live_mode_a_recorder_that_should_be_running_is_not_asked_and_record_says_live(root):
     """One the state file names and nothing says has exited: live mode is
