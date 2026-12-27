@@ -8,7 +8,7 @@ changing it, or for finding out exactly what a control does.
 sushi-rig agent                      # then open http://127.0.0.1:8029/ (the desk)
 ```
 
-![The desk at 1280x800: along the top the Rig plate (Stop, the rig's name with Up 12 min and Unmeasured, Save), Status with six lamps, Load, Master, Mute and Mode with Play lit; the message line and Undo; down the left Tuner, Song and Record; in the middle the rack with a tab per channel and Master and a unit per plugin; on the right the mix, a strip per channel](../guide/img/desk.png)
+![The desk at 1280x800: along the top the Rig plate (Stop, the rig's name with Up 12 min and Unmeasured, Save), Status with six lamps, Load, Master, Mute and Mode with Play lit; the message line and Undo; down the left Tuner, Setlist and Record; in the middle the rack with a tab per channel and Master and a unit per plugin; on the right the mix, a strip per channel](../guide/img/desk.png)
 
 The agent serves the UI at `/`, from `tool/src/sushi_rig/ui/static/`: plain
 HTML, CSS and JavaScript with no build step and no framework, because the rig
@@ -43,7 +43,7 @@ column. A dial takes a sideways drag under a finger, and the Master a drag
 that starts across, so a swipe up the page moves nothing
 (`tests/test_ui_desk_phone.py`).
 
-<img src="../guide/img/desk-phone.png" alt="The desk at 390x844: the message line, Undo and Mute at the top, then the Rig plate, the six lamps, Load and Master, Mode with Play lit, the Song plate with Next and Back, and the tuner" width="300">
+<img src="../guide/img/desk-phone.png" alt="The desk at 390x844: the message line, Undo and Mute at the top, then the Rig plate, the six lamps, Load and Master, Mode with Play lit, the Setlist plate with Next and Back, and the tuner" width="300">
 
 ## The desk
 

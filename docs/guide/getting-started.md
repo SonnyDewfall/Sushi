@@ -40,7 +40,7 @@ has had its one-time volume fix (see [The audio interface](audio-interface.md)).
    name with **Up** and how long, and the lamps turn green.
 6. Turn the monitors up and play.
 
-![The desk with no rig running: Start and Off on the RIG plate, only the Agent lamp lit, and the Rigs tab open over the rack, listing the rigs, each with Start](img/start-a-rig.png)
+![The desk with no rig running: Start and Off on the RIG plate, only the Agent lamp lit, and the Rigs tab open over the rack: New rig, Save as… and Revert… in a row, Set up inputs and devices… under them, then the rigs, each with Start](img/start-a-rig.png)
 
 **Unmeasured**, beside **Up**, is normal. Nothing in the rig listens to its
 own sound yet, so the page tells you the rig is up but never claims it sounds
@@ -89,7 +89,7 @@ message line, **Undo** and **Mute** held at the top of the screen. Every
 device shows the same rig, and a change on one appears on the others within
 a second.
 
-<img src="img/desk-phone.png" alt="The desk at a phone's width: the message line, Undo and Mute at the top, then the RIG plate with Stop, the rig's name and Save, the six STATUS lamps, LOAD and MASTER, MODE with Play lit, then SONG and the TUNER" width="320">
+<img src="img/desk-phone.png" alt="The desk at a phone's width: the message line, Undo and Mute at the top, then the RIG plate with Stop, the rig's name and Save, the six STATUS lamps, LOAD and MASTER, MODE with Play lit, then SETLIST and the TUNER" width="320">
 
 If the phone cannot open it, or you are playing away from home, read
 [Playing out](playing-out.md): the phone's hotspot, a router that keeps Wi-Fi
