@@ -2044,7 +2044,10 @@ curl localhost:8029/health | jq '.agent.live'                # true
 
 - **While it is on**, `POST /record/start` and `POST /record/keep` (a pedal's
   Keep that too) are refused `409 live`, and `GET /record` answers
-  `unavailable` with code `live`. The recorder keeps no buffer: the agent's
+  `unavailable` with code `live`, without asking the recorder; except
+  where the run has no recorder at all (none started for it, or one that
+  exited, as the state file and the supervisor say), which it answers
+  `no_recorder`, as at any other time, so live mode does not hide it. The recorder keeps no buffer: the agent's
   arm carries `live`, which lets go a buffer armed before, its JACK client,
   ports and memory, whatever the machine file's `recorder: keep` says, and
   arms it again when live mode is turned off.

@@ -607,7 +607,8 @@ def test_a_recorder_that_crashed_is_said_as_a_crash_not_restarted(root):
     world.alive["recorder"] = False
     agent, _, link, _ = record_agent(root, world)
     link.down = "no recorder is listening on /run/recorder.sock (Connection refused)"
-    agent.supervisor.crashed.append({"name": "recorder", "pid": 13, "log": "/run/logs/recorder.log"})
+    agent.supervisor.crashed.append({"name": "recorder", "pid": 13, "log": "/run/logs/recorder.log",
+                                     "pgid": world.state["pgid"], "started_at": world.state["started_at"]})
     _, now = call(agent, "GET", "/record")
     assert now["state"] == "unavailable" and now["code"] == "no_recorder"
     assert now["reason"] == ("the recorder (pid 13) is not running: it exited (its log: /run/logs/recorder.log), "

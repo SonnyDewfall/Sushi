@@ -131,7 +131,8 @@ Things worth knowing about these files:
 - **Nothing records in live mode.** Live mode is recording off for the night,
   with the sound unchanged. While it is on, **RECORD** reads **Live mode**,
   its key is held, and hovering over it says **Live mode is on: takes are
-  off**. It stays on through stopping and starting the rig, and through a
+  off**. If the rig has no recorder running at all, it reads **No
+  recorder** instead, as it would with live mode off. It stays on through stopping and starting the rig, and through a
   reboot. **Live**, at the top of the set-up screens, turns it off
   ([Playing live](playing-live.md#live-mode)). In a terminal on the laptop,
   `curl localhost:8029/live-mode` says whether it is on, and
@@ -157,7 +158,8 @@ Things worth knowing about these files:
   **No rig**, **No recorder** or **Not answering**. Hover over it for the
   reason. Most often no rig is running. The **Record** lamp is red while a rig
   is up and nothing can be recorded, except in live mode, which you chose:
-  then it is dark.
+  then it is dark. It is still red in live mode if the laptop could not
+  save that live mode is on, or if the rig has no recorder running at all.
 - **The line starts "Not recording".** The take did not start; hover over it
   for the reason.
 - **The verdict names a problem.** For the full story, run this in a terminal,

@@ -15133,18 +15133,30 @@ class Agent:
     def _recorder_missing(self, state: dict[str, Any], described: dict[str, Any], exc: Exception) -> str:
         """Why no recorder answers, in the player's words: never started for
         this run, crashed (and not restarted, principle 9), or not answering."""
+        return self._recorder_gone(state, described) or f"the recorder is not answering: {exc}"
+
+    def _recorder_gone(self, state: dict[str, Any], described: dict[str, Any]) -> str | None:
+        """Why this run has no recorder, as the state file and the supervisor
+        say it without asking one: never started for this run, or crashed
+        (and not restarted, principle 9). None where one should be running.
+        A crash is this run's only (`same_run`, as doctor reads them): the
+        supervisor keeps an earlier run's until it starts another itself,
+        and in live mode nothing asks the recorder that is up."""
+        from .supervisor import same_run
+
         children = state.get("children") or {}
         if "recorder" not in children:
             return ("this run has no recorder: it was started before recording from the web UI existed. "
                     "Restart the rig (POST /rig/restart) to record from here")
-        crashed = next((c for c in reversed(self.supervisor.crashed) if c.get("name") == "recorder"), None)
+        crashed = next((c for c in reversed(self.supervisor.crashed)
+                        if c.get("name") == "recorder" and same_run(c, state)), None)
         child = (described.get("children") or {}).get("recorder") or {}
         if crashed is not None or child.get("alive") is False:
             pid = crashed["pid"] if crashed else child.get("pid", children.get("recorder"))
             log = f" (its log: {crashed['log']})" if crashed and crashed.get("log") else ""
             return (f"the recorder (pid {pid}) is not running: it exited{log}, which /health shows as a crash. "
                     "It is not restarted on its own (principle 9): POST /rig/restart brings it back")
-        return f"the recorder is not answering: {exc}"
+        return None
 
     async def record_route(self, request):
         """`GET /record`: `state` is always one of `recording` (`name`,
@@ -15156,15 +15168,19 @@ class Agent:
         and `last_take`, the take this agent last stopped and its cover's
         address, or None: `_last_take_said`)
         or `unavailable` (`reason`, and a `code`: `no_rig`,
-        `v1`, `no_recorder`, `recorder_timeout`, or none when the recorder
-        cannot plan a take, with its reason). `doing` while a start or stop is
-        under way. 200 for each of those, since unavailable is a state; a
+        `v1`, `no_recorder`, `recorder_timeout`, `live`, or none when the
+        recorder cannot plan a take, with its reason). `doing` while a start
+        or stop is under way. In live mode it is `live`, and the recorder is
+        not asked, except where the run has no recorder at all (none started,
+        or it exited: `_recorder_gone`), which is `no_recorder` as at any
+        other time: a fault, which live mode beside it does not hide. 200 for each of those, since unavailable is a state; a
         recorder that refuses the question itself is answered with the status
         its code means (`RECORD_CODES`), and one that answers without a
         state is 502, never passed on."""
         state, described, refused = await self._record_state()
         if refused is None and self.live_mode:
-            refused = (self._live_mode_refusal(), "live")
+            gone = self._recorder_gone(state, described)
+            refused = (gone, "no_recorder") if gone else (self._live_mode_refusal(), "live")
         if refused is not None:
             reason, code = refused
             return web.json_response({"ok": True, "state": "unavailable", "code": code, "reason": reason})
