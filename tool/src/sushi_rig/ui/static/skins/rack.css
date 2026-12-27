@@ -310,12 +310,12 @@ html, body { background: var(--ground); }
 .desk-vis-on[aria-checked="true"] .desk-led { background: var(--ok); box-shadow: 0 0 8px var(--glow-ok); }
 .desk-vis-pick, .desk-vis-idle { background: var(--ground); box-shadow: inset 0 2px 5px var(--well-shade); }
 /* The set-up screens (#408): their ground over the desk's body, a fit
-   past Sushi's, Save with a change to write, the line under the head.
-   Before the phone's held keys, as style.css's rules were: Save held in
-   Play on a phone is a held key's ground, not the accent. */
+   past Sushi's, Save with a change to write and not held, the line
+   under the head. Before the phone's held keys, as style.css's rules
+   were. */
 .desk-setup { background: var(--ground); }
 .setup-fit.over { background: var(--refused-ground); }
-.desk-key.setup-save:not(:disabled) { background: var(--accent); }
+.desk-key.setup-save:not(:disabled):not(.held) { background: var(--accent); }
 .setup-said { background: var(--panel); }
 .setup-said.refused { background: var(--refused-ground); }
 .desk-stacked .desk-line { background: var(--ground); box-shadow: 0 1px 0 var(--line); }

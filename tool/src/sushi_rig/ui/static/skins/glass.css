@@ -172,7 +172,7 @@ body { background: transparent; }
 .desk-panel .switch:active:not(:disabled), .desk-light:active:not(:disabled) {
   box-shadow: var(--glass-ring, 0 0 transparent), inset 0 1px 0 var(--white), 0 0 0 var(--gel-drop), 0 2px 5px var(--gel-shadow);
 }
-.desk-key.lit, .desk-key.setup-save:not(:disabled) {
+.desk-key.lit, .desk-key.setup-save:not(:disabled):not(.held) {
   border-color: var(--sun-ink); color: var(--sun-ink); text-shadow: none;
   background: linear-gradient(180deg, var(--sun-top) 0%, var(--sun) 48%, var(--sun-low) 52%, var(--sun-foot) 100%);
   box-shadow: var(--glass-ring, 0 0 transparent), inset 0 1px 0 var(--white), 0 3px 0 var(--sun-ink), 0 0 18px var(--sun);

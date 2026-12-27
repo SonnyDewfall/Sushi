@@ -42,9 +42,10 @@ from test_ui import Page, blank, browser, call, expect, rigjs, served, ui_agent 
 from test_ui_desk_panel import delay_root  # noqa: E402
 from ui_fake import Served, UiRig  # noqa: E402
 
+from test_ui_desk import desk_page  # noqa: E402
 from test_ui_setup import SAID, SETUP, checked, pick, setup_served  # noqa: E402,F401
 from test_ui_setup_layout import each_state  # noqa: E402
-from test_ui_tokens import canonical  # noqa: E402
+from test_ui_tokens import canonical, declared, sheet  # noqa: E402
 
 GROUND = "rgb(15, 16, 18)"  # --ground, #0F1012
 PANEL = "rgb(20, 21, 25)"  # --panel, #141519: a plate's face
@@ -913,6 +914,12 @@ def setup_states(p):
     yield "a layout past Sushi's, refused"
 
 
+# A key's paint as drawn: its ground's colour and image, its words', their
+# shadow, its edge and its shadows.
+KEY_PAINT = """(e) => { const s = getComputedStyle(e);
+  return [s.backgroundColor, s.backgroundImage, s.color, s.textShadow, s.borderTopColor, s.boxShadow]; }"""
+
+
 # Each surface on the set-up screens, its ground and the colour of each
 # edge it draws.
 PAINTED = """(sel) => {
@@ -946,12 +953,22 @@ def test_the_set_up_screens_in_glass_are_painted_glass_s_own(browser, setup_serv
     and a select's Rack's shade, Save with a change Rack's orange key. Every
     surface on them, in each state: its ground and each edge it draws one
     of the colours Glass paints with; an open row's and device's edge
-    Glass's aqua, as what is open is, not the accent Rack opens them in."""
+    Glass's aqua, as what is open is, not the accent Rack opens them in;
+    and Save with a change to write a lit key, Glass's sun gel, as the
+    screen chosen is (#498's review: the colours' check counted Rack's
+    accent, which Glass names too, and read a ground's colour only, so a
+    Save left Rack's orange passed)."""
     page = glass_setup(browser, setup_served)
     p = page.page
     own, bad, seen = glass_colours(), [], set()
-    aqua = rgb(glass_names()["--aqua"])
+    aqua, sun = rgb(glass_names()["--aqua"]), rgb(glass_names()["--sun"])
     for state in setup_states(p):
+        got, lit = p.evaluate(f"""(sels) => sels.map((sel) => document.querySelector(sel))
+          .map((e) => e && !e.disabled ? ({KEY_PAINT})(e) : null)""", [f'{SETUP} [data-setup="save"]', f"{SETUP} .setup-view.lit"])
+        if state == "a change to save" and not got:
+            bad.append((state, "Save not to be pressed"))
+        if got and (got != lit or sun not in got[1]):
+                bad.append((state, "Save lit, not the lit key's sun gel", got, lit))
         for opened in p.locator(f"{SETUP} button.setup-row.open, {SETUP} button.setup-dev.open").all():
             edge = opened.evaluate("(e) => getComputedStyle(e).borderTopColor")
             if edge != aqua:
@@ -1064,4 +1081,53 @@ def test_every_word_on_the_set_up_screens_in_glass_reads_at_4_5_to_1_as_drawn(br
     for kind in ("setup-row.free", "setup-row.unused", "setup-port.paired", "setup-said", "setup-fit", "setup-why",
                  "setup-field", "setup-line"):
         assert any(re.search(rf"\.{re.escape(kind)}(\.| |$)", what) for what in seen), kind
+    page.close()
+
+
+@pytest.mark.usefixtures("desk_skin")
+@pytest.mark.parametrize("size", [(1280, 800), (390, 844)], ids=["laptop", "phone"])
+def test_save_held_in_play_is_a_held_key_never_lit(browser, setup_served, size):  # noqa: F811
+    """#498's review: in Play, Save is held whether or not there is a change
+    (a press says "Edit first"), and a held key is not disabled, so the
+    rule lighting Save with a change to write (`:not(:disabled)`) lit it
+    held: on a laptop Rack's accent at the fade and Glass's sun key faded,
+    with nothing to write; on a phone the accent's dark ink on a held key's
+    ground. Lit is a press that writes. Held, with nothing changed and with
+    a change, in each skin: on a laptop painted as Close is beside it,
+    faded; on a phone as the desk's held keys are (skins/rack.css: a card's
+    ground and muted words), which also holds the skin's rules for the
+    set-up screens before the phone's held keys, as style.css's were."""
+    page = desk_page(browser, setup_served, width=size[0], height=size[1])
+    p = page.page
+    p.add_style_tag(content="*, *::before, *::after { transition: none !important; }")
+    p.locator('[data-opener="rig"]').click()
+    p.locator('#desk-panel [data-key="r:setup"]').click()
+    expect(p.locator(f'{SETUP} .setup-fit[data-fit="tracks"] b')).to_have_text("4 / 32", timeout=10000)
+    save, close = f'{SETUP} [data-setup="save"]', f'{SETUP} [data-setup="close"]'
+
+    def paint(sel):  # the key drawn now: the screens are drawn again as answers come
+        return p.evaluate(f"(sel) => ({KEY_PAINT})(document.querySelector(sel))", sel)
+
+    names, bad = declared(sheet("skins/rack.css")), []
+    for state in ("nothing changed", "a change to save"):
+        if state == "a change to save":
+            p.locator(f'{SETUP} [data-track="vocal"]').click()
+            pick(p, "ch-input:vocal", "guitar-in")
+            checked(p)
+            expect(p.locator(f'{SETUP} [data-setup="revert"]')).to_be_enabled()
+        expect(p.locator(save)).to_have_class(re.compile(r"\bheld\b"))
+        expect(p.locator(save)).to_have_attribute("aria-disabled", "true")
+        got = paint(save)
+        if size[0] > 932:
+            want = paint(close)
+            if got != want:
+                bad.append((state, "not Close's paint", got, want))
+            if p.evaluate("(sel) => getComputedStyle(document.querySelector(sel)).opacity", save) != "0.45":
+                bad.append((state, "not faded"))
+        else:
+            if got[0] != rgb(names["--card"].strip()):
+                bad.append((state, "ground", got[0]))
+            if got[2] != rgb(names["--muted"].strip()):
+                bad.append((state, "words", got[2]))
+    assert bad == [], "\n".join(map(str, bad))
     page.close()

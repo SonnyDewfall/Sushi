@@ -40,6 +40,27 @@ shown in Glass, and that the machine file names a RØDE. Both were wrong.
 It now says where layout and Glass are tested, and a check fails if a file
 that runs over its fixture is not named there.
 
+From the review: Save held in Play looked lit with nothing to write. A
+held key is not disabled, since a press says "Edit first", so the rule
+lighting Save with a change matched it. On a laptop it was Rack's accent
+at the fade and Glass's sun key faded. On a phone it was the accent's
+dark ink, #1A1206, on a held key's ground, near unreadable. Save is now
+lit only where a press writes, and held it is drawn as the desk's held
+keys are, with or without a change. This changes Rack, and nothing else
+in it: in Play, a held Save on a laptop goes from the accent ground and
+dark ink to a key's own ground (#2C2E36) and words (#ECECEF), still
+faded. On a phone its words go from the dark ink to the held keys'
+muted grey (#A1A3AD), its ground the same. The same 22 states show no
+other difference, boxes included. A new browser test holds a held Save,
+with and without a change, to Close's paint on a laptop and to the held
+keys' ground and words on a phone, in both skins. Before the fix it
+failed at both sizes, and with the skin's set-up rules moved after the
+phone's held keys it failed on the ground too. Once Save is lit only
+unheld, that order no longer decides anything for it, so the test holds
+what is drawn, not the order. The paint test now also checks Save with a
+change is Glass's sun gel, as the screen chosen is. It had passed with
+Save left out of Glass's lit rule, since Glass names Rack's accent too.
+
 **Not shown:** a fit drawn past Sushi's. The check that refuses a layout
 returns no counts, so no state here reaches one, and Glass's red for it is
 written but never drawn. In Rack, a free row's words read at 3.8 to 3.9:1

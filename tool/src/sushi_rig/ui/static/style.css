@@ -1610,7 +1610,10 @@ html.desk-still { overflow: hidden; }
 .setup-live .desk-row > .desk-key { flex: 1; min-width: 0; }
 .setup-file { width: 270px; }
 .setup-file .desk-row > .desk-key { flex: 1; min-width: 0; }
-.desk-key.setup-save:not(:disabled) { color: var(--on-accent); }
+/* Save is lit only where a press writes: with a change checked, and not
+   held. Held in Play it is not disabled (a press says "Edit first"), and
+   is drawn as the desk's held keys are, with or without a change. */
+.desk-key.setup-save:not(:disabled):not(.held) { color: var(--on-accent); }
 .setup-said {
   flex: none; min-height: 28px; margin: 0; padding: var(--space-1) var(--space-2); font-size: var(--size-small); color: var(--muted);
   border-radius: var(--radius-box); border: 1px solid var(--line); user-select: text;
