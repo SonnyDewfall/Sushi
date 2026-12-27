@@ -10,12 +10,13 @@ This guide covers making a setlist, playing it, and changing it. Each
 setlist is one file in the project's `config/setlists/` folder: see
 [The setlist file](../reference/setlist-file.md).
 
-![The desk in Edit with the Setlists tab open over the rack: the setlist friday chosen, with Leave and Delete; its four songs, Opener marked Now, each with Go, Up, Down and Remove; then Add a song with Choose a rig and At the end; the SONG plate on the left reads 1 / 4 · friday, Opener, Next · clean](img/setlists.png)
+![The desk in Edit with the Setlists tab open over the rack: the setlist friday chosen, with Leave and Delete; its four songs, Opener marked Now, each with Go, Up, Down and Remove; then Add a song with Choose a rig and At the end; the SETLIST plate on the left reads 1 / 4 · friday, Opener, Next · clean](img/setlists.png)
 
 ## The SONG plate
 
 The **SONG** plate, on the left (under **MODE** on a phone), says where you
-are:
+are. While a setlist plays, its legend reads **SETLIST** and its well is lit;
+with none it reads **SONG**:
 
 - **1 / 4 · friday**: the first song of four, of the setlist **friday**;
 - the song's name, big (or its rig's name, if the song has none);

@@ -244,7 +244,7 @@ unit:
   wah control on the board, a **Wah sweeps** row follows: one row for each
   control that sweeps.
 
-![The rack with the overdrive's pedal key pressed: a small panel under it with On/off set to A and Pedal sweeps set to none](img/pedals.png)
+![The rack with the overdrive's pedal key pressed: a small panel under it with On/off set to A, and Pedal sweeps and Wah sweeps set to none](img/pedals.png)
 
 The same two are at the foot of the plugin's **More** panel, under
 **Pedal**.

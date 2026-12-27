@@ -32,8 +32,8 @@ folder's path would be a temporary one, so no picture shows it.
 Nothing in a picture depends on when or where it is taken: the free space
 the takes folder reports is fixed (`doctor.free_bytes`, 50 GB: "9 h left"),
 the saves in save-and-revert.png are made at fixed times and its commit with
-fixed dates (so the same hash), and that page's clock and time zone are
-fixed. Each picture waits for what it shows, not for a time, but for
+fixed dates (so the same hash), and that page's time zone is fixed and its
+clock set to a fixed time and left to run (`desk`'s `now`). Each picture waits for what it shows, not for a time, but for
 `STILL`, which lets the keys' 40 ms travel and a panel's opening finish.
 
 Kept few on purpose: about one a guide, and only where a picture says what
@@ -124,10 +124,14 @@ def desk(browser, served, size=LAPTOP, edit=False, ready=False, up=True, tuner=F
     reads as it would, ready with a rig up and faded with none. Waits
     until what every picture shows is drawn: the rig (`up`: up, else off),
     its load, the Record plate ready, and the tuner's note (`tuner`). `now`:
-    the page's clock fixed there, in UTC."""
+    the page's clock set there, in UTC, and left running. A clock held still
+    (`set_fixed_time`) stops the page reading GET /live again after a change,
+    so a dial turned is never counted as unsaved and Save never lights. A
+    time ago is rounded to the minute (`agoText`'s `Math.round`), so "46 min
+    ago" holds for 30 s after `now`, and a picture takes a few."""
     context = browser.new_context(viewport=size, device_scale_factor=2, timezone_id="UTC" if now else None)
     if now:
-        context.clock.set_fixed_time(now)
+        context.clock.set_system_time(now)
     context.add_init_script(GPU)
     page = context.new_page()
     page.errors = []
@@ -262,7 +266,9 @@ def new_rig(browser, shoot):
         whole = """(e) => { const s = e.closest('.desk-panel-scroll').getBoundingClientRect(), r = e.getBoundingClientRect();
           return r.top >= s.top && r.bottom <= s.bottom; }"""
         assert page.get_by_role("button", name="Create two-guitars").evaluate(whole), "Create is whole"
-        plate, row = rack(page), key(page, "r:newrig").bounding_box()
+        # The Rigs tab's keys are two rows now: New rig's, and Set up
+        # inputs and devices… under it. The picture starts below both.
+        plate, row = rack(page), key(page, "r:setup").bounding_box()
         top = row["y"] + row["height"] + 4
         time.sleep(STILL)
         shoot(page, "new-rig.png", clip={**plate, "y": top, "height": plate["y"] + plate["height"] - top})
