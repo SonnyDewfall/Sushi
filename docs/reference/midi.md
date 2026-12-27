@@ -1033,6 +1033,10 @@ a pedal on a volume, linked by hand, followed smoothly. Still to verify:
 - an assignment made on the page (#192) and heard: one applied live answering
   the next press, and the Pedals tab's lights following a real board.
 
+[Pedal check](../design/pedal-check.md) is the prompt for a laptop session
+with Sonny on the rig that hears each of these, a step for each naming the
+bullet it closes.
+
 ## What the agent does with a pedal
 
 What a rig's MIDI map asks of the agent (#34, #93, #191, #267) — a bypass, a pad or a
