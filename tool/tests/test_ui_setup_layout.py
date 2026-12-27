@@ -21,7 +21,7 @@ pytest.importorskip("aiohttp")
 
 from test_ui import browser, expect  # noqa: E402,F401
 from test_ui_desk import desk_page  # noqa: E402
-from test_ui_setup import SETUP, setup_served  # noqa: E402,F401
+from test_ui_setup import ANOTHER_WRITERS, SAID, SETUP, checked, other_writer, rig_file, setup_served  # noqa: E402,F401
 
 SIZES = [pytest.param((1280, 800), id="laptop"), pytest.param((390, 844), id="phone")]
 
@@ -313,10 +313,10 @@ SHORT = """(sel) => {
 def test_every_control_on_the_set_up_screens_is_at_least_24_px_tall(browser, setup_served, size):
     """The "+ Group" key was 16 px tall beside its 32 px field, under a
     hand's least target (24 px), a group's "Remove" too, the box to show
-    every device 13 and a port's label 20: every button, pick and field on
-    the set-up screens is at least 24 px tall, on every screen and device
-    and with a group added, at the laptop's size and a phone's, in each
-    skin."""
+    every device 13, a port's label 20 and a stale Save's "Read again" 16:
+    every button, pick and field on the set-up screens is at least 24 px
+    tall, on every screen and device, with a group added and with a Save
+    refused as stale, at the laptop's size and a phone's, in each skin."""
     page, p = opened(browser, setup_served, size)
     short, missed, seen = {}, {}, set()
     for state, must in each_state(p):
@@ -335,8 +335,19 @@ def test_every_control_on_the_set_up_screens_is_at_least_24_px_tall(browser, set
     seen |= set(got["seen"])
     if got["short"]:
         short["the rig's screen with a group"] = got["short"]
+    # A Save refused as stale, another writer's channel added since the
+    # screen read the file: what was said, and its "Read again".
+    checked(p)
+    other_writer(rig_file(setup_served), ANOTHER_WRITERS["a-channel-added"])
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(p.locator(SAID)).to_have_attribute("data-setup-said", "refused")
+    expect(p.locator(f'{SETUP} [data-setup="reread"]')).to_be_visible()
+    got = p.evaluate(SHORT, SETUP)
+    seen |= set(got["seen"])
+    if got["short"]:
+        short["a Save refused as stale"] = got["short"]
     assert missed == {}, "checked too little"
-    assert {"add-group", "group-name", "add-channel", "group:drums", "remove-group:drums", "show-all"} <= seen, \
-        "the rig's feet were not looked at"
+    assert {"add-group", "group-name", "add-channel", "group:drums", "remove-group:drums", "show-all", "reread"} <= seen, \
+        "the rig's feet, a group's line or Read again were not looked at"
     assert short == {}
     page.close()
