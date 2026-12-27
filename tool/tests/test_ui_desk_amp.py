@@ -1051,6 +1051,7 @@ def more_held():
     return {"More pressed in Play": (enter, leave)}
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_on_the_amps_unit_in_any_state(browser):
     with Served(amp=True) as s:
         page = amp_desk(browser, s, edit=True)
@@ -1065,6 +1066,7 @@ def test_nothing_moves_on_the_amps_unit_in_any_state(browser):
         page.close()
 
 
+@pytest.mark.usefixtures("desk_skin")
 def test_nothing_moves_on_the_master_tab_in_any_state(browser):
     with Served() as s:
         page = amp_desk(browser, s, edit=False)
