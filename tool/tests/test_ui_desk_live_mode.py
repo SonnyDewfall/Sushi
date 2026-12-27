@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.request
 
 import pytest
@@ -588,17 +589,57 @@ def test_the_record_lamp_is_dark_in_live_mode_and_the_line_does_not_stand_at_it(
     page.close()
 
 
+def read_after_live_mode(p):
+    """What the page is told of GET /record from the first poll that knew
+    live mode was on, as a list it fills: the /record answer of a poll
+    whose /health said `live` (a poll asks /record only once /health has
+    answered). Read from the answers, since the page can look the same
+    before and after."""
+    seen, after = [], []
+
+    def heard(response):
+        path = response.url.split("?")[0]
+        if response.request.method == "GET" and (path.endswith("/health") or path.endswith("/record")):
+            seen.append(response)
+
+    p.on("response", heard)
+
+    def check():
+        while seen:
+            response = seen.pop(0)
+            body = response.json()
+            if response.url.split("?")[0].endswith("/health"):
+                after.append(("health", (body.get("agent") or {}).get("live")))
+            elif any(kind == "health" and live for kind, live in after):
+                return body
+        return None
+    return check
+
+
 def test_the_record_lamp_is_still_red_where_the_recorder_cannot_record(browser):
     """Every other reason nothing can record stays red (the rule of 2 Dec):
     here the fake's own run, which has no recorder, and live mode turned on
     beside it changes nothing of that (the agent answers no_recorder, not
-    live, where it could not record anyway)."""
+    live, where it could not record anyway). Checked on what the page drew
+    from a /record read after live mode was on: the lamp is red both before
+    and after, and an `expect` alone passed on the page from before, so
+    only a run that the next poll reached saw the agent answer `live`."""
     with Served(save=True) as s:
         page = desk_page(browser, s)
         p = page.page
         expect(record_lamp(p)).to_have_attribute("data-state", "bad")
         expect(record_lamp(p)).to_have_attribute("aria-label", "Record: no recorder")
+        read = read_after_live_mode(p)
         post_live_mode(s, True)
+        answered = []
+        deadline = time.monotonic() + 15
+        while not answered:
+            assert time.monotonic() < deadline, "no GET /record after a /health in live mode"
+            p.wait_for_timeout(50)  # Playwright delivers the page's answers while it waits
+            body = read()
+            if body is not None:
+                answered.append(body)
+        assert answered[0]["code"] == "no_recorder", answered[0]
         expect(p.locator(".desk-rec-state")).to_have_text("No recorder")
         expect(record_lamp(p)).to_have_attribute("data-state", "bad")
         expect(record_lamp(p)).to_have_attribute("aria-label", "Record: no recorder")

@@ -76,7 +76,9 @@ From the top:
   Sonny's decision of 26 Dec 2026, which narrows that of 2 Dec: live mode
   is chosen, not a fault, so red keeps meaning something is wrong. In live
   mode it is red only where the agent has a problem with it to say, its
-  state file not read or written). The agent's last error lights a lamp only for a kind the
+  state file not read or written, and where the run has no recorder at
+  all, none started or one that exited, which GET /record says as
+  `no_recorder` in live mode too). The agent's last error lights a lamp only for a kind the
   agent clears once it is over, while it holds: a failed start, stop or
   switch (Agent), a failed call to Sushi (Engine) or the recorder (Record),
   the master left down (Engine). One it keeps until another replaces it

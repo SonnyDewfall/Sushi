@@ -127,8 +127,8 @@ While it is on:
   **Live mode is on: takes are off**. The **Record** lamp is dark, not
   red, since live mode is something you chose, not something wrong. Its
   word is **live mode**, and nothing stands on the message line for it.
-  (If the laptop could not save that live mode is on, the lamp is red and
-  says why.)
+  (If the laptop could not save that live mode is on, or the rig has no
+  recorder running at all, the lamp is red and says why.)
 - A take that was recording when you turned it on is stopped and finished
   first, and kept. If stopping it went wrong, the message line says so in
   red, with what the recorder said.
