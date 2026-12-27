@@ -32,7 +32,7 @@ The page's messages use a few names of their own:
 - **Stems** are a take's sound files, one for each thing recorded: "5 stems"
   is five files.
 
-![The desk at a laptop's size: along the top the RIG plate with Stop, the rig's name and Save, then STATUS with six lamps, LOAD, MASTER, MUTE and MODE with Play lit; under them the message line and Undo; down the left TUNER, SONG and RECORD; in the middle the RACK with a tab for each channel and Master, and a unit for each plugin with its dials, More, a remove key, a pedal key and its light; on the right MIX with a fader for each channel](img/desk.png)
+![The desk at a laptop's size: along the top the RIG plate with Stop, the rig's name and Save, then STATUS with six lamps, LOAD, MASTER, MUTE and MODE with Play lit; under them the message line and Undo; down the left TUNER, SETLIST and RECORD; in the middle the RACK with a tab for each channel and Master, and a unit for each plugin with its dials, More, a remove key, a pedal key and its light; on the right MIX with a fader for each channel](img/desk.png)
 
 ## Where the page tells you things
 

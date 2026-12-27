@@ -44,7 +44,7 @@ becomes the rig that is playing: from now on **Save** writes to the new name,
 and the old rig is left as it was at its last save. **Undo** cannot take a
 Save as back: delete the new rig instead if you did not want it.
 
-<img src="img/save-and-revert.png" alt="The Rigs tab with Revert… open: New rig, Save as… and Revert… in a row, then the saves, newest first, each with Revert: the latest save marked Now, an earlier save, and a commit; then the rigs, each with its channels, Switch and Delete, electric_board marked Up now" width="480">
+<img src="img/save-and-revert.png" alt="The Rigs tab with Revert… open: New rig, Save as… and Revert… in a row, Set up inputs … under them, then the saves, newest first, each with Revert: the latest save marked Now, an earlier save, and a commit; then the rigs, each with its channels, Switch and Delete, electric_board marked Up now" width="480">
 
 ## Go back to an earlier save
 
