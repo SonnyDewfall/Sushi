@@ -1565,7 +1565,12 @@ export function mutedNow(health, live) {
 export function muteView(health, live = null, kept = null, asked = null) {
   if (typeof asked === "boolean") {
     const v = muteView(health, live, kept);
-    if (!v.can || v.muted === asked) return v;
+    // Dropped only with no rig up: faded for an Undo or a switch under way
+    // (`can` false), the key still says what the press was answered with,
+    // and stays faded (#410's review).
+    const seen = agentUnheard(health) && kept && kept.health && kept.health.ok ? kept.health : health;
+    const up = !!(seen && seen.ok && (seen.body.rig || {}).running);
+    if (!up || v.muted === asked) return v;
     return { ...v, muted: asked, by: null, since: null, file: null, label: asked ? "Unmute" : "Mute all",
       title: `${asked ? MUTED_TITLE : MUTE_TITLE} ${HELD_NOTE}${unheardNote(health, kept)}` };
   }
