@@ -1360,6 +1360,48 @@ def test_a_held_undo_is_let_go_when_undo_cannot_be_pressed(browser):
         page.close()
 
 
+def test_mute_held_faded_by_an_undo_still_says_what_its_press_answered(browser):
+    """#410's review, Low: while an Undo is under way Mute all's key is
+    faded, and the press's answer it was showing (Muted, until a poll after
+    it reads the agent) was dropped with it, so the key read "Mute all" on a
+    muted rig. /health is held here, so the answer is all the page has of
+    the mute; then Undo is pressed, and stays under way (its POST, if sent,
+    held too). Faded, the key still says Unmute."""
+    with Served(save=True) as s:
+        page = desk_page(browser, s)
+        p = page.page
+        key, undo = p.locator(".desk-mute"), p.locator(".desk-undo")
+        agent_client.ask(s.url, "POST", "/live/bypass", {"processor": "delay", "bypassed": True})
+        expect(undo).to_have_attribute("title", "Undo bypass delay")
+        expect(key).to_have_attribute("aria-label", "Mute all")
+        polls, undos, holding = [], [], [True]
+        p.route("**/health", lambda route: polls.append(route) if holding else route.fallback())
+        p.route("**/undo", lambda route: undos.append(route) if holding and route.request.method == "POST"
+                else route.fallback())
+        key.click()
+        expect(key).to_have_attribute("aria-pressed", "true")
+        expect(key).to_have_attribute("aria-label", "Unmute")
+        assert agent_client.ask(s.url, "GET", "/health")[1]["rig"]["muted"] is True, "the agent muted"
+        undo.click()
+        expect(undo).to_have_attribute("title", "Undoing…")
+        expect(key).to_be_disabled()
+        p.wait_for_timeout(500)  # a render or two with the Undo under way
+        expect(key).to_be_disabled()
+        expect(key).to_have_attribute("aria-label", "Unmute")
+        expect(key).to_have_attribute("aria-pressed", "true")
+        holding.clear()
+        for route in polls + undos:
+            route.fallback()
+        # Let go (Playwright carries the held requests on only while it is
+        # waited on): the Undo lands, the key comes back, still Unmute.
+        expect(undo).to_have_attribute("title", "Nothing to undo")
+        assert s.rig.bypassed["delay"] is False
+        expect(key).to_be_enabled()
+        expect(key).to_have_attribute("aria-label", "Unmute")
+        p.unroute_all(behavior="wait")
+        page.close()
+
+
 LIT = re.compile(r"\blit\b")
 ARMED = re.compile(r"\barmed\b")
 HELD = re.compile(r"\bheld\b")
