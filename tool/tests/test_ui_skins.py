@@ -1254,17 +1254,24 @@ DESK_FIELDS = {
 # Words greyed on purpose, each by the state that greys it, and the least
 # it reads at: held to being drawn, not to 4.5:1. A plugin switched off
 # fades its name, its plugin's line and its dials (style.css,
-# `.desk-unit[data-on="false"]`: "the light says it"); a dial that is
-# read-only or missing fades in the panel (style.css,
-# `.desk-dial-pair.inert`); the tuner hearing nothing greys its note, cents
-# and word (rack.css's `--tuner-none`: "greyed, never hidden", at 2.99:1 in
-# Rack; rig.js's `deskTuner`), which in Glass read at 1.0:1, hidden.
+# `.desk-unit[data-on="false"]`: "the light says it"), and a pinned unit
+# (the amp, the limiter) its label and dials
+# (`.desk-pinned[data-on="false"]`); a dial that is read-only or missing
+# fades in the panel, and only there (style.css,
+# `.desk-panel .desk-dial-pair.inert`); the tuner hearing nothing greys its
+# note, cents and word (rack.css's `--tuner-none`: "greyed, never hidden",
+# at 2.99:1 in Rack; rig.js's `deskTuner`), which in Glass read at 1.0:1,
+# hidden.
 FADED = {
     "a plugin switched off": ('.desk-unit[data-on="false"] :is(.desk-unit-name, .desk-unit-sub, .desk-dials)', None),
-    "a dial greyed as inert": (".desk-dial-pair.inert", None),
+    "a pinned unit switched off": ('.desk-pinned[data-on="false"] :is(.desk-pinned-label, .desk-dials)', None),
+    "a dial greyed as inert": (".desk-panel .desk-dial-pair.inert", None),
     "the tuner hearing nothing":
         ('.desk-tuner-well[data-tone="none"] :is(.desk-tuner-note, .desk-tuner-cents, .desk-tuner-word)', 2.5),
 }
+# The fades `desk_states` never draws: the rig `delay_root` serves shows no
+# pinned unit (its amp's and limiter's are hidden).
+FADED_UNDRAWN = {"a pinned unit switched off"}
 
 # Each word on the desk as `WORDS` takes one, over the whole page (a plate's
 # name too), but a word under something drawn over it (the panel), and
@@ -1332,7 +1339,7 @@ def each_desk_field(browser, s, skin, width=1280, height=800):
               if not any(re.search(pattern, f["what"]) and f["placeholder"] == empty for _, f in fields)]
     unseen += [kind for kind in DESK_WORD_KINDS
                if not any(re.search(rf"^\w+\.{kind}(\.| |$)", w["what"]) for _, w in words)]
-    unseen += [name for name in FADED if not any(w["faded"] == name for _, w in words)]
+    unseen += [name for name in FADED if name not in FADED_UNDRAWN and not any(w["faded"] == name for _, w in words)]
     return fields, words, unseen
 
 
