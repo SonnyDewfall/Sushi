@@ -26,7 +26,6 @@ import pytest
 from sushi_rig import library
 from sushi_rig.library import ProfileCache, load_profiles
 from sushi_rig.paths import checkout_root
-from sushi_rig.profile import ProfileError, load_profile
 
 EXAMPLES = checkout_root() / "tool" / "examples" / "profiles"
 
@@ -41,12 +40,12 @@ def profile_text(uri, name="One", extra=""):
 
 
 def counting():
-    """`load_profile`, counted by path name."""
+    """A file's reading, counted by the name read (the real one)."""
     counts: dict[str, int] = {}
 
     def read(path):
         counts[path.name] = counts.get(path.name, 0) + 1
-        return load_profile(path)
+        return path.read_text()
     return read, counts
 
 
@@ -61,7 +60,7 @@ def folder(tmp_path):
 
 def test_a_second_load_parses_nothing_and_answers_the_same(folder):
     read, counts = counting()
-    cache = ProfileCache(clock=later, read=read)
+    cache = ProfileCache(clock=later, read_text=read)
     first = cache.load(folder)
     second = cache.load(folder)
     assert counts == {"a.yaml": 1, "b.yaml": 1}
@@ -80,7 +79,7 @@ def test_the_real_profiles_load_the_same_kept_or_not():
 
 def test_an_edit_is_seen_on_the_next_load(folder):
     read, counts = counting()
-    cache = ProfileCache(clock=later, read=read)
+    cache = ProfileCache(clock=later, read_text=read)
     cache.load(folder)
     (folder / "a.yaml").write_text(profile_text("urn:a", "A edited"))
     profiles, problems = cache.load(folder)
@@ -117,9 +116,50 @@ def test_a_file_replaced_with_its_old_mtime_and_size_is_seen_by_its_inode(folder
     assert cache.load(folder)[0]["urn:a"]["plugin"]["name"] == "Z"
 
 
+def test_a_rewrite_in_place_with_its_mtime_put_back_is_seen_by_its_ctime(folder):
+    """`cp -p`, `touch -r` or `rsync -t --inplace` onto the file: the same
+    inode, the same size and the old mtime; only the ctime moves."""
+    cache = ProfileCache(clock=later)
+    cache.load(folder)
+    path = folder / "a.yaml"
+    st = path.stat()
+    time.sleep(0.02)  # past the filesystem's clock tick, so the ctime moves
+    with open(path, "r+") as f:  # in place: the same inode
+        f.write(profile_text("urn:a", "Z"))
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    now = path.stat()
+    assert (now.st_ino, now.st_size, now.st_mtime_ns) == (st.st_ino, st.st_size, st.st_mtime_ns)
+    assert now.st_ctime_ns != st.st_ctime_ns
+    assert cache.load(folder)[0]["urn:a"]["plugin"]["name"] == "Z"
+
+
+def test_two_names_for_one_bad_file_each_name_their_own(tmp_path):
+    """A symlink to a bad file, and the folder reached by a second spelling
+    (a symlinked root): one parse kept, by the real path, and each problem
+    names the file it was asked by, word for word as `load_profiles` alone."""
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "a.yaml").write_text("plugin: [unclosed\n")
+    (real / "b.yaml").symlink_to("a.yaml")
+    (real / "c.yaml").write_text(profile_text("urn:c", "C"))
+    (real / "d.yaml").symlink_to("c.yaml")
+    other = tmp_path / "other"
+    other.symlink_to(real)
+    read, counts = counting()
+    cache = ProfileCache(clock=later, read_text=read)
+    for folder in (real, other, real, other):
+        plain = load_profiles(folder)
+        assert cache.load(folder) == plain
+        bad = [p for p in plain[1] if "cannot be loaded" in p]
+        assert [p.split(" cannot be loaded: ")[0] for p in bad] == ["profile a.yaml", "profile b.yaml"]
+        assert bad[0].startswith(f"profile a.yaml cannot be loaded: {folder / 'a.yaml'}: not valid YAML")
+        assert bad[1].startswith(f"profile b.yaml cannot be loaded: {folder / 'b.yaml'}: not valid YAML")
+    assert counts == {"a.yaml": 1, "c.yaml": 1}, "each real file parsed once, whatever it was asked by"
+
+
 def test_an_added_profile_is_seen_on_the_next_load(folder):
     read, counts = counting()
-    cache = ProfileCache(clock=later, read=read)
+    cache = ProfileCache(clock=later, read_text=read)
     assert set(cache.load(folder)[0]) == {"urn:a", "urn:b"}
     (folder / "c.yaml").write_text(profile_text("urn:c", "C"))
     assert set(cache.load(folder)[0]) == {"urn:a", "urn:b", "urn:c"}
@@ -139,7 +179,7 @@ def test_a_bad_file_is_the_same_problem_kept_or_not_and_mended_is_seen(folder):
     (folder / "nouri.yaml").write_text("schema_version: 1\nplugin: {name: x}\n")
     (folder / "twin.yaml").write_text(profile_text("urn:a", "Twin"))
     read, counts = counting()
-    cache = ProfileCache(clock=later, read=read)
+    cache = ProfileCache(clock=later, read_text=read)
     plain = load_profiles(folder)
     assert len(plain[1]) == 3, plain[1]
     assert plain[1][0].startswith("profile bad.yaml cannot be loaded: ")
@@ -161,15 +201,16 @@ def test_a_file_that_cannot_be_read_is_asked_again(folder):
         if path.name == "a.yaml":
             counts["a.yaml"] += 1
             if failing[0]:
-                try:
-                    raise PermissionError(13, "Permission denied", str(path))
-                except OSError as exc:
-                    raise ProfileError(f"cannot read {path}: {exc}") from exc
-        return load_profile(path)
+                raise PermissionError(13, "Permission denied", str(path))
+        return path.read_text()
 
-    cache = ProfileCache(clock=later, read=read)
+    cache = ProfileCache(clock=later, read_text=read)
     profiles, problems = cache.load(folder)
-    assert "urn:a" not in profiles and problems[0].startswith("profile a.yaml cannot be loaded: cannot read ")
+    assert "urn:a" not in profiles
+    # `load_profile`'s words exactly, the folder's own spelling of the path.
+    shown = folder / "a.yaml"
+    assert problems[0] == (f"profile a.yaml cannot be loaded: cannot read {shown}: "
+                           f"[Errno 13] Permission denied: '{shown}'")
     failing[0] = False
     assert "urn:a" in cache.load(folder)[0]
     assert counts["a.yaml"] == 2
@@ -180,7 +221,7 @@ def test_a_file_written_inside_the_racy_window_is_parsed_again(folder):
     the moment it was read; before that, each load reads it again."""
     now = [time.time()]
     read, counts = counting()
-    cache = ProfileCache(clock=lambda: now[0], read=read)
+    cache = ProfileCache(clock=lambda: now[0], read_text=read)
     cache.load(folder)
     cache.load(folder)
     assert counts == {"a.yaml": 2, "b.yaml": 2}
@@ -188,6 +229,39 @@ def test_a_file_written_inside_the_racy_window_is_parsed_again(folder):
     cache.load(folder)
     cache.load(folder)
     assert counts == {"a.yaml": 3, "b.yaml": 3}
+
+
+def test_a_file_changed_just_now_with_an_old_mtime_is_parsed_again(folder):
+    """The racy window runs from the file's last change, its ctime, not its
+    mtime: a rewrite in place with an old mtime put back moments before the
+    read could be rewritten again inside the same ctime tick."""
+    for name in ("a.yaml", "b.yaml"):
+        os.utime(folder / name, ns=(0, 1_000_000_000))  # an mtime in 1970, a ctime of now
+    read, counts = counting()
+    cache = ProfileCache(clock=time.time, read_text=read)
+    cache.load(folder)
+    cache.load(folder)
+    assert counts == {"a.yaml": 2, "b.yaml": 2}
+
+
+def test_a_symlink_retargeted_while_it_is_read_keeps_each_parse_under_its_own_file(folder):
+    """The file read is the one resolved, never the name asked by: a link
+    retargeted between the two must not put the new target's parse under
+    the old target's key."""
+    (folder / "0-link.yaml").symlink_to("a.yaml")
+    moved = []
+
+    def read(path):
+        if not moved:  # the first file asked is 0-link.yaml (name order); retarget it now
+            moved.append(path)
+            (folder / "0-link.yaml").unlink()
+            (folder / "0-link.yaml").symlink_to("b.yaml")
+        return path.read_text()
+
+    cache = ProfileCache(clock=later, read_text=read)
+    cache.load(folder)
+    assert moved == [folder.resolve() / "a.yaml"], "the resolved file is the one read"
+    assert cache.load(folder) == load_profiles(folder)
 
 
 def test_what_a_load_returns_is_the_callers(folder):
@@ -203,7 +277,7 @@ def test_loads_at_once_parse_each_file_once_and_agree(folder):
     for i in range(20):
         (folder / f"p{i:02}.yaml").write_text(profile_text(f"urn:p{i}", f"P{i}"))
     read, counts = counting()
-    cache = ProfileCache(clock=later, read=read)
+    cache = ProfileCache(clock=later, read_text=read)
     start = threading.Barrier(8)
     answers = []
 
@@ -234,7 +308,7 @@ def test_the_agents_profiles_come_from_the_cache_and_see_an_edit(tmp_path, monke
     profiles.parent.mkdir(parents=True)
     shutil.copytree(EXAMPLES, profiles)
     read, counts = counting()
-    monkeypatch.setattr(library, "PROFILE_CACHE", ProfileCache(clock=later, read=read))
+    monkeypatch.setattr(library, "PROFILE_CACHE", ProfileCache(clock=later, read_text=read))
     agent = Agent(root=tmp_path, describe=lambda: dict(UP), live=EditingLive(), pw_top=no_pw_top)
     status, body = call(agent, "GET", "/profiles")
     assert status == 200 and body == {"ok": True, **panel_profiles(*load_profiles(profiles))}

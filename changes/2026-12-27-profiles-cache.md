@@ -6,15 +6,21 @@ idle machine, and 4 to 10 s in a loaded test run. It held the GIL from the
 agent's other requests meanwhile.
 
 **Now:**
-- **Each file's parse is kept** by its real path and its `(mtime_ns, size,
-  inode)`. The folder is listed on every request, so a profile added,
-  removed, edited or replaced is seen on the next one, with no restart.
-- **A file changed within 2 s of being read is read again next time.** A
-  second write in the same filesystem tick, at the same size, would leave
-  its stat as it was.
+- **Each file's parse is kept** by its real path and its `(mtime_ns,
+  ctime_ns, size, inode)`. The folder is listed on every request, so a
+  profile added, removed, edited or replaced is seen on the next one, with
+  no restart. The ctime catches a rewrite in place that puts the old mtime
+  back (`cp -p`, `touch -r`, `rsync -t --inplace`).
+- **A file changed within 2 s of being read is read again next time**, by
+  its ctime. A second write in the same filesystem tick, at the same size,
+  would leave its stat as it was.
+- **The file read is the resolved one**, so a symlink retargeted mid-read
+  cannot put one file's parse under another's key.
 - **A bad file gives the same problem as before.** A parse that fails is
-  kept as its error. A file that could not be read is asked again, since a
-  `chmod` can mend it without touching its mtime.
+  kept as its error without a path, and each answer names the file it was
+  asked by, so a symlink, or a folder reached by two spellings, names its
+  own. A file that could not be read is asked again, since a `chmod` can
+  mend it without touching its stat.
 - **The answers are unchanged.** Each request gets copies, and one lock
   keeps the agent's threads from seeing a half-made entry.
 - **Preset reads (`/plugin-presets`) use the same cache.** It is one for
