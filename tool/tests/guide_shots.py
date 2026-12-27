@@ -32,8 +32,8 @@ folder's path would be a temporary one, so no picture shows it.
 Nothing in a picture depends on when or where it is taken: the free space
 the takes folder reports is fixed (`doctor.free_bytes`, 50 GB: "9 h left"),
 the saves in save-and-revert.png are made at fixed times and its commit with
-fixed dates (so the same hash), and that page's clock and time zone are
-fixed. Each picture waits for what it shows, not for a time, but for
+fixed dates (so the same hash), and that page's time zone is fixed and its
+clock set to a fixed time and left to run (`desk`'s `now`). Each picture waits for what it shows, not for a time, but for
 `STILL`, which lets the keys' 40 ms travel and a panel's opening finish.
 
 Kept few on purpose: about one a guide, and only where a picture says what
@@ -126,8 +126,9 @@ def desk(browser, served, size=LAPTOP, edit=False, ready=False, up=True, tuner=F
     its load, the Record plate ready, and the tuner's note (`tuner`). `now`:
     the page's clock set there, in UTC, and left running. A clock held still
     (`set_fixed_time`) stops the page reading GET /live again after a change,
-    so a dial turned is never counted as unsaved and Save never lights; the
-    few seconds a picture takes stay inside the minute it shows."""
+    so a dial turned is never counted as unsaved and Save never lights. A
+    time ago is rounded to the minute (`agoText`'s `Math.round`), so "46 min
+    ago" holds for 30 s after `now`, and a picture takes a few."""
     context = browser.new_context(viewport=size, device_scale_factor=2, timezone_id="UTC" if now else None)
     if now:
         context.clock.set_system_time(now)

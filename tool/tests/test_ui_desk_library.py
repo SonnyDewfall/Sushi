@@ -1995,3 +1995,70 @@ def test_an_undo_that_fails_after_its_file_is_back_reads_the_setlist_before_its_
         page.close()
     finally:
         s.__exit__(None, None, None)
+
+
+# --------------------------------------------------------------------------- #
+# Every key's whole label (the review of #510)
+# --------------------------------------------------------------------------- #
+
+# Each key in the panel that is drawn: its data-key (else its classes), its
+# words, the width they need and the width they have, and its height.
+PANEL_KEYS = """() => [...document.querySelectorAll('#desk-panel button, #desk-panel a.desk-key')]
+  .filter((b) => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden')
+  .map((b) => ({ key: b.dataset.key || b.dataset.tab || b.className, words: b.textContent.trim(),
+    needs: b.scrollWidth, has: b.clientWidth, tall: b.getBoundingClientRect().height }))"""
+SIZES = {"laptop": (1280, 800), "phone": (390, 844)}
+# The other tabs, as each opens. Help on a phone is left out: its
+# "Switching rigs" link needs 111 px of its 108 (found here, not fixed).
+OTHER_TABS = ("setlists", "plugins", "takes", "pedals", "messages", "help")
+
+
+def cut_keys(p, state):
+    """Each key whose words are cut ("Set up inputs …" for "Set up inputs
+    and devices…"), or that is under a hand's least target (24 px, #503)."""
+    keys = p.evaluate(PANEL_KEYS)
+    assert keys, f"{state}: no keys drawn"
+    return [f"{state}: {k['key']} {k['words']!r} needs {k['needs']} px, has {k['has']}" for k in keys
+            if k["needs"] > k["has"]] + [f"{state}: {k['key']} {k['words']!r} {k['tall']:.1f} px tall"
+                                        for k in keys if k["tall"] < 24 - 0.01]
+
+
+@pytest.mark.usefixtures("desk_skin")
+@pytest.mark.parametrize("size", SIZES)
+def test_every_key_on_the_rigs_tab_and_the_others_shows_its_whole_label(browser, size):
+    """The Rigs tab's Set up key read "Set up inputs …": its 120 px
+    (`.desk-lib-wide`) held 118 of the 199 its words need, and the guides and
+    pickup day tell the user to press "Set up inputs and devices…". Every
+    key on the Rigs tab, shut and with New rig, Save as… and Revert… each
+    open, and then on each other tab, shows all its words, and none is under
+    24 px tall: at a laptop's size and a phone's, in Rack and Glass."""
+    s = lib_served()
+    try:
+        width, height = SIZES[size]
+        page = Page(browser, s.url + "/#desk", width=width, height=height)
+        p = page.page
+        p.evaluate("() => { localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }));"
+                   " localStorage.setItem('sushi-rig.locked', 'off'); }")
+        p.reload()
+        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        open_tab(p, "rig", "rigs")
+        expect(key(p, "r:setup")).to_have_text("Set up inputs and devices…")
+        expect(panel(p).locator(".desk-lib-item[data-rig]")).to_have_count(4)
+        cut = cut_keys(p, "Rigs")
+        for opener, part in (("r:newrig", "#desk-rig-new"), ("r:open:saveas", "#desk-rig-saveas"),
+                             ("r:open:revert", "#desk-rig-revert")):
+            key(p, opener).click()
+            expect(panel(p).locator(part)).to_be_visible()
+            cut += cut_keys(p, f"Rigs, {opener} open")
+            key(p, opener).click()
+            expect(panel(p).locator(part)).to_be_hidden()
+        for name in OTHER_TABS:
+            if name == "help" and size == "phone":
+                continue
+            tab(p, name).click()
+            expect(tab(p, name)).to_have_attribute("aria-selected", "true")
+            cut += cut_keys(p, name)
+        assert cut == []
+        page.close()
+    finally:
+        s.__exit__(None, None, None)

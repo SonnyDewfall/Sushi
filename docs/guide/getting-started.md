@@ -40,7 +40,7 @@ has had its one-time volume fix (see [The audio interface](audio-interface.md)).
    name with **Up** and how long, and the lamps turn green.
 6. Turn the monitors up and play.
 
-![The desk with no rig running: Start and Off on the RIG plate, only the Agent lamp lit, and the Rigs tab open over the rack, listing the rigs, each with Start](img/start-a-rig.png)
+![The desk with no rig running: Start and Off on the RIG plate, only the Agent lamp lit, and the Rigs tab open over the rack: New rig, Save as… and Revert… in a row, Set up inputs and devices… under them, then the rigs, each with Start](img/start-a-rig.png)
 
 **Unmeasured**, beside **Up**, is normal. Nothing in the rig listens to its
 own sound yet, so the page tells you the rig is up but never claims it sounds

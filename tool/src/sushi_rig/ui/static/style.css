@@ -1168,6 +1168,10 @@ button.desk-well.open { border-color: var(--accent); }
 .desk-rig-keys > .desk-lib-key {
   width: auto; min-width: 0; padding-inline: var(--space-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* Set up inputs and devices… (#408), on its own line under the row: as wide
+   as its words, never cut (the review of #510: at `.desk-lib-wide`'s 120 px
+   it read "Set up inputs …", and the guides name the whole of it). */
+.desk-lib-key.desk-rig-setup { width: auto; align-self: flex-start; }
 .desk-lib-key.open { border-color: var(--accent); color: var(--accent); }
 .desk-lib-part { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .desk-lib-row, .desk-lib-item, .desk-lib-song {

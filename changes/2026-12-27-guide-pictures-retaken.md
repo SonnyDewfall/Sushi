@@ -3,7 +3,7 @@
 Eleven of the guide's thirteen pictures had aged and are taken afresh with
 `tool/tests/guide_shots.py`, at the same sizes and clips as before. They now
 show the **SETLIST** legend that the left-hand plate has had while a setlist
-plays (8 Dec), the Rigs tab's **Set up inputs …** key, the **Wah sweeps** list
+plays (8 Dec), the Rigs tab's **Set up inputs and devices…** key, the **Wah sweeps** list
 on a plugin's pedal panel, the mix faders as they are drawn now, and the
 Search field's lighter placeholder. The amp's picture and New rig's are
 unchanged. The removed x42 Mono is in none of them: the old `library.png`
@@ -13,7 +13,17 @@ Two fixes to the script. The Save and revert picture could not be taken:
 with the page's clock held still, the page stopped reading the rig after a
 dial turn, so **Save** never lit. The clock is now set to the picture's time
 and left to run, which shows the same times. New rig's picture is clipped
-below **Set up inputs …**, so it keeps its framing, starting at Rig name.
+below **Set up inputs and devices…**, so it keeps its framing, starting at Rig name.
+
+That key read "Set up inputs …": it was 120 px wide and its words need
+199, but the guides and pickup day tell the user to press the whole label.
+It is now as wide as its words, 201 px, on its own line under New rig,
+Save as… and Revert…, with nothing else on the Rigs tab moved. A browser
+test checks that every key on the Rigs tab, shut and with each of its
+parts open, and on the other tabs, shows all its words and is at least
+24 px tall, at 1280x800 and 390x844, in Rack and Glass. It found one more
+cut label, not fixed here: on a phone, the Help tab's "Switching rigs"
+link needs 111 px and has 108.
 
 The alt texts that named the **SONG** plate, or left out the new key and
 list, say what their pictures show, and the Setlists guide says when the
