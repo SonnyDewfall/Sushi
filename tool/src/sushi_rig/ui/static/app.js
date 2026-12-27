@@ -639,14 +639,17 @@ function runKey() {
 
 // One rig file's channels (GET /rigs/<rig>/channels), kept by rig; asked
 // again after RETRY_MS while it fails, and at once (`force`) after a write.
-async function refreshRigChannels(name, force = false) {
+// `ampToo` (with `force`, unless told otherwise): the channel panel's amp
+// file read again with it, which a panel opening does not want, as it
+// reads that file itself (`deskChannelOpened`).
+async function refreshRigChannels(name, force = false, ampToo = force) {
   const had = state.rigChannels[name];
   if (!force && had && (had.ok || Date.now() - had.at < RETRY_MS)) return false;
   const answer = await request("GET", `/rigs/${encodeURIComponent(name)}/channels`);
   state.rigChannels[name] = { ...answer, at: Date.now() };
   // After a write (an Undo among them), the file the channel panel's Add amp
   // and Remove amp were drawn from is read again too, so they follow it.
-  if (force && state.deskAmp.file && state.deskAmp.file.rig === name) await refreshAmpFile();
+  if (force && ampToo && state.deskAmp.file && state.deskAmp.file.rig === name) await refreshAmpFile();
   return true;
 }
 
@@ -703,9 +706,9 @@ function dropReloadOffer() {
 }
 
 // Every rig's channels, for "start from" and a strip's Load….
-async function refreshAllRigChannels(force = false) {
+async function refreshAllRigChannels(force = false, ampToo = force) {
   const rigs = state.rigs && state.rigs.ok ? state.rigs.body.rigs : [];
-  const fetched = await Promise.all(rigs.map((name) => refreshRigChannels(name, force)));
+  const fetched = await Promise.all(rigs.map((name) => refreshRigChannels(name, force, ampToo)));
   return fetched.some(Boolean);
 }
 
@@ -7367,7 +7370,11 @@ function deskChannelOpened(name) {
   // And amp/models, for an own Add amp's picker (ADR-0003).
   inBackground("amp models", refreshAmpModels);
   inBackground("roles", refreshRoles);
-  inBackground("rig channels", async () => [await refreshRigs(), await refreshAllRigChannels(true)].some(Boolean));
+  // Not the amp file again with them (`ampToo` false): it is read once, just
+  // above. A second read, sent when the channels answer, could land after
+  // an edit made since the panel was drawn and redraw Add amp or Remove
+  // amp from it unasked, or land before the first and draw the older file.
+  inBackground("rig channels", async () => [await refreshRigs(), await refreshAllRigChannels(true, false)].some(Boolean));
 }
 
 // Whether the armed key is `which` of the channel the panel shows.

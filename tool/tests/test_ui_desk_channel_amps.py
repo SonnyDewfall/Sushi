@@ -570,6 +570,44 @@ def test_a_file_changed_between_the_panel_and_the_press_is_refused_and_written_o
         s.__exit__(None, None, None)
 
 
+def test_a_channels_panel_opening_reads_the_rig_file_once_and_its_channels_answer_late_redraws_nothing(browser):
+    """The panel opening reads the rig's file for Add amp and Remove amp once.
+    Its read of every rig's channels, answering after an edit by hand, does
+    not read the file again: a second read redrew Remove amp as a disabled
+    Add amp from the edit, unpressed, and the press above then waited on it
+    for good (the flake of the test before this one, CI, 27 Dec 2026)."""
+    rig = RIG_FILE.replace("  width: mono\n  chain:\n  - name: overdrive", "  width: mono\n" + OWN_AMP
+                           + "  chain:\n  - name: overdrive", 1)
+    s = file_served(rig)
+    try:
+        page = amp_desk(browser, s)
+        p = page.page
+        layouts, held, going = [], [], []
+        p.on("request", lambda r: layouts.append(r.url) if r.url.endswith("/rigs/electric_board/layout") else None)
+        p.route(re.compile(r".*/rigs/[^/]+/channels$"),
+                lambda route: route.continue_() if going else held.append(route))
+        section = amp_section(p, "board")
+        key = section.locator(".desk-amp-offer")
+        expect(key).to_have_text("Remove amp")
+        ours = "/rigs/electric_board/channels"
+        until(lambda: any(r.request.url.endswith(ours) for r in held))
+        assert len(layouts) == 1
+        path = s.save.root / "config" / "rigs" / "electric_board.yaml"
+        path.write_text(path.read_text().replace(OWN_AMP, "", 1))
+        with p.expect_request_finished(lambda r: r.url.endswith(ours)):
+            going.append(True)
+            for route in held:
+                route.continue_()
+        settled(p)
+        settled(p)
+        assert len(layouts) == 1, "the file read once, as the panel opened"
+        expect(key).to_have_text("Remove amp")
+        expect(key).not_to_have_attribute("aria-disabled", "true")
+        page.close()
+    finally:
+        s.__exit__(None, None, None)
+
+
 def test_undo_after_add_amp_and_after_remove_amp_puts_the_file_back(browser):
     """#473's review, L2: each is one rig file write, which Undo takes back;
     the panel follows the file as Undo leaves it."""
