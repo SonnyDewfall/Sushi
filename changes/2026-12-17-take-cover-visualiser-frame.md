@@ -17,7 +17,7 @@ is asked too, and a cover's address carries which cover it is (`?v=`, the
 file's inode and time), so the page then shows the new one. A GET /record
 answer that says the recorder did not answer (`no_recorder`,
 `recorder_timeout`) is not taken for a stop: a missed poll mid-take once
-sent the cover early, was refused, and left the take's real stop unasked. The owner chose the visualiser's frame over a picture drawn from
+sent the cover early, was refused, and left the take's real stop unasked. Sonny chose the visualiser's frame over a picture drawn from
 the take's spectrum. **Which frame:** the visualiser is a screensaver that any
 touch puts away, and Stop on the laptop is pressed after the touch that put it
 away, so a page asked only for "a frame if it is drawing now" would give none
@@ -41,15 +41,25 @@ take's clock no room); the cover and its shade are the skin's paint, the
 ground's in Rack (`--cover-shade`, `skins/rack.css`) and the lens's, deeper,
 in Glass (`--lens-cover`), and how it fills the well is `style.css`'s
 (Glass's shorthand repeats it, and a test holds the two the same). Over a
-cover the well's state line and clock are the skin's light text, `--text`
-in Rack and `--lens-text` in Glass: over a bright cover `--muted` was 2.84:1
-in Rack and 2.77:1 in Glass (the review of the merge). Measured pixel by
-pixel under the words, over an all-white cover and a busy one with white
-flares, both are now 6.05:1 in Rack and 6.3:1 in Glass at the worst, with
-none under 4.5:1. The foot's `--accent-soft` is unchanged. A test in each
-skin posts a white cover and holds the two lines 4.5:1 or more over it. It
-fails without the text fix, with the shade at .1, or with Glass's cover rule
-taken out. Takes shows the chosen take's (GET /takes's
+cover the well's words are the skin's light text, `--text` in Rack and
+`--lens-text` in Glass, where they were `--muted`: the state line, the clock
+and the foot in its plain tone. The foot's warning keeps `--accent-soft`,
+and its refusal (little space left) is `--refused-light`, as `--refused` is
+3.5:1 there. In Glass the lens's glow round the words gives way, over a
+cover, to a dark shadow (`--shadow-deep`), as the glow lightened the picture
+round each letter. Before (the reviews of the merge): over a white cover
+`--muted` was 2.84:1 in Rack and 2.77:1 in Glass, and with Glass's glow drawn
+the clock was 3.77:1, the state line 4.07:1 and the foot's warning 3.68:1.
+Measured as drawn, at 2x in Chromium, with each line's words made
+transparent and their shadow kept, every pixel of its box against the
+line's colour, over an all-white cover and a busy one with white flares: at
+the worst Rack is 6.05:1 (the foot's warning 5.07:1, its refusal 5.12:1) and
+Glass 6.3:1 (the warning 4.95:1, the refusal 5.0:1), with no pixel under
+4.5:1. A test in each skin posts a white cover and holds every line, the
+foot in each tone, 4.5:1 or more over it, and no shadow round them lighter
+than the ground. It fails without the text fix, without the foot's, with
+the shade at .1, with Glass's cover rule taken out, or with Glass's glow
+over a cover. Takes shows the chosen take's (GET /takes's
 `cover`). `take check` and `take repair` read only what take.yaml names, so
 they needed no change to accept the file; a test holds that. Tests: the PNG
 check, one write of many at once, the folder and the take the agent chooses,

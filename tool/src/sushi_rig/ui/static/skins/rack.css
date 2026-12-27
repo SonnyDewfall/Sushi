@@ -116,6 +116,9 @@
   --well-shade: rgba(0, 0, 0, .6);
   /* Over a take's cover in the Record well (#228): the ground, mostly. */
   --cover-shade: rgba(15, 16, 18, .7);
+  /* A refusal's tone where its words lie over a take's cover: lighter, so
+     a refused foot reads over a white one under the shade. */
+  --refused-light: #FFD0C6;
   --glow-ok: rgba(127, 178, 74, .45);
   --glow-red: rgba(224, 81, 75, .45);
   --glow-accent: rgba(245, 165, 36, .45);
@@ -179,11 +182,14 @@ html, body { background: var(--ground); }
 .desk-rec-well[data-cover="true"] {
   background-image: linear-gradient(var(--cover-shade), var(--cover-shade)), var(--cover, none);
 }
-/* Over a cover the state line and the clock are --text, not --muted: over a
-   white one, under the shade, --muted is under 3:1 and --text 6:1 (a cover
-   shows only while the recorder is idle, so never over Recording's red or a
-   refusal's). The foot's --accent-soft reads as it is. */
-.desk-rec-well[data-cover="true"] .desk-rec-state, .desk-rec-well[data-cover="true"] .desk-rec-time { color: var(--text); }
+/* Over a cover the well's words are --text, not --muted: over a white one,
+   under the shade, --muted is under 3:1 and --text 6:1. A cover shows only
+   while the recorder is idle, so the state line is never Recording's red
+   or a refusal's there; the foot keeps its tone, its warning's --accent-soft
+   reading as it is (5:1) and its refusal lighter (--refused is 3.5:1). */
+.desk-rec-well[data-cover="true"] .desk-rec-state, .desk-rec-well[data-cover="true"] .desk-rec-time,
+.desk-rec-well[data-cover="true"] .desk-rec-foot[data-tone=""] { color: var(--text); }
+.desk-rec-well[data-cover="true"] .desk-rec-foot[data-tone="over"] { color: var(--refused-light); }
 .desk-meter { background: var(--recording-track); }
 .desk-meter-fill { background: var(--refused-soft); }
 .desk-meter-hold::before { background: var(--recording-soft); }

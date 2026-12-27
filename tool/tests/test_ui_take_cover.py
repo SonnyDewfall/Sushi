@@ -37,7 +37,7 @@ from layout_hold import assert_holds  # noqa: E402
 from test_take_cover import png  # noqa: E402
 from test_ui import FIRST, blank, browser, expect, record_served, rigjs  # noqa: E402,F401
 from test_ui_desk_ported_takes import DeskPage  # noqa: E402
-from test_ui_skins import contrast, glass_names, rack_names  # noqa: E402
+from test_ui_skins import contrast, glass_names, luminance, rack_names  # noqa: E402
 from test_ui_visualiser import CHORD, VPage, media_browser, opened, served  # noqa: E402,F401
 from test_ui_visualiser import _set_busy, drawing_unheard, held_up, on_loop  # noqa: E402
 
@@ -606,12 +606,15 @@ def layer(value, index):
 
 @pytest.mark.usefixtures("desk_skin")
 def test_the_record_wells_words_read_over_a_white_cover_in_each_skin(request, browser, record_served):  # noqa: F811
-    """Review of #383's merge: over a bright cover the state line and the
-    clock, in --muted, were under 3:1 against the shaded ground. Over an
-    all-white cover, the brightest there is, the shade composited over it
-    and the two lines' colours are 4.5:1 or more apart, in each skin. The
-    shade is the skin's own (Rack's ground, Glass's lens), and the cover is
-    filled as style.css says in both, which Glass's shorthand repeats."""
+    """Reviews of #383's merge: over a bright cover the state line, the clock
+    and the foot, in --muted, were under 3:1 against the shaded ground, and
+    Glass's glow lightened the ground round each letter to under 4:1. Over
+    an all-white cover, the brightest there is, the shade composited over it
+    and each line's colour are 4.5:1 or more apart, in each skin, the foot in
+    each of its tones (none, a warning, a refusal); and no shadow drawn round
+    them is lighter than that ground. The shade is the skin's own (Rack's
+    ground, Glass's lens), and the cover is filled as style.css says in
+    both, which Glass's shorthand repeats."""
     skin = request.getfixturevalue("desk_skin")
     page = DeskPage(browser, record_served)
     p = page.page
@@ -621,10 +624,15 @@ def test_the_record_wells_words_read_over_a_white_cover_in_each_skin(request, br
     well = p.locator(".desk-rec-well")
     expect(well).to_have_attribute("data-cover", "true")
     expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready · "))
+    # The foot's tone is the page's to set from the space left; each is set
+    # here in turn and read at once, the page's own put back.
     got = p.evaluate("""() => { const w = document.querySelector('.desk-rec-well'), c = getComputedStyle(w);
-      const colour = s => getComputedStyle(w.querySelector(s)).color;
-      return { image: c.backgroundImage, size: c.backgroundSize, position: c.backgroundPosition,
-               state: colour('.desk-rec-state'), time: colour('.desk-rec-time') }; }""")
+      const look = s => { const e = getComputedStyle(w.querySelector(s)); return [e.color, e.textShadow]; };
+      const foot = w.querySelector('.desk-rec-foot'), was = foot.getAttribute('data-tone');
+      const lines = { state: look('.desk-rec-state'), time: look('.desk-rec-time') };
+      for (const tone of ['', 'warn', 'over']) { foot.setAttribute('data-tone', tone); lines['foot ' + (tone || 'plain')] = look('.desk-rec-foot'); }
+      if (was === null) foot.removeAttribute('data-tone'); else foot.setAttribute('data-tone', was);
+      return { image: c.backgroundImage, size: c.backgroundSize, position: c.backgroundPosition, lines }; }""")
     shade_value = re.match(r"linear-gradient\((rgba?\([^)]*\))", got["image"])
     assert shade_value, got["image"]
     shade = rgba_of(shade_value.group(1))
@@ -633,7 +641,13 @@ def test_the_record_wells_words_read_over_a_white_cover_in_each_skin(request, br
     assert address(record_served, name) in layer(got["image"], 1)
     assert (layer(got["size"], 1), layer(got["position"], 1)) == ("cover", "50% 50%"), got
     ground = over(shade, (255, 255, 255))
-    said = {line: round(contrast(over(rgba_of(got[line]), rgba_of(ground)), ground), 2) for line in ("state", "time")}
-    assert all(ratio >= 4.5 for ratio in said.values()), (skin, ground, got["state"], got["time"], said)
+    said = {line: round(contrast(over(rgba_of(colour), rgba_of(ground)), ground), 2)
+            for line, (colour, _) in got["lines"].items()}
+    under = {line: (got["lines"][line][0], ratio) for line, ratio in said.items() if ratio < 4.5}
+    assert not under, (skin, ground, under)
+    lighter = {line: shadow for line, (_, shadow) in got["lines"].items() if shadow != "none"
+               for each in re.findall(r"rgba?\([^)]*\)", shadow)
+               if luminance(over(rgba_of(each), rgba_of(ground))) > luminance(ground)}
+    assert not lighter, (skin, ground, lighter)
     assert page.errors == []
     page.page.close()
