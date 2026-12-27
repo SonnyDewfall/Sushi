@@ -3139,6 +3139,11 @@ function meterTick() {
   m.reading = true;
   request("GET", "/record/levels").then((answer) => {
     m.reading = false;
+    // An answer that lands once the meters are no longer wanted (the take
+    // stopped, the desk left or hidden) is the take's that was: kept, a
+    // failed one would fade the next take's meters until its first read
+    // (#493's review, L1).
+    if (!metersWanted()) { m.steps = null; m.stale = false; drawMeters(); return; }
     const body = answer.ok ? answer.body : null;
     if (body && body.state === "recording") {
       m.steps = R.meterStep(m.steps, body.stems, performance.now());
@@ -3147,8 +3152,7 @@ function meterTick() {
       m.stale = true;
     }
     drawMeters();
-    if (metersWanted()) m.timer = setTimeout(meterTick, METER_MS);
-    else m.steps = null;
+    m.timer = setTimeout(meterTick, METER_MS);
   });
 }
 
@@ -3156,7 +3160,7 @@ function meterTick() {
 function metersFollow() {
   const m = state.meter;
   if (metersWanted() && !m.timer && !m.reading) meterTick();
-  if (!metersWanted()) { clearTimeout(m.timer); m.timer = null; m.steps = null; }
+  if (!metersWanted()) { clearTimeout(m.timer); m.timer = null; m.steps = null; m.stale = false; }
 }
 
 function drawMeters() {

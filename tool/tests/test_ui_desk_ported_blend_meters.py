@@ -353,8 +353,63 @@ def test_a_take_whose_first_read_fails_has_its_meters_faded_not_idle(browser, pl
     expect(meters(p)).to_have_class(re.compile(r"\bstale\b"))
     expect(meters(p)).to_have_class(re.compile(r"\bidle\b"))
     expect(p.locator(".desk-msg-text")).to_have_text(said)
-    p.unroute("**/record/levels")
-    p.unroute("**/record/levels")
+    p.unroute("**/record/levels")  # both routes, the held one's and the failing one's
     expect(meters(p)).not_to_have_class(re.compile(r"\bstale\b"))
     expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
+    page.close()
+
+
+def _first_asked(p, held, more_than=0):
+    """Wait, by the page's clock, for a held read beyond the first
+    `more_than`, and give it."""
+    for _ in range(200):
+        if len(held) > more_than:
+            return held[more_than]
+        p.wait_for_timeout(50)
+    raise AssertionError("no read of the levels was asked")
+
+
+@pytest.mark.parametrize("last", ["answered", "in flight"])
+def test_a_take_after_one_whose_reads_failed_starts_unfaded(browser, playing, last):
+    """#493's review, L1: take 1's reads all fail, so its meters fade; it is
+    stopped, and take 2's first read is held. Take 2's meters are empty
+    tracks, not faded: the fade was take 1's. `last`: take 1's last read
+    answered before the stop, or still in flight then and failing after it,
+    where it must not fade take 2's."""
+    held = []
+
+    def take_one(route):
+        if last == "in flight":
+            held.append(route)
+        else:
+            route.fulfill(**NO_RECORDER)
+
+    page = recording(browser, playing, levels=take_one)
+    p = page.page
+    if last == "in flight":
+        _first_asked(p, held).fulfill(**NO_RECORDER)
+        in_flight = _first_asked(p, held, 1)  # the next read, held across the stop
+    expect(meters(p)).to_have_class(re.compile(r"\bstale\b"))
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Record")
+    if last == "in flight":
+        in_flight.fulfill(**NO_RECORDER)
+    expect(meters(p)).to_have_class(re.compile(r"\bidle\b"))
+    expect(meters(p)).not_to_have_class(re.compile(r"\bstale\b"))
+    p.unroute("**/record/levels")
+    second = []
+    p.route("**/record/levels", lambda route: second.append(route))
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Stop")
+    first = _first_asked(p, second)  # take 2's first read, held: nothing of take 2 has failed
+    p.wait_for_timeout(300)
+    assert re.search(r"\bidle\b", meters(p).get_attribute("class")), meters(p).get_attribute("class")
+    assert not re.search(r"\bstale\b", meters(p).get_attribute("class")), "take 1's fade on take 2"
+    first.continue_()
+    p.unroute("**/record/levels")  # and any read held since goes on to the agent
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
+    expect(meters(p)).not_to_have_class(re.compile(r"\bstale\b"))
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Record")
     page.close()

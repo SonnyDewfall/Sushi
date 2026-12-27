@@ -18,4 +18,18 @@ the first read, fails every read, and then lets one land: faded and idle,
 nothing said, then drawn. It fails every time with the old drawing. Under
 four busy loops both tests passed 20 runs in 20, and the three files that
 read the desk's meters passed whole.
+
+The review found a fade that outlived its take, which the rule above made
+show. The page never put `stale` back when the meters stopped being
+wanted, and a failed read still in flight at a stop could set it after.
+So the next take, or the desk shown again mid-take, began faded until its
+first read landed. The fade is now cleared whenever the meters stop being
+wanted, and an answer that lands after then is dropped.
+`test_a_take_after_one_whose_reads_failed_starts_unfaded` fails every read
+of take 1, stops it, and holds take 2's first read. It runs once with take
+1's last read answered before the stop, and once with it in flight and
+failing after. Without either change both cases fail. Without the clearing
+alone, the answered case fails, 3 runs in 3. Without the dropping alone
+both pass, because the next draw clears the fade: dropping only closes the
+moment before that draw, which the test cannot hold open.
 *(2026-12-27)*
