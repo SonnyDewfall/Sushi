@@ -25,7 +25,7 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import browser, count_fetches, expect, fetches_settled, run_clock, served, slider, until  # noqa: E402,F401
+from test_ui import browser, count_fetches, expect, fetches_settled, pause_ahead, run_clock, served, slider, until  # noqa: E402,F401
 from ui_fake import Served  # noqa: E402
 
 from sushi_rig import agent_client  # noqa: E402
@@ -59,10 +59,10 @@ class Watching:
 
     def freeze(self):
         # Nothing in flight as the clock is moved to the pause, and the pause
-        # a millisecond on: Playwright's Python clock takes seconds.
+        # a millisecond on (`pause_ahead`, which reads the time again if the
+        # clock ran past it first).
         fetches_settled(self.page)
-        now = self.page.evaluate("() => Date.now()")
-        self.page.clock.pause_at((now + 1) / 1000)
+        pause_ahead(self.page, 1)
         self.wait(500)  # a poll already reading when the clock stopped ends
         self.asked.clear()
 
@@ -317,6 +317,13 @@ def test_a_mapped_pedal_swept_reads_the_rig_and_a_footswitch_only_health(browser
         watching.asked.clear()
         s.pedals.sweep(90)
         watching.until(lambda: "live" in watching.asked)
+        # The page has sent /live; the fake agent reads the rig as it answers
+        # it, a moment later, so its count is waited for, not read at once.
+        try:
+            watching.until(lambda: rig_reads(s) > reads, timeout=5.0)
+        except AssertionError:
+            raise AssertionError(f"the rig read {rig_reads(s)} times 5 s after the page asked /live, "
+                                 f"no more than the {reads} before the sweep") from None
         assert rig_reads(s) > reads
         watching.close()
 

@@ -37,7 +37,7 @@ from sushi_rig.paths import checkout_root  # noqa: E402
 from sushi_rig.patchbay import GUITAR_ROLE  # noqa: E402
 from sushi_rig.ui import UI_DIR  # noqa: E402
 
-from test_ui import blank, browser, count_fetches, expect, fast_forward, rigjs, run_clock, served, ui_agent  # noqa: E402,F401
+from test_ui import blank, browser, count_fetches, expect, fast_forward, pause_ahead, rigjs, run_clock, served, ui_agent  # noqa: E402,F401
 from layout_hold import assert_holds  # noqa: E402
 from test_ui_desk import DESK, desk_page  # noqa: E402
 from test_ui_desk_left import press_held  # noqa: E402
@@ -725,7 +725,7 @@ class VPage:
         self.page.goto(served.url + url)
         self.until("() => window.sushiRigVisualiser && window.sushiRigVisualiser().running")
         if clock:  # from here it moves only as a test moves it, however long a step takes (`run_clock`)
-            self.page.clock.pause_at(self.page.evaluate("() => Date.now()") / 1000 + 1)  # seconds, in Python
+            pause_ahead(self.page, 1000)
 
     def state(self):
         return self.page.evaluate("sushiRigVisualiser()")

@@ -29,7 +29,7 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from test_ui_desk_library import key, lib_page, line, open_tab  # noqa: E402
-from test_ui import Page, blank, browser, expect, rigjs, served  # noqa: E402,F401
+from test_ui import Page, blank, browser, expect, pause_ahead, rigjs, served  # noqa: E402,F401
 from ui_fake import RIG_FILE, Served  # noqa: E402
 
 COMMITTED = ("accustomed", "clean", "electric-delay")
@@ -69,7 +69,7 @@ def pause_clock(p):
     give or take the second it is moved on to pause: from now on it moves
     only by `p.clock.run_for`, however long a step of the test takes.
     (test_ui_takes.py's notices are timed on it.)"""
-    p.clock.pause_at(p.evaluate("() => Date.now()") / 1000 + 1)  # Playwright's Python clock takes seconds
+    pause_ahead(p, 1000)
 
 
 # --------------------------------------------------------------------------- #
