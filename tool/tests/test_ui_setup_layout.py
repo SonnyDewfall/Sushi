@@ -33,9 +33,11 @@ HITS = """(sel) => {
   const shown = (e) => { const r = e.getBoundingClientRect();
     return r.width > 0 && r.height > 0 && !e.closest('[hidden]') && getComputedStyle(e).visibility !== 'hidden'; };
   const said = (e) => e.dataset.setup || e.dataset.track || e.dataset.role || e.textContent.trim().slice(0, 30) || e.className;
-  const out = [];
+  const out = [], controls = [];
+  let rowsChecked = 0;
   for (const el of root.querySelectorAll('button, select, input, textarea')) {
     if (!shown(el)) continue;
+    controls.push(said(el));
     el.scrollIntoView({ block: 'center', inline: 'center' });
     const r = el.getBoundingClientRect();
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -47,6 +49,7 @@ HITS = """(sel) => {
   for (const list of root.querySelectorAll('.setup-rows, .setup-channel')) {
     if (!shown(list)) continue;
     const rows = [...list.children].filter(shown);
+    rowsChecked += rows.length;
     rows.forEach((row, i) => {
       const r = row.getBoundingClientRect();
       if (i > 0) {
@@ -63,25 +66,49 @@ HITS = """(sel) => {
       }
     });
   }
-  return out;
+  return { problems: out, controls, rows: rowsChecked };
 }"""
 
 # Each focusable control in a list, focused as the keyboard would (its
 # focus-visible ring drawn): where its ring is cut by a box that clips
-# (a list's scroll box, the plate, the page), and on which side.
-RINGS = """(sel) => {
+# (a list's scroll box, the plate, the page), and on which side. The ring's
+# reach is the outline's (width and offset) or, where focus adds shadows
+# (Glass draws its ring as three bands of box-shadow, 6 px), the farthest
+# of those, whichever is more.
+RINGS = r"""(sel) => {
   const shown = (e) => { const r = e.getBoundingClientRect();
     return r.width > 0 && r.height > 0 && !e.closest('[hidden]') && getComputedStyle(e).visibility !== 'hidden'; };
-  const out = [];
+  // A computed box-shadow, one shadow a part (its colour's commas kept).
+  const shadows = (v) => {
+    if (!v || v === 'none') return [];
+    const parts = []; let depth = 0, at = 0;
+    for (let i = 0; i < v.length; i++) {
+      if (v[i] === '(') depth++; else if (v[i] === ')') depth--;
+      else if (v[i] === ',' && depth === 0) { parts.push(v.slice(at, i).trim()); at = i + 1; }
+    }
+    parts.push(v.slice(at).trim());
+    return parts;
+  };
+  // How far past the box a shadow reaches: its offset, blur and spread.
+  const outward = (part) => {
+    if (/\binset\b/.test(part)) return 0;
+    const [x = 0, y = 0, blur = 0, spread = 0] = (part.replace(/\([^)]*\)/g, '').match(/-?[\d.]+px/g) || []).map(parseFloat);
+    return Math.max(Math.abs(x), Math.abs(y)) + blur + spread;
+  };
+  const out = [], focused = [];
   for (const list of document.querySelectorAll(sel)) {
     if (!shown(list)) continue;
     for (const el of list.querySelectorAll('button, select, input, textarea')) {
       if (!shown(el) || el.disabled) continue;
+      const before = new Set(shadows(getComputedStyle(el).boxShadow));
       el.focus();
       if (document.activeElement !== el || !el.matches(':focus-visible')) { out.push(`${el.dataset.setup || el.className}: not focused as the keyboard focuses it`); continue; }
+      focused.push(el.dataset.setup || el.dataset.track || el.className);
       const style = getComputedStyle(el);
-      if (style.outlineStyle === 'none') continue;
-      const reach = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const ring = style.outlineStyle === 'none' ? 0 : parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const added = shadows(style.boxShadow).filter((part) => !before.has(part));
+      const reach = Math.max(ring, ...added.map(outward));
+      if (reach <= 0) continue;
       const r = el.getBoundingClientRect();
       for (let box = el.parentElement; box; box = box.parentElement) {
         const s = getComputedStyle(box);
@@ -97,8 +124,28 @@ RINGS = """(sel) => {
       }
     }
   }
-  return out;
+  return { problems: out, focused };
 }"""
+
+# Every element in a list, where it is drawn, each list scrolled to its top.
+BOXES = """(sel) => {
+  const lists = [...document.querySelectorAll(sel)];
+  for (const list of lists) list.scrollTop = 0;
+  const setup = document.querySelector('#desk-setup');
+  if (setup) setup.scrollTop = 0;
+  window.scrollTo(0, 0);
+  return lists.flatMap((list, n) => [...list.querySelectorAll('*')].map((e, i) => {
+    const r = e.getBoundingClientRect();
+    return `${n}.${i} ${e.tagName.toLowerCase()}.${[...e.classList].join('.')} ${r.x.toFixed(1)},${r.y.toFixed(1)} ${r.width.toFixed(1)}x${r.height.toFixed(1)}`;
+  }));
+}"""
+
+# The lists as they would be without their room for a ring (style.css:
+# the padding, the margin that takes it back, and the scroll padding).
+NO_ROOM = """.setup-rows, .setup-channel { padding: 0 !important; margin: 0 !important; scroll-padding: 0 !important; }
+.desk-stacked .desk-setup { scroll-padding: 0 !important; }"""
+
+LISTS = f"{SETUP} .setup-rows, {SETUP} .setup-channel"
 
 
 def opened(browser, served, size):
@@ -113,11 +160,14 @@ def opened(browser, served, size):
 
 def each_state(p):
     """The rig's screen, it with a channel open, then this machine's devices
-    with each device's ports in turn: a name for each, once it is drawn."""
-    yield "the rig's inputs, tracks and outputs"
+    with each device's ports in turn: a name for each, once it is drawn,
+    with controls it must show, so a check that found nothing to look at
+    cannot pass. The iD14's two pair picks are the ones #362's review
+    found under the next row."""
+    yield "the rig's inputs, tracks and outputs", {"rig", "amp-form", "in:0", "track:board", "track:vocal"}
     p.locator(f'{SETUP} [data-track="board"]').click()
     expect(p.locator(f'{SETUP} .setup-channel[data-channel="board"]')).to_be_visible()
-    yield "the board channel open"
+    yield "the board channel open", {"ch-input:board", "ch-amp:board", "ch-group:board", "done", "in:0"}
     p.locator(f'{SETUP} [data-setup="view:devices"]').click()
     devices = p.locator(f'{SETUP} .setup-dev')
     expect(devices.first).to_be_visible()
@@ -126,33 +176,72 @@ def each_state(p):
     for name in names:
         p.locator(f'{SETUP} .setup-dev[data-setup="{name}"]').click()
         expect(p.locator(f'{SETUP} .setup-dev.open')).to_have_attribute("data-setup", name)
-        yield f"this machine's devices, {name.split(':', 1)[-1]}'s ports"
+        device = name.split(":", 1)[-1]
+        must = {name, "refresh-devices"}
+        if device == "Audient iD14":
+            must |= {"pair:Audient iD14:playback_FL", "pair:Audient iD14:capture_AUX1", "kind:Audient iD14:capture_AUX1",
+                     "label:Audient iD14:capture_AUX0"}
+        yield f"this machine's devices, {device}'s ports", must
 
 
 @pytest.mark.parametrize("size", SIZES)
 def test_every_control_on_the_set_up_screens_is_where_a_click_at_its_centre_lands(browser, setup_served, size):
     page, p = opened(browser, setup_served, size)
-    found = {}
-    for state in each_state(p):
-        problems = p.evaluate(HITS, SETUP)
-        if problems:
-            found[state] = problems
+    found, missed = {}, {}
+    for state, must in each_state(p):
+        got = p.evaluate(HITS, SETUP)
+        if got["problems"]:
+            found[state] = got["problems"]
+        if not must <= set(got["controls"]) or got["rows"] < 3:
+            missed[state] = (sorted(must - set(got["controls"])), len(got["controls"]), got["rows"])
+    assert missed == {}, "checked too little"
+    assert found == {}
+    page.close()
+
+
+@pytest.mark.usefixtures("desk_skin")
+@pytest.mark.parametrize("size", SIZES)
+def test_a_focus_ring_in_a_set_up_list_is_not_cut_off(browser, setup_served, size):
+    """Each control in a list (`.setup-rows`, a channel's `.setup-channel`),
+    focused as the keyboard focuses it: its ring whole, inside every box
+    that clips, the list's own scroll box first. In each skin (`desk_skin`):
+    Rack's outline reaches 4 px, Glass's three bands of shadow 6, which is
+    the room the lists give it; at a phone's width Glass is drawn as Rack."""
+    page, p = opened(browser, setup_served, size)
+    found, missed = {}, {}
+    for state, must in each_state(p):
+        p.keyboard.press("Shift")  # the keyboard's focus, so :focus-visible draws the ring
+        got = p.evaluate(RINGS, LISTS)
+        p.locator(f"{SETUP} .setup-head").evaluate("(e) => document.activeElement && document.activeElement.blur()")
+        if got["problems"]:
+            found[state] = got["problems"]
+        # The rows and picks of the lists that take the focus: Refresh, the
+        # rig's head and its feet are in none, and the channel's group is
+        # disabled while the rig has no group.
+        listed = {m for m in must if m.split(":")[0] in ("in", "track", "ch-input", "ch-amp", "pair", "kind", "label", "device")}
+        if not listed <= set(got["focused"]):
+            missed[state] = (sorted(listed - set(got["focused"])), len(got["focused"]))
+    assert missed == {}, "checked too little"
     assert found == {}
     page.close()
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_a_focus_ring_in_a_set_up_list_is_not_cut_off(browser, setup_served, size):
-    """Each control in a list (`.setup-rows`, a channel's `.setup-channel`),
-    focused as the keyboard focuses it: its ring whole, inside every box
-    that clips, the list's own scroll box first."""
+def test_the_lists_room_for_a_ring_moves_nothing_in_them(browser, setup_served, size):
+    """The room style.css gives a ring inside each list is padding that its
+    margin takes back: every element in a list is drawn where it would be
+    without the room, to the tenth of a pixel."""
     page, p = opened(browser, setup_served, size)
-    found = {}
-    for state in each_state(p):
-        p.keyboard.press("Shift")  # the keyboard's focus, so :focus-visible draws the ring
-        problems = p.evaluate(RINGS, f"{SETUP} .setup-rows, {SETUP} .setup-channel")
-        p.locator(f"{SETUP} .setup-head").evaluate("(e) => document.activeElement && document.activeElement.blur()")
-        if problems:
-            found[state] = problems
-    assert found == {}
+    moved, counts = {}, {}
+    for state, _must in each_state(p):
+        with_room = p.evaluate(BOXES, LISTS)
+        style = p.add_style_tag(content=NO_ROOM)
+        without = p.evaluate(BOXES, LISTS)
+        style.evaluate("(s) => s.remove()")
+        assert p.evaluate(BOXES, LISTS) == with_room, "the room is back as it was"
+        counts[state] = len(with_room)
+        if with_room != without:
+            moved[state] = [f"{a} -> {b}" for a, b in zip(with_room, without) if a != b][:5]
+    assert all(n >= 20 for n in counts.values()), counts
+    assert moved == {}
     page.close()

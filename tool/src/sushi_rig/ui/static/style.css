@@ -1619,13 +1619,16 @@ html.desk-still { overflow: hidden; }
    shrink to fit by default, and an item with a min-height of its own (a
    port's 44 px) has no floor from its content, so a port with two picks
    (62 px of them) was drawn 44 high, its picks over the next row and a
-   click on them landing there (#362's review). */
-.setup-rows > *, .setup-channel > * { flex: none; }
-/* Room for a focus ring (2 px at 2 px off, 4 px out) inside a list's scroll
-   box, which clips whatever runs past it: the padding gives it the room and
+   click on them landing there (#362's review). A channel's settings, the
+   other such column, need no rule: none has a min-height of its own, so
+   each keeps its content's height however short the column. */
+.setup-rows > * { flex: none; }
+/* Room for a focus ring inside a list's scroll box, which clips whatever
+   runs past it: 6 px, the reach of Glass's three bands of shadow (Rack's
+   outline, 2 px at 2 px off, reaches 4). The padding gives it the room and
    the margin takes the same back, so nothing in the list moves; the scroll
    padding keeps it when focus scrolls a row to the edge. */
-.setup-rows, .setup-channel { padding: 4px; margin: -4px; scroll-padding: 4px; }
+.setup-rows, .setup-channel { padding: 6px; margin: -6px; scroll-padding: 6px; }
 .setup-row {
   display: grid; grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--space-2);
   min-height: 40px; padding: 2px var(--space-2); text-align: left; color: var(--text); font-family: var(--body); font-size: var(--size-small);
@@ -1671,7 +1674,7 @@ button.setup-row:focus-visible { outline: 2px solid var(--accent); outline-offse
 /* On a phone: the whole column, scrolled, each plate under the last. */
 .desk-stacked .desk-setup {
   position: fixed; top: var(--desk-band); bottom: 0; left: 0; right: 0; overflow-y: auto; padding: var(--space-2);
-  scroll-padding: 4px;
+  scroll-padding: 6px;
 }
 .desk-stacked .setup-head, .desk-stacked .setup-screen { flex-direction: column; }
 .desk-stacked .setup-head .desk-plate, .desk-stacked .setup-screen .desk-plate { width: auto; }
