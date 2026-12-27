@@ -10,4 +10,15 @@ assignment made on the desk, a mapping taken live, a blend and its cuffs, and
 an unplug, all with no restart. The restart and a step by C come last. Each
 step names the bullet it closes, with the exact `curl`, CLI and desk path,
 checked against the code. MIDI's list links to it. It has not been run.
+
+Its review found three things the session would have got wrong. The foot
+presses count as unsaved changes, so the restart would have been refused.
+It now reads `unsaved` first and offers a Save of the test rig or a discard,
+each asked. `down` has no such guard, so before taking Sonny's own rig down
+it says how many changes would be lost, and leaves saving them to him. And
+the heel's check now allows for where the pedal comes to rest, since Sushi
+maps the whole 0 to 127. A mapping that can't be taken live now moves the
+steps that need it after the restart. Every change of rig or of the test
+rig's file is now asked or announced first. A setlist that was playing is
+offered back at the end.
 *(2026-12-27)*
