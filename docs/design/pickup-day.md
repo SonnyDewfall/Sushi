@@ -27,11 +27,13 @@ day needs a bend range or a CPU figure, the session measures it on the rig.
 
 **What it asks of Sonny:** to play, and to say what he hears. Before anything
 gets built or copied into the rig's plugins folder, the session asks. The same
-goes for each rig file it would add to `~/Sushi/config/rigs/`, for the three
-lines it would append to `~/Sushi/plugin-ports.txt` (which it offers to take
-out again at the end), for taking his rig down, and
-for turning live mode off (no take can start while it is on), which it offers
-to put back at the end.
+goes for each rig file it would add to `~/Sushi/config/rigs/`, for taking his
+rig down, and for turning live mode off (no take can start while it is on),
+which it offers to put back at the end. The three lines it appends to
+`~/Sushi/plugin-ports.txt` are the exception: Sonny said yes to them on
+27 Dec, so the prompt records that yes and the session appends them without
+asking. It still checks the file first, keeps a copy, and at the end shows
+the diff and asks whether to take them out again.
 It also leaves two things for him to do himself: adding the `pickup:` lines to
 his machine file, and the Fishman setup on Windows. Each part ends with the
 writeup saved, so a part can be left for another day. A new session, given the
@@ -58,7 +60,7 @@ If ~/pickup-day-writeup.md already exists, an earlier session got part of the wa
 - Don't change, commit, push, stash or reset anything in ~/Sushi. Spike files go in ~/midi-spike/: rig files, configs, scripts, logs, recordings. Record `git -C ~/Sushi status -sb` at the start and at the end.
   - One exception, already agreed: `sushi-rig up` and the agent start rigs only from ~/Sushi/config/rigs/, so the spike's rigs go there, named pickup-day-*.yaml. Show me each file before you write it. They are test rigs I'm happy to keep in the repo, so at the end list them and ask which to keep in config/rigs/ and which to move to ~/midi-spike/. Committing the ones I keep is mine to do, unless I ask you to.
   - My machine file is mine. You show me the pickup: lines to add, and I add them.
-  - A second exception, once I say yes in Part 5: append the spike's ports lines to ~/Sushi/plugin-ports.txt, as Part 5 says, and change nothing else in that file. Just before the append, copy it byte for byte to ~/midi-spike/plugin-ports.txt.before; that copy is how it is put back. The copy is taken fresh at each append, overwriting any older one, so it is always the file as it was just before the lines went in. A resumed day that finds them already in takes no copy and uses the one already there.
+  - A second exception, already agreed: I've already said yes to this (27 Dec), so don't ask me first. Append the spike's ports lines to ~/Sushi/plugin-ports.txt, as Part 5 says, and change nothing else in that file. Just before the append, copy it byte for byte to ~/midi-spike/plugin-ports.txt.before; that copy is how it is put back. The copy is taken fresh at each append, overwriting any older one, so it is always the file as it was just before the lines went in. A resumed day that finds them already in takes no copy and uses the one already there.
     - At the end, show me `diff ~/midi-spike/plugin-ports.txt.before ~/Sushi/plugin-ports.txt`, which is what putting it back would undo, and ask whether to put it back. Don't put it back without asking.
     - To put it back: `cp -p ~/midi-spike/plugin-ports.txt.before ~/Sushi/plugin-ports.txt`, then show me `git -C ~/Sushi diff plugin-ports.txt`. It should show only edits of mine from before the append, if there were any. This restores the file exactly, whatever it held. Then remove the copy, `rm ~/midi-spike/plugin-ports.txt.before`, and record that in the writeup, so no stale copy is left for a later day. If I say not to put it back, leave the copy where it is.
     - Any edit I make to plugin-ports.txt during the day is lost when it is put back. That's acceptable, since you show me the diff and ask first.
@@ -117,7 +119,7 @@ If I don't go into Windows today, carry on with Hardware Mode, preset 004 (or 00
 11. Run `sushi-rig machine check` and `sushi-rig doctor`. Record both in full.
 
 ## Part 5: the synth rigs
-Each rig is a rig file of channels: a guitar channel and one or two synth channels (rig-file.md, "Synth channels (#286)"). For the guitar channel, copy the board channel of config/rigs/clean.yaml, and copy that file's rig-level `amp:` too: clean.yaml's amp is the shared one, in front of every channel on the guitar's input, and the board channel alone would play dry. Keep that one shared amp, and don't give any channel an `amp:` of its own. An amp per channel is built (#128) and starts a Carla per amp, but the compiler refuses it on each channel here: on the board channel, because a channel's own amp is only for a mono channel (a NAM has one input and one output) and the board channel is `width: stereo`; on a synth channel, because it has no audio input for an amp; and alongside the rig's `amp:`, because a rig has the shared amp or channel amps, never both. Once recording groups land (#416), give the rig none: in a grouped rig the channels have no stems of their own, and steps 12 and 13 need the guitar's dry stem and the synth's. Each rig also gets a midi: map with the FBV's pedal on the first synth channel's volume, so the CC 7 check can be run. The map can use A, B and the pedals only: C and D have jobs in my machine file (Next and Mute all), and a rig cannot assign a switch that has one.
+Each rig is a rig file of channels: a guitar channel and one or two synth channels (rig-file.md, "Synth channels (#286)"). For the guitar channel, copy the board channel of config/rigs/clean.yaml, and copy that file's rig-level `amp:` too: clean.yaml's amp is the shared one, in front of every channel on the guitar's input, and the board channel alone would play dry. Keep that one shared amp, and don't give any channel an `amp:` of its own. An amp per channel is built (#128) and starts a Carla per amp, but the compiler refuses it on each channel here: on the board channel, because a channel's own amp is only for a mono channel (a NAM has one input and one output) and the board channel is `width: stereo`; on a synth channel, because it has no audio input for an amp; and alongside the rig's `amp:`, because a rig has the shared amp or channel amps, never both. Recording groups have landed (#416): give the rig no `recording:`, since in a grouped rig the channels have no stems of their own, and steps 12 and 13 need the guitar's dry stem and the synth's. A rig without `recording:` records a stem per channel (rig-file.md). Each rig also gets a midi: map with the FBV's pedal on the first synth channel's volume, so the CC 7 check can be run. The map can use A, B and the pedals only: C and D have jobs in my machine file (Next and Mute all), and a job beats a rig's map, so a rig file's line on C or D is not used, with a warning (midi.md, #266).
 
 Start the agent first, once (see Rules), if one isn't already answering: it runs with no rig up. Before you show me a rig file, check it with the agent: `curl -X POST localhost:8029/layout/check -d '{"rig": <the rig file as JSON>}'`. It compiles and wires the rig against the machine file as a start would, writes nothing, and says any problem in the compiler's words. Start the first rig with `sushi-rig up pickup-day-<name>`; the agent, already running, links the pickup. Move to the next rig as the Rules say.
 
@@ -131,7 +133,7 @@ Then their ports lines. The compiler refuses a plugin that plugin-ports.txt does
 - Check that probe's `audio` line for each built bundle matches its line: 0 in / 2 out, 0 in / 1 out and 1 in / 1 out. If one differs, stop and tell me: the line would be wrong.
 - ksvoice's `1 1` line goes in with the other two even if its bundle isn't built, since Part 6 is optional. Append the file whole and record that line as unchecked against a bundle. A ports line loads nothing: only a rig naming ksvoice reads it. Its counts come from ksvoice.ttl in ~/Sushi, which the repo's tests hold the line to. Appending the file whole keeps the append, the count of 3 above and the put-back to one block.
 
-Then, when the count was 0, ask me. Once I say yes, in this order:
+Then, when the count was 0, go ahead without asking: I've already said yes to this (27 Dec). In this order:
 1. Check that the file ends with a newline: `[ ! -s ~/Sushi/plugin-ports.txt ] || [ -z "$(tail -c1 ~/Sushi/plugin-ports.txt)" ]`. If that fails, the file's last line has no newline, and appending would join the day's first line onto it, so every compile would refuse. Stop and tell me. Don't add the newline yourself: the file is mine. Once I've fixed it, start again from the count.
 2. Copy it, fresh, overwriting any older copy: `mkdir -p ~/midi-spike && cp -p ~/Sushi/plugin-ports.txt ~/midi-spike/plugin-ports.txt.before`. Record in the writeup that the copy was taken.
 3. Append: `cat ~/Sushi/tool/spikes/synth_pick/day-ports.txt >> ~/Sushi/plugin-ports.txt`. Record it in the writeup.
@@ -152,7 +154,7 @@ A rig naming ksvoice-midi or string-machine should then pass `/layout/check`.
     - What do I hear? Ask me what I think.
     - Is the per-string bend right by ear? Measure its bend range as in step 12.
     - CPU, as in step 12.
-    - **Latency.** Once channels can be added to a running rig (#428), measure only on a rig started with `up`, or by a switch that restarted: a synth channel added live is one Sushi chunk (64 frames) late into the mix until the next start, which is the size of what this measures. I pluck each open string four times, a second apart, while a take records. Run `sushi-rig take check` on it. Write ~/midi-spike/latency.py: for each pluck, find the onset in the guitar's dry stem and the onset that follows in the synth's stem. Give the difference for each pluck, and the median for each string, the low E above all. ksvoice has no attack, so this is pluck to synth sound. Pluck to note is that less one Sushi buffer (the quantum over the sample rate); say that it's derived. The dry stems run about 5 ms ahead of the others, unmeasured (recording.md, "What is in a take's folder"), which is the same size as the latency: say how latency.py allows for it, or give it as the figure's uncertainty. Ask me how it feels to play.
+    - **Latency.** Channels can be added to a running rig (#428), so measure only on a rig started with `up`, or by a switch that restarted: a synth channel added live reaches the mix one Sushi chunk (64 frames) late until the next start (agent.md), which is the size of what this measures. I pluck each open string four times, a second apart, while a take records. Run `sushi-rig take check <the take's folder>` on it. Write ~/midi-spike/latency.py: for each pluck, find the onset in the guitar's dry stem and the onset that follows in the synth's stem. Give the difference for each pluck, and the median for each string, the low E above all. ksvoice has no attack, so this is pluck to synth sound. Pluck to note is that less one Sushi buffer (the quantum over the sample rate); say that it's derived. The dry stems run about 5 ms ahead of the others, unmeasured (recording.md, "What is in a take's folder"), which is the same size as the latency: say how latency.py allows for it, or give it as the figure's uncertainty. Ask me how it feels to play.
 14. **mda JX10, in Poly mode:** one synth channel, all six strings.
     - What do I hear? Ask me what I think.
     - Per-string bend, as in step 12. Expected: a bend on one channel moves every note, because JX10 ignores the channel.
@@ -225,4 +227,8 @@ synth rigs were made to compile: ksvoice-midi for step 13, and
 against a machine with a pickup, with no bundle built. That proves they
 compile and wire, not that they load or play. Also on 26 Dec, its page
 instructions were put in the desk's terms (its plates, keys and tabs), checked
-against the desk's guide and code, not on the desk itself.
+against the desk's guide and code, not on the desk itself. On 27 Dec Sonny
+said yes to the ports lines' append, and the prompt records it. The whole
+prompt was re-checked against master: the desk, the set-up screens and their
+**Live** switch, amp per channel, recording groups and live channels, the
+dark **Record** lamp in live mode, and the set-up screens' controls.
