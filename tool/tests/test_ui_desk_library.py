@@ -2029,10 +2029,14 @@ def test_every_key_on_the_rigs_tab_and_the_others_shows_its_whole_label(browser,
     (`.desk-lib-wide`) held 118 of the 199 its words need, and the guides and
     pickup day tell the user to press "Set up inputs and devices…". On a
     phone, Help's "Switching rigs" needed 111 px of its 108 (drawn whole
-    only by spilling into the key's sides). Every
-    key on the Rigs tab, shut and with New rig, Save as… and Revert… each
-    open, and then on each other tab, shows all its words, and none is under
-    24 px tall: at a laptop's size and a phone's, in Rack and Glass."""
+    only by spilling into the key's sides). Each key drawn shows all its
+    words and none is under 24 px tall, at a laptop's size and a phone's, in
+    Rack and Glass: on the Rigs tab, shut and with New rig, Save as… and
+    Revert… each open; on Setlists and Help in full; and on Plugins, Takes,
+    Pedals and Messages only what the stand-in draws there (Close, Open
+    folder, Read again, Show hidden), not their items' keys, as it has no
+    plugins listed, takes, pedal map or messages. Not measured: armed
+    words, Setlists' own forms, the More panels, and `select`s."""
     s = lib_served()
     try:
         width, height = SIZES[size]

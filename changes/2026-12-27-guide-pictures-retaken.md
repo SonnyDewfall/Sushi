@@ -19,9 +19,12 @@ That key read "Set up inputs …": it was 120 px wide and its words need
 199, but the guides and pickup day tell the user to press the whole label.
 It is now as wide as its words, 201 px, on its own line under New rig,
 Save as… and Revert…, with nothing else on the Rigs tab moved. A browser
-test checks that every key on the Rigs tab, shut and with each of its
-parts open, and on the other tabs, shows all its words and is at least
-24 px tall, at 1280x800 and 390x844, in Rack and Glass. It found one
+test checks that the keys show all their words and are at least 24 px
+tall, at 1280x800 and 390x844, in Rack and Glass. It covers the Rigs tab,
+shut and with each of its parts open, and Setlists and Help in full. On the
+other tabs it reaches only the few keys the test's stand-in draws, not
+their items' keys. It does not measure armed words, Setlists' own forms,
+the More panels or `select`s. It found one
 more: on a phone, the Help tab's "Switching rigs" link needed 111 px and
 had 108. Its words were wider than the inside of the key, and showed whole
 only by spilling into its 8 px sides. The Help keys now have 4 px sides, as
