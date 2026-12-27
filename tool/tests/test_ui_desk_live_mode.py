@@ -34,7 +34,7 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from test_ui import blank, browser, expect, rigjs  # noqa: E402,F401
+from test_ui import blank, browser, expect, press, rigjs  # noqa: E402,F401
 from test_ui_desk import desk_page  # noqa: E402
 from test_ui_desk_ported_mute_all import hold_health  # noqa: E402
 from ui_fake import Served  # noqa: E402
@@ -502,7 +502,7 @@ def test_the_switch_is_disabled_while_a_press_waits_for_its_answer(browser, reco
     expect(switch).to_have_attribute("title", "Sending: live mode on…")
     expect(line(p)).to_have_text("Sending…")
     assert len(waiting) == 1
-    switch.click(force=True)  # a disabled key: nothing more is sent
+    press(switch)  # a disabled key: nothing more is sent
     expect(switch).to_be_disabled()
     assert len(waiting) == 1
     waiting[0].continue_()
