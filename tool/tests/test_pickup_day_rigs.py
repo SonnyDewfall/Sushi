@@ -229,7 +229,7 @@ def test_part_5_runs_them_in_the_reviewed_order():
     a copy taken before a stop for the newline would be stale once Sonny
     fixed it."""
     text = PICKUP_DAY.read_text()
-    part = text[text.index("Then, when the count was 0, ask me."):]
+    part = text[text.index("Then, when the count was 0, go ahead without asking"):]
     at = [part.index(f"`{command}`") for command in (NEWLINE, BACKUP, APPEND)]
     assert at == sorted(at)
     assert part.index("Count again", at[-1]) > at[-1]

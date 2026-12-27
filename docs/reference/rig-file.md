@@ -176,6 +176,40 @@ between two pans of it, or a mute and none, is live, the sends' gains and
 bypass set as any processor's are (`rigfile.diff`; tested on configs, not run
 on the rig).
 
+## Recording groups (#400, #416)
+
+How a take records the rig's channels. A rig without `recording:` records a
+stem per channel, as before: each channel has an output of its own, and the
+file compiles exactly as it did before groups.
+
+```yaml
+recording:
+  groups: [a, b, c]      # 0 to 3 names, in output order: out 2-3, 4-5, 6-7
+channels:
+- name: board
+  input: guitar-in
+  group: a               # one of the rig's groups, or none
+```
+
+With `recording:`, no channel has an output of its own. `groups: []`, no
+group at all, is a rig recorded as its master alone. Each group is a track
+of the compiler's, `group_<name>`, which its channels' sends reach in place
+of the master's, and which sends on, at unity, into the master. Its own
+output is the group's stem: what the master hears of its channels, at their
+level, pan and mute. A channel with no `group:` is heard only in the master.
+A group no channel is in keeps its track and outputs, silent, and a take
+does not record it. In a rig with recording groups, each group's
+`group_<name>`, `group_<name>_return` and `group_<name>_send` belong to the
+compiler, and a channel whose name would collide with one is refused by
+name; other names starting `group_` are a channel's to use. The tuner (#58) is
+never in a group.
+
+The group tracks come after every channel and the tuner, before the master:
+Sushi renders tracks in config order, and a send to a track that has already
+run lands one chunk (64 samples) late. The compiler's own account is
+"Recording groups" in `tool/src/sushi_rig/rigfile.py`'s docstring; the
+design is [io-setup.md](../design/io-setup.md).
+
 ## The visualiser's look (#229)
 
 `visualiser:` is optional. It gives the laptop's visualiser a look for this
