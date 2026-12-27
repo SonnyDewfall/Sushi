@@ -272,9 +272,10 @@ def test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothin
     p = page.page
     expect(meters(p).locator(".desk-meter")).to_have_count(5)
     expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
-    # One second by the page's own clock, from now: `asked` runs from the
-    # take's start, and the reads made before the meters showed, or while
-    # this thread was behind the page, are not of that second.
+    # One second by the page's own clock, from now, as on master (its
+    # MANIFEST, 9 Dec): `asked` runs from the page's load, so the reads made
+    # before the meters showed, or while this thread was behind the page,
+    # were counted too (13 to 15 under load, where 5 to 12 is the claim).
     since = p.evaluate("() => { performance.clearResourceTimings(); return performance.now(); }")
     p.wait_for_timeout(1300)  # the second, and the answer to a read asked at its end
     reads = p.evaluate("""(since) => performance.getEntriesByType('resource').filter((e) =>
