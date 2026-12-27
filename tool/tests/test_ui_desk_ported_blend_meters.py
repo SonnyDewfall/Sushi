@@ -246,9 +246,10 @@ def playing():
     Playing.levels = before
 
 
-def recording(browser, served):
+def recording(browser, served, levels=None):
     """The desk on a phone's width, a take started from its Record key, and
-    every request it makes by path."""
+    every request it makes by path. `levels`, where given, answers each
+    GET /record/levels from before the take starts."""
     page = Page(browser, f"{served.url}/#desk", width=390, height=844)
     p = page.page
     p.add_init_script(f"window.SUSHI_TEST_UNLOCK_MS = {LONG_ARM_MS};")
@@ -257,6 +258,8 @@ def recording(browser, served):
     asked = []
     p.on("request", lambda r: asked.append(r.url[len(served.url):]))
     page.asked = asked
+    if levels is not None:
+        p.route("**/record/levels", levels)
     expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
     p.locator(".desk-rec").click()
     expect(p.locator(".desk-rec")).to_have_text("Stop")
@@ -307,10 +310,17 @@ def test_the_meters_are_read_only_while_a_take_runs_on_the_stage_and_cost_nothin
     page.close()
 
 
+NO_RECORDER = {"status": 409, "json": {"ok": False, "reason": "no recorder (test)"}}
+
+
 def test_a_read_that_fails_fades_the_meters_and_says_nothing(browser, playing):
+    """After a read has landed (`idle` gone: five empty tracks are drawn
+    from the take's stems before any read, so their count alone does not
+    say one did)."""
     page = recording(browser, playing)
     p = page.page
     expect(meters(p).locator(".desk-meter")).to_have_count(5)
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
     said = p.locator(".desk-msg-text").inner_text()
     p.route("**/record/levels", lambda route: route.fulfill(status=409, json={"ok": False, "reason": "no recorder (test)"}))
     expect(meters(p)).to_have_class(re.compile(r"\bstale\b"))
@@ -318,4 +328,33 @@ def test_a_read_that_fails_fades_the_meters_and_says_nothing(browser, playing):
     expect(p.locator(".desk-msg")).not_to_have_attribute("title", re.compile("no recorder \\(test\\)"))
     p.unroute("**/record/levels")
     expect(meters(p)).not_to_have_class(re.compile(r"\bstale\b"))
+    page.close()
+
+
+def test_a_take_whose_first_read_fails_has_its_meters_faded_not_idle(browser, playing):
+    """The order CI found on #492: every read of the take fails, the first
+    too. The empty tracks are faded, as they are once a read has landed,
+    rather than drawn as no take at all; nothing is said; and the first
+    read that lands draws the levels, unfaded."""
+    held = []
+    page = recording(browser, playing, levels=lambda route: held.append(route))  # the first read waits
+    p = page.page
+    expect(meters(p).locator(".desk-meter")).to_have_count(5)
+    expect(meters(p)).to_have_class(re.compile(r"\bidle\b"))
+    for _ in range(200):  # the page's clock, so the held route is seen as it comes
+        if held:
+            break
+        p.wait_for_timeout(50)
+    assert held, "the take's first read was asked"
+    said = p.locator(".desk-msg-text").inner_text()
+    p.route("**/record/levels", lambda route: route.fulfill(**NO_RECORDER))
+    for route in held:
+        route.fulfill(**NO_RECORDER)
+    expect(meters(p)).to_have_class(re.compile(r"\bstale\b"))
+    expect(meters(p)).to_have_class(re.compile(r"\bidle\b"))
+    expect(p.locator(".desk-msg-text")).to_have_text(said)
+    p.unroute("**/record/levels")
+    p.unroute("**/record/levels")
+    expect(meters(p)).not_to_have_class(re.compile(r"\bstale\b"))
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
     page.close()

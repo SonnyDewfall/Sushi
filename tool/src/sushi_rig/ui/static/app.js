@@ -4468,18 +4468,22 @@ function drawDeskTuner(regions) {
 
 // The Record plate's meters: one bar a stem, standing, its peak and hold,
 // red at a clip (`R.meterView`, the stage's), in a box of its own that
-// never changes size. While no take runs, an empty track for each stem a
-// take would record.
+// never changes size. While no take runs, or none of its levels has been
+// read yet, an empty track for each stem a take would record. Faded while
+// a take runs and its last read failed, whether or not one was read
+// before: a take whose levels cannot be read from its start is said so,
+// as the stage said it, not drawn as no take at all.
 function drawDeskMeters() {
   const box = state.screen === "desk" && state.regions ? state.regions.recMeters : null;
   if (!box) return;
   const now = performance.now();
   const body = state.record && state.record.ok ? state.record.body : null;
-  const running = !!state.meter.steps && !!body && body.state === "recording";
+  const recording = !!body && body.state === "recording";
+  const running = !!state.meter.steps && recording;
   const views = running ? state.meter.steps.map((step) => R.meterView(step, now))
     : (body && Array.isArray(body.stems) ? body.stems : []).filter((s) => s && typeof s.file === "string")
       .map((s) => ({ label: s.file.replace(/\.wav$/i, ""), fill: 0, hold: 0, clip: false, title: s.file }));
-  box.classList.toggle("stale", running && state.meter.stale);
+  box.classList.toggle("stale", recording && state.meter.stale);
   box.classList.toggle("idle", !running);
   const key = views.map((v) => v.label).join("\u0000");
   if (box.dataset.key !== key) {
