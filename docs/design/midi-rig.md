@@ -479,8 +479,11 @@ guitar's audio, not a hex pickup), pluck to synth note was:
   the pickup's buttons send Program Changes (#284), and a synth may load one
   of its own presets on one, behind its knobs. The compiler's keyboard
   connections pass none to a synth (Sushi 1.3.0's source:
-  [MIDI](../reference/midi.md#synth-channels-a-midi-pickup-286)). What JX10
-  or DX10 does with one has not been tried. Sushi's offline config cannot
+  [MIDI](../reference/midi.md#synth-channels-a-midi-pickup-286)). JX10, run
+  through lilv (2026-12-27), takes one exactly so: a held note changes to
+  the program's sound, and its controls still show the old program's
+  values ([MIDI](../reference/midi.md#answered-without-the-pickup-2026-12-27)).
+  What DX10 does with one has not been tried. Sushi's offline config cannot
   send a Program Change, and it matters only if one is ever passed on.
 
 ## Sources

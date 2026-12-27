@@ -959,11 +959,13 @@ def set_live_bypass(
 # A pedal's mapping, live (#210)
 # --------------------------------------------------------------------------- #
 #
-# UNVERIFIED AGAINST A REAL SUSHI. Read from elkpy 1.3.0's midicontroller.py
-# and its sushi_rpc.proto, not run: whether Sushi 1.3.0 honours
-# ConnectCCToParameter and DisconnectCC on a running rig, whether the
-# connection then drives the parameter as the config's cc_mapping would,
-# and whether GetAllCCInputConnections lists it. The agent calls these only
+# Read from elkpy 1.3.0's midicontroller.py and its sushi_rpc.proto. Shown on
+# a real Sushi 1.3.0, on its dummy frontend (tests/test_cc_siblings_sushi.py):
+# it honours ConnectCCToParameter and DisconnectCC on a running rig, and
+# GetAllCCInputConnections lists what they leave. Read in its source, not
+# run: a connection made so is the same route as a config's cc_mapping
+# (both MidiDispatcher::connect_cc_to_parameter), so it drives the parameter
+# as that would; no CC reaches a Sushi without MIDI in. The agent calls these only
 # behind `Agent._midi_cc_live`, which reads the connections back and treats
 # any failure as "plays after a restart", the answer it gave before.
 

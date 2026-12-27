@@ -2310,8 +2310,9 @@ class Live:
     # -- the web UI (#31): which plugin each processor is; None where it cannot say --
     plugins: Callable[[Any], dict[str, Any]] | None = None
     # -- a pedal's Sushi mapping applied live (#210), each a cc_mappings entry;
-    # None (or a stand-in without them) is "only at a restart". UNVERIFIED
-    # on a real Sushi: live.py's "A pedal's mapping, live".
+    # None (or a stand-in without them) is "only at a restart". Honoured by
+    # Sushi 1.3.0 (test_cc_siblings_sushi.py); a CC on the wire after it is
+    # not yet heard: live.py's "A pedal's mapping, live".
     connect_cc: Callable[[Any, dict[str, Any]], None] | None = None
     disconnect_cc: Callable[[Any, dict[str, Any]], None] | None = None
     cc_connections: Callable[[Any], list[dict[str, Any]]] | None = None
@@ -7948,11 +7949,11 @@ class Agent:
         reconnect a sibling is unmapped for the length of two gRPC calls: a
         pedal moved then does not move its parameter until it moves again.
 
-        UNVERIFIED on a real Sushi (live.py's "A pedal's mapping, live")
-        but for the siblings, which test_cc_siblings_sushi.py runs on 1.3.0:
-        the fake rig cannot show that Sushi 1.3.0 honours these calls. The
-        read-back is what keeps a call Sushi accepts and ignores from being
-        answered as live."""
+        Shown on Sushi 1.3.0 by test_cc_siblings_sushi.py: it honours these
+        calls on a running rig, each changing what it lists, siblings
+        included. Not yet heard: a CC on the wire moving the parameter after
+        it (live.py's "A pedal's mapping, live"). The read-back is what keeps
+        a call Sushi accepts and ignores from being answered as live."""
         done: list[tuple[str, dict[str, Any]]] = []
         unknown: list[str] = []
         was = list(was or [])
@@ -13015,8 +13016,8 @@ class Agent:
         known (`rigfile.MIDI_UNCONFIRMED`, a live mapping that failed): a
         recall may then set a control a pedal drives.
 
-        Sushi's list is `read_live_cc`, not yet seen on a real Sushi (#370's
-        review): a read Sushi refuses (502) falls back to the running
+        Sushi's list is `read_live_cc`, read from Sushi 1.3.0 by
+        test_cc_siblings_sushi.py (#370's review asked): a read Sushi refuses (502) falls back to the running
         config's, said, with the config's own doubts after it. A read that
         timed out (504) is not passed over: the connection's call is still
         running, and the recall stops there, setting nothing."""

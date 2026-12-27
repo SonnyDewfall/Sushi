@@ -167,7 +167,7 @@ These need configs the rig can't make yet, so you write them and start Sushi you
 17. **A raw connection** (raw_midi: true) to one synth track:
     - CC 64 into string-machine: does it sustain now?
     - The bend-range RPN into string-machine on each of the six channels (CC 101 = 0, CC 100 = 0, CC 6 = 12, CC 38 = 0), sent by send.py: does its bend range become 12? Measure it as in step 12.
-    - A Program Change into JX10: does its sound change? Read its parameters before and after with `sushi-rig capture`. Do they still show the old values?
+    - A Program Change into JX10: does its sound change? Read its parameters before and after with `sushi-rig capture`. Do they still show the old values? Expected, from the plugin alone (midi.md, "Answered without the pickup (2026-12-27)"): the sound changes, and the parameters still show the old values, since JX10 tells the host nothing.
 
 ## At the end
 - Ask whether to bring my rig back up, and whether to keep the pickup-day rigs and the plugins you added.

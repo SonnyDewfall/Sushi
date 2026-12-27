@@ -381,9 +381,16 @@ same gain a channel's `level` sets, and a job for the agent:
   the agent set Sushi's value once more, in case its silence landed after
   Sushi had followed that rise. **With the agent not running, the heel is 40 dB down, not silent.**
 - **The pedal's `range` is informational, but for the heel.** Sushi scales its
-  own 0 to 127 whatever the range says: a mapping scaled to a range would need
-  Sushi to clamp a value outside it, which could not be checked here (no MIDI
-  reaches Sushi in the container). A pedal whose toe stops short of 127 stops
+  own 0 to 127 whatever the range says. A mapping scaled to a range would need
+  Sushi to clamp a value outside it, and Sushi 1.3.0 does not. Read in its
+  source (2026-12-27): a CC's value goes to the parameter as
+  `min_range + (max_range - min_range) * value / 127`, and nothing on the way
+  clamps it (`midi_dispatcher.cpp`, `make_param_change_event`;
+  `InternalPlugin::_handle_parameter_event` and `ParameterValue::set`). Only
+  gRPC's `set_parameter_value` clamps, to 0 to 1 (`parameter_controller.cpp:214`).
+  So a mapping stretched to make 20 to 120 the pedal's whole sweep would take
+  the send past its range at both ends. The compiler's floor is 0, the
+  send's silence, however low the level. A pedal whose toe stops short of 127 stops
   short of the level, never above it: a toe at 120 is about 2 dB short.
 - **On the master: refused.** The master ends in its limiter, and its own gain
   comes after that and stops at 0 dB (#172, #137). A pedal riding it would be a
@@ -662,9 +669,16 @@ still land), or the list cannot be read, the running config is marked
 and offers the restart, and the next switch restarts (`midi_unconfirmed`)
 rather than trust a config that may not say what Sushi maps. Not
 tried where the mapping is on a MIDI input Sushi did not open at its start, or
-names a processor the running rig does not have. **Unverified on a real Sushi**:
-whether 1.3.0 honours these calls on a running rig at all (`live.py`, "A
-pedal's mapping, live"); if it does not, every such assignment is the restart.
+names a processor the running rig does not have. **Shown on a real Sushi
+1.3.0** (its dummy frontend, `tests/test_cc_siblings_sushi.py`): it honours
+these calls on a running rig. A connect and a disconnect each change what
+`GetAllCCInputConnections` lists, and the agent's live change is answered
+live, with Sushi's list then exactly what the change leaves. A mapping
+connected live is the same route in Sushi as a config's: both go through
+`MidiDispatcher::connect_cc_to_parameter` (`json_configurator.cpp:428`,
+`midi_controller.cpp:269`). **Not yet heard**: that a CC on the wire
+then moves the parameter. Offline and on the dummy frontend Sushi has no
+MIDI input, so that needs the rig ([below](#not-yet-verified-on-the-rig)).
 
 **A disconnect takes its siblings with it (#425).** Sushi 1.3.0's
 `disconnect_cc` takes off every mapping of the processor on that MIDI input,
@@ -977,28 +991,77 @@ What that run cannot show is the dispatcher at work. Offline, Sushi has no
 MIDI input (`NullMidiFrontend`), and a config's `events` go straight to the
 plugin, so the routing above is from the source, not heard.
 
+### Answered without the pickup (2026-12-27)
+
+- **Per-string bend (#288): neither mda synth keeps the strings apart.**
+  Each reads a MIDI message's status with its channel masked off ("all
+  channels", `switch(midiData[0] & 0xf0)` in `processEvent`, mda-lv2
+  1.2.10's `src/mdaJX10.cpp` and `src/mdaDX10.cpp`). Run on Ubuntu's mda-lv2
+  through lilv, with the bytes Sushi's LV2 wrapper writes
+  (`tests/test_synth_midi_events.py`):
+  - **JX10** keeps one bend for every note. With A2 on channel 0 and E4 on
+    channel 1, a bend at the top on channel 1 moves both up a whole tone.
+    A Mono-mode pickup through one JX10 bends every string with any one.
+  - **DX10** applies a bend only as a note starts ("pitch bend not updated
+    during note", `mdaDX10.cpp:417`). A held note does not move, and a note
+    started on channel 0 after a bend on channel 1 starts bent.
+
+  So per-string bend needs a synth that reads the channel (string-machine,
+  the plucked string of our own: [A MIDI rig](../design/midi-rig.md#which-synth-the-289-findings)),
+  or an instance per string.
+- **What JX10 does with a Program Change: it changes its sound and says
+  nothing.** Below its 64 programs, a Program Change makes that program
+  current (`setProgram`), and a held note takes on its sound at once. JX10
+  has no output control port, so nothing tells its host. Sushi's parameters,
+  and the desk's knobs, keep the old program's values. A knob turned after
+  it writes into the new program (the wrapper's `lvz_run` passes a port
+  only when it changes, and `setParameter` writes the current program). A
+  Program Change to the program it is on, or past its last, changes nothing.
+  Shown by the same test. That is why none may reach a synth: the
+  compiler's keyboard connections pass none (`tests/test_synth_channels.py`).
+- **Sushi's routing, from its source.** Read again in 1.3.0's
+  `midi_dispatcher.cpp:616-764`. A keyboard connection gets notes, pitch
+  bend, poly and channel pressure, and CC 1 as modulation, each with its
+  channel. A Program Change goes only to a program change connection, and
+  a CC only to a CC mapping on the same input. The compiler gives the
+  pickup input 1 and the pedal's mappings input 0, and makes no program
+  change connection for the pickup (`tests/test_synth_channels.py`). So
+  the pickup's CC 7 and Program Changes reach nothing. That is still to be
+  heard (below).
+- **A track taking audio and MIDI at once: Sushi takes it.** A track with an
+  audio input and six keyboard connections on Sushi's second MIDI input
+  loads in Sushi 1.3.0. Its audio comes out sample for sample as it does
+  with no connections (`tests/test_audio_and_midi_track_sushi.py`, offline).
+  What reaches it over MIDI, with the guitar playing, is still to be heard
+  (below).
+
 ### Open until the pickup is here
+
+Each is a step of [the pickup day](../design/pickup-day.md):
 
 - **Its port and its channels.** The name `aseqdump -l` gives it, whether
   the receiver is class compliant as the laptop sees it, and which channel
   each string sends on in mono mode: [When the pickup arrives](machine-file.md#when-the-pickup-arrives).
+  Steps 3 to 5, and 9.
 - **The link.** That the agent links it to `listen:in_2` (Sushi's second
   input), and that the pad then plays from the strings. The link has been
-  shown only against a stand-in for alsa-midi, as the pedal's was.
+  shown only against a stand-in for alsa-midi, as the pedal's was. Step 12,
+  "The link". The input's name, and that Sushi opens a second one, need
+  ALSA's sequencer, which the container these answers were checked in has
+  not.
 - **Sushi's routing, heard.** That a split by channel sends each string to
   its own track, and that the pickup's CC 7 and Program Changes reach
-  nothing. Both are read from the source above, not heard.
-- **Per-string bend (#288).** Sushi keeps the channels apart. Whether JX10
-  and DX10 bend each channel's notes on their own is untested.
-- **A track taking audio and MIDI at once.** Not needed by a synth channel,
-  which has no audio input. In Sushi's source a track's audio inputs and its
-  track connections are set apart and look independent, but that has not
-  been run.
+  nothing. Both are read from the source above, not heard. Steps 15 and
+  12, "What reaches the synth".
+- **Per-string bend on the strings themselves.** JX10's is answered above;
+  step 14 hears it. string-machine's and the plucked string's are steps 12
+  and 13.
+- **A track taking audio and MIDI at once, played.** Step 16.
 - **The sustain pedal and other CCs**, which keyboard connections do not
-  pass. Whether they are wanted is to be found by playing.
+  pass. Whether they are wanted is to be found by playing. Step 12,
+  "Sustain", and step 17.
 - **Latency** from string to sound, through the pickup, ALSA and the synth.
-- **What JX10 does with a Program Change.** Moot while no Program Change
-  reaches a synth. It is to be found out before anything passes one on.
+  Step 13.
 
 ## Not yet verified on the rig
 
@@ -1024,7 +1087,9 @@ a pedal on a volume, linked by hand, followed smoothly. Still to verify:
   ([a mute](#a-mute-is-the-channels-send-bypassed-210));
 - that Sushi takes a pedal's mapping live (an assignment answered `how:
   "live"` for a volume or a sweep, and the pedal following it with no
-  restart);
+  restart). Sushi's side, the calls honoured and listed, is shown on a real
+  Sushi ([assigning from the page](#assigning-from-the-page-192)); the pedal
+  following is not;
 - a blend's crossfade heard (#267): even through the sweep, and how its
   latency feels against the old mapping's, which ran in the engine;
 - that a pedal plugged in or unplugged is announced by ALSA as `AlsaPort`
