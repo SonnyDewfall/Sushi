@@ -252,7 +252,7 @@ body { background: transparent; }
 }
 .desk-amp-bar { background: var(--lens-solid); box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); }
 .desk-amp-bar option { background: var(--lens-solid); }
-.desk-lib-select, .desk-lib-field { border-color: var(--glass-light-side); background: var(--lens-solid); box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); }
+.desk-lib-select, .desk-lib-field { border-color: var(--glass-light-side); background: var(--lens-solid); color: var(--lens-text); box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); }
 .desk-newrig input, .desk-newrig select { background: var(--lens-solid); }
 .desk-pedal-row { background: var(--lens); }
 .desk-msg-row { background: var(--lens); }
@@ -274,7 +274,8 @@ body { background: transparent; }
 .setup-fit.over b { color: var(--coral-top); }
 .setup-said { border-color: var(--glass-light-side); background: var(--lens); color: var(--lens-text-soft); }
 .setup-said.refused { border-color: var(--coral); background: var(--lens-bad); color: var(--coral-top); }
-button.setup-row, button.setup-dev { border-color: var(--glass-light-side); color: var(--lens-text); }
+button.setup-row, button.setup-dev, .setup-fit b, .setup-channel h3 { color: var(--lens-text); }
+button.setup-row, button.setup-dev { border-color: var(--glass-light-side); }
 .setup-row.free, .setup-row.unused, .setup-row.setup-group.empty, .setup-port.paired {
   color: var(--lens-text-quiet); text-shadow: none;
 }

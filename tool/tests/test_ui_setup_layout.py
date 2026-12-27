@@ -21,7 +21,7 @@ pytest.importorskip("aiohttp")
 
 from test_ui import browser, expect  # noqa: E402,F401
 from test_ui_desk import desk_page  # noqa: E402
-from test_ui_setup import SETUP, setup_served  # noqa: E402,F401
+from test_ui_setup import ANOTHER_WRITERS, SAID, SETUP, checked, other_writer, rig_file, setup_served  # noqa: E402,F401
 
 SIZES = [pytest.param((1280, 800), id="laptop"), pytest.param((390, 844), id="phone")]
 
@@ -251,8 +251,10 @@ def test_the_lists_room_for_a_ring_moves_nothing_in_them(browser, setup_served, 
 # "<its data-setup>: <the words> want W px, has H": the width a copy of it
 # takes with that option alone and its width left to the words and the
 # arrow (Chromium sizes such a select to them), against its own. A select's
-# words cannot be read from a range, and its scrollWidth is its box's.
-SELECTS_CUT = """(sel) => {
+# words cannot be read from a range, and its scrollWidth is its box's. Read
+# once the page's fonts have loaded, so a copy is not measured in a stand-in.
+SELECTS_CUT = """async (sel) => {
+  await document.fonts.ready;
   const out = [], seen = [];
   for (const el of document.querySelectorAll(sel + ' select')) {
     const r = el.getBoundingClientRect();
@@ -287,4 +289,65 @@ def test_no_pick_on_the_set_up_screens_cuts_its_words(browser, setup_served, siz
             cut[state] = got["cut"]
     assert {"pair:Audient iD14:playback_FL", "pair:Audient iD14:capture_AUX1"} <= seen, "the pair picks were not looked at"
     assert cut == {}
+    page.close()
+
+
+# Each shown control on the set-up screens under a hand's least target,
+# said "<what it is>: H px tall": a button, select, input or textarea whose
+# box is less than 24 px high.
+SHORT = """(sel) => {
+  const out = [], seen = [];
+  const said = (e) => e.dataset.setup || e.dataset.track || e.dataset.role || e.textContent.trim().slice(0, 30) || e.className;
+  for (const el of document.querySelectorAll(sel + ' button, ' + sel + ' select, ' + sel + ' input, ' + sel + ' textarea')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height || el.closest('[hidden]') || getComputedStyle(el).visibility === 'hidden') continue;
+    seen.push(said(el));
+    if (r.height < 24 - 0.01) out.push(`${el.tagName.toLowerCase()} ${said(el)}: ${r.height.toFixed(1)} px tall`);
+  }
+  return {short: out, seen};
+}"""
+
+
+@pytest.mark.usefixtures("desk_skin")
+@pytest.mark.parametrize("size", SIZES)
+def test_every_control_on_the_set_up_screens_is_at_least_24_px_tall(browser, setup_served, size):
+    """The "+ Group" key was 16 px tall beside its 32 px field, under a
+    hand's least target (24 px), a group's "Remove" too, the box to show
+    every device 13, a port's label 20 and a stale Save's "Read again" 16:
+    every button, pick and field on the set-up screens is at least 24 px
+    tall, on every screen and device, with a group added and with a Save
+    refused as stale, at the laptop's size and a phone's, in each skin."""
+    page, p = opened(browser, setup_served, size)
+    short, missed, seen = {}, {}, set()
+    for state, must in each_state(p):
+        got = p.evaluate(SHORT, SETUP)
+        seen |= set(got["seen"])
+        if not must <= set(got["seen"]):
+            missed[state] = sorted(must - set(got["seen"]))
+        if got["short"]:
+            short[state] = got["short"]
+    # A group's own line, its name and "Remove", drawn once there is one.
+    p.locator(f'{SETUP} [data-setup="view:io"]').click()
+    p.locator(f'{SETUP} [data-setup="group-name"]').fill("drums")
+    p.locator(f'{SETUP} [data-setup="add-group"]').click()
+    expect(p.locator(f'{SETUP} [data-group-line="drums"]')).to_be_visible()
+    got = p.evaluate(SHORT, SETUP)
+    seen |= set(got["seen"])
+    if got["short"]:
+        short["the rig's screen with a group"] = got["short"]
+    # A Save refused as stale, another writer's channel added since the
+    # screen read the file: what was said, and its "Read again".
+    checked(p)
+    other_writer(rig_file(setup_served), ANOTHER_WRITERS["a-channel-added"])
+    p.locator(f'{SETUP} [data-setup="save"]').click()
+    expect(p.locator(SAID)).to_have_attribute("data-setup-said", "refused")
+    expect(p.locator(f'{SETUP} [data-setup="reread"]')).to_be_visible()
+    got = p.evaluate(SHORT, SETUP)
+    seen |= set(got["seen"])
+    if got["short"]:
+        short["a Save refused as stale"] = got["short"]
+    assert missed == {}, "checked too little"
+    assert {"add-group", "group-name", "add-channel", "group:drums", "remove-group:drums", "show-all", "reread"} <= seen, \
+        "the rig's feet, a group's line or Read again were not looked at"
+    assert short == {}
     page.close()
