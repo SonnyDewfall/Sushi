@@ -68,7 +68,7 @@ its listener are retired (#139, #218); the page is the control surface.
                         dry until then); THE SOUND STOPS for a moment
     POST /rig/save      {"name"?} -- the running rig into its own rig file, or as a new one (S4);
                         written, never committed
-    GET  /record        the recorder: idle (and the name a take without one would get), recording (name, started, elapsed, stems), or unavailable and why
+    GET  /record        the recorder: idle (and the name a take without one would get), recording (name, started, take_id, elapsed, stems), or unavailable and why
     POST /record/start  {"name"?} -- a take of the running rig (S7); no name is <rig>-<date>-take-<nn>
     POST /record/stop   {} -- finish it; the answer says `take check`'s verdict
     GET  /record/levels the running take's levels: each stem's peak per channel in dBFS since the last
@@ -15224,7 +15224,7 @@ class Agent:
 
     async def record_levels_route(self, request):
         """`GET /record/levels` (#139): the running take's levels, for the
-        record bar's meters. `state` is `recording` (`name`, `elapsed`,
+        record bar's meters. `state` is `recording` (`name`, `take_id`, `elapsed`,
         `frames` and `seconds` measured since the last read, and `stems`,
         each `{file, channels, peaks_dbfs}`: a peak per channel, None for
         exact silence, and `peaks_dbfs: null` when nothing was measured, as
