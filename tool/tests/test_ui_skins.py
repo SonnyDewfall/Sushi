@@ -387,7 +387,9 @@ def rack_names():
 @pytest.mark.parametrize("stored", ["glass", "rack"])
 def test_a_lamp_that_is_off_says_its_name_dimmer_than_one_that_is_on(browser, served, stored):  # noqa: F811
     """Glass lit every lamp's label as brightly as an "ok" lamp's (review of
-    #374): an off lamp's is the lens's dimmer words, as Rack's is muted."""
+    #374): an off lamp's is the lens's softer words, as Rack's is muted,
+    dimmer than an "ok" lamp's. (Its dim words, which it was until #505's
+    review, read at 3.0:1 as drawn.)"""
     context, page = glass_page(browser, served, stored)
     words = lamp_words(page)
     on = {colour for state, colour in words if state == "ok"}
@@ -395,7 +397,8 @@ def test_a_lamp_that_is_off_says_its_name_dimmer_than_one_that_is_on(browser, se
     assert len(on) == 1 and len(off) == 1 and on != off, words
     if stored == "glass":
         names = glass_names()
-        assert (on, off) == ({rgb(names["--lens-text"])}, {rgb(names["--lens-text-dim"])}), words
+        assert (on, off) == ({rgb(names["--lens-text"])}, {rgb(names["--lens-text-soft"])}), words
+        assert luminance(names["--lens-text-soft"]) < luminance(names["--lens-text"])
     context.close()
 
 
@@ -1202,10 +1205,6 @@ NO_FIELD_WORDS = """select, textarea, input { color: transparent !important; -we
 ::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; }"""
 
 
-def fields_as_drawn(p):
-    return as_drawn(p, p.evaluate(FIELDS), NO_FIELD_WORDS)
-
-
 def desk_states(p):
     """The desk as drawn; its panel at each tab; a new rig's form; the panel
     on each unit; Help, with the visualiser's settings: each named, once
@@ -1237,7 +1236,7 @@ def desk_states(p):
 
 
 # The fields #501's review found in Rack's words in Glass, or under 4.5:1,
-# each as `fields_as_drawn` names it: a pattern, and whether it shows its
+# each as `FIELDS` names it: a pattern, and whether it shows its
 # placeholder.
 DESK_FIELDS = {
     "Master's dB": (r"^input\.value-field < .*volume-desk", False),
@@ -1252,18 +1251,89 @@ DESK_FIELDS = {
 }
 
 
+# Words greyed on purpose, each by the state that greys it, and the least
+# it reads at: held to being drawn, not to 4.5:1. A plugin switched off
+# fades its name, its plugin's line and its dials (style.css,
+# `.desk-unit[data-on="false"]`: "the light says it"); a dial that is
+# read-only or missing fades in the panel (style.css,
+# `.desk-dial-pair.inert`); the tuner hearing nothing greys its note, cents
+# and word (rack.css's `--tuner-none`: "greyed, never hidden", at 2.99:1 in
+# Rack; rig.js's `deskTuner`), which in Glass read at 1.0:1, hidden.
+FADED = {
+    "a plugin switched off": ('.desk-unit[data-on="false"] :is(.desk-unit-name, .desk-unit-sub, .desk-dials)', None),
+    "a dial greyed as inert": (".desk-dial-pair.inert", None),
+    "the tuner hearing nothing":
+        ('.desk-tuner-well[data-tone="none"] :is(.desk-tuner-note, .desk-tuner-cents, .desk-tuner-word)', 2.5),
+}
+
+# Each word on the desk as `WORDS` takes one, over the whole page (a plate's
+# name too), but a word under something drawn over it (the panel), and
+# which of `FADED` greys it, if one does.
+DESK_WORDS = r"""(faded) => {
+  const out = [];
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const e = n.parentElement;
+    if (!n.textContent.trim() || e.closest('[hidden], select, textarea, :disabled, [aria-disabled="true"]')) continue;
+    const cs = getComputedStyle(e);
+    if (cs.visibility === 'hidden') continue;
+    let view = [0, 0, innerWidth, innerHeight], opacity = 1;
+    for (let a = e; a; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      opacity *= parseFloat(s.opacity);
+      if (a !== e && s.overflowY !== 'visible') {
+        const r = a.getBoundingClientRect();
+        view = [Math.max(view[0], r.left), Math.max(view[1], r.top), Math.min(view[2], r.right), Math.min(view[3], r.bottom)];
+      }
+    }
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const boxes = [...range.getClientRects()].map((r) => [Math.max(r.left, view[0]), Math.max(r.top, view[1]),
+      Math.min(r.right, view[2]), Math.min(r.bottom, view[3])]).filter(([l, t, r, b]) => r - l >= 1 && b - t >= 1);
+    if (!boxes.length) continue;
+    const [l, t, r, b] = boxes[0], hit = document.elementFromPoint((l + r) / 2, (t + b) / 2);
+    if (!hit || !(hit === e || e.contains(hit) || hit.contains(e))) continue;
+    const size = parseFloat(cs.fontSize), bold = parseInt(cs.fontWeight, 10) >= 700;
+    const what = [];
+    for (let a = e; a && what.length < 4; a = a.parentElement) what.push(a.tagName.toLowerCase() + '.' + [...a.classList].join('.'));
+    out.push({ text: n.textContent.trim().slice(0, 32), what: what.join(' < '),
+               faded: Object.keys(faded).find((name) => e.closest(faded[name])) || null,
+               colour: cs.color.match(/[\d.]+/g).map(Number), opacity, boxes,
+               need: size >= 24 || (size >= 18.66 && bold) ? 3 : 4.5 });
+  }
+  return out;
+}"""
+
+NO_DESK_WORDS = NO_FIELD_WORDS + """
+body, body * { color: transparent !important; -webkit-text-fill-color: transparent !important; }"""
+
+# The words #505's review measured under 4.5:1 in Glass, each as
+# `DESK_WORDS` names it: the status's quiet words, the lamp's word when it
+# is off, the refused tone's, a plate's name and a strip's.
+DESK_WORD_KINDS = ["desk-xruns", "desk-rec-time", "desk-rig-measured", "desk-song-count", "desk-song-next",
+                   "desk-lamp-label", "desk-rig-word", "desk-msg-clamp", "desk-msg-time", "desk-rec-state",
+                   "desk-legend", "desk-strip-name", "desk-tuner-label"]
+
+
 def each_desk_field(browser, s, skin, width=1280, height=800):
-    """Each field `fields_as_drawn` finds, in each of `desk_states`, and the
-    names of `DESK_FIELDS` none matched."""
+    """Each field `FIELDS` finds and each word `DESK_WORDS` finds, in each
+    of `desk_states`, as drawn (one measure, every word and field taken
+    away at once), and what was not seen: the names of `DESK_FIELDS` none
+    matched, of `DESK_WORD_KINDS` and of `FADED`."""
     page = glass_desk(browser, s, width=width, height=height, skin=skin)
     p = page.page
-    found = []
+    fields, words = [], []
     for state in desk_states(p):
-        found.extend((state, field) for field in fields_as_drawn(p))
+        here = [("field", f) for f in p.evaluate(FIELDS)] + [("word", w) for w in p.evaluate(DESK_WORDS, {name: sel for name, (sel, _) in FADED.items()})]
+        for (kind, _), item in zip(here, as_drawn(p, [item for _, item in here], NO_DESK_WORDS)):
+            (fields if kind == "field" else words).append((state, item))
     page.close()
     unseen = [name for name, (pattern, empty) in DESK_FIELDS.items()
-              if not any(re.search(pattern, f["what"]) and f["placeholder"] == empty for _, f in found)]
-    return found, unseen
+              if not any(re.search(pattern, f["what"]) and f["placeholder"] == empty for _, f in fields)]
+    unseen += [kind for kind in DESK_WORD_KINDS
+               if not any(re.search(rf"^\w+\.{kind}(\.| |$)", w["what"]) for _, w in words)]
+    unseen += [name for name in FADED if not any(w["faded"] == name for _, w in words)]
+    return fields, words, unseen
 
 
 # The windows a laptop's desk is drawn in: what is behind a lens, the sea in
@@ -1273,22 +1343,43 @@ WINDOWS = [(1280, 800), (1440, 900), (1920, 1080), (2560, 1440)]
 
 @pytest.mark.parametrize("window", WINDOWS, ids=[f"{w}x{h}" for w, h in WINDOWS])
 @pytest.mark.parametrize("skin", ["rack", "glass"])
-def test_every_field_on_the_desk_reads_at_4_5_to_1_as_drawn(browser, tmp_path, skin, window):  # noqa: F811
+def test_every_word_and_field_on_the_desk_reads_at_4_5_to_1_as_drawn(browser, tmp_path, skin, window):  # noqa: F811
     """#501's review: Master's dB in Glass, Rack's near-white over the
     plate's sandy lit top, read at 4.2:1; a placeholder, Chromium's grey,
     at 3.5:1 in Glass and 4.1:1 in Rack. #505's: Master's, in the lens's
     words over the sea through the plate, read 4.52:1 at 1280x800 only, the
-    sea behind it moving with the window, 3.94:1 at 2560x1440. Every field
+    sea behind it moving with the window, 3.94:1 at 2560x1440; and in
+    Glass the status's quiet words in Rack's grey (xruns, a take's time, a
+    setlist's), a lamp's word off, the refused tone's words, a plate's name
+    over its lit glass and a strip's, at 2.6 to 4.4:1. Every field and word
     on the desk, its panel at each tab, a new rig's form, each unit's panel
-    and Help, in each skin and each window: its value, or its placeholder
-    where it is empty, drawn, at 4.5:1 or more (3:1 for large text) against
-    each pixel under its glyphs, as drawn."""
+    and Help, in each skin and each window: a field's value, or its
+    placeholder where it is empty, and each word, drawn, at 4.5:1 or more
+    (3:1 for large text) against each pixel under its glyphs, as drawn. A
+    word greyed on purpose (`FADED`) is held to being drawn, not hidden,
+    and the tuner's hearing nothing, which in Glass was drawn about the
+    colour of the lens under it, to 2.5:1."""
     with Served(root=delay_root(tmp_path)) as s:
-        found, unseen = each_desk_field(browser, s, skin, *window)
+        fields, words, unseen = each_desk_field(browser, s, skin, *window)
     assert unseen == [], "checked too little"
     low = [(state, f["what"].split(" < ")[0], f["text"], reads_low(f), f["ink"], f["under"])
-           for state, f in found if reads_low(f)]
+           for state, f in fields + [(state, w) for state, w in words if not w["faded"]] if reads_low(f)]
+    for state, w in words:
+        least = w["faded"] and (FADED[w["faded"]][1] or 1)
+        if least and (w["ratio"] is None or w["ratio"] < least):
+            low.append((state, w["faded"], w["what"].split(" < ")[0], w["text"],
+                        reads_low({**w, "need": least}), w["ink"], w["under"]))
     assert low == [], "\n".join(map(str, low))
+
+
+# A field's paint: its words' colour, its edge's on each side, its ground.
+FIELD_PAINT = """(e) => { const s = getComputedStyle(e); return { focused: document.activeElement === e, color: s.color,
+  border: [s.borderTopColor, s.borderRightColor, s.borderBottomColor, s.borderLeftColor], ground: s.backgroundColor }; }"""
+
+# The desk's value fields: a strip's level and Master's, and a dial's in the
+# panel on overdrive.
+VALUE_FIELDS = {"a strip's dB": ".desk-strip .desk-strip-db.value-field", "Master's": ".volume-desk .value-field",
+                "a dial's in the panel": "#desk-panel .value-field.desk-dial-value"}
 
 
 @pytest.mark.parametrize("skin", ["rack", "glass"])
@@ -1296,26 +1387,56 @@ def test_a_refused_level_on_the_desk_is_in_the_refused_tone(browser, tmp_path, s
     """#505's review: Glass's lens words on a strip's dB match style.css's
     own rule for it, one more class than `.value-field.bad`, so a refused
     level kept its tone only by Glass's rule for a refused strip, which no
-    test held. Something unreadable typed into a strip's dB and Master's
-    and entered, in each skin: the field refused, its words the refused
-    tone."""
+    test held. And its edge: a field is refused only while it is typed
+    into, and the focus's edge (the accent's on a strip in Rack, the
+    orchid on any in Glass) drew over the refused one, so it was never
+    seen. Something unreadable typed into a strip's dB and Master's and
+    entered, in each skin: the field refused and still typed into, its
+    words and its edge the refused tone."""
     refused = rgb(declared(sheet("skins/rack.css"))["--refused"].strip())
     with Served(root=delay_root(tmp_path)) as s:
         page = glass_desk(browser, s, skin=skin)
         p = page.page
         got = {}
-        for name, sel in (("a strip's dB", ".desk-strip .desk-strip-db.value-field"),
-                          ("Master's", ".volume-desk .value-field")):
-            field = p.locator(sel).first
+        for name in ("a strip's dB", "Master's"):
+            field = p.locator(VALUE_FIELDS[name]).first
             field.click()
             field.fill("abc")
             field.press("Enter")
             expect(field).to_have_class(re.compile(r"\bbad\b"))
             expect(field).to_have_attribute("aria-invalid", "true")
-            got[name] = field.evaluate("(e) => getComputedStyle(e).color")
+            paint = field.evaluate(FIELD_PAINT)
+            got[name] = (paint["focused"], paint["color"], paint["border"])
             field.press("Escape")
         page.close()
-    assert got == {"a strip's dB": refused, "Master's": refused}
+    want = (True, refused, [refused] * 4)
+    assert got == {"a strip's dB": want, "Master's": want}
+
+
+@pytest.mark.parametrize("skin", ["rack", "glass"])
+def test_a_value_field_typed_into_is_on_the_skin_s_ground(browser, tmp_path, skin):  # noqa: F811
+    """#505's review: in Glass a strip's level typed into took Rack's ground
+    (style.css's `.value-field:focus`), and Master's kept its lens. Each
+    value field on the desk typed into, a strip's, Master's and a dial's in
+    the panel, in each skin: on one ground, Rack's in Rack and a solid lens
+    in Glass."""
+    names = declared(sheet("skins/rack.css")) | declared(sheet("skins/glass.css"))
+    ground = rgb(names["--ground" if skin == "rack" else "--lens-solid"].strip())
+    with Served(root=delay_root(tmp_path)) as s:
+        page = glass_desk(browser, s, skin=skin)
+        p = page.page
+        got = {}
+        for name, sel in VALUE_FIELDS.items():
+            if name == "a dial's in the panel":
+                p.locator('.desk-unit[data-unit="overdrive"] .desk-more').click()
+                expect(p.locator(".desk-panel-name")).to_have_text("overdrive")
+            field = p.locator(sel).first
+            field.click()
+            expect(field).to_be_focused()
+            got[name] = field.evaluate(FIELD_PAINT)["ground"]
+            field.press("Escape")
+        page.close()
+    assert got == {name: ground for name in VALUE_FIELDS}
 
 
 def test_the_desk_s_fields_in_glass_are_in_glass_s_words(browser, tmp_path):  # noqa: F811
@@ -1326,7 +1447,7 @@ def test_the_desk_s_fields_in_glass_are_in_glass_s_words(browser, tmp_path):  # 
     words, a value or a placeholder, in one of Glass's colours."""
     own = glass_colours()
     with Served(root=delay_root(tmp_path)) as s:
-        found, unseen = each_desk_field(browser, s, "glass")
+        found, _, unseen = each_desk_field(browser, s, "glass")
     assert unseen == [], "checked too little"
     bad = sorted({(f["what"].split(" < ")[0], f["placeholder"], css_colour(f["colour"]))
                   for _, f in found if canonical(css_colour(f["colour"])) not in own})
