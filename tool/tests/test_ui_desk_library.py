@@ -33,9 +33,10 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from layout_hold import assert_holds  # noqa: E402
-from test_ui import Page, blank, browser, expect, press, rigjs, served  # noqa: E402,F401
+from test_ui import TAKE_DAY, Page, blank, browser, expect, press, rigjs, served  # noqa: E402,F401
 from test_ui_desk import LONG_ARM_MS, until  # noqa: E402
 from test_ui_desk_left import posts, press_held, settled  # noqa: E402
+from test_ui_desk_tabs import STALE, crash_the_recorder  # noqa: E402
 from ui_fake import MDA_DELAY, RIG_FILE, Served, fixture_library  # noqa: E402
 
 from sushi_rig import agent_client  # noqa: E402
@@ -2001,25 +2002,69 @@ def test_an_undo_that_fails_after_its_file_is_back_reads_the_setlist_before_its_
 # Every key's whole label (the review of #510)
 # --------------------------------------------------------------------------- #
 
-# Each key in the panel that is drawn: its data-key (else its classes), its
-# words, the width they need and the width they have, and its height.
-PANEL_KEYS = """() => [...document.querySelectorAll('#desk-panel button, #desk-panel a.desk-key')]
+# Each key drawn under `root`: its data-key (else its aria-label, else its
+# classes), its words, the width they need and the width they have, and its
+# height.
+DRAWN_KEYS = """(root) => [...document.querySelectorAll(root)]
   .filter((b) => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden')
-  .map((b) => ({ key: b.dataset.key || b.dataset.tab || b.className, words: b.textContent.trim(),
+  .map((b) => ({ key: b.dataset.key || b.getAttribute('aria-label') || b.className, words: b.textContent.trim(),
     needs: b.scrollWidth, has: b.clientWidth, tall: b.getBoundingClientRect().height }))"""
+PANEL_KEYS = "#desk-panel button, #desk-panel a.desk-key"
+ARMED = "button.armed"
 SIZES = {"laptop": (1280, 800), "phone": (390, 844)}
-# The other tabs, as each opens.
-OTHER_TABS = ("setlists", "plugins", "takes", "pedals", "messages", "help")
+# The other tabs, as each opens, and a key each of their items draws.
+OTHER_TABS = {"setlists": '[data-key^="s:go:"]', "plugins": '[data-key^="p:add:"]', "takes": ".desk-stem-save",
+              "pedals": '[data-key="p:drop:c"]', "messages": '[data-key^="m:clr:"], [data-key^="m:dis:"]',
+              "help": ".desk-help-link"}
 
 
-def cut_keys(p, state):
+def cut_keys(p, state, root=PANEL_KEYS):
     """Each key whose words are cut ("Set up inputs …" for "Set up inputs
     and devices…"), or that is under a hand's least target (24 px, #503)."""
-    keys = p.evaluate(PANEL_KEYS)
+    keys = p.evaluate(DRAWN_KEYS, root)
     assert keys, f"{state}: no keys drawn"
     return [f"{state}: {k['key']} {k['words']!r} needs {k['needs']} px, has {k['has']}" for k in keys
             if k["needs"] > k["has"]] + [f"{state}: {k['key']} {k['words']!r} {k['tall']:.1f} px tall"
                                         for k in keys if k["tall"] < 24 - 0.01]
+
+
+def armed_cut(p, press, state):
+    """`press` pressed once, armed (its words "Sure?", "Switch?", "Drop?" or
+    "Restart?"), what is cut then; then Escape, which lets an armed key go
+    and leaves the panel as it was, so nothing it arms for is done."""
+    press.click()
+    expect(p.locator(ARMED)).to_have_count(1)
+    cut = cut_keys(p, f"{state}, armed {p.locator(ARMED).inner_text()!r}", ARMED)
+    shown = panel(p).is_visible()
+    p.keyboard.press("Escape")
+    expect(p.locator(ARMED)).to_have_count(0)
+    assert panel(p).is_visible() == shown, f"{state}: Escape on the armed key {'closed' if shown else 'opened'} the panel"
+    return cut
+
+
+def label_served():
+    """lib_served's rigs and setlist, and what the other tabs list: the
+    plugin library (`fixture_library`), so Plugins has its Adds; the pedals
+    with an old MIDI line (test_ui_desk_tabs.py's STALE), so Pedals has a
+    Drop; and the takes folder, for a take whose stems each have a Save."""
+    s = Served(save=True, record=True, pedals=True, library=fixture_library, rig_file=STALE)
+    s.__enter__()
+    checked_out(s)
+    s.agent.take_clock = lambda: TAKE_DAY
+    s.recorder.takes.mkdir(parents=True, exist_ok=True)
+    return s
+
+
+def label_page(browser, s, size):
+    """`#desk` over `s` at `size`, in Edit."""
+    width, height = SIZES[size]
+    page = Page(browser, s.url + "/#desk", width=width, height=height)
+    p = page.page
+    p.evaluate("() => { localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }));"
+               " localStorage.setItem('sushi-rig.locked', 'off'); }")
+    p.reload()
+    expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+    return page
 
 
 @pytest.mark.usefixtures("desk_skin")
@@ -2032,20 +2077,22 @@ def test_every_key_on_the_rigs_tab_and_the_others_shows_its_whole_label(browser,
     only by spilling into the key's sides). Each key drawn shows all its
     words and none is under 24 px tall, at a laptop's size and a phone's, in
     Rack and Glass: on the Rigs tab, shut and with New rig, Save as… and
-    Revert… each open; on Setlists and Help in full; and on Plugins, Takes,
-    Pedals and Messages only what the stand-in draws there (Close, Open
-    folder, Read again, Show hidden), not their items' keys, as it has no
-    plugins listed, takes, pedal map or messages. Not measured: armed
-    words, Setlists' own forms, the More panels, and `select`s."""
-    s = lib_served()
+    Revert… each open; on each other tab, with an item of each to list (a
+    setlist's songs, the plugins, a take's stems, a pedal's old line, a
+    problem); in the More panels of a plugin and of each channel; and armed:
+    a rig's Switch, a channel's Remove, a Revert over unsaved work, and the
+    Rig plate's Stop. The amp's panel, and its Load armed ("Restart?"), are
+    the next test's. Not measured: Setlists' own forms, `select`s, and the
+    keys that arm only after a refusal (a channel's Load and With amp, whose
+    first press loads, and Reload)."""
+    s = label_served()
     try:
-        width, height = SIZES[size]
-        page = Page(browser, s.url + "/#desk", width=width, height=height)
+        page = label_page(browser, s, size)
         p = page.page
-        p.evaluate("() => { localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }));"
-                   " localStorage.setItem('sushi-rig.locked', 'off'); }")
-        p.reload()
-        expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
+        assert agent_client.ask(s.url, "POST", "/record/start", {})[0] == 200
+        expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+        assert agent_client.ask(s.url, "POST", "/record/stop")[0] == 200
+        crash_the_recorder(s)
         open_tab(p, "rig", "rigs")
         expect(key(p, "r:setup")).to_have_text("Set up inputs and devices…")
         expect(panel(p).locator(".desk-lib-item[data-rig]")).to_have_count(4)
@@ -2057,11 +2104,57 @@ def test_every_key_on_the_rigs_tab_and_the_others_shows_its_whole_label(browser,
             cut += cut_keys(p, f"Rigs, {opener} open")
             key(p, opener).click()
             expect(panel(p).locator(part)).to_be_hidden()
-        for name in OTHER_TABS:
+        cut += armed_cut(p, key(p, "r:go:clean"), "Rigs")
+        for name, item in OTHER_TABS.items():
             tab(p, name).click()
             expect(tab(p, name)).to_have_attribute("aria-selected", "true")
+            expect(panel(p).locator(item).first).to_be_visible()
             cut += cut_keys(p, name)
+        # The More panels: a plugin's, then each channel's.
+        p.keyboard.press("Escape")
+        expect(panel(p)).to_be_hidden()
+        p.locator('button[aria-label="All of overdrive\'s controls"]').click()
+        expect(panel(p).locator(".knobs").first).to_be_visible()
+        cut += cut_keys(p, "overdrive's More")
+        for channel in ("board", "vocal"):
+            p.keyboard.press("Escape")
+            expect(panel(p)).to_be_hidden()
+            p.locator(f'button[aria-label="{channel}: input, order, load, remove"]').click()
+            expect(panel(p).locator(".desk-chan")).to_be_visible()
+            cut += cut_keys(p, f"{channel}'s More")
+        cut += armed_cut(p, panel(p).locator('button[aria-label="Remove vocal"]'), "vocal's More")
+        # Revert over unsaved work ("Drop?"), and the Rig plate's Stop.
+        p.keyboard.press("Escape")
+        expect(panel(p)).to_be_hidden()
+        dial = p.locator('.desk-dial[aria-label="overdrive Drive"]')
+        dial.focus()
+        p.keyboard.press("ArrowUp")
+        expect(p.locator(".desk-save")).to_have_class(re.compile(r"\blit\b"))
+        open_tab(p, "rig", "rigs")
+        key(p, "r:open:revert").click()
+        cut += armed_cut(p, panel(p).locator('[data-key^="r:rev:"]').first, "Revert…")
+        p.keyboard.press("Escape")
+        cut += armed_cut(p, p.locator(".desk-power"), "the Rig plate")
         assert cut == []
         page.close()
     finally:
         s.__exit__(None, None, None)
+
+
+@pytest.mark.usefixtures("desk_skin")
+@pytest.mark.parametrize("size", SIZES)
+def test_the_amps_more_panel_shows_each_keys_whole_label_and_its_load_armed(browser, size):
+    """The amp's More panel (`Served(amp=True)`: the stand-in has an amp or a
+    rig file, not both): each key shows all its words and is at least 24 px
+    tall, and so is its Load armed ("Restart?") once another model is
+    picked: at a laptop's size and a phone's, in Rack and Glass."""
+    with Served(amp=True) as s:
+        page = label_page(browser, s, size)
+        p = page.page
+        p.locator("button.desk-amp-more").click()
+        expect(panel(p).locator(".desk-amp-bar")).to_be_visible()
+        cut = cut_keys(p, "the amp's More")
+        panel(p).locator('select[name="desk-amp-model"]').select_option("Edge.nam")
+        cut += armed_cut(p, panel(p).locator('button[aria-label^="Load "]'), "the amp's More")
+        assert cut == []
+        page.close()
