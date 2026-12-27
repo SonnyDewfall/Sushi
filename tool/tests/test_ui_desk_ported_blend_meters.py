@@ -469,3 +469,149 @@ def test_a_read_of_the_last_take_that_lands_in_the_next_is_not_the_next_ones(bro
     p.locator(".desk-rec").click()
     expect(p.locator(".desk-rec")).to_have_text("Record")
     page.close()
+
+
+def _post(p, path, json):
+    """A write to the agent from the page's own origin but not through the
+    page's code: another page's, as far as this one's state goes."""
+    return p.evaluate("""async ([path, json]) => {
+        const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify(json) });
+        return { status: r.status, body: await r.json() };
+    }""", [path, json])
+
+
+@pytest.mark.parametrize("landed", ["failed", "worked"])
+def test_a_read_of_one_take_that_lands_once_another_is_shown_is_dropped(browser, playing, landed):
+    """#502's follow-up: another page stops take 1 and starts take 2 between
+    two of this page's reads of GET /record, so this page never shows no
+    take running. A read of take 1 out across both then lands, failed or
+    with take 1's own levels: nothing of it, or of take 1's meters, is
+    drawn on take 2, and take 2's own reads go on and draw it."""
+    phase = {"levels": "through", "polls": "through"}
+    held, second, polls = [], [], []
+
+    def levels(route):
+        {"through": route.continue_, "take 1": lambda: held.append(route),
+         "take 2": lambda: second.append(route)}[phase["levels"]]()
+
+    def record(route):
+        if phase["polls"] == "hold" and route.request.method == "GET":
+            polls.append(route)
+        else:
+            route.continue_()
+
+    page = recording(browser, playing, levels=levels)
+    p = page.page
+    p.route("**/record", record)
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))  # take 1's meters drawn from a read
+    phase["levels"] = "take 1"
+    late = _first_asked(p, held)  # a read of take 1, held across its stop and take 2's start
+    if landed == "worked":
+        answer = late.fetch()  # take 1's own levels, asked of the agent while it runs
+        assert answer.ok and answer.json()["state"] == "recording", answer.status
+        assert answer.json()["name"], answer.json()
+    phase["polls"] = "hold"
+    _first_asked(p, polls)  # this page's next read of GET /record, held: none is out
+    assert _post(p, "/record/stop", {})["status"] == 200
+    started = _post(p, "/record/start", {"name": "second-take"})
+    assert started["status"] == 200, started
+    phase["levels"] = "take 2"
+    phase["polls"] = "through"
+    with p.expect_response(lambda r: r.url.endswith("/record") and r.request.method == "GET"):
+        for route in polls:
+            route.continue_()
+    p.wait_for_timeout(200)  # take 2 drawn: still recording, as far as this page has seen
+    expect(p.locator(".desk-rec")).to_have_text("Stop")
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))  # take 1's meters, the late read still out
+    if landed == "worked":
+        late.fulfill(response=answer)
+    else:
+        late.fulfill(**NO_RECORDER)
+    p.wait_for_timeout(300)  # the late answer handled, and anything it would draw drawn
+    drawn = meters(p).get_attribute("class")
+    assert not re.search(r"\bstale\b", drawn), f"take 1's failed read faded take 2's meters: {drawn}"
+    assert re.search(r"\bidle\b", drawn), f"take 2's meters drawn from take 1's: {drawn}"
+    first = _first_asked(p, second)  # take 2's own read goes on
+    own = first.fetch()
+    assert own.json().get("name") == "second-take", own.json()
+    first.fulfill(response=own)
+    phase["levels"] = "through"
+    for route in second[1:]:
+        route.continue_()
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
+    expect(meters(p)).not_to_have_class(re.compile(r"\bstale\b"))
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Record")
+    page.close()
+
+
+def test_reads_of_a_take_this_page_does_not_show_yet_are_dropped_until_it_does(browser, playing):
+    """The other way round: another page stops take 1 and starts take 2, and
+    this page's GET /record has not caught up, so it still shows take 1
+    while its reads of the levels answer take 2's. They are not drawn on
+    take 1's meters, whose peaks would then carry into take 2's: the meters
+    are emptied and the reads go on, and once this page shows take 2 they
+    draw it."""
+    phase = {"polls": "through"}
+    polls = []
+
+    def record(route):
+        if phase["polls"] == "hold" and route.request.method == "GET":
+            polls.append(route)
+        else:
+            route.continue_()
+
+    page = recording(browser, playing)
+    p = page.page
+    p.route("**/record", record)
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))  # take 1's meters drawn from a read
+    phase["polls"] = "hold"
+    _first_asked(p, polls)  # this page's next read of GET /record, held: none is out
+    assert _post(p, "/record/stop", {})["status"] == 200
+    started = _post(p, "/record/start", {"name": "second-take"})
+    assert started["status"] == 200, started
+    expect(p.locator(".desk-rec")).to_have_text("Stop")
+    expect(meters(p)).to_have_class(re.compile(r"\bidle\b"))  # take 2's reads, dropped
+    page.asked.clear()
+    p.wait_for_timeout(500)
+    assert "/record/levels" in page.asked, "the reads go on while dropped"
+    expect(meters(p)).to_have_class(re.compile(r"\bidle\b"))
+    expect(meters(p)).not_to_have_class(re.compile(r"\bstale\b"))
+    phase["polls"] = "through"
+    for route in polls:
+        route.continue_()
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))  # take 2 shown, and drawn
+    expect(meters(p)).not_to_have_class(re.compile(r"\bstale\b"))
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Record")
+    page.close()
+
+
+@pytest.mark.parametrize("unnamed", ["levels", "record"])
+def test_a_take_with_no_name_said_is_still_drawn(browser, playing, unnamed):
+    """Takes are told apart by name only where both sides say one: an
+    answer of GET /record/levels, or of GET /record, with no `name` does not
+    keep the meters from drawing."""
+    def nameless(route):
+        answer = route.fetch()
+        body = answer.json()
+        body.pop("name", None)
+        route.fulfill(response=answer, json=body)
+
+    page = Page(browser, f"{playing.url}/#desk", width=390, height=844)
+    p = page.page
+    p.add_init_script(f"window.SUSHI_TEST_UNLOCK_MS = {LONG_ARM_MS};")
+    p.evaluate("() => localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }))")
+    p.reload()
+    p.route("**/record/levels" if unnamed == "levels" else "**/record", nameless)
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready"))
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Stop")
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
+    p.wait_for_timeout(1500)  # past this page's next GET /record
+    expect(meters(p)).not_to_have_class(re.compile(r"\bidle\b"))
+    expect(meters(p)).not_to_have_class(re.compile(r"\bstale\b"))
+    p.locator(".desk-rec").click()
+    expect(p.locator(".desk-rec")).to_have_text("Record")
+    page.close()

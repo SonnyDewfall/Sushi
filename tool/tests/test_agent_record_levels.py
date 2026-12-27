@@ -212,6 +212,7 @@ def test_get_record_levels_is_the_recorders_answer_while_a_take_runs(held):
     drained(link.core)
     status, body = call(agent, "GET", "/record/levels")
     assert status == 200 and body["state"] == "recording" and body["frames"] == QUANTUM
+    assert body["name"] == "riff-idea", "the page tells one take's reads from the next's by it"
     assert body["stems"][0]["peaks_dbfs"][0] == pytest.approx(-6.02, abs=0.01)
     assert link.asked[-1] == {"op": "levels"}, "no run, no files: the levels are the take's alone"
 

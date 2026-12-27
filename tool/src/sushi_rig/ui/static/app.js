@@ -3194,6 +3194,19 @@ function metersOff(m) {
   m.gen += 1;
 }
 
+// The take the page shows running, by its name (GET /record's `name`), and
+// whether two such names are of different takes. A name missing on either
+// side, as a recorder that says none would leave it, is no difference: the
+// reads go on as they did before takes were told apart by name.
+function shownTake() {
+  const body = state.record && state.record.ok ? state.record.body : null;
+  return body && body.state === "recording" ? body.name : undefined;
+}
+
+function otherTake(one, two) {
+  return typeof one === "string" && typeof two === "string" && one !== "" && two !== "" && one !== two;
+}
+
 function meterTick() {
   const m = state.meter;
   clearTimeout(m.timer);
@@ -3202,11 +3215,25 @@ function meterTick() {
   if (m.reading) return;
   m.reading = true;
   const gen = m.gen;
+  const take = shownTake();
   request("GET", "/record/levels").then((answer) => {
     if (gen !== m.gen) return;  // a read of meters that stopped being wanted since
     m.reading = false;
     if (!metersWanted()) { metersOff(m); drawMeters(); return; }
     const body = answer.ok ? answer.body : null;
+    // Another take than the one shown: asked while the page showed another
+    // (failed or not, the read was that take's), or answered by another (the
+    // page's GET /record not caught up yet). Another page can stop one take
+    // and start the next between two of this page's reads of the record
+    // state, so the meters were never unwanted between them. Nothing of the
+    // read is drawn, nothing of the last take's is kept, and the reads go on
+    // afresh for the take shown.
+    if (otherTake(take, shownTake()) || (body && body.state === "recording" && otherTake(body.name, shownTake()))) {
+      metersOff(m);
+      drawMeters();
+      m.timer = setTimeout(meterTick, METER_MS);
+      return;
+    }
     if (body && body.state === "recording") {
       m.steps = R.meterStep(m.steps, body.stems, performance.now());
       m.stale = false;
