@@ -212,8 +212,27 @@ def test_get_record_levels_is_the_recorders_answer_while_a_take_runs(held):
     drained(link.core)
     status, body = call(agent, "GET", "/record/levels")
     assert status == 200 and body["state"] == "recording" and body["frames"] == QUANTUM
+    assert body["name"] == "riff-idea", "the page tells one take's reads from the next's by it"
     assert body["stems"][0]["peaks_dbfs"][0] == pytest.approx(-6.02, abs=0.01)
     assert link.asked[-1] == {"op": "levels"}, "no run, no files: the levels are the take's alone"
+
+
+def test_each_start_has_a_take_id_of_its_own_that_its_levels_say_too(held):
+    """The page tells one take's reads of the levels from the next's by
+    `name`, `started_at` and `take_id`. A start under a name already taken
+    replaces that take (`replaced`), and one in the same second has the
+    same `started_at`: only `take_id` is the start's own."""
+    agent, world, link, clock = held
+    one = calls(agent, START)[0]
+    assert one[0] == 200 and one[1]["take_id"], one
+    _, status = call(agent, "GET", "/record")
+    _, levels = call(agent, "GET", "/record/levels")
+    assert status["take_id"] == levels["take_id"] == one[1]["take_id"]
+    assert calls(agent, STOP)[0][0] == 200
+    again = calls(agent, START)[0]
+    assert again[0] == 200 and again[1]["replaced"] is True and again[1]["name"] == one[1]["name"], again
+    _, levels = call(agent, "GET", "/record/levels")
+    assert again[1]["take_id"] == levels["take_id"] != one[1]["take_id"]
 
 
 def test_reading_levels_remembers_nothing_and_pushes_nothing(root):
