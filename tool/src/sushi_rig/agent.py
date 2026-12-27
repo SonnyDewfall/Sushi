@@ -15160,7 +15160,8 @@ class Agent:
 
     async def record_route(self, request):
         """`GET /record`: `state` is always one of `recording` (`name`,
-        `started_at`, `elapsed` in seconds as the recorder counts it,
+        `started_at`, `take_id` (the start's own: a start may replace a take
+        of the same name), `elapsed` in seconds as the recorder counts it,
         `stems`), `idle` (`stems` a take would record now; `names`, the
         takes already in the folder, so a page can say a name will replace
         one; `default_name`, what a take started now without a name

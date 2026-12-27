@@ -80,6 +80,33 @@ def test_a_take_has_ended_when_an_answer_says_it_is_running_no_longer(blank):
     assert got["began"] == 7500 and got["noTime"] is None
 
 
+def test_a_take_replaced_under_its_own_name_has_ended_by_its_take_id(blank):
+    """Another take of the same name recording is take 1 ended, told apart
+    by `take_id` (or `started_at`) where both sides say it (`R.otherTake`);
+    a field missing on either side is no difference."""
+    got = rigjs(blank, """
+      const was = { name: "riff", elapsed: 2.5, at: 10000, started_at: "2026-12-19T21:58:00+00:00", take_id: "a1" };
+      const rec = (body) => ({ ok: true, status: 200, body: { state: "recording", ...body } });
+      const same = { name: "riff", started_at: was.started_at };
+      return {
+        replaced: R.takeEnded(was, rec({ ...same, take_id: "b2" })),
+        running: R.takeEnded(was, rec({ ...same, take_id: "a1" })),
+        noId: R.takeEnded(was, rec(same)),
+        laterNoId: R.takeEnded(was, rec({ name: "riff", started_at: "2026-12-19T21:59:00+00:00" })),
+        wasNoId: R.takeEnded({ ...was, take_id: undefined }, rec({ ...same, take_id: "b2" })),
+        nameless: R.takeEnded(was, rec({})),
+        runs: [(R.takeEnded(was, rec({ ...same, take_id: "b2" })) || {}).run,
+               R.takeEnded({ ...was, take_id: "" }, { ok: true, status: 200, body: { state: "idle" } }).run],
+        fields: R.TAKE_FIELDS,
+      };""")
+    assert got["replaced"] == {"name": "riff", "since": 7500, "run": "a1"}, "replaced under its own name"
+    assert got["running"] is None and got["noId"] is None and got["wasNoId"] is None, "no field differs"
+    assert got["laterNoId"]["run"] == "a1", "a later start, by `started_at`, where no take_id is said"
+    assert got["nameless"] is None, "a field missing on one side is no difference"
+    assert got["runs"] == ["a1", "2026-12-19T21:58:00+00:00"], "which take: its take_id, or when it began"
+    assert got["fields"] == ["name", "started_at", "take_id"]
+
+
 def test_the_record_plate_shows_the_last_takes_cover_only_while_idle(blank):
     got = rigjs(blank, """
       const health = { ok: true, body: { rig: { running: true }, agent: {} } };
@@ -385,6 +412,60 @@ def test_a_poll_the_recorder_missed_mid_take_is_not_a_stop_and_the_take_gets_its
     assert size_of(cover_of(record_served, FIRST)) == (512, 512)
     v.until("() => sushiRigVisualiser().covers === 1")
     assert len(cover_posts(v)) == 1, "one cover, sent at the real stop"
+
+
+def test_a_take_replaced_under_its_own_name_between_polls_is_asked_its_cover_and_so_is_the_next(
+        vrec, record_served):
+    """Another page stops take 1 and starts take 2 under the same name, in
+    the same second, between two of this page's polls of GET /record: the
+    page never sees no take running. Take 1 has ended all the same, by its
+    `take_id`, and its cover is asked for then. The agent refuses it, as for
+    any take another has started since (`no_take`: take 1 is archived, and
+    a cover is only for the take that has just stopped). Take 2, whose
+    `started_at` is take 1's, is asked its own cover at its stop, and has
+    it."""
+    record_served.recorder.core.now = lambda: datetime(2026, 12, 19, 21, 58, tzinfo=timezone.utc)
+    v = vrec(settings={"look": "Embers"}, init=[CHORD])
+    v.shown()
+    p = v.page
+    polls, phase = [], {"hold": False}
+
+    def record(route):
+        if phase["hold"] and route.request.method == "GET":
+            polls.append(route)
+        else:
+            route.continue_()
+
+    p.route("**/record", record)
+    assert agent_client.ask(record_served.url, "POST", "/record/start", {"name": "riff"})[0] == 200
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+    p.wait_for_timeout(300)
+    phase["hold"] = True
+    for _ in range(200):  # the page's clock, so the held poll is seen as it comes
+        if polls:
+            break
+        p.wait_for_timeout(50)
+    assert polls, "the page's next poll of GET /record, held: none is out"
+    assert agent_client.ask(record_served.url, "POST", "/record/stop")[0] == 200
+    status, body = agent_client.ask(record_served.url, "POST", "/record/start", {"name": "riff"})
+    assert status == 200 and body["replaced"] is True, body
+    phase["hold"] = False
+    with p.expect_response(lambda r: "/record/cover" in r.url) as sent:
+        for route in polls:
+            route.continue_()
+    assert sent.value.status == 409 and "take=riff" in sent.value.url, (sent.value.status, sent.value.url)
+    assert json.loads(sent.value.text())["code"] == "no_take"
+    # The polls answered by the agent itself again, not this thread, which
+    # waits below without serving the page's routes.
+    p.unroute("**/record")
+    v.until("() => sushiRigVisualiser().covers === 1")
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Recording"))
+    assert agent_client.ask(record_served.url, "POST", "/record/stop")[0] == 200
+    assert size_of(cover_of(record_served, "riff")) == (512, 512)
+    v.until("() => sushiRigVisualiser().covers === 2")
+    assert len(cover_posts(v)) == 2, "take 1's cover asked at the switch, take 2's at its stop"
+    covers = sorted(record_served.recorder.takes.rglob(COVER))
+    assert covers == [record_served.recorder.takes / "riff" / COVER], "take 2's alone: take 1's was refused"
 
 
 def test_with_two_pages_drawing_the_first_cover_is_kept_and_the_other_refused(vrec, record_served):

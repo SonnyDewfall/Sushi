@@ -900,7 +900,8 @@ function noteRecord(record) {
   state.record = record;
   const body = record && record.ok ? record.body : null;
   state.recordBase = body && body.state === "recording"
-    ? { elapsed: body.elapsed, at: Date.now(), name: body.name, started_at: body.started_at } : null;
+    ? { elapsed: body.elapsed, at: Date.now(), name: body.name, started_at: body.started_at, take_id: body.take_id }
+    : null;
   if (state.recordBase) state.takeRunning = state.recordBase;
   else if (ended) state.takeRunning = null;
   if (ended) takeStopped(ended);
@@ -3194,26 +3195,15 @@ function metersOff(m) {
   m.gen += 1;
 }
 
-// The take the page shows running, as GET /record says it: `name`,
-// `started_at`, and `take_id`, the start's own (a start may replace a take
-// of the same name, and `started_at` is to the second). Two takes are
-// different when a field said on both sides differs; one missing on either
-// side, as a recorder that says none would leave it, is no difference: the
-// reads go on as they did before takes were told apart.
-const TAKE_FIELDS = ["name", "started_at", "take_id"];
-
+// The take the page shows running, as GET /record says it, by the fields
+// that tell takes apart (`R.TAKE_FIELDS`, compared by `R.otherTake`).
 function takeOf(body) {
   return body && body.state === "recording" ? body : null;
 }
 
 function shownTake() {
   const body = takeOf(state.record && state.record.ok ? state.record.body : null);
-  return body ? Object.fromEntries(TAKE_FIELDS.map((k) => [k, body[k]])) : null;
-}
-
-function otherTake(one, two) {
-  const said = (v) => typeof v === "string" && v !== "";
-  return !!one && !!two && TAKE_FIELDS.some((k) => said(one[k]) && said(two[k]) && one[k] !== two[k]);
+  return body ? Object.fromEntries(R.TAKE_FIELDS.map((k) => [k, body[k]])) : null;
 }
 
 function meterTick() {
@@ -3237,7 +3227,7 @@ function meterTick() {
     // state, so the meters were never unwanted between them. Nothing of the
     // read is drawn, nothing of the last take's is kept, and the reads go on
     // afresh for the take shown.
-    if (otherTake(take, shownTake()) || otherTake(takeOf(body), shownTake())) {
+    if (R.otherTake(take, shownTake()) || R.otherTake(takeOf(body), shownTake())) {
       metersOff(m);
       drawMeters();
       m.timer = setTimeout(meterTick, METER_MS);

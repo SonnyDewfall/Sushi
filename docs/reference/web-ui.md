@@ -1513,9 +1513,13 @@ of the visualiser, 512 px square, the middle of what it showed, scaled.
   copy, made as it closes or its tab is hidden.
 - **Sent and kept.** The page sends it as a PNG to `POST
   /record/cover?take=NAME`, once a take, and nothing waits for it or says
-  it. Once a take is by its name and when it began (GET /record's
-  `started_at`), so a retake under the same name on a page left open is
-  sent one too. The agent writes it into the folder of the take it last stopped,
+  it. Once a take is by its name and which start it was (GET /record's
+  `take_id`, or `started_at` where none is said), so a retake under the
+  same name on a page left open is sent one too. A take has ended when GET
+  /record no longer shows it running: idle, or another take recording,
+  told apart by `name`, `started_at` and `take_id` where both sides say
+  them, so a take replaced under its own name from another page between
+  two polls has ended too. The agent writes it into the folder of the take it last stopped,
   checked as a PNG, at most 2 MiB and 1024 a side, atomically, and only
   once: with several pages open, the first written is kept and the others
   are refused (`409 cover_exists`). No page open, or none with the
