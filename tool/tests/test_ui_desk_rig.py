@@ -1126,3 +1126,167 @@ def test_nothing_moves_through_stop_armed_save_lit_no_rig_a_refused_start_and_pl
         hold = assert_holds(p, PLATE, states)
         assert hold.never_seen == [] and set(hold.seen) == {*states, *(f"after {name}" for name in states)}
         page.close()
+
+
+def test_stop_and_the_rigs_switch_wait_while_this_pages_undo_runs_and_send_nothing(browser, monkeypatch):
+    """#393: while this page's Undo is in flight the agent refuses a
+    lifecycle command (409 `busy`), so the Rig plate's Stop and the Rigs
+    tab's Switch wait as they do for another page's command: held, why in
+    their titles, a press sending nothing and arming nothing. /health is
+    held as it was before the Undo (the page between two polls). Once the
+    Undo has answered, both are live again."""
+    from test_ui_desk_back import undo_held, undoable_setlist_step
+    from test_ui_desk_left import setlist_served
+    from test_ui_desk_library import key as lib_key
+    from test_ui_desk_library import open_tab
+    from test_ui_desk_left import left_page
+    from test_ui_song_band import freeze_health
+
+    s = setlist_served()
+    try:
+        undoable_setlist_step(s)
+        running = s.save.state["config_name"]
+        status, answer = agent_client.ask(s.url, "GET", "/rigs")
+        other = next(r for r in answer["rigs"] if r != running)
+        page = left_page(browser, s, unlocked=True)
+        p = page.page
+        stop = power(p)
+        expect(stop).to_have_text("Stop")
+        open_tab(p, "rig", "rigs")
+        switch = lib_key(p, f"r:go:{other}")
+        for k in (stop, switch):
+            expect(k).not_to_have_attribute("aria-disabled", "true")
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Undo songs of probe")
+        sent = posts(p, "/rig/")
+        frozen = freeze_health(p)
+        with undo_held(monkeypatch) as (written, release):
+            undo.click()
+            assert written.wait(10), "the Undo never wrote the setlist back"
+            status, answer = agent_client.ask(s.url, "POST", "/rig/switch", {"config_name": other})
+            assert status == 409 and answer.get("code") == "busy", (status, answer)
+            for k in (stop, switch):
+                expect(k).to_have_attribute("aria-disabled", "true")
+                expect(k).to_have_attribute("title", re.compile(r"(Undoing|undo is running): wait for it to finish\.$"))
+                press_held(p, k)
+            settled(p)
+            assert sent == [], sent
+            expect(stop).to_have_text("Stop")
+            release.set()
+            expect(undo).not_to_have_attribute("title", "Undoing…")
+            for k in (stop, switch):
+                expect(k).not_to_have_attribute("aria-disabled", "true")
+        p.unroute(frozen)
+        assert s.save.state["config_name"] == running
+        page.close()
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("which", ["save", "mute"])
+def test_save_and_mute_all_wait_while_this_pages_undo_runs_and_send_nothing(browser, monkeypatch, which):
+    """The re-review of #410: the Rig plate's Save and Mute all read the
+    busy agent through `undoBusyHealth` too, and nothing showed it (Save
+    read from raw /health passed every test). While this page's Undo holds
+    the agent, which refuses both (409 `busy`), each is held, says why, and
+    a press sends nothing; once the Undo has answered it is live again.
+    /health is held as it was before the Undo (the page between two polls)."""
+    from test_ui_desk_back import undo_held, undoable_setlist_step
+    from test_ui_desk_left import left_page, setlist_served
+    from test_ui_song_band import freeze_health
+
+    path, body = {"save": ("/rig/save", {}), "mute": ("/rig/mute", {"muted": True})}[which]
+    s = setlist_served()
+    try:
+        undoable_setlist_step(s)
+        page = left_page(browser, s, unlocked=True)
+        p = page.page
+        k = save_key(p) if which == "save" else p.locator(".desk-mute")
+
+        def held(on):
+            # Save is held as the plate's keys are (aria-disabled, why in its
+            # title); Mute all is a plain disabled button while the agent is
+            # busy, for any page's command, and says no reason.
+            if which == "save":
+                (expect(k).to_have_attribute if on else expect(k).not_to_have_attribute)("aria-disabled", "true")
+                if on:
+                    expect(k).to_have_attribute("title", re.compile(r"(Undoing|undo is running)"))
+            else:
+                (expect(k).to_be_disabled if on else expect(k).to_be_enabled)()
+
+        held(False)
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Undo songs of probe")
+        sent = posts(p, path.lstrip("/"))
+        frozen = freeze_health(p)
+        with undo_held(monkeypatch) as (written, release):
+            undo.click()
+            assert written.wait(10), "the Undo never wrote the setlist back"
+            status, answer = agent_client.ask(s.url, "POST", path, body)
+            assert status == 409 and answer.get("code") == "busy", (status, answer)
+            held(True)
+            press_held(p, k)
+            settled(p)
+            assert sent == [], sent
+            release.set()
+            expect(undo).not_to_have_attribute("title", "Undoing…")
+            held(False)
+        p.unroute(frozen)
+        page.close()
+    finally:
+        s.close()
+
+
+def test_mute_all_waits_for_this_pages_undo_and_the_live_switch_does_not(browser, monkeypatch):
+    """#410 beside #482: while this page's Undo is in flight, Mute all is
+    held (the agent refuses it, 409 `busy`) and comes back once the Undo has
+    answered; the Live switch, on the set-up screen's head, stays pressable
+    throughout, since the agent takes live mode while busy ("not refused
+    while a lifecycle command runs: it changes nothing of the rig"), and a
+    press of it then lands. /health is held as it was before the Undo (the
+    page between two polls)."""
+    from test_ui_desk_back import undo_held, undoable_setlist_step
+    from test_ui_desk_left import left_page, setlist_served
+    from test_ui_song_band import freeze_health
+
+    s = setlist_served(record=True)
+    try:
+        undoable_setlist_step(s)
+        page = left_page(browser, s, unlocked=True)
+        p = page.page
+        p.locator('[data-opener="rig"]').click()
+        p.locator('#desk-panel [data-key="r:setup"]').click()
+        live = p.locator('#desk-setup [data-setup="live-mode"]')
+        mute = p.locator(".desk-mute")
+        expect(live).to_have_attribute("aria-pressed", "false")
+        for k in (live, mute):
+            expect(k).to_be_enabled()
+        undo = p.locator(".desk-undo")
+        expect(undo).to_have_attribute("title", "Undo songs of probe")
+        muted = posts(p, "/rig/mute")
+        switched = posts(p, "/live-mode")
+        frozen = freeze_health(p)
+        with undo_held(monkeypatch) as (written, release):
+            undo.click()
+            assert written.wait(10), "the Undo never wrote the setlist back"
+            status, answer = agent_client.ask(s.url, "POST", "/rig/mute", {"muted": True})
+            assert status == 409 and answer.get("code") == "busy", (status, answer)
+            expect(mute).to_be_disabled()
+            expect(live).to_be_enabled()
+            press_held(p, mute)
+            with p.expect_response(re.compile(r"/live-mode$")) as said:
+                live.click()
+            assert said.value.status == 200, said.value.text()
+            expect(live).to_have_attribute("aria-pressed", "true")
+            settled(p)
+            assert muted == [], muted
+            assert switched == [("live-mode", {"live": True})], switched
+            assert agent_client.ask(s.url, "GET", "/live-mode")[1]["live"] is True
+            release.set()
+            expect(undo).not_to_have_attribute("title", "Undoing…")
+            for k in (live, mute):
+                expect(k).to_be_enabled()
+        p.unroute(frozen)
+        page.close()
+    finally:
+        s.close()
