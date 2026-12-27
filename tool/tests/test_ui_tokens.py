@@ -194,6 +194,31 @@ def test_glass_names_colours_of_its_own_and_never_rack_s_again():
     assert sorted(set(declared(sheet(GLASS))) & (set(declared(sheet(SKIN))) | set(declared(sheet())))) == []
 
 
+# A surface's ground and shading, which the skin holds for the desk (the
+# plan's pull request 16, skins/rack.css's header). How a ground fills its
+# box (`background-size`, `-position`) is style.css's, as a take's cover's is.
+GROUND_AND_SHADING = re.compile(r"^(background(-color|-image)?|box-shadow|filter)$")
+# A desk rule: one whose selector names the desk or one of its screens.
+DESK = re.compile(r"#desk\b|\.desk-|\.setup-")
+
+
+def rules(css: str) -> list[tuple[str, str]]:
+    """Each rule's selector and body, those inside an `@media` too."""
+    return [(" ".join(sel.split()), body) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)]
+
+
+def test_the_desk_s_ground_and_shading_are_the_skin_s_and_style_css_draws_none():
+    """A desk rule in style.css says where a surface is, how big, its type
+    and its edge; its ground and shading (`background`, `box-shadow`,
+    `filter`) are the skin's, under the same selector, so a skin laid over
+    Rack can repaint them. The skins review (#362) found the set-up
+    screens' (#408) left in style.css: their ground over the desk's body,
+    a fit past Sushi's, Save with a change, the line under the head."""
+    left = [f"{sel} {{ {prop}: {value} }}" for sel, body in rules(sheet()) if DESK.search(sel)
+            for prop, value in DECLARATION.findall(body) if GROUND_AND_SHADING.match(prop)]
+    assert left == []
+
+
 # The one name Glass may set in a rule, not in its `:root`: its focus ring's
 # bands, set on focus and named first in each focusable control's shadow.
 GLASS_RULE_NAMES = {"--glass-ring"}
