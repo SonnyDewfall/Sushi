@@ -1003,6 +1003,17 @@ button.desk-well.open { border-color: var(--accent); }
   font-size: var(--size-small); line-height: 1; color: var(--muted); white-space: nowrap; pointer-events: none;
 }
 .desk-strip-amp[data-amp="own"], .desk-strip-amp[data-amp="shared"] { color: var(--accent); }
+/* On the laptop a strip is 55 px and the room right of its fader 7.5 px,
+   so the tag ran over the gap and the last strip's was cut at the frame's
+   edge: there it has a line of its own, centred under the name, and the
+   fader row starts that line and a gap lower, whether or not any strip
+   has a tag, so nothing moves as one comes or goes. Where the desk is
+   stacked the room is there, and it stays beside the fader. */
+.desk-screen:not(.desk-stacked) .desk-strip-fader { position: relative; padding-top: calc(12px + var(--space-2)); }
+.desk-screen:not(.desk-stacked) .desk-strip-amp {
+  grid-area: auto; justify-self: stretch; position: absolute; top: 0; left: 0; right: 0; margin: 0; text-align: center;
+  overflow: hidden; text-overflow: ellipsis;
+}
 .desk-fader { grid-column: 2; position: relative; border-radius: var(--radius-box); cursor: ns-resize; touch-action: none; }
 .desk-fader:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .desk-fader-track {
@@ -1681,6 +1692,12 @@ button.setup-row:focus-visible { outline: 2px solid var(--accent); outline-offse
 .setup-port .setup-picks { display: flex; flex-direction: column; gap: 2px; }
 .setup-port .desk-lib-select, .setup-port .desk-lib-field { height: 30px; }
 .setup-port.paired { color: var(--dim); }
+/* The port's picks, its kind and whether it pairs ("Stereo, with the next
+   port"), across the last two columns: the fifth is an empty cell on every
+   row, and the fourth alone cut that pick's words at 1280. An empty cell
+   is not drawn, so it takes no place. */
+.setup-port > .setup-picks:nth-child(4) { grid-column: 4 / span 2; }
+.setup-port > span:empty { display: none; }
 
 /* On a phone: the whole column, scrolled, each plate under the last. */
 .desk-stacked .desk-setup {
@@ -1690,4 +1707,9 @@ button.setup-row:focus-visible { outline: 2px solid var(--accent); outline-offse
 .desk-stacked .setup-head, .desk-stacked .setup-screen { flex-direction: column; }
 .desk-stacked .setup-head .desk-plate, .desk-stacked .setup-screen .desk-plate { width: auto; }
 .desk-stacked .setup-screen { flex: none; }
+/* A port on a phone: its name and way on a line, then its label, then its
+   picks, each the row's width, so no pick's words are cut (five columns
+   left each pick 48 px). */
+.desk-stacked .setup-port { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; padding: var(--space-1) var(--space-2); }
+.desk-stacked .setup-port > :nth-child(n+3) { grid-column: 1 / -1; }
 .desk-stacked .setup-rows { max-height: none; }

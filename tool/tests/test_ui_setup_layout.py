@@ -245,3 +245,46 @@ def test_the_lists_room_for_a_ring_moves_nothing_in_them(browser, setup_served, 
     assert all(n >= 20 for n in counts.values()), counts
     assert moved == {}
     page.close()
+
+
+# Each shown select whose chosen option's words do not fit its box, said
+# "<its data-setup>: <the words> want W px, has H": the width a copy of it
+# takes with that option alone and its width left to the words and the
+# arrow (Chromium sizes such a select to them), against its own. A select's
+# words cannot be read from a range, and its scrollWidth is its box's.
+SELECTS_CUT = """(sel) => {
+  const out = [], seen = [];
+  for (const el of document.querySelectorAll(sel + ' select')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || el.closest('[hidden]')) continue;
+    const words = el.selectedOptions[0] ? el.selectedOptions[0].text : '';
+    const copy = el.cloneNode(false);
+    copy.append(new Option(words));
+    copy.style.cssText = 'position: absolute; visibility: hidden; width: auto; min-width: 0; max-width: none; flex: none;';
+    el.parentElement.append(copy);
+    const want = copy.getBoundingClientRect().width;
+    copy.remove();
+    seen.push(el.dataset.setup);
+    if (want > r.width + 0.5) out.push(`${el.dataset.setup}: "${words}" wants ${want.toFixed(1)} px, has ${r.width.toFixed(1)}`);
+  }
+  return {cut: out, seen};
+}"""
+
+
+@pytest.mark.usefixtures("desk_skin")
+@pytest.mark.parametrize("size", SIZES)
+def test_no_pick_on_the_set_up_screens_cuts_its_words(browser, setup_served, size):
+    """The iD14's pair pick said "Stereo, with the next p…" at 1280 (its
+    column 180 px), and every port's picks were 48 px on a phone: each
+    select's chosen words fit its box, on every screen and device, at the
+    laptop's size and a phone's, in each skin."""
+    page, p = opened(browser, setup_served, size)
+    cut, seen = {}, set()
+    for state, _must in each_state(p):
+        got = p.evaluate(SELECTS_CUT, SETUP)
+        seen |= set(got["seen"])
+        if got["cut"]:
+            cut[state] = got["cut"]
+    assert {"pair:Audient iD14:playback_FL", "pair:Audient iD14:capture_AUX1"} <= seen, "the pair picks were not looked at"
+    assert cut == {}
+    page.close()
