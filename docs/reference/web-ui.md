@@ -1520,7 +1520,11 @@ of the visualiser, 512 px square, the middle of what it showed, scaled.
   visualiser on during the take: no cover, and nothing fails.
 - **Shown.** The Record plate's well takes the last take's cover as its
   ground, under a shade (the skin's paint: Rack's is the ground's, Glass's
-  the lens's, deeper), from the take's stop until the next take starts
+  the lens's, deeper), with its state line and clock in the skin's light
+  text (`--text` in Rack, `--lens-text` in Glass, not `--muted`), so they
+  read over the brightest cover: 6.05:1 in Rack and 6.3:1 in Glass over an
+  all-white one, where `--muted` was 2.84:1 and 2.77:1. The cover shows
+  from the take's stop until the next take starts
   (GET /record's `last_take`): nothing in the well moves for it, and its
   title names it. In Takes, the chosen take's cover is shown over its stems
   where it has one (GET /takes's `cover`). Each is at an address that

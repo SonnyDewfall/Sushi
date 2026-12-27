@@ -4504,8 +4504,8 @@ function renderDeskLeft(regions) {
   tickElapsed();
 }
 
-// The last take's cover (#228) as the Record well's ground (style.css lays
-// a shade over it, so the well's words read as before), or none. Set only
+// The last take's cover (#228) as the Record well's ground (the skin lays a
+// shade over it and lightens the well's words, so they read over it), or none. Set only
 // when it changes, so a poll never asks for the picture again.
 function deskRecCover(well, cover) {
   const src = cover ? cover.src : "";

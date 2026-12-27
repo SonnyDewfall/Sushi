@@ -144,9 +144,15 @@ body { background: transparent; }
   box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); color: var(--lens-text); text-shadow: 0 0 8px var(--lens-glow);
 }
 .desk-socket { border-color: var(--glass-light-side); background: var(--lens); box-shadow: inset 0 3px 8px var(--shadow-deep); }
+/* The cover under the lens. Glass sets `background` and not its parts, so
+   this repeats style.css's fill of the cover (`center / cover`), which must
+   follow it; test_ui_take_cover.py holds the two the same in each skin. */
 .desk-rec-well[data-cover="true"] {
   background: linear-gradient(var(--lens-cover), var(--lens-cover)), var(--cover, none) center / cover, var(--lens);
 }
+/* Over a cover the state line and the clock are the lens's light, as the
+   well's own words are, not --muted, which is under 3:1 over a white one. */
+.desk-rec-well[data-cover="true"] .desk-rec-state, .desk-rec-well[data-cover="true"] .desk-rec-time { color: var(--lens-text); }
 .desk-key, .desk-tab, .desk-unit-key, .desk-panel .switch, .desk-light, .desk-panel-tab {
   border-color: var(--gel-rim); color: var(--gel-ink); text-shadow: 0 1px 0 var(--gel-shine);
   background: linear-gradient(180deg, var(--gel-top) 0%, var(--gel-upper) 48%, var(--gel-lower) 52%, var(--gel-foot) 100%);

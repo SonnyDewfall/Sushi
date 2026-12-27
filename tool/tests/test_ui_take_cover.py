@@ -24,6 +24,7 @@ import struct
 import time
 import urllib.error
 import urllib.request
+import zlib
 
 import pytest
 
@@ -36,6 +37,7 @@ from layout_hold import assert_holds  # noqa: E402
 from test_take_cover import png  # noqa: E402
 from test_ui import FIRST, blank, browser, expect, record_served, rigjs  # noqa: E402,F401
 from test_ui_desk_ported_takes import DeskPage  # noqa: E402
+from test_ui_skins import contrast, glass_names, rack_names  # noqa: E402
 from test_ui_visualiser import CHORD, VPage, media_browser, opened, served  # noqa: E402,F401
 from test_ui_visualiser import _set_busy, drawing_unheard, held_up, on_loop  # noqa: E402
 
@@ -560,3 +562,78 @@ def post_cover(s, name, data):
             return response.status, json.loads(response.read())
     except urllib.error.HTTPError as error:
         return error.code, json.loads(error.read())
+
+
+def white_png(width=512, height=512):
+    """A whole PNG, RGB, `width` by `height`, all white: the brightest
+    cover a take can have."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    rows = b"".join(b"\x00" + b"\xff\xff\xff" * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def rgba_of(value):
+    """(r, g, b, a) of a colour as a browser computes it, or as a sheet
+    writes it with rgb()/rgba() or a hex."""
+    value = value.strip()
+    if value.startswith("#"):
+        return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5)) + (1.0,)
+    parts = [float(x) for x in re.findall(r"[\d.]+", value)]
+    return tuple(parts[:3]) + ((parts[3],) if len(parts) > 3 else (1.0,))
+
+
+def over(top, under):
+    """`top` laid over the opaque `under`, as a hex: what the eye sees."""
+    a = top[3]
+    return "#" + "".join(f"{round(a * t + (1 - a) * u):02X}" for t, u in zip(top[:3], under[:3]))
+
+
+def layer(value, index):
+    """The value of a background's layer `index` in a computed list, which
+    repeats when it has fewer values than there are layers."""
+    values, depth, start = [], 0, 0
+    for at, ch in enumerate(value):
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        if ch == "," and depth == 0:
+            values.append(value[start:at].strip())
+            start = at + 1
+    values.append(value[start:].strip())
+    return values[index % len(values)]
+
+
+@pytest.mark.usefixtures("desk_skin")
+def test_the_record_wells_words_read_over_a_white_cover_in_each_skin(request, browser, record_served):  # noqa: F811
+    """Review of #383's merge: over a bright cover the state line and the
+    clock, in --muted, were under 3:1 against the shaded ground. Over an
+    all-white cover, the brightest there is, the shade composited over it
+    and the two lines' colours are 4.5:1 or more apart, in each skin. The
+    shade is the skin's own (Rack's ground, Glass's lens), and the cover is
+    filled as style.css says in both, which Glass's shorthand repeats."""
+    skin = request.getfixturevalue("desk_skin")
+    page = DeskPage(browser, record_served)
+    p = page.page
+    name = take_and_stop(record_served, p)
+    status, body = post_cover(record_served, name, white_png())
+    assert status == 200, body
+    well = p.locator(".desk-rec-well")
+    expect(well).to_have_attribute("data-cover", "true")
+    expect(p.locator(".desk-rec-state")).to_have_text(re.compile(r"^Ready · "))
+    got = p.evaluate("""() => { const w = document.querySelector('.desk-rec-well'), c = getComputedStyle(w);
+      const colour = s => getComputedStyle(w.querySelector(s)).color;
+      return { image: c.backgroundImage, size: c.backgroundSize, position: c.backgroundPosition,
+               state: colour('.desk-rec-state'), time: colour('.desk-rec-time') }; }""")
+    shade_value = re.match(r"linear-gradient\((rgba?\([^)]*\))", got["image"])
+    assert shade_value, got["image"]
+    shade = rgba_of(shade_value.group(1))
+    own = rack_names()["--cover-shade"] if skin == "rack" else glass_names()["--lens-cover"]
+    assert shade[:3] == rgba_of(own)[:3] and abs(shade[3] - rgba_of(own)[3]) < 1e-3, (skin, shade, own)
+    assert address(record_served, name) in layer(got["image"], 1)
+    assert (layer(got["size"], 1), layer(got["position"], 1)) == ("cover", "50% 50%"), got
+    ground = over(shade, (255, 255, 255))
+    said = {line: round(contrast(over(rgba_of(got[line]), rgba_of(ground)), ground), 2) for line in ("state", "time")}
+    assert all(ratio >= 4.5 for ratio in said.values()), (skin, ground, got["state"], got["time"], said)
+    assert page.errors == []
+    page.page.close()

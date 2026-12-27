@@ -179,6 +179,11 @@ html, body { background: var(--ground); }
 .desk-rec-well[data-cover="true"] {
   background-image: linear-gradient(var(--cover-shade), var(--cover-shade)), var(--cover, none);
 }
+/* Over a cover the state line and the clock are --text, not --muted: over a
+   white one, under the shade, --muted is under 3:1 and --text 6:1 (a cover
+   shows only while the recorder is idle, so never over Recording's red or a
+   refusal's). The foot's --accent-soft reads as it is. */
+.desk-rec-well[data-cover="true"] .desk-rec-state, .desk-rec-well[data-cover="true"] .desk-rec-time { color: var(--text); }
 .desk-meter { background: var(--recording-track); }
 .desk-meter-fill { background: var(--refused-soft); }
 .desk-meter-hold::before { background: var(--recording-soft); }

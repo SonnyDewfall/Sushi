@@ -39,7 +39,17 @@ take's cover as its ground under a shade (GET /record's `last_take`), so
 nothing in it moves (a box of its own beside the clock left a ten-minute
 take's clock no room); the cover and its shade are the skin's paint, the
 ground's in Rack (`--cover-shade`, `skins/rack.css`) and the lens's, deeper,
-in Glass (`--lens-cover`), and how it fills the well is `style.css`'s. Takes shows the chosen take's (GET /takes's
+in Glass (`--lens-cover`), and how it fills the well is `style.css`'s
+(Glass's shorthand repeats it, and a test holds the two the same). Over a
+cover the well's state line and clock are the skin's light text, `--text`
+in Rack and `--lens-text` in Glass: over a bright cover `--muted` was 2.84:1
+in Rack and 2.77:1 in Glass (the review of the merge). Measured pixel by
+pixel under the words, over an all-white cover and a busy one with white
+flares, both are now 6.05:1 in Rack and 6.3:1 in Glass at the worst, with
+none under 4.5:1. The foot's `--accent-soft` is unchanged. A test in each
+skin posts a white cover and holds the two lines 4.5:1 or more over it. It
+fails without the text fix, with the shade at .1, or with Glass's cover rule
+taken out. Takes shows the chosen take's (GET /takes's
 `cover`). `take check` and `take repair` read only what take.yaml names, so
 they needed no change to accept the file; a test holds that. Tests: the PNG
 check, one write of many at once, the folder and the take the agent chooses,
