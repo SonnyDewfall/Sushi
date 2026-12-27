@@ -61,7 +61,11 @@ addable either.
 
 from __future__ import annotations
 
+import copy
+import os
 import re
+import threading
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urljoin, urlparse
@@ -618,22 +622,25 @@ def declared_plugins(folder: Path, unread: list[Path] | None = None) -> dict[str
 # Profiles
 # --------------------------------------------------------------------------- #
 
-def load_profiles(directory: Path) -> tuple[dict[str, dict[str, Any]], list[str]]:
+def load_profiles(directory: Path, read=None) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """`({uri: profile}, problems)` for every `*.yaml` under `directory`.
 
     Loaded, not validated: `profile.validate` checks a profile against probe's
     facts, which need lilv. A file that does not load is a problem, not an
     absent profile; two for one URI keep the first, in name order, and say so.
+    `read` loads one file, `profile.load_profile` unless given (a
+    `ProfileCache`'s, which keeps each file's parse).
     """
     from .profile import ProfileError, load_profile
 
+    read = read or load_profile
     profiles: dict[str, dict[str, Any]] = {}
     problems: list[str] = []
     if not directory.is_dir():
         return profiles, [f"no profiles folder at {directory}"]
     for path in sorted(directory.glob("*.yaml")):
         try:
-            loaded = load_profile(path)
+            loaded = read(path)
         except ProfileError as exc:
             problems.append(f"profile {path.name} cannot be loaded: {exc}")
             continue
@@ -647,6 +654,111 @@ def load_profiles(directory: Path) -> tuple[dict[str, dict[str, Any]], list[str]
             continue
         profiles[uri] = {**loaded, "_file": path.name}
     return profiles, problems
+
+
+class ProfileCache:
+    """`load_profiles` with each file's parse kept, so GET /profiles does not
+    parse every profile again on every request: 17 of them took about 0.2 s
+    of pure-Python YAML on an idle laptop, 4 to 10 s under a loaded test run,
+    holding the GIL from the agent's other requests meanwhile.
+
+    The folder is listed on every load, and each file is looked at
+    (`os.stat`): a parse is used again only for the same file, by its real
+    path, with the same `(st_mtime_ns, st_ctime_ns, st_size, st_ino)`, so a
+    profile added, removed, edited or replaced is seen on the next load, with
+    no restart. The ctime catches a rewrite in place that puts the old mtime
+    back (`cp -p`, `touch -r`, `rsync -t --inplace`). A file changed within
+    `RACY_S` of when it was read is read again next time, whatever its stat
+    says: a second write in the same tick of a coarse filesystem clock, at
+    the same size, leaves the stat as it was (git's "racy" files), and its
+    first parse would be stale.
+
+    The file read is the real one (`_real`), never the name it was asked by,
+    so a symlink retargeted between `resolve()` and the read cannot put the
+    new target's parse under the old target's key. A file that does not
+    parse is kept as its error without any path, and answered with the path
+    it was asked by, as `profile.load_profile` words it: two names for one
+    file (a symlink, a folder reached by two spellings) each name their own.
+    One that could not be read (an `OSError`, which a `chmod` can mend
+    without touching its stat) is not kept. What a load returns is the
+    caller's: each profile is a copy of the one kept. One lock for all of
+    it, so the agent's threads (`asyncio.to_thread`) never see a half-made
+    entry, and two requests at once parse a file once.
+
+    The cache reads and parses for itself (`profile.load_profile_text`),
+    not through `profile.load_profile`: a test that monkeypatches either, or
+    changes a profile without changing its stat, must `clear()`
+    `PROFILE_CACHE` (or patch in a `ProfileCache` of its own), or it is
+    answered from what was kept."""
+
+    RACY_S = 2.0
+
+    def __init__(self, clock=time.time, read_text=None):
+        self._lock = threading.Lock()
+        self._kept: dict[Path, tuple[tuple[int, int, int, int], Any]] = {}
+        self._clock = clock
+        self._read_text = read_text or Path.read_text  # given a real path; tests count it
+        self.parsed = 0  # how many files have been parsed, for tests and timing
+
+    def clear(self) -> None:
+        with self._lock:
+            self._kept.clear()
+
+    def load(self, directory: Path) -> tuple[dict[str, dict[str, Any]], list[str]]:
+        with self._lock:
+            seen: set[Path] = set()
+            found = load_profiles(directory, read=lambda path: self._one(path, seen))
+            # A profile removed is let go of, with whatever else that folder had.
+            for gone in [p for p in self._kept if p.parent == _real(Path(directory)) and p not in seen]:
+                del self._kept[gone]
+            return found
+
+    def _one(self, path: Path, seen: set[Path]) -> dict[str, Any]:
+        from .profile import ProfileError, load_profile_text
+
+        real = _real(path)
+        seen.add(real)
+        try:
+            st = real.stat()
+        except OSError:
+            st = None
+        key = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino) if st else None
+        kept = self._kept.get(real)
+        if key is not None and kept is not None and kept[0] == key:
+            result = kept[1]
+        else:
+            self._kept.pop(real, None)
+            read_at = self._clock()
+            try:
+                text = self._read_text(real)
+            except OSError as exc:
+                # `load_profile`'s words, by the name asked: not kept.
+                shown = OSError(exc.errno, exc.strerror, str(path)) if exc.errno is not None else exc
+                raise ProfileError(f"cannot read {path}: {shown}") from exc
+            try:
+                result = load_profile_text(text)
+            except ProfileError as exc:
+                result = exc  # its own words, no path: the asker's is added below
+            self.parsed += 1
+            changed = max(st.st_mtime_ns, st.st_ctime_ns) / 1e9 if st else None
+            if key is not None and changed is not None and read_at - changed >= self.RACY_S:
+                self._kept[real] = (key, result)
+        if isinstance(result, ProfileError):
+            raise ProfileError(f"{path}: {result}") from result
+        return copy.deepcopy(result)
+
+
+def _real(path: Path) -> Path:
+    """`path` with every symlink followed, as far as they go. Not
+    `Path.resolve()`, which on Python 3.11 and 3.12 raises RuntimeError for a
+    symlink loop: a looped profile must be the one problem line it is to
+    `load_profiles`, not the end of GET /profiles."""
+    return Path(os.path.realpath(path))
+
+
+# The agent's (`Agent._read_profiles`, `_preset_profile`): one for the
+# process, by each file's real path, so every agent of a test run shares it.
+PROFILE_CACHE = ProfileCache()
 
 
 # --------------------------------------------------------------------------- #
