@@ -132,6 +132,9 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 
 /* A value as text: a knob's, a fader's, a level's, the master's. A fixed
    width in the mono face, so its text changing never moves its neighbours. */
+/* A field's placeholder: the skin's quieter words, not the browser's grey,
+   which read at 4.1:1 over a field's ground. */
+::placeholder { color: var(--muted); opacity: 1; }
 .value-field {
   width: 100%; min-width: 0; box-sizing: border-box; padding: 1px 4px; margin: 0; border-radius: 6px;
   border: 1px solid transparent; background: transparent; color: var(--text);
@@ -1043,6 +1046,9 @@ button.desk-well.open { border-color: var(--accent); }
    part, 12 px shorter (the review of #316). */
 .desk-strip-db.value-field { width: 100%; text-align: center; color: var(--text); }
 .desk-strip-db.value-field:focus { border-color: var(--accent); }
+/* A refused level keeps the refused tone: the rule above, one class more
+   than `.value-field.bad` and after it, would draw it in the words' colour. */
+.desk-strip-db.value-field.bad { color: var(--refused); }
 .desk-strip-more { width: 100%; height: var(--control); padding: 0; }
 .desk-strip-more.open { border-color: var(--accent); color: var(--accent); }
 /* The frame cuts what passes its edges: a key's ring drawn inside it. */

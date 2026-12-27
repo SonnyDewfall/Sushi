@@ -578,17 +578,18 @@ class ScaledPage(Page):
         self.page.goto(url)
 
 
-def glass_desk(browser, s, width=1280, height=800, scale=1, units=("overdrive", "octave", "delay")):  # noqa: F811
+def glass_desk(browser, s, width=1280, height=800, scale=1, units=("overdrive", "octave", "delay"),  # noqa: F811
+               skin="glass"):
     page = ScaledPage(browser, s.url + "/#desk", width, height, scale)
     p = page.page
-    p.evaluate("""() => { localStorage.setItem('sushi-rig.skin', 'glass');
-      localStorage.setItem('sushi-rig.visualiser', JSON.stringify({ on: false }));
-      localStorage.setItem('sushi-rig.locked', 'off'); }""")
+    p.evaluate(f"""() => {{ localStorage.setItem('sushi-rig.skin', {skin!r});
+      localStorage.setItem('sushi-rig.visualiser', JSON.stringify({{ on: false }}));
+      localStorage.setItem('sushi-rig.locked', 'off'); }}""")
     p.reload()
     expect(p.locator(".desk-rig-word")).to_have_text(re.compile(r"^Up "))
     if units:
         expect(p.locator(".desk-unit .desk-unit-name")).to_have_text(list(units))
-    assert "sea.jpg" in p.evaluate("() => getComputedStyle(document.documentElement).backgroundImage")
+    assert ("sea.jpg" in p.evaluate("() => getComputedStyle(document.documentElement).backgroundImage")) == (skin == "glass")
     p.add_style_tag(content="*, *::before, *::after { transition: none !important; }")
     return page
 
@@ -1035,23 +1036,30 @@ WORDS = r"""(sel) => {
 NO_WORDS = f"{SETUP}, {SETUP} * {{ color: transparent !important; -webkit-text-fill-color: transparent !important; }}"
 
 
-def words_as_drawn(p):
-    """Each word, the lowest contrast it is drawn at: its colour, faded as
-    it is, over each pixel of the ground under its glyphs (the pixels a
-    screenshot with the words taken away differs at), as drawn."""
-    words = p.evaluate(WORDS, SETUP)
+def as_drawn(p, items, hide):
+    """Each of `items` (its colour, how faded, its boxes), the lowest
+    contrast it is drawn at: its colour, faded as it is, over each pixel of
+    the ground under its glyphs (the pixels a screenshot with `hide` laid
+    on differs at), as drawn. The boxes are CSS pixels and a screenshot is
+    the device's, `devicePixelRatio` to one. An item none of whose pixels
+    differ, hidden or covered, is not drawn: its `ratio` is None, never a
+    contrast (`reads_low` says so)."""
+    scale = p.evaluate("devicePixelRatio")
     drawn = png_rows(p.screenshot())
-    style = p.add_style_tag(content=NO_WORDS)
+    style = p.add_style_tag(content=hide)
     ground = png_rows(p.screenshot())
     style.evaluate("(e) => e.remove()")
+    size = p.evaluate("[innerWidth, innerHeight]")
+    assert (len(drawn[0]), len(drawn)) == (round(size[0] * scale), round(size[1] * scale)), \
+        f"a screenshot of {len(drawn[0])}x{len(drawn)} is not the window, {size[0]}x{size[1]}, at {scale}"
     out = []
-    for word in words:
-        r, g, b, *alpha = word["colour"]
-        a = (alpha[0] if alpha else 1) * word["opacity"]
+    for item in items:
+        r, g, b, *alpha = item["colour"]
+        a = (alpha[0] if alpha else 1) * item["opacity"]
         worst = None
-        for left, top, right, bottom in word["boxes"]:
-            for y in range(math.floor(top), math.ceil(bottom)):
-                for x in range(math.floor(left), math.ceil(right)):
+        for left, top, right, bottom in item["boxes"]:
+            for y in range(max(0, math.floor(top * scale)), min(len(drawn), math.ceil(bottom * scale))):
+                for x in range(max(0, math.floor(left * scale)), min(len(drawn[0]), math.ceil(right * scale))):
                     under = ground[y][x]
                     if sum(abs(i - j) for i, j in zip(drawn[y][x], under)) <= 8:
                         continue  # no glyph here
@@ -1059,8 +1067,23 @@ def words_as_drawn(p):
                     ratio = contrast(hex_of(ink), hex_of(under))
                     if worst is None or ratio < worst[0]:
                         worst = (ratio, hex_of(ink), hex_of(under))
-        out.append({**word, "ratio": worst[0] if worst else 1.0, "ink": worst and worst[1], "under": worst and worst[2]})
+        out.append({**item, "ratio": worst and worst[0], "ink": worst and worst[1], "under": worst and worst[2]})
     return out
+
+
+def reads_low(item):
+    """What is wrong with how `item` (`as_drawn`'s) is drawn, or None: not
+    drawn at all, hidden or covered, or under the contrast it needs."""
+    if item["ratio"] is None:
+        return "nothing drawn: hidden or covered"
+    if item["ratio"] < item["need"]:
+        return round(item["ratio"], 2)
+    return None
+
+
+def words_as_drawn(p):
+    """Each word on the set-up screens, the lowest contrast it is drawn at."""
+    return as_drawn(p, p.evaluate(WORDS, SETUP), NO_WORDS)
 
 
 def test_every_word_on_the_set_up_screens_in_glass_reads_at_4_5_to_1_as_drawn(browser, setup_served):  # noqa: F811
@@ -1078,8 +1101,8 @@ def test_every_word_on_the_set_up_screens_in_glass_reads_at_4_5_to_1_as_drawn(br
     for state in setup_states(p):
         for word in words_as_drawn(p):
             seen.add(word["what"])
-            if word["ratio"] < word["need"]:
-                low.append((state, word["text"], word["what"], round(word["ratio"], 2), word["ink"], word["under"]))
+            if reads_low(word):
+                low.append((state, word["text"], word["what"], reads_low(word), word["ink"], word["under"]))
     assert low == []
     for kind in ("setup-row.free", "setup-row.unused", "setup-port.paired", "setup-said", "setup-fit", "setup-why",
                  "setup-field", "setup-line"):
@@ -1134,3 +1157,184 @@ def test_save_held_in_play_is_a_held_key_never_lit(browser, setup_served, size):
                 bad.append((state, "words", got[2]))
     assert bad == [], "\n".join(map(str, bad))
     page.close()
+
+
+# --------------------------------------------------------------------------- #
+# The desk's fields in each skin: a select's value, a field's, its placeholder
+# --------------------------------------------------------------------------- #
+
+# Each field shown and not greyed off (disabled, held, or a dial's that is
+# inert, read-only or missing, faded): what it is in, the words it shows
+# (its value, or its placeholder where it is empty) and their colour, how
+# faded, its box cut to what its scroll boxes and the window show, and the
+# contrast it needs.
+FIELDS = r"""() => {
+  const out = [];
+  const sel = 'select, textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden])';
+  for (const e of document.querySelectorAll(sel)) {
+    const cs = getComputedStyle(e);
+    if (!e.getClientRects().length || cs.visibility === 'hidden' || e.disabled
+        || e.closest('[hidden], [aria-disabled="true"], .inert')) continue;
+    const shown = e.tagName === 'SELECT' ? (e.selectedOptions[0] || {}).text : e.value || e.placeholder;
+    if (!shown || !shown.trim()) continue;
+    const colour = e.tagName === 'SELECT' || e.value ? cs.color : getComputedStyle(e, '::placeholder').color;
+    let view = [0, 0, innerWidth, innerHeight], opacity = 1;
+    for (let a = e; a; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      opacity *= parseFloat(s.opacity);
+      const r = a.getBoundingClientRect();
+      if (a === e || s.overflowY !== 'visible') {
+        view = [Math.max(view[0], r.left), Math.max(view[1], r.top), Math.min(view[2], r.right), Math.min(view[3], r.bottom)];
+      }
+    }
+    if (view[2] - view[0] < 1 || view[3] - view[1] < 1) continue;
+    const what = [];
+    for (let a = e; a && what.length < 4; a = a.parentElement) what.push(a.tagName.toLowerCase() + '.' + [...a.classList].join('.'));
+    const size = parseFloat(cs.fontSize), bold = parseInt(cs.fontWeight, 10) >= 700;
+    out.push({ text: shown.trim().slice(0, 24), placeholder: !(e.tagName === 'SELECT' || e.value), what: what.join(' < '),
+               colour: colour.match(/[\d.]+/g).map(Number), opacity, boxes: [view],
+               need: size >= 24 || (size >= 18.66 && bold) ? 3 : 4.5 });
+  }
+  return out;
+}"""
+
+NO_FIELD_WORDS = """select, textarea, input { color: transparent !important; -webkit-text-fill-color: transparent !important; }
+::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; }"""
+
+
+def fields_as_drawn(p):
+    return as_drawn(p, p.evaluate(FIELDS), NO_FIELD_WORDS)
+
+
+def desk_states(p):
+    """The desk as drawn; its panel at each tab; a new rig's form; the panel
+    on each unit; Help, with the visualiser's settings: each named, once
+    it is drawn."""
+    yield "the desk"
+    p.locator(".desk-rig-well").click()
+    tabs = p.locator(".desk-panel-tab")
+    expect(tabs.first).to_be_visible()
+    for i in range(tabs.count()):
+        tab = tabs.nth(i)
+        tab.click()
+        expect(tab).to_have_attribute("aria-selected", "true")
+        yield f"the panel at {tab.inner_text().strip()}"
+    tabs.first.click()
+    p.locator('#desk-panel [data-key="r:newrig"]').click()
+    expect(p.locator("#desk-panel .desk-newrig")).to_be_visible()
+    yield "a new rig's form"
+    p.keyboard.press("Escape")
+    expect(p.locator("#desk-panel")).to_be_hidden()
+    for unit in ("overdrive", "octave", "delay"):
+        p.locator(f'.desk-unit[data-unit="{unit}"] .desk-more').click()
+        expect(p.locator(".desk-panel-name")).to_have_text(unit)
+        yield f"the panel on {unit}"
+        p.keyboard.press("Escape")
+        expect(p.locator("#desk-panel")).to_be_hidden()
+    p.locator(".desk-load-well").click()
+    expect(p.locator("#desk-panel .desk-lib-visualiser")).to_be_visible()
+    yield "Help"
+
+
+# The fields #501's review found in Rack's words in Glass, or under 4.5:1,
+# each as `fields_as_drawn` names it: a pattern, and whether it shows its
+# placeholder.
+DESK_FIELDS = {
+    "Master's dB": (r"^input\.value-field < .*volume-desk", False),
+    "a strip's dB": (r"^input\.value-field\.desk-well\.desk-strip-db", False),
+    "a dial's value": (r"^input\.value-field\.desk-dial-value", False),
+    "a panel's select": (r"^select\. < .*selector", False),
+    "a library select": (r"^select\.desk-lib-select", False),
+    "a library field, empty": (r"^input\.desk-lib-field", True),
+    "a new rig's field, empty": (r"^input\. < .*desk-newrig|^input\. < .*new-rig", True),
+    "the visualiser's pick": (r"^select\.desk-vis-pick", False),
+    "the visualiser's idle time": (r"^input\.desk-vis-idle", False),
+}
+
+
+def each_desk_field(browser, s, skin, width=1280, height=800):
+    """Each field `fields_as_drawn` finds, in each of `desk_states`, and the
+    names of `DESK_FIELDS` none matched."""
+    page = glass_desk(browser, s, width=width, height=height, skin=skin)
+    p = page.page
+    found = []
+    for state in desk_states(p):
+        found.extend((state, field) for field in fields_as_drawn(p))
+    page.close()
+    unseen = [name for name, (pattern, empty) in DESK_FIELDS.items()
+              if not any(re.search(pattern, f["what"]) and f["placeholder"] == empty for _, f in found)]
+    return found, unseen
+
+
+# The windows a laptop's desk is drawn in: what is behind a lens, the sea in
+# Glass, moves with the window's size.
+WINDOWS = [(1280, 800), (1440, 900), (1920, 1080), (2560, 1440)]
+
+
+@pytest.mark.parametrize("window", WINDOWS, ids=[f"{w}x{h}" for w, h in WINDOWS])
+@pytest.mark.parametrize("skin", ["rack", "glass"])
+def test_every_field_on_the_desk_reads_at_4_5_to_1_as_drawn(browser, tmp_path, skin, window):  # noqa: F811
+    """#501's review: Master's dB in Glass, Rack's near-white over the
+    plate's sandy lit top, read at 4.2:1; a placeholder, Chromium's grey,
+    at 3.5:1 in Glass and 4.1:1 in Rack. #505's: Master's, in the lens's
+    words over the sea through the plate, read 4.52:1 at 1280x800 only, the
+    sea behind it moving with the window, 3.94:1 at 2560x1440. Every field
+    on the desk, its panel at each tab, a new rig's form, each unit's panel
+    and Help, in each skin and each window: its value, or its placeholder
+    where it is empty, drawn, at 4.5:1 or more (3:1 for large text) against
+    each pixel under its glyphs, as drawn."""
+    with Served(root=delay_root(tmp_path)) as s:
+        found, unseen = each_desk_field(browser, s, skin, *window)
+    assert unseen == [], "checked too little"
+    low = [(state, f["what"].split(" < ")[0], f["text"], reads_low(f), f["ink"], f["under"])
+           for state, f in found if reads_low(f)]
+    assert low == [], "\n".join(map(str, low))
+
+
+@pytest.mark.parametrize("skin", ["rack", "glass"])
+def test_a_refused_level_on_the_desk_is_in_the_refused_tone(browser, tmp_path, skin):  # noqa: F811
+    """#505's review: Glass's lens words on a strip's dB match style.css's
+    own rule for it, one more class than `.value-field.bad`, so a refused
+    level kept its tone only by Glass's rule for a refused strip, which no
+    test held. Something unreadable typed into a strip's dB and Master's
+    and entered, in each skin: the field refused, its words the refused
+    tone."""
+    refused = rgb(declared(sheet("skins/rack.css"))["--refused"].strip())
+    with Served(root=delay_root(tmp_path)) as s:
+        page = glass_desk(browser, s, skin=skin)
+        p = page.page
+        got = {}
+        for name, sel in (("a strip's dB", ".desk-strip .desk-strip-db.value-field"),
+                          ("Master's", ".volume-desk .value-field")):
+            field = p.locator(sel).first
+            field.click()
+            field.fill("abc")
+            field.press("Enter")
+            expect(field).to_have_class(re.compile(r"\bbad\b"))
+            expect(field).to_have_attribute("aria-invalid", "true")
+            got[name] = field.evaluate("(e) => getComputedStyle(e).color")
+            field.press("Escape")
+        page.close()
+    assert got == {"a strip's dB": refused, "Master's": refused}
+
+
+def test_the_desk_s_fields_in_glass_are_in_glass_s_words(browser, tmp_path):  # noqa: F811
+    """#501's review: the panel's selects, a new rig's fields, the
+    visualiser's settings in Help and the value fields (a dial's, a
+    strip's dB, Master's) drew Rack's near-white over Glass's lenses, and
+    every placeholder Chromium's grey. Over the same states, each field's
+    words, a value or a placeholder, in one of Glass's colours."""
+    own = glass_colours()
+    with Served(root=delay_root(tmp_path)) as s:
+        found, unseen = each_desk_field(browser, s, "glass")
+    assert unseen == [], "checked too little"
+    bad = sorted({(f["what"].split(" < ")[0], f["placeholder"], css_colour(f["colour"]))
+                  for _, f in found if canonical(css_colour(f["colour"])) not in own})
+    assert bad == [], "\n".join(map(str, bad))
+
+
+def css_colour(channels):
+    """A colour read as numbers (`FIELDS`), as getComputedStyle writes it."""
+    if len(channels) == 3:
+        return "rgb({}, {}, {})".format(*channels)
+    return "rgba({}, {}, {}, {})".format(*channels)

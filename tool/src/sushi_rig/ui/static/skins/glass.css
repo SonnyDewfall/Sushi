@@ -254,10 +254,22 @@ body { background: transparent; }
 .desk-amp-bar option { background: var(--lens-solid); }
 .desk-lib-select, .desk-lib-field { border-color: var(--glass-light-side); background: var(--lens-solid); color: var(--lens-text); box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); }
 .desk-newrig input, .desk-newrig select { background: var(--lens-solid); }
+/* Master's field is a lens of its own, opaque, as the panel's selects are.
+   Clear, it showed the plate's glass and the sea through it, which moves
+   with the window: its words read 4.52:1 at 1280x800, 3.94:1 at 2560x1440. */
+.desk-screen .volume-desk .value-field { background: var(--lens-solid); }
 .desk-pedal-row { background: var(--lens); }
 .desk-msg-row { background: var(--lens); }
 .desk-msg-row.bad { background: var(--lens-bad); }
 .desk-vis-pick, .desk-vis-idle { background: var(--lens-solid); box-shadow: var(--glass-ring, 0 0 transparent), inset 0 3px 8px var(--shadow-deep); }
+/* A field's words, a value's and a select's, are the lens's light, as a
+   well's are, not Rack's: on a lens, a strip's, the panel's glass and
+   Master's own, where Rack's read at 4.2:1 over the plate's lit top. A
+   refused value keeps its tone (style.css's rules for one match more
+   classes). A placeholder is the lens's dimmer words. */
+.value-field, .desk-strip-db.value-field, .desk-panel .selector select, .desk-newrig input, .desk-newrig select,
+.desk-vis-pick, .desk-vis-idle { color: var(--lens-text); }
+::placeholder { color: var(--lens-text-dim); }
 /* The set-up screens (#408), over the desk's body: glass nearly opaque,
    as the panel is, so the desk under them does not show (Rack's ground
    there was a near-black slab over the sea). A row's edge, the line's
